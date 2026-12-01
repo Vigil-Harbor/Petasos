@@ -226,7 +226,8 @@ def test_an_unavailable_check_never_claims_clean_text(failure: str) -> None:
             raise ImportError("Not installed")
         return _Fails()
 
-    body = _run(registry=(_spec(build),), time_budget=0.02)
+    # Only the slow check needs a short limit; a cold start can outlast one.
+    body = _run(registry=(_spec(build),), time_budget=0.02 if failure == "slow" else 5.0)
     assert body["anonymized"] is None
     expected = {
         "missing": "The personal-information check is not installed.",
