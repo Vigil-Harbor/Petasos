@@ -36,12 +36,20 @@ Petasos detects known kinds of attack. It does not make an agent safe to hand an
    - **Job**: what the agent does (general, coding, research, customer support or admin).
    - **Strictness**: how soon warning signs lead to blocked tool calls (relaxed, balanced or strict).
 
-That is all a first setup needs. If something looks wrong, run `petasos doctor`; its report names what is missing and the next step to fix it.
+That is all a first setup needs. If something looks wrong, run `hermes petasos doctor`; its report names what is missing and the next step to fix it.
+
+## Add more checks
+
+The install above runs the built-in check. It looks for known attack patterns and needs nothing else. Two more checks are optional. Each is one command, then a restart of Hermes:
+
+- **Personal information** (names, phone numbers, card numbers): `hermes petasos scanner add presidio`. It needs no account or key. The packages are a few hundred megabytes, and a language model of about 400 MB downloads by itself the first time the check runs.
+- **Reworded attacks**, caught by a small model: `hermes petasos scanner add prompt_guard`. The packages are about a gigabyte. The model comes from Meta through Hugging Face, which asks for a free account, acceptance of the model's terms and an access token before it will download. [Scanner setup](docs/usage/scanners.md) has those steps.
+
+The Checks panel in the Petasos tab shows which checks are running.
 
 ## Going further
 
 - **Choosing well.** [Jobs and strictness](docs/usage/jobs-and-strictness.md) explains the two choices, and the [generated tables](docs/reference/layers.md) show exactly what each one sets.
-- **More checks.** The built-in check needs nothing extra. Optional checks for reworded attacks and for personal information are covered in [scanner setup](docs/usage/scanners.md).
 - **Everyday use.** [Getting started](docs/usage/getting-started.md), [everyday commands](docs/usage/commands.md) and the [settings reference](docs/reference/settings.md), which gives defaults, choices and restart requirements.
 - **Who can change protection.** Hermes decides whether the plugin loads, and Pause protection in the tab pauses Petasos's checks. Read [guardrail integrity](docs/usage/guardrail-integrity.md) before unattended work.
 - **Hardening.** Pair detection with [deployment hardening](docs/deployment/hardening.md).
