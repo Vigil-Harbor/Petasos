@@ -15,8 +15,8 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     base = str(request["url"])
     case = request["case"]
-    report: dict[str, Any] = {"errors": [], "failed_reads": 0}
-    state: dict[str, Any] = {"fail": False, "unknown": False, "secret": "signed"}
+    report: dict[str, Any] = {"errors": [], "failed_reads": 0, "status_reads": 0}
+    state: dict[str, Any] = {"fail": False, "unknown": False, "secret": "signed", "lose": False}
     sync = _playwright()
     with sync.sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
@@ -34,6 +34,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                 report["failed_reads"] += 1
                 route.fulfill(status=503, json={"detail": "Injected status read failure"})
                 return
+            report["status_reads"] += 1
             response = route.fetch()
             body = response.json()
             if state["unknown"]:
@@ -50,6 +51,23 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                             item["status"] = "warn"
             route.fulfill(response=response, json=body)
 
+        def write_response(route: Any) -> None:
+            if state["lose"] and route.request.method == "PUT":
+                # Hermes saves the change; only its answer is lost.
+                state["lose"] = False
+                route.fetch()
+                route.fulfill(status=502, json={"detail": "Injected lost answer"})
+                return
+            response = route.fetch()
+            body = response.json()
+            if state["fail"] and case != "saved_pause":
+                body["status"] = None
+                body["status_reason"] = "status_unavailable"
+            if route.request.method == "PUT":
+                report["write_has_status"] = body.get("status") is not None
+            route.fulfill(response=response, json=body)
+
+        page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), write_response)
         page.route(re.compile(r"/api/plugins/petasos/status(?:\?|$)"), status)
         _open(page, base, "overview")
         page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
@@ -95,8 +113,12 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             state["secret"] = "signed"
             refresh("protected")
             report["recovered"] = signing_line()
-            # A successful save followed by a failed status read must date this line.
+            # A saved response with null status cannot repeat an earlier signing claim.
             state["fail"] = True
+            assert (
+                page.evaluate("() => fetch('/api/plugins/petasos/status').then(r => r.status)")
+                == 503
+            )
             page.locator("#petasos-basic-enabled").click()
             page.get_by_role("button", name=_named("Save")).click()
             page.locator(".petasos-statechip [data-petasos-state=paused]").wait_for()
@@ -107,7 +129,14 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             report["after_save"] = signing_line()
         elif case == "saved_pause":
             state["fail"] = True
+            assert (
+                page.evaluate("() => fetch('/api/plugins/petasos/status').then(r => r.status)")
+                == 503
+            )
             pause()
+            report["checks"] = page.locator("#petasos-checks [data-petasos-state]").evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-petasos-state'))"
+            )
             panel = page.locator(".petasos-verdict")
             report["verdict_title"] = panel.locator(".petasos-verdict-title").inner_text()
             report["verdict_reason"] = panel.locator(".petasos-verdict-reason").inner_text()
@@ -117,6 +146,14 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             )
             report["banner_title"] = banner.locator(".petasos-notice-title").inner_text()
             report["banner_reason"] = banner.locator(".petasos-notice-body").inner_text()
+        elif case == "lost_answer":
+            state["lose"] = True
+            before = report["status_reads"]
+            pause()
+            report["status_reads_after_save"] = report["status_reads"] - before
+            report["checks"] = page.locator("#petasos-checks [data-petasos-state]").evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-petasos-state'))"
+            )
         else:
             pause()
             note = page.locator(".petasos-setup [role=status]")
@@ -136,6 +173,10 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                     ".petasos-notice-title"
                 ).all_text_contents()
             state["fail"] = True
+            assert (
+                page.evaluate("() => fetch('/api/plugins/petasos/status').then(r => r.status)")
+                == 503
+            )
             page.locator(".petasos > .petasos-notice").get_by_role(
                 "button", name=_named("Resume")
             ).click()

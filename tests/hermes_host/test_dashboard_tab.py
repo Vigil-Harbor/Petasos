@@ -145,7 +145,9 @@ def current_dashboard(petasos_wheel: Path) -> Iterator[str]:
         assert stop(board.pid)
 
 
-@pytest.mark.parametrize("case", ["scope", "signing", "saved_pause", "resume", "resume_compare"])
+@pytest.mark.parametrize(
+    "case", ["scope", "signing", "saved_pause", "lost_answer", "resume", "resume_compare"]
+)
 def test_claims_follow_the_current_reading(
     petasos_wheel: Path, current_dashboard: str, case: str
 ) -> None:
@@ -161,15 +163,25 @@ def test_claims_follow_the_current_reading(
         assert report["unknown_rows"] == [], report
         assert report["recovered_rows"] == report["current_rows"], report
     elif case == "signing":
+        assert report["write_has_status"] is False, report
         # Missing, failed, usable and unread are different evidence states.
         assert len({report[key] for key in ("signed", "failed", "absent", "stale")}) == 4, report
         assert report["recovered"] == report["signed"], report
         assert report["after_save"] == report["signed"], report
         assert report["failed_reads"] > 0, report
     elif case == "saved_pause":
+        assert report["write_has_status"] is True, report
         assert report["failed_reads"] > 0, report
         assert report["banner_title"] == report["verdict_title"], report
         assert report["banner_reason"] == report["verdict_reason"], report
+        assert report["checks"], report
+        assert "paused" in report["checks"], report
+        assert "running" not in report["checks"], report
+    elif case == "lost_answer":
+        # No status came with the save, so the page reads it before showing Checks.
+        assert report["status_reads_after_save"] >= 1, report
+        assert "paused" in report["checks"], report
+        assert "running" not in report["checks"], report
     else:
         assert report["failed_reads"] > 0, report
         assert report["paused_setup_notes"], report
@@ -259,3 +271,28 @@ def test_readme_loop_records_real_results_without_adding_activity(
     assert 10_000 <= report["duration_ms"] <= 20_000
     assert report["loop"] == 0
     assert report["bytes"] < 4_000_000
+
+
+def test_activity_uses_one_reading_and_adds_each_pages_unreadable_lines(
+    petasos_wheel: Path,
+) -> None:
+    """Rows, count and list signatures load together; older pages add exact corruption counts."""
+    home = Path(prepare(petasos_wheel, "activity-reading")["home"])
+    spool = home / "petasos-enforcement.jsonl"
+    # Insert corrupt lines without changing any signed event's bytes.
+    spool.write_bytes(
+        b"".join(line + b"\nunreadable\n" for line in spool.read_bytes().splitlines())
+    )
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "activity", "url": board.url}, timeout=120)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == [], report
+    assert report["total"] > 2, report
+    assert report["shown_count"] == report["count_after_older"] == report["total"], report
+    assert report["signature_shown"], report
+    assert report["older_has_figures"] is False, report
+    assert report["shown_skipped"] == report["expected_skipped"] > report["initial_skipped"], (
+        report
+    )

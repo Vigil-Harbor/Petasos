@@ -168,9 +168,80 @@ def test_activity_takes_an_outcome_filter(monkeypatch: Any, tmp_path: Path) -> N
     assert writer.emit({"event_type": "bypassed_disarmed", "tool": "terminal"})
     page = client.get("/api/plugins/petasos/activity?outcome=blocked,stopped").json()
     assert [event["outcome"]["code"] for event in page["events"]] == ["blocked"]
-    summary = client.get("/api/plugins/petasos/activity/summary?outcome=allowed").json()
+    summary = client.get("/api/plugins/petasos/activity?outcome=allowed").json()["summary"]
     assert (summary["total"], summary["blocked"]) == (1, 0)
+    assert client.get("/api/plugins/petasos/activity/summary").status_code == 404
     many = ",".join(f"c{i}" for i in range(30))
     refused = client.get(f"/api/plugins/petasos/activity?outcome={many}")
     assert refused.status_code == 400
     assert refused.json()["error"]["code"] == "invalid_query"
+
+
+def test_writes_return_fresh_status_and_keep_saved_outcome_on_status_failure(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """Pause and reset return their resulting doctor state; a read failure is separate."""
+    import yaml
+
+    client = _client(monkeypatch, tmp_path)
+    store = _Store()
+
+    def persist(values: Any, plugin: Path) -> None:
+        store.write(values, plugin)
+        (tmp_path / "config.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "plugins": {
+                        "enabled": ["petasos"],
+                        "entries": {"petasos": {"settings": store.settings}},
+                    }
+                }
+            )
+        )
+
+    monkeypatch.setattr("petasos.hermes.dashboard.router._writer", persist)
+    paused = client.put("/api/plugins/petasos/settings", json={"enabled": False}).json()
+    assert paused["version"] == 2
+    assert paused["saved"] is True
+    assert paused["status"]["switches"]["petasos"]["on"] is False
+    assert paused["status_reason"] is None
+    client.put("/api/plugins/petasos/settings", json={"overrides": {"fail_mode": "open"}})
+    for path in ("/overrides/fail_mode", "/overrides"):
+        cleared = client.delete("/api/plugins/petasos" + path).json()
+        assert cleared["version"] == 2
+        assert cleared["settings"]["stored"]["overrides"] == {}
+        assert cleared["status"]["switches"]["petasos"]["on"] is False
+
+    def broken_status(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("unavailable")
+
+    monkeypatch.setattr("petasos.hermes.dashboard.router.status", broken_status)
+    for method, path, payload in (
+        ("PUT", "/settings", {"enabled": True}),
+        ("DELETE", "/overrides", None),
+        ("DELETE", "/overrides/fail_mode", None),
+    ):
+        response = client.request(method, "/api/plugins/petasos" + path, json=payload)
+        assert response.status_code == 200
+        assert response.json()["status"] is None
+        assert response.json()["status_reason"] == "status_unavailable"
+    assert store.settings["enabled"] is True
+
+
+def test_a_successful_write_with_an_unreadable_home_has_no_status(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """The settings outcome survives a failed reread of the home."""
+    client = _client(monkeypatch, tmp_path)
+
+    def persist_then_damage(_values: Any, _plugin_dir: Path) -> None:
+        (tmp_path / "config.yaml").write_text("plugins: [\n")
+
+    monkeypatch.setattr("petasos.hermes.dashboard.router._writer", persist_then_damage)
+    response = client.put("/api/plugins/petasos/settings", json={"enabled": False})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["saved"] is True
+    assert body["stored"]["enabled"] is False
+    assert body["status"] is None
+    assert body["status_reason"] == "status_unreadable"

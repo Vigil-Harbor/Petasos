@@ -1259,7 +1259,7 @@
     return call(url, { method: "DELETE" }).then(
       function (body) {
         var effect = String(body.restart_message || "").replace(/^Reset\.\s*/, "");
-        return { settings: body.settings, readBack: false, message: [body.message, effect].filter(Boolean).join(" ") };
+        return { settings: Object.assign({}, body.settings, { status: body.status, status_reason: body.status_reason }), readBack: false, message: [body.message, effect].filter(Boolean).join(" ") };
       },
       function (failure) {
         return settleWrite(failure, function (settings) {
@@ -2235,12 +2235,12 @@
       function () {
         var since = Math.floor(Date.now() / 1000) - 86400;
         var latest = beginRecent();
-        return Promise.all([call("/activity/summary" + query({ since: since })), call("/activity" + query({ limit: 20, since: since }))]).then(
-          function (answers) {
+        return call("/activity" + query({ limit: 20, since: since })).then(
+          function (body) {
             if (!latest()) return;
-            summaryState[1](answers[0]);
-            eventsState[1](answers[1].events || []);
-            skippedState[1](answers[1].skipped_lines || 0);
+            summaryState[1](body.summary);
+            eventsState[1](body.events || []);
+            skippedState[1](body.skipped_lines || 0);
             recentFailureState[1](null);
             readAtState[1](Date.now());
           },
@@ -3177,17 +3177,10 @@
         if (anchored.current || backwards) return null;
         var latest = begin();
         var live = requestNow();
-        if (!live.until) live.until = Math.floor(Date.now() / 1000);
-        var counted = Object.assign({}, live);
-        delete counted.limit;
-        return Promise.all([
-          call("/activity" + query(live)),
-          call("/activity/summary" + query({ since: live.since, until: live.until, q: filters.q })),
-          call("/activity/summary" + query(counted)),
-        ]).then(
-          function (answers) {
+        return call("/activity" + query(live)).then(
+          function (body) {
             if (!latest()) return;
-            dataState[1]({ key: filterKey, page: answers[0], options: answers[1], counts: answers[2], request: live, readAt: Date.now() });
+            dataState[1]({ key: filterKey, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
             failureState[1](null);
           },
           function (failure) {
@@ -3211,7 +3204,7 @@
       if (!last || !last.next_cursor) return;
       var key = filterKey;
       // From here the list is one reading: a refresh already under way must not
-      // replace the first page, and older pages use the same time bounds as it.
+      // replace the first page; the cursor keeps older pages within its record boundary.
       anchored.current = true;
       begin();
       loadingMore[1](true);
@@ -3229,6 +3222,10 @@
             });
           },
           function (problem) {
+            if (problem.code === "record_changed") {
+              reload("The record changed while you were reading, so the list was reloaded from the newest event.");
+              return;
+            }
             olderFailureState[1]({ key: key, failure: problem });
           }
         )
@@ -3293,10 +3290,10 @@
     );
 
     var tail = older.length ? older[older.length - 1] : page;
-    var skipped = older.reduce(function (most, chunk) {
-      return Math.max(most, chunk.skipped_lines || 0);
+    var skipped = older.reduce(function (total, chunk) {
+      return total + (chunk.skipped_lines || 0);
     }, page ? page.skipped_lines || 0 : 0);
-    var skippedWords = (older.length ? "at least " : "") + plural(skipped, "line");
+    var skippedWords = plural(skipped, "line");
     var options = data && data.options;
     var counts = data && data.counts;
     var filtered = filters.kind || filters.tool || filters.session || filters.severity || filters.q || filters.outcome;
@@ -6319,7 +6316,7 @@
     // The name of the write in flight, or null.
     var savingState = useState(null);
     var problemState = useState(null);
-    // Set when a write was saved but the status read that follows it failed; cleared by the next status read.
+    // Set when a write was saved but its response has no status; cleared by the next status read.
     var staleState = useState(null);
     // "Pause protection" or "Resume protection" while a write that changes it is in flight, whichever view sent it.
     var changingState = useState(null);
@@ -6426,8 +6423,10 @@
       [dirty]
     );
 
-    // Settings a write returned replace the catalog; the status is then read
-    // again, and the promise says whether that read succeeded.
+    // Publish the settings and the post-write status from the same answer. When
+    // no status came with it (the answer was lost and the settings were read
+    // back, or Petasos could not read the status), read the status once; the
+    // promise says whether the page now holds a status from after the write.
     function onSaved(body) {
       if (body && body.settings) {
         beginCatalog();
@@ -6440,7 +6439,19 @@
       refreshState[1](function (n) {
         return n + 1;
       });
-      return readStatus();
+      if (body && body.status) {
+        beginStatus();
+        statusState[1](body.status);
+        failureState[1](null);
+        checkedState[1](Date.now());
+        staleState[1](null);
+        return Promise.resolve(true);
+      }
+      var readAt = checkedState[0];
+      return readStatus().then(function (read) {
+        if (!read) staleState[1]({ readAt: readAt });
+        return read;
+      });
     }
 
     // Every write goes through here, one at a time. `run` performs it; `what`
@@ -6460,11 +6471,9 @@
               return draftAfterSave(held, sent, known);
             });
           }
-          // The write stays in flight until the status has been read again, so
-          // the reading from before it is never shown as current.
-          var readAt = checkedState[0];
-          return onSaved(result.settings).then(function (read) {
-            if (!read) staleState[1]({ readAt: readAt });
+          // The write stays in flight until the page holds a status from after
+          // it, so a reading from before it is never shown as current.
+          return onSaved(result.settings).then(function () {
             return result;
           });
         })

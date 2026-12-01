@@ -960,12 +960,12 @@ function Overview(props) {
     function () {
       var since = Math.floor(Date.now() / 1000) - 86400;
       var latest = beginRecent();
-      return Promise.all([call("/activity/summary" + query({ since: since })), call("/activity" + query({ limit: 20, since: since }))]).then(
-        function (answers) {
+      return call("/activity" + query({ limit: 20, since: since })).then(
+        function (body) {
           if (!latest()) return;
-          summaryState[1](answers[0]);
-          eventsState[1](answers[1].events || []);
-          skippedState[1](answers[1].skipped_lines || 0);
+          summaryState[1](body.summary);
+          eventsState[1](body.events || []);
+          skippedState[1](body.skipped_lines || 0);
           recentFailureState[1](null);
           readAtState[1](Date.now());
         },

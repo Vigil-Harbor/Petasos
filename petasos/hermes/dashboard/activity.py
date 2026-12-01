@@ -1,3 +1,4 @@
+# One bounded record read supplies page rows, cursor boundaries and figures together.
 """Read the enforcement spool for one home.
 
 The reader never writes. A large file is read from the end, a partial last
@@ -8,10 +9,12 @@ file that is still being appended do not raise.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import os
 import stat
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.enforce.approvals import redact_display_text
@@ -124,6 +127,18 @@ class _Located:
     source: str
     offset: int
     corrupt: bool
+    end: int
+    fingerprint: str
+
+
+# Each file is identified independently: rotation may replace either path with
+# a larger file, so size alone cannot validate an older page marker.
+_FileBoundary = tuple[int, int, int] | None
+_Boundary = tuple[_FileBoundary, _FileBoundary]
+
+
+class _BoundaryChanged(Exception):
+    """A captured record no longer exists at its original paths."""
 
 
 def read_page(
@@ -135,12 +150,16 @@ def read_page(
     query: ActivityQuery,
     cursor: str | None = None,
     redactor: _Redactor | None = None,
-    max_bytes: int = MAX_PAGE_BYTES,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """One page of events, newest first.
+    """Rows and first-page figures from one bounded read of a fixed record.
 
-    ``cursor`` is opaque. A cursor that points past a file that has shrunk
-    starts again at the newest event and sets ``cursor_reset``.
+    Older pages retain the original file boundary. Their figures are null;
+    clients retain the first page's figures, including its completeness flag.
+
+    The first page reads up to ``MAX_SUMMARY_BYTES`` so its figures cover as
+    much of the record as a count can; an older page reads up to
+    ``MAX_PAGE_BYTES``. ``max_bytes`` sets the bound for either.
     """
     limit = query.limit
     if limit < 1 or limit > MAX_LIMIT:
@@ -148,29 +167,73 @@ def read_page(
     parsed = _decode_cursor(cursor) if cursor else None
     if cursor and parsed is None:
         raise ApiError("invalid_cursor", "That page marker is not valid. Refresh the list.")
-    reset = _cursor_reset(spool, rotated, parsed)
-    located, complete = _collect(spool, rotated, max_bytes, None if reset else parsed)
+    reset = parsed is not None and not _boundary_valid(spool, rotated, parsed[3])
+    if reset:
+        parsed = None
+    boundary = _boundary(spool, rotated) if parsed is None else parsed[3]
+    position = None if parsed is None else (parsed[0], parsed[2])
+    if max_bytes is None:
+        max_bytes = MAX_SUMMARY_BYTES if parsed is None else MAX_PAGE_BYTES
+    try:
+        located, complete = _collect(spool, rotated, max_bytes, position, boundary)
+        if not _boundary_valid(spool, rotated, boundary):
+            raise _BoundaryChanged
+        if parsed is not None and not any(
+            item.source == parsed[0] and item.offset == parsed[1] and item.fingerprint == parsed[4]
+            for item in located
+        ):
+            # Also reject truncation followed by regrowth on the same inode.
+            raise _BoundaryChanged
+    except _BoundaryChanged as exc:
+        raise ApiError(
+            "record_changed",
+            "The activity record changed while it was read. Refresh it.",
+        ) from exc
+
     followers = _followers(located)
-    matched = [
+    # Include the preceding page's last line only as context for an attempt
+    # whose outcome is in that immediately newer event.
+    eligible = [
         item
         for item in located
-        if not item.corrupt and _matches(item.record, query, followers.get(id(item)))
+        if parsed is None or item.source != parsed[0] or item.offset < parsed[1]
     ]
-    skipped = sum(1 for item in located if item.corrupt)
-    page = matched[:limit]
-    more = len(matched) > limit or not complete
+    page: list[_Located] = []
+    consumed: list[_Located] = []
+    for item in eligible:
+        consumed.append(item)
+        if not item.corrupt and _matches(item.record, query, followers.get(id(item))):
+            page.append(item)
+            if len(page) == limit:
+                break
+    more = len(consumed) < len(eligible) or not complete
     next_cursor = None
-    if more and page:
-        last = page[-1]
-        next_cursor = _encode_cursor(last.source, last.offset)
+    if more and consumed:
+        last = consumed[-1]
+        next_cursor = _encode_cursor(
+            last.source, last.offset, last.end, boundary, last.fingerprint
+        )
     events = [_event(item.record, key, redactor, followers.get(id(item))) for item in page]
+    summary = options = None
+    if parsed is None:
+        summary = _summarize(located, complete, key=key, verification=verification, query=query)
+        options = _summarize(
+            located,
+            complete,
+            key=key,
+            verification=verification,
+            query=replace(query, kind=None, tool=None, session=None, severity=None, outcomes=()),
+        )
     return envelope(
+        version=2,
         events=events,
         next_cursor=next_cursor,
         cursor_reset=reset,
         complete=complete and not more,
-        skipped_lines=skipped,
+        skipped_lines=sum(1 for item in consumed if item.corrupt),
         integrity=_integrity(events, key, verification),
+        summary=summary,
+        options=options,
     )
 
 
@@ -209,27 +272,15 @@ def read_event(
     raise ApiError("not_found", "That event was not found.", status=404)
 
 
-def summarize(
-    spool: Path,
-    rotated: Path,
+def _summarize(
+    located: list[_Located],
+    complete: bool,
     *,
     key: bytes | None,
     verification: str,
     query: ActivityQuery,
-    max_bytes: int = MAX_SUMMARY_BYTES,
 ) -> dict[str, Any]:
-    """Counts over the events that match ``query``.
-
-    ``total`` is the number of matching events, the rows a list shows.
-    ``blocked`` is the number of tool calls among them that did not run. An
-    attempt to change the guardrails that was blocked is written together with
-    the block that stopped it; the call counts once when both match, and once
-    when only the attempt does (a search for its words, say).
-
-    A spool larger than ``max_bytes`` sets ``complete`` false. The counts then
-    cover the newest bytes only.
-    """
-    located, complete = _collect(spool, rotated, max_bytes, None)
+    """Figures for the same records used to build the first page."""
     followers = _followers(located)
     counts: dict[str, int] = {}
     severities: dict[str, int] = {}
@@ -273,7 +324,7 @@ def summarize(
                 else:
                     failed += 1
     figures, finding = _figures(outcomes)
-    return envelope(
+    return dict(
         total=shown,
         blocked=blocked,
         by_kind=counts,
@@ -345,19 +396,43 @@ def _collect(
     rotated: Path,
     max_bytes: int,
     cursor: tuple[str, int] | None,
+    boundary: _Boundary | None = None,
 ) -> tuple[list[_Located], bool]:
     """Newest records first, reading at most ``max_bytes`` from the end or the cursor."""
     if cursor is None or cursor[0] == "live":
-        end = None if cursor is None else cursor[1]
-        live_rows, live_done, used = _window(spool, "live", end, max_bytes)
+        end = (None if boundary is None else _end(boundary[0])) if cursor is None else cursor[1]
+        live_rows, live_done, used = _window(
+            spool,
+            "live",
+            end,
+            max_bytes,
+            boundary=boundary,
+            index=0,
+        )
         if not live_done:
             return live_rows, False
         rot_budget = max_bytes - used
         if rot_budget <= 0:
-            return live_rows, _record_size(rotated) == 0
-        rot_rows, rot_done, _used = _window(rotated, "rot", None, rot_budget)
+            return live_rows, (
+                _record_size(rotated) if boundary is None else _end(boundary[1])
+            ) == 0
+        rot_rows, rot_done, _used = _window(
+            rotated,
+            "rot",
+            None if boundary is None else _end(boundary[1]),
+            rot_budget,
+            boundary=boundary,
+            index=1,
+        )
         return live_rows + rot_rows, rot_done
-    rot_rows, rot_done, _used = _window(rotated, "rot", cursor[1], max_bytes)
+    rot_rows, rot_done, _used = _window(
+        rotated,
+        "rot",
+        cursor[1],
+        max_bytes,
+        boundary=boundary,
+        index=1,
+    )
     return rot_rows, rot_done
 
 
@@ -366,6 +441,9 @@ def _window(
     source: str,
     end: int | None,
     budget: int,
+    *,
+    boundary: _Boundary | None = None,
+    index: int = 0,
 ) -> tuple[list[_Located], bool, int]:
     """Records with offset below ``end``, newest first.
 
@@ -381,9 +459,15 @@ def _window(
     start = stop - take
     try:
         with path.open("rb") as handle:
+            if boundary is not None and not _same_file(boundary[index], os.fstat(handle.fileno())):
+                raise _BoundaryChanged
             handle.seek(start)
             data = handle.read(take)
+            if boundary is not None and not _same_file(boundary[index], os.fstat(handle.fileno())):
+                raise _BoundaryChanged
     except FileNotFoundError:
+        if boundary is not None and boundary[index] is not None:
+            raise _BoundaryChanged from None
         return [], True, 0
     except OSError as exc:
         raise ApiError("record_unreadable", "The activity record could not be read.") from exc
@@ -409,15 +493,16 @@ def _window(
         offset += len(raw) + 1
         if not raw.strip():
             continue
+        fingerprint = hashlib.sha256(raw).hexdigest()
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except Exception:
-            rows.append(_Located({}, source, line_at, True))
+            rows.append(_Located({}, source, line_at, True, offset, fingerprint))
             continue
         if not isinstance(parsed, dict):
-            rows.append(_Located({}, source, line_at, True))
+            rows.append(_Located({}, source, line_at, True, offset, fingerprint))
             continue
-        rows.append(_Located(parsed, source, line_at, False))
+        rows.append(_Located(parsed, source, line_at, False, offset, fingerprint))
     rows.reverse()
     return rows, start == 0 and closed, take
 
@@ -644,13 +729,26 @@ def _mode(key: bytes | None, checked: int, failed: int) -> str:
     return "verified"
 
 
-def _encode_cursor(source: str, offset: int) -> str:
-    raw = json.dumps({"source": source, "before": offset}, separators=(",", ":")).encode("utf-8")
+def _encode_cursor(
+    source: str, offset: int, through: int, boundary: _Boundary, fingerprint: str
+) -> str:
+    raw = json.dumps(
+        {
+            "source": source,
+            "before": offset,
+            "through": through,
+            "files": boundary,
+            "fingerprint": fingerprint,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii")
 
 
-def _decode_cursor(token: str) -> tuple[str, int] | None:
+def _decode_cursor(token: str) -> tuple[str, int, int, _Boundary, str] | None:
     try:
+        if len(token) > 2048:
+            return None
         padded = token + "=" * (-len(token) % 4)
         parsed = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
     except Exception:
@@ -659,19 +757,83 @@ def _decode_cursor(token: str) -> tuple[str, int] | None:
         return None
     source = parsed.get("source")
     before = parsed.get("before")
-    if source not in {"live", "rot"} or type(before) is not int or before < 0:
+    through = parsed.get("through")
+    fingerprint = parsed.get("fingerprint")
+    files = parsed.get("files")
+    if (
+        not isinstance(source, str)
+        or source not in {"live", "rot"}
+        or type(before) is not int
+        or before < 0
+    ):
         return None
-    return source, before
+    if not isinstance(files, list) or len(files) != 2:
+        return None
+    stamps: list[_FileBoundary] = []
+    for entry in files:
+        if entry is None:
+            stamps.append(None)
+        elif (
+            isinstance(entry, list)
+            and len(entry) == 3
+            and all(type(n) is int and n >= 0 for n in entry)
+        ):
+            stamps.append((entry[0], entry[1], entry[2]))
+        else:
+            return None
+    if (
+        not isinstance(fingerprint, str)
+        or len(fingerprint) != 64
+        or any(c not in "0123456789abcdef" for c in fingerprint)
+    ):
+        return None
+    boundary = (stamps[0], stamps[1])
+    if (
+        type(through) is not int
+        or through <= before
+        or through > _end(boundary[0 if source == "live" else 1])
+    ):
+        return None
+    return source, before, through, boundary, fingerprint
 
 
-def _cursor_reset(
-    spool: Path,
-    rotated: Path,
-    cursor: tuple[str, int] | None,
-) -> bool:
-    if cursor is None:
-        return False
-    return cursor[1] > _size(spool if cursor[0] == "live" else rotated)
+def _end(boundary: _FileBoundary) -> int:
+    return 0 if boundary is None else boundary[2]
+
+
+def _boundary(spool: Path, rotated: Path) -> _Boundary:
+    return _file_boundary(spool), _file_boundary(rotated)
+
+
+def _file_boundary(path: Path) -> _FileBoundary:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ApiError("record_unreadable", "The activity record could not be opened.") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ApiError("record_unreadable", "The activity record could not be opened.")
+    return info.st_dev, info.st_ino, info.st_size
+
+
+def _same_file(boundary: _FileBoundary, info: os.stat_result) -> bool:
+    return (
+        boundary is not None
+        and (info.st_dev, info.st_ino) == boundary[:2]
+        and info.st_size >= boundary[2]
+    )
+
+
+def _boundary_valid(spool: Path, rotated: Path, boundary: _Boundary) -> bool:
+    for path, expected in zip((spool, rotated), boundary, strict=True):
+        actual = _file_boundary(path)
+        if expected is None:
+            if actual is not None:
+                return False
+        elif actual is None or actual[:2] != expected[:2] or actual[2] < expected[2]:
+            return False
+    return True
 
 
 def _record_size(path: Path) -> int:
@@ -680,19 +842,4 @@ def _record_size(path: Path) -> int:
     Anything at the path that is not a regular file is unreadable. Windows
     gives a directory a size of 0, which would otherwise read as empty.
     """
-    try:
-        status = path.stat()
-    except FileNotFoundError:
-        return 0
-    except OSError as exc:
-        raise ApiError("record_unreadable", "The activity record could not be opened.") from exc
-    if not stat.S_ISREG(status.st_mode):
-        raise ApiError("record_unreadable", "The activity record could not be opened.")
-    return status.st_size
-
-
-def _size(path: Path) -> int:
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
+    return _end(_file_boundary(path))

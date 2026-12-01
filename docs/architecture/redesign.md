@@ -1189,8 +1189,10 @@ The route functions are thin. Each response is built by a plain function
 that takes a home, a settings mapping, or a spool path and returns a dict.
 Those functions do not import a web framework. Every body, including an
 error, carries `version`. `GET /status` is version `2` because it now
-includes the doctor report. Every other body, including an error, is
-version `1`. A client ignores keys it does not know. A failure is
+includes the doctor report. The three settings write responses are version
+`2`, including their post-write status. `GET /activity` is version `2` for
+its integrated summary and options. Every other body, including an error,
+is version `1`. A client ignores keys it does not know. A failure is
 `{version, error: {code, message, path}}`. `path` is a settings path or
 null. The message is one sentence. The server log holds the detail. There
 is no stack trace and no long-lived stream: the front end polls.
@@ -1360,14 +1362,21 @@ Hermes refusing a managed install or a pinned key is HTTP 403 `managed`,
 with a sentence that tells the person to change the managed configuration.
 If Hermes's writer is absent, HTTP 503 `writer_unavailable`.
 
-Success is the `GET /settings` body plus `saved: true`, `restart` (leaf
+Success (version `2`) is the `GET /settings` body plus `status` (the version
+`2` `GET /status` body, computed from a fresh read of the same home after
+the write settles), `status_reason` (null on success), `saved: true`, `restart` (leaf
 paths whose value changed and whose spec needs a restart), and
 `restart_message`. For a restart-bound change that sentence says an agent
 started from now on uses the saved value, and an agent already running
 keeps the previous value until it restarts. It does not claim to know
 whether a running agent has restarted. A live change says Petasos uses it
 from the agent's next tool call. When one save changes both, the sentence
-says so.
+says so. If the save succeeds but status cannot be computed, the save still
+succeeds: `status` is null and `status_reason` is `status_unreadable` or
+`status_unavailable`. The tab installs settings and status from this answer
+without another status request. When no status came with a settled write (a
+null status, or an answer that was lost and the settings read back), the tab
+reads the status once; if that read fails the saved state stays unconfirmed.
 
 Clearing is not a patch. Hermes's writer deep-merges a mapping and keeps
 keys the new document omits, and `None` does not replace a mapping. A list
@@ -1376,7 +1385,8 @@ does replace a mapping. `DELETE /overrides` removes every override.
 The save writes a list and then the mapping that should remain, so the
 removed key is gone. Between those two writes a reader can see a list; the
 enforcer keeps the last settings that resolved. The response is
-`cleared`, `message`, `restart`, `restart_message`, and `settings` (the
+`version: 2`, `cleared`, `message`, `restart`, `restart_message`,
+`status` and `status_reason` with the same semantics as PUT, and `settings` (the
 `GET /settings` body without its own `version`). A path that is not set
 returns `cleared: false` and does not write.
 
@@ -1480,7 +1490,7 @@ rule, kind and reason.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "events": [
     {
       "scan_id": "e-...",
@@ -1495,6 +1505,8 @@ rule, kind and reason.
   "cursor_reset": false,
   "complete": true,
   "skipped_lines": 0,
+  "summary": {"total": 1, "blocked": 1, "complete": true, "integrity": {"mode": "off", "checked": 0, "failed": 0}},
+  "options": {"total": 1, "complete": true, "by_kind": {"quarantine": 1}, "by_tool": {"terminal": 1}, "by_session": {}, "by_severity": {}, "by_outcome": {"blocked": 1}},
   "integrity": {"mode": "off", "reason": "No session secret is set, so events are not signed and cannot be checked.", "checked": 0, "failed": 0}
 }
 ```
@@ -1531,16 +1543,30 @@ was deleted. `off` means no usable session
 secret; the reason says which. Failed events are still returned.
 
 `next_cursor` is opaque. Send it back as `cursor` for the next, older page.
-A cursor that points past a file that has shrunk sets `cursor_reset` and
-returns the newest page. A line that is not JSON is counted in
-`skipped_lines` and skipped. A trailing partial line is left unread. The
-rotated sibling `<spool>.rot` is older than the live file and is read after
-it. One request reads at most 1 MiB, from the end or from the cursor, and
-sets `complete` false when older bytes remain.
+The first read captures both files' identities and byte sizes once. Its cursor
+carries that boundary: later appends are excluded, including when an unfinished
+line is completed. Replacement, rotation or shrinkage sets `cursor_reset` and
+returns a new first page. If the boundary changes during a read, `record_changed`
+explicitly refuses that read. A fingerprint of the cursor's context line also
+rejects truncation followed by regrowth on the same inode. The client reloads
+rather than mixing readings.
+`skipped_lines` counts unreadable lines only in the portion consumed by this
+page; summing consecutive pages counts each once. A trailing partial line is
+left unread. The rotated sibling `<spool>.rot` is older than the live file.
+The first page reads at most 4 MB from the boundary, so its figures cover as
+much of the record as the count did when it was a separate request. An older
+page reads at most 1 MB from its cursor. Either sets `complete` false when
+older bytes remain.
 
-#### `GET /activity/summary`
+The first page also returns `summary` (the fully filtered figures) and `options`
+(the same figures with kind, tool, session, severity and outcome filters removed,
+so filter choices stay available). Both use the exact records read for the
+rows, with no second file read. Older pages return null for these two fields;
+the client retains the first page's figures and their completeness flag.
+`summary.complete` and `options.complete` are false when the read bound prevents
+a complete count; this stays partial even when later pages are opened.
+There is no `/activity/summary` route.
 
-The same time, kind, tool, session, severity, outcome and text filters.
 `total` is the number of matching events, the rows the list shows.
 `blocked` is the number of tool calls among them that did not run: events
 whose outcome is `blocked`, `stopped` or `attempt_blocked`, with an attempt
@@ -1552,8 +1578,8 @@ share a label are one figure. The counts add up to `total`.
 `not_stopped` is not a figure: those events are counted in `Other`, and
 `finding` is `{count, sentence, action}` when that count is above zero,
 otherwise null. The sentence says the record cannot show whether a change
-took effect. `action` is `Review current settings`. The read cap is 4 MiB
-of the newest bytes.
+took effect. `action` is `Review current settings`. The figures cover the same
+read as the first page, capped at 1 MiB.
 
 #### `GET /activity/{scan_id}`
 

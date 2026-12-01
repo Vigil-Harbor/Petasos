@@ -265,3 +265,38 @@ def test_a_hook_block_shows_in_activity_and_matches_the_playground(
     assert played_status == 200
     assert played["decision"] == "block"
     assert played["message"]
+
+
+def test_each_write_returns_the_status_it_left_in_the_same_process(
+    dashboard: dict[str, Any],
+) -> None:
+    """Hermes's cached reads see Pause, Resume and both multi-write reset paths immediately."""
+    port = dashboard["port"]
+    guardrails = []
+    for method, path, body in (
+        ("PUT", "/settings", {"enabled": False, "role": "coding", "level": "strict"}),
+        ("PUT", "/settings", {"enabled": True, "overrides": {"tools": {"self_change": "never"}}}),
+        ("DELETE", "/overrides/tools.self_change", None),
+        ("PUT", "/settings", {"overrides": {"tools": {"self_change": "never"}}}),
+        ("DELETE", "/overrides", None),
+    ):
+        code, result = _request(
+            port, "/api/plugins/petasos" + path, method=method, body=body, token=_TOKEN
+        )
+        assert code == 200, result
+        assert result["version"] == 2
+        assert result["status_reason"] is None, result
+        current = result["status"]
+        assert current is not None
+        assert (current["role"], current["level"]) == ("coding", "strict")
+        if body and "enabled" in body:
+            assert current["switches"]["petasos"]["on"] is body["enabled"]
+            assert current["paused"] is (not body["enabled"])
+        _, reread = _request(port, "/api/plugins/petasos/status", token=_TOKEN)
+        assert current == reread
+        guardrails.append(
+            next(check for check in current["doctor"]["checks"] if check["id"] == "guardrail")
+        )
+    assert guardrails[0] == guardrails[2] == guardrails[4]
+    assert guardrails[1] == guardrails[3]
+    assert guardrails[0] != guardrails[1]
