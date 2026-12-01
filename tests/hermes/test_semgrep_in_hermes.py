@@ -124,7 +124,7 @@ def test_changing_something_else_while_required_is_stored_is_refused(tmp_path: P
         )
 
     assert store.calls == []
-    assert semgrep_host.SEMGREP_OFF_COMMAND in caught.value.message
+    assert semgrep_host.semgrep_off_command() in caught.value.message
     assert "not saved" in caught.value.message
     preview = preview_settings(store.settings, {"level": "strict"})
     assert preview["valid"] is False
@@ -172,7 +172,7 @@ def test_changing_something_else_while_auto_is_stored_is_refused(tmp_path: Path)
         )
 
     assert store.calls == []
-    assert caught.value.message == semgrep_host.SEMGREP_LEFT_ON_REFUSED
+    assert caught.value.message == semgrep_host.semgrep_left_on_refused()
 
 
 def test_clearing_another_override_while_required_is_stored_is_refused(tmp_path: Path) -> None:
@@ -190,7 +190,7 @@ def test_clearing_another_override_while_required_is_stored_is_refused(tmp_path:
         )
 
     assert store.calls == []
-    assert semgrep_host.SEMGREP_OFF_COMMAND in caught.value.message
+    assert semgrep_host.semgrep_off_command() in caught.value.message
 
 
 def test_clearing_required_itself_is_saved(tmp_path: Path) -> None:
@@ -238,7 +238,7 @@ def test_doctor_says_required_semgrep_is_blocking() -> None:
         "It is set to Required, so tool calls that change things are blocked. "
         "Read-only tool calls still run."
     )
-    assert check.next_step == semgrep_host.SEMGREP_OFF_COMMAND
+    assert check.next_step == semgrep_host.semgrep_off_command()
     assert row["consequence"] is not None
     assert "lifecycle" not in text.casefold()
     assert "host_lifecycle" not in text
@@ -264,7 +264,7 @@ def test_doctor_says_auto_does_the_same() -> None:
         "It is set to run when it is installed, so tool calls that change things are "
         "blocked. Read-only tool calls still run."
     )
-    assert check.next_step == semgrep_host.SEMGREP_OFF_COMMAND
+    assert check.next_step == semgrep_host.semgrep_off_command()
 
 
 def test_doctor_says_when_a_broken_check_is_let_through() -> None:

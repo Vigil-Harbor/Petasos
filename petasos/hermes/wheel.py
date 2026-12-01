@@ -20,6 +20,7 @@ from pathlib import Path
 
 import petasos
 from petasos.hermes.environment import file_url_path
+from petasos.hermes.invocation import command
 
 _WHEEL_NAME = f"petasos-{petasos.__version__}-py3-none-any.whl"
 
@@ -163,7 +164,7 @@ def _build(root: Path) -> tuple[Path | None, str]:
     if uv is None:
         return None, (
             "The uv build tool is not on PATH, so this command could not build a wheel. "
-            "Install uv, then run petasos hermes install again."
+            f"Install uv, then run {command('hermes install')} again."
         )
     staging = Path(tempfile.mkdtemp(prefix="petasos-wheel-"))
     try:

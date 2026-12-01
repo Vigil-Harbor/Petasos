@@ -19,6 +19,7 @@ from petasos.hermes.doctor_support import (
     sentence,
     settings_mapping,
 )
+from petasos.hermes.invocation import command
 from petasos.hermes.settings import HASH_ENV, PLUGIN_ID, SESSION_ENV, read_profile_env
 
 if TYPE_CHECKING:
@@ -91,7 +92,9 @@ def settings_check(
                     "This Python cannot read Hermes's config file. "
                     "Hermes's own Python can. Settings were not checked."
                 ),
-                next_step="Run hermes petasos doctor, which uses Hermes's own Python.",
+                next_step=(
+                    f"Run {command('doctor', registered=True)}, which uses Hermes's own Python."
+                ),
             ),
             False,
             facts,
@@ -108,7 +111,7 @@ def settings_check(
                 status="fail",
                 summary="The config file is damaged, so the settings could not be read.",
                 meaning="Petasos cannot trust a config file it cannot read.",
-                next_step=f"Repair {home / 'config.yaml'} and run petasos doctor again.",
+                next_step=f"Repair {home / 'config.yaml'} and run {command('doctor')} again.",
             ),
             False,
             facts,
@@ -233,7 +236,7 @@ def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, 
                 f"Set {HASH_ENV} in the profile's env file. "
                 "The value is not stored in the config file."
             ),
-            next_step=f"Add {HASH_ENV} to {home / '.env'} and run petasos doctor again.",
+            next_step=f"Add {HASH_ENV} to {home / '.env'} and run {command('doctor')} again.",
         )
     else:
         hashed = Check(

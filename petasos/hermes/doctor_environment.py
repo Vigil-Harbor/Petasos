@@ -60,7 +60,7 @@ def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
                 "so that process will not check tool calls."
             ),
             meaning=_meaning(probe.error, runtime.note),
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     if not _compatible(probe.version, project):
         return Check(
@@ -74,7 +74,7 @@ def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
                 "A new Hermes process would load that copy, not this one.",
                 runtime.note,
             ),
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     source = wheel_source(project)
     if source is not None and probe.matches_wheel(source) is False:

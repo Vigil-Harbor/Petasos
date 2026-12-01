@@ -13,12 +13,15 @@ from typing import Any
 from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor import examine, render_json, render_text
 from petasos.hermes.install import install_plugin, refresh_plugin
+from petasos.hermes.invocation import command as advice_command
+from petasos.hermes.invocation import invocation
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
 from petasos.hermes.scanners_cmd import change_scanner
 from petasos.hermes.target import resolve_target
 
 
+@invocation(registered=False)
 def main(argv: list[str] | None = None) -> int:
     """Parse ``argv`` and run one subcommand. Return the exit status."""
     parser = _parser()
@@ -36,11 +39,14 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, "hermes_command", None) in {"pin", "unpin"}:
             return _pin(args, remove=args.hermes_command == "unpin")
         if getattr(args, "hermes_command", None) != "install":
-            print("Choose a hermes command. Try: petasos hermes install --help", file=sys.stderr)
+            print(
+                f"Choose a hermes command. Try: {advice_command('hermes install')} --help",
+                file=sys.stderr,
+            )
             return 2
         return _install(args)
     if command == "config":
-        return _config(args, registered=False)
+        return _config(args)
     if command == "scanner":
         return _scanner(args)
     parser.print_help(sys.stderr)
@@ -140,7 +146,7 @@ def _scanner(args: argparse.Namespace) -> int:
     action = getattr(args, "scanner_command", None)
     if action not in {"add", "remove"}:
         print(
-            "Choose add or remove. Try: petasos scanner add prompt_guard",
+            f"Choose add or remove. Try: {advice_command('scanner add')} prompt_guard",
             file=sys.stderr,
         )
         return 2
@@ -154,13 +160,13 @@ def _scanner(args: argparse.Namespace) -> int:
     return code
 
 
-def _config(args: argparse.Namespace, *, registered: bool) -> int:
+def _config(args: argparse.Namespace) -> int:
     action = getattr(args, "config_command", None)
     if action == "migrate":
         return _migrate(args)
     if action == "set":
         return _config_set(args)
-    hint = "hermes petasos config set --help" if registered else "petasos config set --help"
+    hint = advice_command("config set --help")
     print(f"Choose a config command. Try: {hint}", file=sys.stderr)
     return 2
 
@@ -265,7 +271,7 @@ def _parser() -> argparse.ArgumentParser:
         help="With --write, store the settings even when some old values were not copied.",
     )
     migrate.set_defaults(command="config", config_command="migrate")
-    _add_config_set(config_sub, registered=False)
+    _add_config_set(config_sub)
 
     _scanner_parser(sub)
     return parser
@@ -278,10 +284,18 @@ def _scanner_parser(sub: Any) -> None:
     )
     scanner_sub = scanner.add_subparsers(dest="scanner_command")
     for name, help_text in (
-        ("add", "Install one scanner's packages. Example: petasos scanner add prompt_guard"),
-        ("remove", "Remove one scanner's packages. Example: petasos scanner remove prompt_guard"),
+        (
+            "add",
+            "Install one scanner's packages. "
+            f"Example: {advice_command('scanner add prompt_guard')}",
+        ),
+        (
+            "remove",
+            "Remove one scanner's packages. "
+            f"Example: {advice_command('scanner remove prompt_guard')}",
+        ),
     ):
-        parser = scanner_sub.add_parser(name, help=help_text)
+        parser = scanner_sub.add_parser(name, help=help_text, description=help_text)
         parser.add_argument(
             "name",
             help="Scanner name, for example prompt_guard, presidio, or semgrep.",
@@ -290,15 +304,12 @@ def _scanner_parser(sub: Any) -> None:
         parser.set_defaults(command="scanner", scanner_command=name)
 
 
-def _add_config_set(config_sub: Any, *, registered: bool) -> None:
-    example = (
-        "hermes petasos config set scanners.semgrep.enabled off"
-        if registered
-        else "petasos config set scanners.semgrep.enabled off"
-    )
+def _add_config_set(config_sub: Any) -> None:
+    example = advice_command("config set scanners.semgrep.enabled off")
     setter = config_sub.add_parser(
         "set",
         help=f"Change one setting. Example: {example}",
+        description=f"Change one setting. Example: {example}",
     )
     setter.add_argument("key", help="The setting, such as scanners.semgrep.enabled or role.")
     setter.add_argument("value", help="The new value, such as off, balanced, or true.")
@@ -317,6 +328,7 @@ def _target_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
+@invocation(registered=True)
 def install_registered_cli(parser: argparse.ArgumentParser) -> None:
     """Add Petasos subcommands to the parser Hermes created for ``hermes petasos``.
 
@@ -383,10 +395,11 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="With --write, store the settings even when some old values were not copied.",
     )
-    _add_config_set(config_sub, registered=True)
+    _add_config_set(config_sub)
     _scanner_parser(sub)
 
 
+@invocation(registered=True)
 def run_registered(args: argparse.Namespace) -> int:
     """Run the subcommand Hermes parsed for ``hermes petasos``. Return the exit status."""
     command = getattr(args, "petasos_command", None)
@@ -399,7 +412,7 @@ def run_registered(args: argparse.Namespace) -> int:
     if command in {"pin", "unpin"}:
         return _pin(args, remove=command == "unpin")
     if command == "config":
-        return _config(args, registered=True)
+        return _config(args)
     if command == "scanner":
         return _scanner(args)
     print(

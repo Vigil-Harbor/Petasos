@@ -16,9 +16,9 @@ A pin fixes the complete Petasos settings, both Hermes plugin lists and the effe
 
 **A pin applies to every profile on the machine using that managed directory.** The profile used to take the snapshot does not limit its scope. Both plugin lists are fixed as whole lists, so no plugin can be enabled or disabled by profile settings while the pin is in force.
 
-Run `petasos hermes pin` to preview the values and scope. With `--write`, the command either replaces an already writable managed file or prepares a private merged document and prints system commands for an administrator to review and run. Never run Petasos or Python with administrator rights. Run `petasos doctor` afterwards.
+Run `hermes petasos pin` to preview the values and scope. With `--write`, the command either replaces an already writable managed file or prepares a private merged document and prints system commands for an administrator to review and run. Never run Petasos or Python with administrator rights. Run `hermes petasos doctor` afterwards.
 
-`petasos hermes unpin` previews removal. It shows profile differences that would take effect and refuses removal until you explicitly accept them. Review those differences before using `--accept-profile-changes --write`.
+`hermes petasos unpin` previews removal. It shows profile differences that would take effect and refuses removal until you explicitly accept them. Review those differences before using `--accept-profile-changes --write`.
 
 ## Read the limits
 

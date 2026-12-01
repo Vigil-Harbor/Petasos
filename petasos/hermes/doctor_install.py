@@ -12,8 +12,10 @@ from petasos.hermes.doctor_support import (
     enable_command,
     install_command,
     plugin_lists,
+    quote_path,
     version_ok,
 )
+from petasos.hermes.invocation import command
 from petasos.hermes.manifest import MIN_HERMES, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
 
@@ -46,8 +48,8 @@ def hermes_view() -> HermesView:
                 "before a dangerous tool call, were not checked."
             ),
             next_step=(
-                "Run hermes petasos doctor, which uses Hermes's own Python. Hermes "
-                "offers that command once the plugin is turned on. "
+                f"Run {command('doctor', registered=True)}, which uses Hermes's own Python. "
+                "Hermes offers that command once the plugin is turned on. "
                 f"This Python is {sys.executable}."
             ),
         )
@@ -57,14 +59,14 @@ def hermes_view() -> HermesView:
             status="warn",
             summary="Hermes is installed, but it did not report a version.",
             meaning=f"This plugin asks for Hermes {MIN_HERMES}.",
-            next_step="Upgrade Hermes to 0.23.1 or newer, then run petasos doctor again.",
+            next_step=f"Upgrade Hermes to 0.23.1 or newer, then run {command('doctor')} again.",
         )
     if not version_ok(version, MIN_HERMES):
         return HermesView(
             status="fail",
             summary=f"Hermes {version} is older than this plugin can use.",
             meaning=f"This plugin asks for Hermes {MIN_HERMES}.",
-            next_step="Upgrade Hermes to 0.23.1 or newer, then run petasos doctor again.",
+            next_step=f"Upgrade Hermes to 0.23.1 or newer, then run {command('doctor')} again.",
             version=version,
         )
     return HermesView(
@@ -86,7 +88,7 @@ def plugin_load_view(plugin_dir: Path) -> Check:
             status="warn",
             summary="The plugin was not loaded, because Hermes is not in this Python.",
             meaning="The files were checked on disk. Hermes itself did not load them.",
-            next_step="Run hermes petasos doctor to confirm the plugin loads.",
+            next_step=f"Run {command('doctor', registered=True)} to confirm the plugin loads.",
         )
     try:
         report = validate(plugin_dir)
@@ -96,7 +98,7 @@ def plugin_load_view(plugin_dir: Path) -> Check:
             status="fail",
             summary="Hermes could not check the plugin.",
             meaning=str(exc) or type(exc).__name__,
-            next_step="Fix the plugin directory, then run petasos doctor again.",
+            next_step=f"Fix the plugin directory, then run {command('doctor')} again.",
         )
     if bool(getattr(report, "ok", False)):
         return Check(
@@ -114,7 +116,10 @@ def plugin_load_view(plugin_dir: Path) -> Check:
         status="fail",
         summary="Hermes did not accept the plugin, so it will not check tool calls.",
         meaning=detail,
-        next_step="Run petasos hermes install again so the plugin files match this version.",
+        next_step=(
+            f"Run {command('hermes install', registered_available=False)} "
+            "again so the plugin files match this version."
+        ),
     )
 
 
@@ -157,7 +162,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
                 "Hermes only runs a plugin that has a directory here. "
                 "Without it, tool calls are not checked."
             ),
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     init = plugin_dir / "__init__.py"
     project = plugin_dir / "pyproject.toml"
@@ -166,7 +171,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             id="plugin_files",
             status="fail",
             summary="The plugin directory has no Python file, so Hermes cannot load it.",
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     try:
         text = init.read_text(encoding="utf-8")
@@ -176,7 +181,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             status="fail",
             summary="The plugin's Python file could not be read.",
             meaning=str(exc),
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     if _INIT_IMPORT not in text:
         return Check(
@@ -184,7 +189,9 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             status="fail",
             summary="The plugin directory is not Petasos's.",
             meaning="Hermes would load whatever is there instead of Petasos.",
-            next_step=f"{install_command(home)} --force",
+            next_step=(
+                f"{command('hermes install', registered=False)} --home {quote_path(home)} --force"
+            ),
         )
     forbidden = [word for word in _FORBIDDEN_INIT if word in text]
     if forbidden:
@@ -193,7 +200,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             status="fail",
             summary="The plugin's Python file would make Hermes skip it.",
             meaning="It contains " + ", ".join(forbidden) + ".",
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     if not project.is_file():
         return Check(
@@ -222,7 +229,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
             status="fail",
             summary="The plugin description file is missing.",
             meaning="Hermes reads plugin.yaml for the plugin's name and the checks it provides.",
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     try:
         text = path.read_text(encoding="utf-8")
@@ -232,7 +239,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
             status="fail",
             summary="The plugin description file could not be read.",
             meaning=str(exc),
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     if text == render_manifest():
         return Check(
@@ -245,7 +252,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
             id="plugin_manifest",
             status="fail",
             summary="The plugin description is damaged, so Hermes may not load Petasos.",
-            next_step=install_command(home),
+            next_step=install_command(home, registered_available=False),
         )
     return Check(
         id="plugin_manifest",

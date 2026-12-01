@@ -15,7 +15,8 @@ from petasos.hermes import wheel as wheel_module
 from petasos.hermes.dashboard import manifest as tab_manifest
 from petasos.hermes.dashboard.manifest import render_dashboard_manifest
 from petasos.hermes.environment import Probe, Runtime
-from petasos.hermes.install import RELEASED_COMMAND, dashboard_texts, render_project
+from petasos.hermes.install import dashboard_texts, render_project
+from petasos.hermes.invocation import RELEASED_COMMAND
 from petasos.hermes.manifest import render_manifest
 from petasos.hermes.wheel import wheel_source
 

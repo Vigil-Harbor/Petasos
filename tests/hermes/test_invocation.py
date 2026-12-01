@@ -1,0 +1,129 @@
+"""Advice follows the entry point and never leaks into the next invocation."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+import pytest
+
+from petasos.hermes.commands import _parser, install_registered_cli, main, run_registered
+from petasos.hermes.doctor import examine
+from petasos.hermes.invocation import RELEASED_COMMAND, command, invocation
+from petasos.scanners.registry import REGISTRY, BuildContext
+from tests.hermes.conftest import enabled_config, healthy_home, write_config
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from petasos.model import Scanner
+
+
+def _registered_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="hermes petasos")
+    install_registered_cli(parser)
+    return parser
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_doctor_advice_follows_the_entry_point(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    registered: bool,
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    text = enabled_config().replace(
+        "overrides: {}",
+        'overrides:\n          scanners:\n            prompt_guard:\n              enabled: "on"'
+        '\n            semgrep:\n              enabled: "on"',
+    )
+    write_config(home, text)
+
+    def missing(_section: object, _context: BuildContext) -> Scanner:
+        raise ImportError("No module named 'transformers'")
+
+    registry = tuple(
+        replace(spec, build=missing) if spec.id == "prompt_guard" else spec for spec in REGISTRY
+    )
+    monkeypatch.setattr(
+        "petasos.hermes.commands.examine",
+        lambda home, **kwargs: examine(home, registry=registry, **kwargs),
+    )
+    args = ["doctor", "--json", "--home", str(home)]
+    code = run_registered(_registered_parser().parse_args(args)) if registered else main(args)
+    report = json.loads(capsys.readouterr().out)
+    assert code == report["exit_code"]
+    prefix = "hermes petasos" if registered else "petasos"
+    scanner = next(row for row in report["detail"]["scanners"] if row["id"] == "prompt_guard")
+    assert scanner["fix"] == f"{prefix} scanner add prompt_guard"
+    checks = {row["id"]: row for row in report["checks"]}
+    assert checks["scanner_semgrep"]["next_step"] == (
+        f"{prefix} config set scanners.semgrep.enabled off"
+    )
+    assert command("doctor") == "petasos doctor"
+    library_report = examine(home, home_reason="test", registry=registry)
+    library_rows = library_report.detail["scanners"]
+    assert isinstance(library_rows, list)
+    scanner = next(row for row in library_rows if row["id"] == "prompt_guard")
+    assert scanner["fix"] == "petasos scanner add prompt_guard"
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_install_advice_follows_the_entry_point(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], registered: bool
+) -> None:
+    args = ["doctor", "--json", "--home", str(tmp_path)]
+    if registered:
+        run_registered(_registered_parser().parse_args(args))
+    else:
+        main(args)
+    report = json.loads(capsys.readouterr().out)
+    files = next(row for row in report["checks"] if row["id"] == "plugin_files")
+    checkout = f"petasos hermes install --home {tmp_path}"
+    if registered:
+        assert RELEASED_COMMAND in files["next_step"]
+        assert checkout in files["next_step"]
+        assert "hermes petasos install" not in files["next_step"]
+        assert "--force" not in files["next_step"]
+    else:
+        assert files["next_step"] == checkout
+
+
+@pytest.mark.parametrize("registered", [True, False])
+@pytest.mark.parametrize("args", [["scanner", "add"], ["scanner", "remove"], ["config", "set"]])
+def test_parser_help_uses_its_invocation(
+    registered: bool, args: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = _registered_parser() if registered else _parser()
+    with pytest.raises(SystemExit) as caught:
+        parser.parse_args([*args, "--help"])
+    assert caught.value.code == 0
+    output = " ".join(capsys.readouterr().out.split())
+    prefix = "hermes petasos" if registered else "petasos"
+    assert f"Example: {prefix} {' '.join(args)}" in output
+    assert output.startswith(f"usage: {prefix} {' '.join(args)}")
+
+
+@pytest.mark.parametrize("args", [["scanner"], ["config"]])
+def test_incomplete_registered_commands_name_registered_help(
+    args: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run_registered(_registered_parser().parse_args(args)) == 2
+    assert f"hermes petasos {args[0]}" in capsys.readouterr().err
+    assert main(args) == 2
+    assert "hermes petasos" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("verb", ["install", "refresh", "pin", "unpin"])
+def test_host_commands_keep_flags_and_restore_context(verb: str) -> None:
+    tail = f"hermes {verb} --home 'two words' --profile work"
+    with pytest.raises(RuntimeError), invocation(registered=True):
+        assert command(tail) == f"hermes petasos {verb} --home 'two words' --profile work"
+        with invocation(registered=False):
+            assert command(tail) == f"petasos {tail}"
+        assert command("doctor") == "hermes petasos doctor"
+        raise RuntimeError("restore on failure")
+    assert command(tail) == f"petasos {tail}"

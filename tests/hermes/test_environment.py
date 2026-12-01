@@ -114,7 +114,12 @@ def test_dashboard_status_follows_the_environment_check(tmp_path: Path) -> None:
     assert body["protection"] == "off"
     row = next(item for item in body["doctor"]["checks"] if item["id"] == "hermes_environment")
     assert row["status"] == "fail"
-    assert "petasos hermes install" in row["next_step"]
+    from petasos.hermes.invocation import RELEASED_COMMAND
+
+    assert RELEASED_COMMAND in row["next_step"]
+    assert f"petasos hermes install --home {tmp_path}" in row["next_step"]
+    assert "hermes petasos install" not in row["next_step"]
+    assert "--force" not in row["next_step"]
 
 
 def test_a_compatible_version_is_ok(tmp_path: Path) -> None:

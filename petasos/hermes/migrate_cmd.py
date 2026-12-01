@@ -16,10 +16,11 @@ from petasos.config.migrate import Migration, migrate
 from petasos.config.schema import ConfigError
 from petasos.hermes import semgrep_host
 from petasos.hermes.doctor_support import use_home
+from petasos.hermes.invocation import command
 from petasos.hermes.settings import (
     HASH_ENV,
-    PINNED_REFUSAL,
     SESSION_ENV,
+    pinned_refusal,
     pinned_settings,
     write_settings,
 )
@@ -174,11 +175,11 @@ def _absent_text(home: Path, home_reason: str, kind: str) -> str:
     if kind == "no-reader":
         return (
             f"The config at {path} could not be read. This Python has no YAML reader.\n"
-            "Run hermes petasos config migrate, which uses Hermes's own Python.\n"
+            f"Run {command('config migrate', registered=True)}, which uses Hermes's own Python.\n"
         )
     return (
         f"The config file at {path} is damaged, so the old section could not be read.\n"
-        "Repair the file and run petasos config migrate again.\n"
+        f"Repair the file and run {command('config migrate')} again.\n"
     )
 
 
@@ -273,7 +274,7 @@ def _store(home: Path, result: Migration) -> tuple[bool, str]:
         return False, (
             "The new settings were not stored. The Petasos plugin is not installed "
             f"for this profile, and Hermes reads the plugin description from {manifest}. "
-            "Run petasos hermes install first, then petasos config migrate --write."
+            f"Run {command('hermes install')} first, then {command('config migrate')} --write."
         )
     try:
         resolved = resolve(result.settings)
@@ -284,7 +285,7 @@ def _store(home: Path, result: Migration) -> tuple[bool, str]:
             "This command does not edit the config file itself."
         )
     if pinned_settings() is not None:
-        return False, PINNED_REFUSAL
+        return False, pinned_refusal()
     if semgrep_host.save_refusal(None, semgrep_host.semgrep_enabled(resolved.config)):
         return False, semgrep_host.SEMGREP_MIGRATE_REFUSED
     try:

@@ -33,8 +33,8 @@ from petasos.hermes.pinning import (
     remove_pin,
 )
 from petasos.hermes.settings import (
-    PINNED_REFUSAL,
     HermesSettings,
+    pinned_refusal,
     pinned_settings,
     profile_binding,
 )
@@ -299,7 +299,7 @@ def test_saves_are_refused_while_pinned(
 
     with pytest.raises(ApiError) as caught:
         save_settings({}, {"level": "relaxed"}, plugin_dir=scope.home, write=write, secrets={})
-    assert caught.value.code == "pinned" and caught.value.message == PINNED_REFUSAL
+    assert caught.value.code == "pinned" and caught.value.message == pinned_refusal()
     with pytest.raises(ApiError):
         clear_overrides(
             {"overrides": {"fail_mode": "open"}},
@@ -309,7 +309,7 @@ def test_saves_are_refused_while_pinned(
             secrets={},
         )
     code = main(["config", "set", "level", "relaxed", "--home", str(scope.home)])
-    assert code == 2 and PINNED_REFUSAL in capsys.readouterr().out
+    assert code == 2 and pinned_refusal() in capsys.readouterr().out
     assert calls == []
 
 
@@ -523,3 +523,26 @@ def test_repin_captures_the_whole_pin_and_discloses_written_settings(
     assert shown == actual
     shown_preview, _ = decoder.raw_decode(preview[preview.index("{") :])
     assert shown_preview == actual
+
+
+@pytest.mark.parametrize("administrator", [False, True])
+@pytest.mark.parametrize("registered", [False, True])
+def test_unpin_advice_works_when_the_profile_no_longer_loads_the_plugin(
+    scope: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    administrator: bool,
+    registered: bool,
+) -> None:
+    from petasos.hermes.invocation import invocation
+
+    change_pin(scope.home, write=True)
+    scope.profile["plugins"]["disabled"] = ["petasos"]
+    (scope.home / "config.yaml").write_text(json.dumps(scope.profile))
+    if administrator:
+        monkeypatch.setattr("petasos.hermes.pin_cmd.writable", lambda path: False)
+    with invocation(registered=registered):
+        text, code = change_pin(scope.home, remove=True, write=True, accept_profile_changes=True)
+    assert code == 0
+    prefix = f"{shlex.quote(sys.executable)} -m petasos" if registered else "petasos"
+    assert f"{prefix} doctor" in text
+    assert "hermes petasos doctor" not in text

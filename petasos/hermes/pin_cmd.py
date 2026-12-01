@@ -10,7 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from petasos.hermes.doctor_support import read_config, use_home
+from petasos.hermes.doctor_support import plugin_lists, read_config, use_home
+from petasos.hermes.invocation import command
 from petasos.hermes.managed import effective_config, hook_timeout, read_managed, writable
 from petasos.hermes.pinning import (
     LIMITS,
@@ -59,7 +60,13 @@ def change_pin(
             # The disclosure must reach the person before even a staging file is created.
             sys.stdout.write(summary)
             sys.stdout.flush()
-            return write_document(scope.directory, proposed), 0
+            registered_available = True
+            if remove:
+                enabled, disabled = plugin_lists(profile)
+                registered_available = "petasos" in enabled and "petasos" not in disabled
+            return write_document(
+                scope.directory, proposed, registered_available=registered_available
+            ), 0
     except (OSError, ValueError, RuntimeError) as exc:
         return f"Nothing was written. {exc}\n", 2
 
@@ -91,9 +98,12 @@ def describe_pin(home: Path, values: dict[str, Any]) -> str:
     )
 
 
-def write_document(directory: Path, document: dict[str, Any]) -> str:
+def write_document(
+    directory: Path, document: dict[str, Any], *, registered_available: bool = True
+) -> str:
     """Atomically replace a writable file, or stage the complete document privately."""
     body = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    doctor = command("doctor", registered_available=registered_available)
     target = directory / "config.yaml"
     if writable(directory):
         fd, name = tempfile.mkstemp(prefix=".petasos-pin-", dir=directory)
@@ -109,7 +119,7 @@ def write_document(directory: Path, document: dict[str, Any]) -> str:
         return (
             f"Wrote {target}.\n"
             "This account can write the managed directory, so this pin does not protect "
-            "settings from this account.\nRun petasos doctor to check what is in force.\n"
+            f"settings from this account.\nRun {doctor} to check what is in force.\n"
         )
     staging = Path(tempfile.mkdtemp(prefix="petasos-pin-"))
     source = staging / "config.yaml"
@@ -120,7 +130,8 @@ def write_document(directory: Path, document: dict[str, Any]) -> str:
         "Run these system commands with administrator rights:\n"
         f"mkdir -p -- {shlex.quote(str(directory))}\n"
         f"install -m 0644 -- {shlex.quote(str(source))} {shlex.quote(str(target))}\n"
-        "Then run petasos doctor with the same home and profile to check what was installed.\n"
+        f"Then run {doctor} with the same home and profile "
+        "to check what was installed.\n"
         "The prepared file belongs to this account. Inspect it before installing it, "
         "and do not run Petasos or Python with administrator rights.\n"
     )

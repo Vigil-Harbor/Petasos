@@ -24,6 +24,7 @@ from petasos.hermes.doctor_support import (
     use_home,
 )
 from petasos.hermes.environment import probe_petasos, republish, runtime_python
+from petasos.hermes.invocation import RELEASED_COMMAND, RELEASED_SPEC, command
 from petasos.hermes.manifest import render_manifest
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.wheel import place_wheel, prune_wheels, wheel_filename, wheel_source
@@ -31,8 +32,6 @@ from petasos.hermes.wheel import place_wheel, prune_wheels, wheel_filename, whee
 if TYPE_CHECKING:
     from pathlib import Path
 
-RELEASED_SPEC = "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos"
-RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
 _INIT_SOURCE = "from petasos.hermes.plugin import register\n"
 _NAME_LINE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
 
@@ -118,7 +117,7 @@ def _development(
         text = (
             "Nothing was written. This copy of Petasos does not carry the files for "
             "the Petasos tab, so it cannot set up a profile.\n"
-            "Next: reinstall Petasos, then run petasos hermes install again.\n\n"
+            f"Next: reinstall Petasos, then run {command('hermes install')} again.\n\n"
         )
         report = examine(home, home_reason=home_reason)
         text += render_text(report, verbose=False, color=color)
@@ -130,7 +129,7 @@ def _development(
         "This is the development install, for a copy of Petasos that is not the "
         "published package. It writes the plugin files and this copy's wheel, and "
         "Hermes installs that wheel into the environment a new Hermes process runs.",
-        "For a published release, run: petasos hermes install --released",
+        f"For a published release, run: {command('hermes install')} --released",
         "",
         "It will write:",
         f"  {target / 'plugin.yaml'}",
@@ -149,7 +148,7 @@ def _development(
                 "",
                 "Nothing was written.",
                 why,
-                f"Next: petasos hermes install --home {_quote(home)} --force",
+                f"Next: {command('hermes install')} --home {_quote(home)} --force",
             ]
         )
         text = "\n".join(lines) + "\n"
@@ -291,7 +290,7 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
     if not target.is_dir() or wheel is None:
         return InstallResult(
             "Nothing was changed. Refresh is for a development plugin directory that "
-            "declares a local Petasos wheel. Put it in place with petasos hermes install.\n",
+            f"declares a local Petasos wheel. Put it in place with {command('hermes install')}.\n",
             2,
         )
     document, problem = read_config(home / "config.yaml")
