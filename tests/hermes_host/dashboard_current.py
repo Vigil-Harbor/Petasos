@@ -50,6 +50,17 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                             item["status"] = "warn"
             route.fulfill(response=response, json=body)
 
+        def write_response(route: Any) -> None:
+            response = route.fetch()
+            body = response.json()
+            if state["fail"] and case != "saved_pause":
+                body["status"] = None
+                body["status_reason"] = "status_unavailable"
+            if route.request.method == "PUT":
+                report["write_has_status"] = body.get("status") is not None
+            route.fulfill(response=response, json=body)
+
+        page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), write_response)
         page.route(re.compile(r"/api/plugins/petasos/status(?:\?|$)"), status)
         _open(page, base, "overview")
         page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
@@ -95,8 +106,12 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             state["secret"] = "signed"
             refresh("protected")
             report["recovered"] = signing_line()
-            # A successful save followed by a failed status read must date this line.
+            # A saved response with null status cannot repeat an earlier signing claim.
             state["fail"] = True
+            assert (
+                page.evaluate("() => fetch('/api/plugins/petasos/status').then(r => r.status)")
+                == 503
+            )
             page.locator("#petasos-basic-enabled").click()
             page.get_by_role("button", name=_named("Save")).click()
             page.locator(".petasos-statechip [data-petasos-state=paused]").wait_for()
@@ -107,7 +122,14 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             report["after_save"] = signing_line()
         elif case == "saved_pause":
             state["fail"] = True
+            assert (
+                page.evaluate("() => fetch('/api/plugins/petasos/status').then(r => r.status)")
+                == 503
+            )
             pause()
+            report["checks"] = page.locator("#petasos-checks [data-petasos-state]").evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-petasos-state'))"
+            )
             panel = page.locator(".petasos-verdict")
             report["verdict_title"] = panel.locator(".petasos-verdict-title").inner_text()
             report["verdict_reason"] = panel.locator(".petasos-verdict-reason").inner_text()
@@ -136,6 +158,10 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                     ".petasos-notice-title"
                 ).all_text_contents()
             state["fail"] = True
+            assert (
+                page.evaluate("() => fetch('/api/plugins/petasos/status').then(r => r.status)")
+                == 503
+            )
             page.locator(".petasos > .petasos-notice").get_by_role(
                 "button", name=_named("Resume")
             ).click()

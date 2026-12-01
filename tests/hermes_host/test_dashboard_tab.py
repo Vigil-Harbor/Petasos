@@ -161,15 +161,20 @@ def test_claims_follow_the_current_reading(
         assert report["unknown_rows"] == [], report
         assert report["recovered_rows"] == report["current_rows"], report
     elif case == "signing":
+        assert report["write_has_status"] is False, report
         # Missing, failed, usable and unread are different evidence states.
         assert len({report[key] for key in ("signed", "failed", "absent", "stale")}) == 4, report
         assert report["recovered"] == report["signed"], report
         assert report["after_save"] == report["signed"], report
         assert report["failed_reads"] > 0, report
     elif case == "saved_pause":
+        assert report["write_has_status"] is True, report
         assert report["failed_reads"] > 0, report
         assert report["banner_title"] == report["verdict_title"], report
         assert report["banner_reason"] == report["verdict_reason"], report
+        assert report["checks"], report
+        assert "paused" in report["checks"], report
+        assert "running" not in report["checks"], report
     else:
         assert report["failed_reads"] > 0, report
         assert report["paused_setup_notes"], report

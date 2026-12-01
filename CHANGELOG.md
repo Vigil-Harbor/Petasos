@@ -6,6 +6,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ### Fixed
 
+- PET-310: settings writes return fresh post-write status with the saved settings,
+  so the tab updates Checks without a second status request. A failed post-write
+  read reports a successful save with an explicitly unavailable status.
+
 - The dashboard uses the current protection reading for paused banners, scope,
   Setup notes and signing details. Failed status reads after a save no longer
   repeat earlier claims as current, and an absent signing check is shown as
@@ -109,7 +113,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   The settings API reports which of the job and strictness were chosen, the
   trial API says whether a matched rule can be turned off and whether a run was
   incomplete, and an activity record that cannot be opened is an error, not an
-  empty list. Known limits are tracked as PET-309, PET-310 and PET-311.
+  empty list. Known limits are tracked as PET-309 and PET-311.
 
 - PromptGuard with its packages installed but its model not cached, and no way
   to download it, is reported as installed but unusable. Under `auto` it stays

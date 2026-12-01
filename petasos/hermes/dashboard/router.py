@@ -119,7 +119,7 @@ async def _save(request: Any) -> dict[str, Any]:
         raise ApiError("unreadable", "The settings file could not be read, so nothing was saved.")
     plugin_dir = require_plugin_dir(state)
     body = await _object(request)
-    return save_settings(
+    result = save_settings(
         state.stored,
         body,
         plugin_dir=plugin_dir,
@@ -127,6 +127,8 @@ async def _save(request: Any) -> dict[str, Any]:
         secrets=state.secrets,
         managed=_managed(),
     )
+
+    return _after_write(result, state.home)
 
 
 async def _clear_all(_request: Any) -> dict[str, Any]:
@@ -146,7 +148,7 @@ async def _clear(path: str | None) -> dict[str, Any]:
             "The settings file could not be read, so nothing was changed.",
         )
     plugin_dir = require_plugin_dir(state)
-    return clear_overrides(
+    result = clear_overrides(
         state.stored,
         path,
         plugin_dir=plugin_dir,
@@ -154,6 +156,25 @@ async def _clear(path: str | None) -> dict[str, Any]:
         secrets=state.secrets,
         managed=_managed(),
     )
+
+    return _after_write(result, state.home)
+
+
+def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
+    """A settled write stays successful even when its fresh status is unavailable."""
+    result["version"] = 2
+    result["status"] = None
+    result["status_reason"] = None
+    try:
+        fresh = load_home(home)
+        if not fresh.readable:
+            result["status_reason"] = "status_unreadable"
+        else:
+            result["status"] = status(fresh, home_label=display_path(home))
+    except Exception:
+        logger.exception("could not read dashboard status after a settings write")
+        result["status_reason"] = "status_unavailable"
+    return result
 
 
 async def _playground(request: Any) -> dict[str, Any]:

@@ -189,7 +189,7 @@ function PetasosTab() {
   // The name of the write in flight, or null.
   var savingState = useState(null);
   var problemState = useState(null);
-  // Set when a write was saved but the status read that follows it failed; cleared by the next status read.
+  // Set when a write was saved but its response has no status; cleared by the next status read.
   var staleState = useState(null);
   // "Pause protection" or "Resume protection" while a write that changes it is in flight, whichever view sent it.
   var changingState = useState(null);
@@ -296,21 +296,24 @@ function PetasosTab() {
     [dirty]
   );
 
-  // Settings a write returned replace the catalog; the status is then read
-  // again, and the promise says whether that read succeeded.
+  // Publish the settings and the post-write status from the same answer.
   function onSaved(body) {
-    if (body && body.settings) {
-      beginCatalog();
-      catalogState[1](body);
-      catalogFailureState[1](null);
-      catalogReadState[1](Date.now());
+    beginCatalog();
+    beginStatus();
+    catalogState[1](body);
+    catalogFailureState[1](null);
+    catalogReadState[1](Date.now());
+    if (body.status) {
+      statusState[1](body.status);
+      failureState[1](null);
+      checkedState[1](Date.now());
+      staleState[1](null);
     } else {
-      readCatalog();
+      staleState[1]({ readAt: checkedState[0] });
     }
     refreshState[1](function (n) {
       return n + 1;
     });
-    return readStatus();
   }
 
   // Every write goes through here, one at a time. `run` performs it; `what`
@@ -330,13 +333,8 @@ function PetasosTab() {
             return draftAfterSave(held, sent, known);
           });
         }
-        // The write stays in flight until the status has been read again, so
-        // the reading from before it is never shown as current.
-        var readAt = checkedState[0];
-        return onSaved(result.settings).then(function (read) {
-          if (!read) staleState[1]({ readAt: readAt });
-          return result;
-        });
+        onSaved(result.settings);
+        return result;
       })
       .catch(function (failure) {
         failure.what = what;

@@ -414,7 +414,7 @@ function resetSettings(path) {
   return call(url, { method: "DELETE" }).then(
     function (body) {
       var effect = String(body.restart_message || "").replace(/^Reset\.\s*/, "");
-      return { settings: body.settings, readBack: false, message: [body.message, effect].filter(Boolean).join(" ") };
+      return { settings: Object.assign({}, body.settings, { status: body.status, status_reason: body.status_reason }), readBack: false, message: [body.message, effect].filter(Boolean).join(" ") };
     },
     function (failure) {
       return settleWrite(failure, function (settings) {

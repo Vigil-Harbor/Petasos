@@ -1189,8 +1189,9 @@ The route functions are thin. Each response is built by a plain function
 that takes a home, a settings mapping, or a spool path and returns a dict.
 Those functions do not import a web framework. Every body, including an
 error, carries `version`. `GET /status` is version `2` because it now
-includes the doctor report. Every other body, including an error, is
-version `1`. A client ignores keys it does not know. A failure is
+includes the doctor report. The three settings write responses are version
+`2`, including their post-write status. Every other body, including an error,
+is version `1`. A client ignores keys it does not know. A failure is
 `{version, error: {code, message, path}}`. `path` is a settings path or
 null. The message is one sentence. The server log holds the detail. There
 is no stack trace and no long-lived stream: the front end polls.
@@ -1360,14 +1361,19 @@ Hermes refusing a managed install or a pinned key is HTTP 403 `managed`,
 with a sentence that tells the person to change the managed configuration.
 If Hermes's writer is absent, HTTP 503 `writer_unavailable`.
 
-Success is the `GET /settings` body plus `saved: true`, `restart` (leaf
+Success (version `2`) is the `GET /settings` body plus `status` (the version
+`2` `GET /status` body, computed from a fresh read of the same home after
+the write settles), `status_reason` (null on success), `saved: true`, `restart` (leaf
 paths whose value changed and whose spec needs a restart), and
 `restart_message`. For a restart-bound change that sentence says an agent
 started from now on uses the saved value, and an agent already running
 keeps the previous value until it restarts. It does not claim to know
 whether a running agent has restarted. A live change says Petasos uses it
 from the agent's next tool call. When one save changes both, the sentence
-says so.
+says so. If the save succeeds but status cannot be computed, the save still
+succeeds: `status` is null and `status_reason` is `status_unreadable` or
+`status_unavailable`. The tab installs settings and status from this answer
+without another status request; null status leaves the saved state unconfirmed.
 
 Clearing is not a patch. Hermes's writer deep-merges a mapping and keeps
 keys the new document omits, and `None` does not replace a mapping. A list
@@ -1376,7 +1382,8 @@ does replace a mapping. `DELETE /overrides` removes every override.
 The save writes a list and then the mapping that should remain, so the
 removed key is gone. Between those two writes a reader can see a list; the
 enforcer keeps the last settings that resolved. The response is
-`cleared`, `message`, `restart`, `restart_message`, and `settings` (the
+`version: 2`, `cleared`, `message`, `restart`, `restart_message`,
+`status` and `status_reason` with the same semantics as PUT, and `settings` (the
 `GET /settings` body without its own `version`). A path that is not set
 returns `cleared: false` and does not write.
 
