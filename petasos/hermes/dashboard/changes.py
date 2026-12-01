@@ -25,7 +25,7 @@ from petasos.hermes.dashboard.catalog import (
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.values import copy_tree, has_path, hermes_merge, without_path
 from petasos.hermes.dashboard.words import saved_effect
-from petasos.hermes.settings import PINNED_REFUSAL, pinned_settings
+from petasos.hermes.settings import pinned_refusal, pinned_settings
 
 logger = logging.getLogger("petasos.hermes.dashboard")
 
@@ -173,7 +173,7 @@ def _when_message(lead: str, restart: list[str], *, also_live: bool) -> str:
 def _refuse_pinned() -> None:
     """A pin is read whole, so a save would be stored and then have no effect."""
     if pinned_settings() is not None:
-        raise ApiError("pinned", PINNED_REFUSAL)
+        raise ApiError("pinned", pinned_refusal())
 
 
 def _refuse_semgrep(before: Any, after: Any) -> None:

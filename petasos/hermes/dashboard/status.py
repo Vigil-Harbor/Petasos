@@ -23,6 +23,7 @@ from petasos.hermes.dashboard.words import (
     choices_note,
 )
 from petasos.hermes.doctor import examine, report_payload
+from petasos.hermes.invocation import command, invocation
 
 if TYPE_CHECKING:
     from petasos.hermes.dashboard.scope import HomeState
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 STATUS_VERSION = 2
 
 
+@invocation(registered=True)
 def status(
     state: HomeState,
     *,
@@ -252,7 +254,7 @@ def coverage(
         entry["consequence"] = row.get("consequence")
         entry["reason"] = row.get("reason")
         entry["command"] = (
-            fix if isinstance(fix, str) and fix.startswith("petasos scanner add ") else None
+            fix if isinstance(fix, str) and fix.startswith(command("scanner add") + " ") else None
         )
         missing.append(entry)
     return {

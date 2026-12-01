@@ -13,6 +13,7 @@ from petasos.hermes import semgrep_host
 from petasos.hermes.dependencies import set_extra
 from petasos.hermes.doctor_support import use_home
 from petasos.hermes.environment import republish
+from petasos.hermes.invocation import command
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.scanners.registry import REGISTRY, spec_for
 
@@ -65,7 +66,7 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         return (
             "The Petasos plugin is not installed for this profile, so there is no "
             "dependency list to change.\n"
-            f"Next: petasos hermes install --home {_quote(home)}\n",
+            f"Next: {command('hermes install')} --home {_quote(home)}\n",
             2,
         )
     try:

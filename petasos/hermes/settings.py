@@ -28,14 +28,11 @@ from petasos.hermes.host import (
     save_env,
     save_plugin_settings,
 )
+from petasos.hermes.invocation import command
 
 PLUGIN_ID = "petasos"
 # The record ``petasos hermes pin`` leaves in the managed file beside its values.
 PIN_RECORD = "petasos_managed_pin"
-PINNED_REFUSAL = (
-    "These settings are pinned at machine level, so this was not saved. "
-    "An administrator can remove the pin, starting with: petasos hermes unpin"
-)
 SESSION_ENV = "PETASOS_SESSION_SECRET"
 HASH_ENV = "PETASOS_HASH_KEY"
 _SECRET_KEYS = frozenset({"session_secret", "hash_key"})
@@ -46,6 +43,14 @@ _DEFAULTS: Mapping[str, object] = {"enabled": True, "role": "general", "level": 
 # What the context returns for a key that is not stored. A stored null is ``None``.
 _ABSENT = object()
 _MISSING_BLOCK = "build failed: the Petasos settings block is missing"
+
+
+def pinned_refusal() -> str:
+    """Explain a refused profile write in the current invocation."""
+    return (
+        "These settings are pinned at machine level, so this was not saved. "
+        f"An administrator can remove the pin, starting with: {command('hermes unpin')}"
+    )
 
 
 class ConfigStore(Protocol):

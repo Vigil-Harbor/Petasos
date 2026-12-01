@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from petasos.hermes import semgrep_host
 from petasos.hermes.doctor_model import Check, Status
 from petasos.hermes.doctor_support import join_reasons, paths_summary
+from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, fix_for
 
@@ -28,7 +29,7 @@ _HOST_ONLY = "semgrep.host_lifecycle_unavailable"
 
 
 def _add_command(scanner_id: str) -> str:
-    return f"petasos scanner add {scanner_id}"
+    return f"{command('scanner add')} {scanner_id}"
 
 
 def scanner_report(
@@ -72,7 +73,7 @@ def scanner_report(
                     status="fail",
                     summary="The checks could not be built.",
                     meaning=str(exc) or type(exc).__name__,
-                    next_step="Run petasos doctor again after the message above is fixed.",
+                    next_step=f"Run {command('doctor')} again after the message above is fixed.",
                 ),
             ),
             none,
@@ -174,7 +175,7 @@ def approval_check(resolved: Resolved | None, *, hermes_available: bool) -> Chec
                 "This Python cannot see Hermes, so it cannot tell whether Hermes "
                 "would ask, refuse, or allow the call without asking."
             ),
-            next_step="Run hermes petasos doctor, which uses Hermes's own Python.",
+            next_step=f"Run {command('doctor', registered=True)}, which uses Hermes's own Python.",
         )
     from petasos.hermes.host import GUARDIAN_NAME, approval_grant, approval_mode
 
@@ -315,7 +316,7 @@ def _scanner_line(
                 "warn",
                 "Semgrep cannot run in this process yet.",
                 "The check was asked for and did not start.",
-                semgrep_host.SEMGREP_OFF_COMMAND,
+                semgrep_host.semgrep_off_command(),
             )
         return _semgrep_line(enabled, consequence)
     job = _SCANNER_JOB.get(status.id, status.label)
@@ -349,7 +350,7 @@ def _scanner_line(
         "warn",
         f"{status.label} is installed but cannot be used.",
         reason,
-        "Fix that check, or turn it off, then run petasos doctor again.",
+        f"Fix that check, or turn it off, then run {command('doctor')} again.",
     )
 
 
@@ -400,7 +401,7 @@ def _semgrep_line(enabled: str, consequence: dict[str, object]) -> tuple[Status,
         "warn",
         semgrep_host.SEMGREP_CANNOT_RUN,
         meaning,
-        semgrep_host.SEMGREP_OFF_COMMAND,
+        semgrep_host.semgrep_off_command(),
     )
 
 
@@ -421,7 +422,7 @@ def _hermes_fix(status: ScannerStatus) -> str | None:
     if text is None:
         return None
     if status.reason == _HOST_ONLY:
-        return semgrep_host.SEMGREP_OFF_COMMAND
+        return semgrep_host.semgrep_off_command()
     if status.extra is not None and "pip install" in text:
         return _add_command(status.id)
     return text

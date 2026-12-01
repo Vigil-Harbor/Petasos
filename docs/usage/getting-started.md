@@ -8,7 +8,7 @@ For a published release, use the one-command install in the [README](../../READM
 
 Use `petasos hermes install --dry-run` to preview the development install. Add `--home /tmp/petasos-docs-home` when you want a throwaway target rather than the home Hermes selects. `--profile` selects a named profile under the target home; see the [command reference](../reference/commands.md).
 
-Restart Hermes after installation so it uses the new environment. Open the Petasos tab in Hermes's dashboard and run `petasos doctor`. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
+Restart Hermes after installation so it uses the new environment. Open the Petasos tab in Hermes's dashboard and run `hermes petasos doctor`. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
 
 ## Make the two choices
 

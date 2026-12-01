@@ -245,3 +245,26 @@ def test_a_successful_write_with_an_unreadable_home_has_no_status(
     assert body["stored"]["enabled"] is False
     assert body["status"] is None
     assert body["status_reason"] == "status_unreadable"
+
+
+def test_api_refusals_use_hermes_commands(monkeypatch: Any, tmp_path: Path) -> None:
+    """Shared refusal printers use the request's invocation, including error responses."""
+    from petasos.hermes.invocation import command
+
+    client = _client(monkeypatch, tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        _CONFIG + "        overrides:\n          scanners:\n"
+        '            semgrep:\n              enabled: "on"\n',
+        encoding="utf-8",
+    )
+    response = client.put("/api/plugins/petasos/settings", json={"level": "strict"})
+    assert response.status_code == 400
+    assert (
+        "hermes petasos config set scanners.semgrep.enabled off"
+        in (response.json()["error"]["message"])
+    )
+    monkeypatch.setattr("petasos.hermes.dashboard.changes.pinned_settings", lambda: {})
+    response = client.put("/api/plugins/petasos/settings", json={"level": "strict"})
+    assert response.status_code == 400
+    assert "hermes petasos unpin" in response.json()["error"]["message"]
+    assert command("doctor") == "petasos doctor"

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from petasos.hermes.host import load_module, managed_keys
+from petasos.hermes.invocation import command
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +60,7 @@ def read_managed() -> Managed:
     except Exception as exc:
         raise ValueError(
             "This Python cannot tell which settings Hermes fixes at machine level. "
-            "Run hermes petasos doctor, which uses Hermes's own Python."
+            f"Run {command('doctor', registered=True)}, which uses Hermes's own Python."
         ) from exc
     return Managed(target, machine, document, machine_document, keys, active == target)
 

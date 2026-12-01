@@ -88,7 +88,7 @@ def test_both_switches_on_is_protection_on(tmp_path: Path) -> None:
     joined = " ".join(body["recommendations"])
     assert "No injection scanner is active" not in joined
     assert "pip install" not in joined
-    assert "petasos scanner add prompt_guard" in joined
+    assert "hermes petasos scanner add prompt_guard" in joined
 
 
 def test_a_paused_switch_says_which_one_is_off(tmp_path: Path) -> None:
@@ -304,6 +304,9 @@ def test_what_a_required_check_that_cannot_run_does_is_computed(
     assert consequence["holds"] is holds
     assert words in consequence["sentence"]
     assert held[0]["operating"]["code"] == "failed"
+    assert held[0]["command"] == "hermes petasos scanner add prompt_guard"
+    scanner = next(row for row in body["scanners"] if row["id"] == "prompt_guard")
+    assert scanner["fix"] == "hermes petasos scanner add prompt_guard"
     doctor = {check["id"]: check for check in body["doctor"]["checks"]}
     assert consequence["sentence"] in doctor["scanner_prompt_guard"]["meaning"]
     if not holds:

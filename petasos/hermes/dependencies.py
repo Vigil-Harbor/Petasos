@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from petasos.hermes.invocation import command
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -46,7 +48,7 @@ def set_extra(project: Path, extra: str, *, label: str, present: bool) -> Depend
     if len(matches) != 1:
         raise ValueError(
             "The plugin's dependency list is not on one line, so it was left unchanged. "
-            "Run petasos hermes install to write it again."
+            f"Run {command('hermes install')} to write it again."
         )
     line = matches[0].group(0)
     specs = _specs(line)
@@ -54,7 +56,7 @@ def set_extra(project: Path, extra: str, *, label: str, present: bool) -> Depend
     if index is None:
         raise ValueError(
             "The plugin's dependency list does not name Petasos, so nothing was added. "
-            "Run petasos hermes install, then this command."
+            f"Run {command('hermes install')}, then this command."
         )
     name, extras, specifier = _split(specs[index])
     wanted = list(extras)

@@ -6,6 +6,7 @@ Each test has its own home. Commands go through the sandbox wrapper.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import textwrap
@@ -443,6 +444,12 @@ def test_scanner_add_and_remove_change_the_next_process(
         "print(json.dumps({'torch': ok}))\n",
     )
     assert before["torch"] is False
+    missing = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
+    assert missing.returncode in (0, 1), missing.stdout[-1500:] + missing.stderr[-1500:]
+    report = json.loads(missing.stdout)
+    row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
+    fix = row["fix"]
+    assert fix == "hermes petasos scanner add prompt_guard"
     # See docs/architecture/rationale.md, "Sandbox package indexes".
     index, server = _index(
         petasos_wheel / "tmp" / f"scanner-index-{home.name}",
@@ -457,10 +464,10 @@ def test_scanner_add_and_remove_change_the_next_process(
         "UV_INDEX_STRATEGY": "first-index",
     }
     try:
-        added = _petasos(
+        added = _run(
             petasos_wheel,
             home,
-            ["scanner", "add", "prompt_guard"],
+            shlex.split(fix),
             extra_env=env,
         )
         assert added.returncode == 0, added.stdout[-2000:] + added.stderr[-2000:]

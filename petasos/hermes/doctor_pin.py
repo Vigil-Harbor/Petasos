@@ -6,6 +6,7 @@ from typing import Any
 
 from petasos.hermes.doctor_model import Check
 from petasos.hermes.doctor_support import at_path, plugin_lists
+from petasos.hermes.invocation import command
 from petasos.hermes.managed import Managed, effective_config, read_managed, writable
 from petasos.hermes.pinning import (
     LIMITS,
@@ -52,7 +53,7 @@ def pin_report(profile: object) -> tuple[tuple[Check, ...], dict[str, Any], obje
                 "The machine-level file has Petasos settings, but Hermes is not using it. "
                 "Changing the managed-directory environment variable bypasses that pin. " + LIMITS
             ),
-            next_step="Remove the managed-directory override and run petasos doctor again.",
+            next_step=f"Remove the managed-directory override and run {command('doctor')} again.",
         )
         try:
             redirected: object = effective_config()
@@ -143,7 +144,8 @@ def pin_report(profile: object) -> tuple[tuple[Check, ...], dict[str, Any], obje
                     "and its protection switch."
                 ),
                 next_step=(
-                    "Have the administrator correct the managed file, then run petasos doctor."
+                    "Have the administrator correct the managed file, "
+                    f"then run {command('doctor')}."
                 ),
             )
         )

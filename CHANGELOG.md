@@ -6,6 +6,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ### Fixed
 
+- Command advice and help use `hermes petasos` in Hermes and the dashboard, and `petasos` for standalone callers (PET-321).
+
 - PET-311: Activity returns rows, counts and signature figures from one bounded
   read. Cursors keep the original record boundary, detect replacement or
   shrinkage, and count unreadable lines only once across pages.

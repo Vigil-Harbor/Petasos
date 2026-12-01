@@ -5,6 +5,8 @@ working host setting. The library accepts its full scanner vocabulary."""
 
 from __future__ import annotations
 
+from petasos.hermes.invocation import command
+
 SEMGREP_ENABLED = "scanners.semgrep.enabled"
 
 SEMGREP_CANNOT_RUN = "Semgrep cannot run inside Hermes yet."
@@ -12,14 +14,7 @@ SEMGREP_CANNOT_RUN = "Semgrep cannot run inside Hermes yet."
 # Unsupported stored values remain visible with this explanation.
 SEMGREP_CANNOT_RUN_SUFFIX = " (cannot run yet)"
 
-SEMGREP_OFF_COMMAND = "petasos config set scanners.semgrep.enabled off"
-
 SEMGREP_TURN_ON_REFUSED = "Semgrep cannot run inside Hermes yet, so it can only be set to Never."
-
-SEMGREP_LEFT_ON_REFUSED = (
-    "Semgrep is turned on and cannot run inside Hermes yet, so this was not saved. "
-    f"Set it to Never with: {SEMGREP_OFF_COMMAND}"
-)
 
 SEMGREP_MIGRATE_REFUSED = (
     "The old petasos: section turns Semgrep on, and Semgrep cannot run inside Hermes yet. "
@@ -37,6 +32,19 @@ SEMGREP_SET_AS = {
 SEMGREP_ADD_REFUSED = (
     "Semgrep cannot run inside Hermes yet, so it was not added. It would not check any code."
 )
+
+
+def semgrep_off_command() -> str:
+    """The repair command in the current invocation."""
+    return command("config set scanners.semgrep.enabled off")
+
+
+def semgrep_left_on_refused() -> str:
+    """Explain how to repair an unsupported stored setting."""
+    return (
+        "Semgrep is turned on and cannot run inside Hermes yet, so this was not saved. "
+        f"Set it to Never with: {semgrep_off_command()}"
+    )
 
 
 def semgrep_can_run() -> bool:
@@ -65,5 +73,5 @@ def save_refusal(before: str | None, after: str | None) -> str | None:
     if semgrep_can_run() or after not in ("on", "auto"):
         return None
     if before == after:
-        return SEMGREP_LEFT_ON_REFUSED
+        return semgrep_left_on_refused()
     return SEMGREP_TURN_ON_REFUSED

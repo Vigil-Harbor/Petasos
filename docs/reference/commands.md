@@ -170,6 +170,8 @@ Change one setting. Example: petasos config set scanners.semgrep.enabled off
 ```text
 usage: petasos config set [-h] [--home HOME] [--profile PROFILE] key value
 
+Change one setting. Example: petasos config set scanners.semgrep.enabled off
+
 positional arguments:
   key                The setting, such as scanners.semgrep.enabled or role.
   value              The new value, such as off, balanced, or true.
@@ -206,6 +208,8 @@ Install one scanner's packages. Example: petasos scanner add prompt_guard
 ```text
 usage: petasos scanner add [-h] [--home HOME] [--profile PROFILE] name
 
+Install one scanner's packages. Example: petasos scanner add prompt_guard
+
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.
 
@@ -222,6 +226,8 @@ Remove one scanner's packages. Example: petasos scanner remove prompt_guard
 
 ```text
 usage: petasos scanner remove [-h] [--home HOME] [--profile PROFILE] name
+
+Remove one scanner's packages. Example: petasos scanner remove prompt_guard
 
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.
@@ -383,6 +389,8 @@ Change one setting. Example: hermes petasos config set scanners.semgrep.enabled 
 ```text
 usage: hermes petasos config set [-h] [--home HOME] [--profile PROFILE] key value
 
+Change one setting. Example: hermes petasos config set scanners.semgrep.enabled off
+
 positional arguments:
   key                The setting, such as scanners.semgrep.enabled or role.
   value              The new value, such as off, balanced, or true.
@@ -403,9 +411,9 @@ usage: hermes petasos scanner [-h] {add,remove} ...
 
 positional arguments:
   {add,remove}
-    add         Install one scanner's packages. Example: petasos scanner add
+    add         Install one scanner's packages. Example: hermes petasos scanner add
                 prompt_guard
-    remove      Remove one scanner's packages. Example: petasos scanner remove
+    remove      Remove one scanner's packages. Example: hermes petasos scanner remove
                 prompt_guard
 
 options:
@@ -414,10 +422,12 @@ options:
 
 ## `hermes petasos scanner add`
 
-Install one scanner's packages. Example: petasos scanner add prompt_guard
+Install one scanner's packages. Example: hermes petasos scanner add prompt_guard
 
 ```text
 usage: hermes petasos scanner add [-h] [--home HOME] [--profile PROFILE] name
+
+Install one scanner's packages. Example: hermes petasos scanner add prompt_guard
 
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.
@@ -431,10 +441,12 @@ options:
 
 ## `hermes petasos scanner remove`
 
-Remove one scanner's packages. Example: petasos scanner remove prompt_guard
+Remove one scanner's packages. Example: hermes petasos scanner remove prompt_guard
 
 ```text
 usage: hermes petasos scanner remove [-h] [--home HOME] [--profile PROFILE] name
+
+Remove one scanner's packages. Example: hermes petasos scanner remove prompt_guard
 
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.

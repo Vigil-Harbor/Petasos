@@ -11,6 +11,8 @@ import re
 from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING
 
+from petasos.hermes.invocation import command
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -44,9 +46,11 @@ def quote_path(path: Path) -> str:
     return text
 
 
-def install_command(home: Path) -> str:
+def install_command(home: Path, *, registered_available: bool = True) -> str:
     """The install command for ``home``."""
-    return f"petasos hermes install --home {quote_path(home)}"
+    return command(
+        f"hermes install --home {quote_path(home)}", registered_available=registered_available
+    )
 
 
 def enable_command(home: Path) -> str:
@@ -63,13 +67,13 @@ def enable_command(home: Path) -> str:
 def refresh_command(home: Path) -> str:
     """The command that admits a saved development wheel through Hermes."""
     if os.name == "nt":
-        return f"hermes petasos refresh, with HERMES_HOME set to {home}"
-    return f"HERMES_HOME={quote_path(home)} hermes petasos refresh"
+        return f"{command('hermes refresh', registered=True)}, with HERMES_HOME set to {home}"
+    return f"HERMES_HOME={quote_path(home)} {command('hermes refresh', registered=True)}"
 
 
 def migrate_command(home: Path) -> str:
     """The migrate command for ``home``."""
-    return f"petasos config migrate --home {quote_path(home)}"
+    return f"{command('config migrate')} --home {quote_path(home)}"
 
 
 def at_path(document: object, path: str) -> object:
