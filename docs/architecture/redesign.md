@@ -1190,7 +1190,8 @@ that takes a home, a settings mapping, or a spool path and returns a dict.
 Those functions do not import a web framework. Every body, including an
 error, carries `version`. `GET /status` is version `2` because it now
 includes the doctor report. The three settings write responses are version
-`2`, including their post-write status. Every other body, including an error,
+`2`, including their post-write status. `GET /activity` is version `2` for
+its integrated summary and options. Every other body, including an error,
 is version `1`. A client ignores keys it does not know. A failure is
 `{version, error: {code, message, path}}`. `path` is a settings path or
 null. The message is one sentence. The server log holds the detail. There
@@ -1487,7 +1488,7 @@ rule, kind and reason.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "events": [
     {
       "scan_id": "e-...",
@@ -1502,6 +1503,8 @@ rule, kind and reason.
   "cursor_reset": false,
   "complete": true,
   "skipped_lines": 0,
+  "summary": {"total": 1, "blocked": 1, "complete": true, "integrity": {"mode": "off", "checked": 0, "failed": 0}},
+  "options": {"total": 1, "complete": true, "by_kind": {"quarantine": 1}, "by_tool": {"terminal": 1}, "by_session": {}, "by_severity": {}, "by_outcome": {"blocked": 1}},
   "integrity": {"mode": "off", "reason": "No session secret is set, so events are not signed and cannot be checked.", "checked": 0, "failed": 0}
 }
 ```
@@ -1538,16 +1541,28 @@ was deleted. `off` means no usable session
 secret; the reason says which. Failed events are still returned.
 
 `next_cursor` is opaque. Send it back as `cursor` for the next, older page.
-A cursor that points past a file that has shrunk sets `cursor_reset` and
-returns the newest page. A line that is not JSON is counted in
-`skipped_lines` and skipped. A trailing partial line is left unread. The
-rotated sibling `<spool>.rot` is older than the live file and is read after
-it. One request reads at most 1 MiB, from the end or from the cursor, and
-sets `complete` false when older bytes remain.
+The first read captures both files' identities and byte sizes once. Its cursor
+carries that boundary: later appends are excluded, including when an unfinished
+line is completed. Replacement, rotation or shrinkage sets `cursor_reset` and
+returns a new first page. If the boundary changes during a read, `record_changed`
+explicitly refuses that read. A fingerprint of the cursor's context line also
+rejects truncation followed by regrowth on the same inode. The client reloads
+rather than mixing readings.
+`skipped_lines` counts unreadable lines only in the portion consumed by this
+page; summing consecutive pages counts each once. A trailing partial line is
+left unread. The rotated sibling `<spool>.rot` is older than the live file.
+One request reads at most 1 MiB, from the boundary or the cursor, and sets
+`complete` false when older bytes remain.
 
-#### `GET /activity/summary`
+The first page also returns `summary` (the fully filtered figures) and `options`
+(the same figures with kind, tool, session, severity and outcome filters removed,
+so filter choices stay available). Both use the exact records read for the
+rows, with no second file read. Older pages return null for these two fields;
+the client retains the first page's figures and their completeness flag.
+`summary.complete` and `options.complete` are false when the read bound prevents
+a complete count; this stays partial even when later pages are opened.
+There is no `/activity/summary` route.
 
-The same time, kind, tool, session, severity, outcome and text filters.
 `total` is the number of matching events, the rows the list shows.
 `blocked` is the number of tool calls among them that did not run: events
 whose outcome is `blocked`, `stopped` or `attempt_blocked`, with an attempt
@@ -1559,8 +1574,8 @@ share a label are one figure. The counts add up to `total`.
 `not_stopped` is not a figure: those events are counted in `Other`, and
 `finding` is `{count, sentence, action}` when that count is above zero,
 otherwise null. The sentence says the record cannot show whether a change
-took effect. `action` is `Review current settings`. The read cap is 4 MiB
-of the newest bytes.
+took effect. `action` is `Review current settings`. The figures cover the same
+read as the first page, capped at 1 MiB.
 
 #### `GET /activity/{scan_id}`
 

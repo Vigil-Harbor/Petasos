@@ -264,3 +264,28 @@ def test_readme_loop_records_real_results_without_adding_activity(
     assert 10_000 <= report["duration_ms"] <= 20_000
     assert report["loop"] == 0
     assert report["bytes"] < 4_000_000
+
+
+def test_activity_uses_one_reading_and_adds_each_pages_unreadable_lines(
+    petasos_wheel: Path,
+) -> None:
+    """Rows, count and list signatures load together; older pages add exact corruption counts."""
+    home = Path(prepare(petasos_wheel, "activity-reading")["home"])
+    spool = home / "petasos-enforcement.jsonl"
+    # Insert corrupt lines without changing any signed event's bytes.
+    spool.write_bytes(
+        b"".join(line + b"\nunreadable\n" for line in spool.read_bytes().splitlines())
+    )
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "activity", "url": board.url}, timeout=120)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == [], report
+    assert report["total"] > 2, report
+    assert report["shown_count"] == report["count_after_older"] == report["total"], report
+    assert report["signature_shown"], report
+    assert report["older_has_figures"] is False, report
+    assert report["shown_skipped"] == report["expected_skipped"] > report["initial_skipped"], (
+        report
+    )

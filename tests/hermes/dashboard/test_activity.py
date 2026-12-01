@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 import pytest
 
 from petasos.enforce.events import EventSpool, verification_key
-from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page, summarize
+from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
 from petasos.hermes.dashboard.errors import ApiError
 
 _OFF = "No session secret is set, so events are not signed and cannot be checked."
@@ -137,10 +137,13 @@ def test_filters_and_summary(tmp_path: Path) -> None:
     page = _page(live, query=query)
     assert len(page["events"]) == 1
     assert page["events"][0]["timestamp"] == 30
-    summary = summarize(live, Path(str(live) + ".rot"), key=None, verification=_OFF, query=query)
+    summary = read_page(live, Path(str(live) + ".rot"), key=None, verification=_OFF, query=query)[
+        "summary"
+    ]
     assert summary["total"] == 1
     assert summary["blocked"] == 1
     assert summary["by_kind"] == {"quarantine": 1}
+    assert page["options"]["total"] == 2
 
 
 def test_a_signed_event_verifies_and_a_tampered_one_does_not(tmp_path: Path) -> None:
@@ -324,7 +327,9 @@ def test_outcome_figures_add_up_for_a_mix_and_name_a_missing_severity(tmp_path: 
             {"event_type": "quarantine", "tool": "read_file", "session_id": "other"},
         ],
     )
-    summary = summarize(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]
     _assert_figures_sum(summary)
     assert summary["total"] == 7
     finding = summary["finding"]
@@ -357,7 +362,9 @@ def test_outcome_figures_add_up_for_an_arbitrary_mix(tmp_path: Path) -> None:
             {"event_type": "cold_start_degraded", "tool": "terminal"},
         ],
     )
-    summary = summarize(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]
     _assert_figures_sum(summary)
     assert summary["finding"] is None
     assert summary["total"] == 4
@@ -390,7 +397,9 @@ def test_a_deferred_command_says_hermes_will_ask(tmp_path: Path) -> None:
     assert event["summary"].startswith("Recorded a dangerous command")
     assert "Blocked" not in event["summary"]
     assert event["risk_block"] is False
-    summary = summarize(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]
     assert summary["blocked"] == 0
     assert summary["by_outcome"] == {"deferred": 1}
     figure = next(row for row in summary["figures"] if row["code"] == "deferred")
@@ -419,7 +428,9 @@ def test_summary_breaks_counts_down_for_filters(tmp_path: Path) -> None:
             {"event_type": "ingest_flagged", "tool": "web_extract", "session_id": "a"},
         ],
     )
-    summary = summarize(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]
     assert summary["by_severity"] == {"high": 2}
     assert summary["by_tool"] == {"terminal": 1, "write_file": 1, "web_extract": 1}
     assert summary["by_session"] == {"a": 2, "b": 1}
@@ -474,9 +485,9 @@ def test_a_guardrail_change_says_whether_the_call_was_stopped(tmp_path: Path) ->
     assert calm["summary"].startswith("Did not stop an attempt to change")
     assert calm["risk_block"] is False
     assert "cannot show whether the change took effect" in calm["outcome_note"]
-    counts = summarize(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
-        "by_outcome"
-    ]
+    counts = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]["by_outcome"]
     assert counts["not_stopped"] == 1
     assert counts["blocked"] == 2
     assert counts["attempt_blocked"] == 1
@@ -584,7 +595,7 @@ def test_the_blocked_count_agrees_with_the_rows_it_sits_above(tmp_path: Path) ->
     )
 
     def counted(query: ActivityQuery) -> tuple[int, int, list[str]]:
-        summary = summarize(live, _rot(live), key=None, verification=_OFF, query=query)
+        summary = read_page(live, _rot(live), key=None, verification=_OFF, query=query)["summary"]
         rows = _page(live, query=query)["events"]
         assert summary["total"] == len(rows)
         return summary["total"], summary["blocked"], [row["outcome"]["label"] for row in rows]
@@ -616,10 +627,10 @@ def test_an_outcome_filter_applies_to_the_page_and_the_counts(tmp_path: Path) ->
     query = ActivityQuery(outcomes=("not_stopped",))
     page = _page(live, query=query)
     assert [event["outcome"]["code"] for event in page["events"]] == ["not_stopped"]
-    summary = summarize(live, _rot(live), key=None, verification=_OFF, query=query)
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=query)["summary"]
     assert (summary["total"], summary["blocked"]) == (1, 0)
     blocked = ActivityQuery(outcomes=("blocked", "stopped", "attempt_blocked"))
-    summary = summarize(live, _rot(live), key=None, verification=_OFF, query=blocked)
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=blocked)["summary"]
     assert (summary["total"], summary["blocked"]) == (3, 2)
 
 
@@ -711,3 +722,169 @@ def test_an_entry_without_a_signature_is_unsigned_not_changed(tmp_path: Path) ->
     assert body["integrity"]["failed"] == 0
     assert body["integrity"]["unsigned"] == 1
     assert body["integrity"]["label"] == "1 signature verified, 1 without a signature"
+
+
+def test_first_page_figures_and_older_rows_share_the_append_boundary(tmp_path: Path) -> None:
+    """A backdated append cannot enter the original rows or their signature figures."""
+    live = tmp_path / "events.jsonl"
+    secret = b"activity-boundary-key"
+    _emit(
+        live,
+        [{"event_type": "quarantine", "timestamp": i, "reason": str(i)} for i in range(5)],
+        secret=secret,
+    )
+    query = ActivityQuery(limit=2)
+    first = _page(live, query=query, key=verification_key(secret))
+    summary = first["summary"]
+    assert first["version"] == 2
+    assert summary["total"] == summary["integrity"]["checked"] == 5
+    assert summary["complete"] is True
+    assert first["options"]["total"] == 5
+    _emit(
+        live,
+        [{"event_type": "bypassed_disarmed", "timestamp": 0, "reason": "later"}],
+        secret=secret,
+    )
+    events = first["events"][:]
+    cursor = first["next_cursor"]
+    while cursor:
+        older = _page(live, query=query, cursor=cursor, key=verification_key(secret))
+        assert older["cursor_reset"] is False
+        assert older["summary"] is None
+        assert older["options"] is None
+        events.extend(older["events"])
+        cursor = older["next_cursor"]
+    assert [event["reason"] for event in events] == ["4", "3", "2", "1", "0"]
+    assert len(events) == summary["total"]
+    assert all(event["integrity"]["status"] == "verified" for event in events)
+    assert _page(live)["summary"]["total"] == 6
+
+
+def test_unreadable_lines_belong_to_exactly_one_consumed_page(tmp_path: Path) -> None:
+    """Corrupt lines before, between and after rows add up across both files."""
+    live = tmp_path / "events.jsonl"
+    for path, start in ((_rot(live), 0), (live, 4)):
+        path.write_text(
+            "bad oldest\n"
+            + "".join(
+                json.dumps({"event_type": "quarantine", "reason": str(i)}) + "\nbad between\n"
+                for i in range(start, start + 4)
+            )
+        )
+    chunks = [_page(live, query=ActivityQuery(limit=2))]
+    while chunks[-1]["next_cursor"]:
+        chunks.append(_page(live, query=ActivityQuery(limit=2), cursor=chunks[-1]["next_cursor"]))
+    assert sum(chunk["skipped_lines"] for chunk in chunks) == 10
+    assert sum(len(chunk["events"]) for chunk in chunks) == 8
+    assert chunks[0]["summary"]["total"] == 8
+    assert chunks[-1]["complete"] is True
+
+
+def test_rotation_to_a_larger_file_resets_the_entire_reading(tmp_path: Path) -> None:
+    """An inode replacement invalidates the cursor even when every offset still fits."""
+    live = tmp_path / "events.jsonl"
+    _emit(live, [{"event_type": "quarantine", "reason": f"old-{i}"} for i in range(4)])
+    first = _page(live, query=ActivityQuery(limit=2))
+    live.rename(_rot(live))
+    _emit(live, [{"event_type": "quarantine", "reason": f"new-{i}"} for i in range(8)])
+    reset = _page(live, query=ActivityQuery(limit=2), cursor=first["next_cursor"])
+    assert reset["cursor_reset"] is True
+    assert [event["reason"] for event in reset["events"]] == ["new-7", "new-6"]
+    assert reset["summary"]["total"] == 12
+
+
+def test_bounded_figures_are_explicitly_partial_and_corrupt_only_pages_advance(
+    tmp_path: Path,
+) -> None:
+    """A bounded request cannot promote a recent-only count to a complete one."""
+    live = tmp_path / "events.jsonl"
+    _emit(live, [{"event_type": "quarantine", "reason": str(i)} for i in range(8)])
+    with live.open("a") as handle:
+        handle.write("bad line\n" * 80)
+    first = _page(live, query=ActivityQuery(limit=2), max_bytes=100)
+    assert first["summary"]["complete"] is False
+    assert first["options"]["complete"] is False
+    assert first["summary"]["total"] == 0
+    assert first["next_cursor"]
+    assert first["skipped_lines"] > 0
+    pages = [first]
+    while pages[-1]["next_cursor"]:
+        pages.append(
+            _page(
+                live, query=ActivityQuery(limit=2), max_bytes=600, cursor=pages[-1]["next_cursor"]
+            )
+        )
+    assert sum(page["skipped_lines"] for page in pages) == 80
+    assert sum(len(page["events"]) for page in pages) == 8
+
+
+def test_a_pair_split_between_pages_keeps_its_outcome(tmp_path: Path) -> None:
+    """An attempt's newer outcome remains context when it falls on the preceding page."""
+    live = tmp_path / "events.jsonl"
+    _emit(
+        live,
+        [_selfmod("same"), {"event_type": "block", "session_id": "same", "tool": "write_file"}],
+    )
+    first = _page(live, query=ActivityQuery(limit=1))
+    second = _page(live, query=ActivityQuery(limit=1), cursor=first["next_cursor"])
+    assert second["events"][0]["outcome"]["code"] == "attempt_blocked"
+    assert first["summary"]["blocked"] == 1
+
+
+def test_an_append_during_presentation_cannot_change_the_same_responses_figures(
+    tmp_path: Path,
+) -> None:
+    """Presenting rows may take time; figures still use the records read with them."""
+    live = tmp_path / "events.jsonl"
+    _emit(live, [{"event_type": "quarantine", "reason": str(i)} for i in range(3)])
+    appended = False
+
+    def append_while_redacting(value: str, **_kwargs: object) -> str:
+        nonlocal appended
+        if not appended:
+            appended = True
+            _emit(live, [{"event_type": "bypassed_disarmed", "reason": "later"}])
+        return value
+
+    body = _page(live, redactor=append_while_redacting)
+    assert appended
+    assert len(body["events"]) == body["summary"]["total"] == body["options"]["total"] == 3
+    assert body["summary"]["by_outcome"] == {"blocked": 3}
+    assert _page(live)["summary"]["total"] == 4
+
+
+def test_a_partial_line_completed_after_the_boundary_is_excluded(tmp_path: Path) -> None:
+    """A newline appended later does not turn the old unfinished tail into an old event."""
+    live = tmp_path / "events.jsonl"
+    _emit(live, [{"event_type": "quarantine", "reason": str(i)} for i in range(4)])
+    with live.open("a") as handle:
+        handle.write('{"event_type":"quarantine","reason":"later"}')
+    first = _page(live, query=ActivityQuery(limit=2))
+    with live.open("a") as handle:
+        handle.write("\n")
+    second = _page(live, query=ActivityQuery(limit=2), cursor=first["next_cursor"])
+    assert [event["reason"] for event in first["events"] + second["events"]] == [
+        "3",
+        "2",
+        "1",
+        "0",
+    ]
+    assert first["summary"]["total"] == 4
+    assert _page(live)["summary"]["total"] == 5
+
+
+def test_truncation_followed_by_regrowth_cannot_pass_for_the_original_record(
+    tmp_path: Path,
+) -> None:
+    """A replacement generation can retain its inode and grow past the old cursor."""
+    live = tmp_path / "events.jsonl"
+    _emit(live, [{"event_type": "quarantine", "reason": f"old-{i}"} for i in range(4)])
+    first = _page(live, query=ActivityQuery(limit=2))
+    live.write_bytes(b"")
+    _emit(live, [{"event_type": "quarantine", "reason": f"new-{i}"} for i in range(8)])
+    with pytest.raises(ApiError) as refused:
+        _page(live, query=ActivityQuery(limit=2), cursor=first["next_cursor"])
+    assert refused.value.code == "record_changed"
+    fresh = _page(live)
+    assert fresh["summary"]["total"] == 8
+    assert all(event["reason"].startswith("new-") for event in fresh["events"])

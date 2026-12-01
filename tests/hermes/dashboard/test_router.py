@@ -168,8 +168,9 @@ def test_activity_takes_an_outcome_filter(monkeypatch: Any, tmp_path: Path) -> N
     assert writer.emit({"event_type": "bypassed_disarmed", "tool": "terminal"})
     page = client.get("/api/plugins/petasos/activity?outcome=blocked,stopped").json()
     assert [event["outcome"]["code"] for event in page["events"]] == ["blocked"]
-    summary = client.get("/api/plugins/petasos/activity/summary?outcome=allowed").json()
+    summary = client.get("/api/plugins/petasos/activity?outcome=allowed").json()["summary"]
     assert (summary["total"], summary["blocked"]) == (1, 0)
+    assert client.get("/api/plugins/petasos/activity/summary").status_code == 404
     many = ",".join(f"c{i}" for i in range(30))
     refused = client.get(f"/api/plugins/petasos/activity?outcome={many}")
     assert refused.status_code == 400

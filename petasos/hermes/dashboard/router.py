@@ -15,7 +15,6 @@ from petasos.hermes.dashboard.activity import (
     ActivityQuery,
     read_event,
     read_page,
-    summarize,
 )
 from petasos.hermes.dashboard.catalog import read_settings
 from petasos.hermes.dashboard.changes import clear_overrides, preview, save_settings
@@ -69,7 +68,6 @@ def build_router() -> Any:
     router.add_route("/playground", _wrap(_playground), methods=["POST"])
     router.add_route("/playground/examples", _wrap(_examples), methods=["GET"])
     router.add_route("/activity", _wrap(_activity), methods=["GET"])
-    router.add_route("/activity/summary", _wrap(_summary), methods=["GET"])
     router.add_route("/activity/{scan_id}", _wrap(_one_event), methods=["GET"])
     return router
 
@@ -219,17 +217,6 @@ async def _activity(request: Any) -> dict[str, Any]:
         query=query,
         cursor=cursor,
         redactor=_redactor(),
-    )
-
-
-async def _summary(request: Any) -> dict[str, Any]:
-    state = load_home(active_home())
-    return summarize(
-        state.spool,
-        state.spool_rot,
-        key=state.spool_key,
-        verification=state.verification,
-        query=_query(request),
     )
 
 

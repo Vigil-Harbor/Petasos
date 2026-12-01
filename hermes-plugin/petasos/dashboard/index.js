@@ -2235,12 +2235,12 @@
       function () {
         var since = Math.floor(Date.now() / 1000) - 86400;
         var latest = beginRecent();
-        return Promise.all([call("/activity/summary" + query({ since: since })), call("/activity" + query({ limit: 20, since: since }))]).then(
-          function (answers) {
+        return call("/activity" + query({ limit: 20, since: since })).then(
+          function (body) {
             if (!latest()) return;
-            summaryState[1](answers[0]);
-            eventsState[1](answers[1].events || []);
-            skippedState[1](answers[1].skipped_lines || 0);
+            summaryState[1](body.summary);
+            eventsState[1](body.events || []);
+            skippedState[1](body.skipped_lines || 0);
             recentFailureState[1](null);
             readAtState[1](Date.now());
           },
@@ -3177,17 +3177,10 @@
         if (anchored.current || backwards) return null;
         var latest = begin();
         var live = requestNow();
-        if (!live.until) live.until = Math.floor(Date.now() / 1000);
-        var counted = Object.assign({}, live);
-        delete counted.limit;
-        return Promise.all([
-          call("/activity" + query(live)),
-          call("/activity/summary" + query({ since: live.since, until: live.until, q: filters.q })),
-          call("/activity/summary" + query(counted)),
-        ]).then(
-          function (answers) {
+        return call("/activity" + query(live)).then(
+          function (body) {
             if (!latest()) return;
-            dataState[1]({ key: filterKey, page: answers[0], options: answers[1], counts: answers[2], request: live, readAt: Date.now() });
+            dataState[1]({ key: filterKey, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
             failureState[1](null);
           },
           function (failure) {
@@ -3211,7 +3204,7 @@
       if (!last || !last.next_cursor) return;
       var key = filterKey;
       // From here the list is one reading: a refresh already under way must not
-      // replace the first page, and older pages use the same time bounds as it.
+      // replace the first page; the cursor keeps older pages within its record boundary.
       anchored.current = true;
       begin();
       loadingMore[1](true);
@@ -3229,6 +3222,10 @@
             });
           },
           function (problem) {
+            if (problem.code === "record_changed") {
+              reload("The record changed while you were reading, so the list was reloaded from the newest event.");
+              return;
+            }
             olderFailureState[1]({ key: key, failure: problem });
           }
         )
@@ -3293,10 +3290,10 @@
     );
 
     var tail = older.length ? older[older.length - 1] : page;
-    var skipped = older.reduce(function (most, chunk) {
-      return Math.max(most, chunk.skipped_lines || 0);
+    var skipped = older.reduce(function (total, chunk) {
+      return total + (chunk.skipped_lines || 0);
     }, page ? page.skipped_lines || 0 : 0);
-    var skippedWords = (older.length ? "at least " : "") + plural(skipped, "line");
+    var skippedWords = plural(skipped, "line");
     var options = data && data.options;
     var counts = data && data.counts;
     var filtered = filters.kind || filters.tool || filters.session || filters.severity || filters.q || filters.outcome;

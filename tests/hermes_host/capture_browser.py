@@ -556,6 +556,7 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     from tests.hermes_host.capture_loop import record
+    from tests.hermes_host.dashboard_activity import check_activity
     from tests.hermes_host.dashboard_current import check_current
 
     request = json.loads(sys.stdin.read() or "{}")
@@ -566,6 +567,7 @@ def main() -> None:
         "followups": followups,
         "loop": record,
         "current": check_current,
+        "activity": check_activity,
     }
     handler = handlers.get(action)
     if handler is None:
