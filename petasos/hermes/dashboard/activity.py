@@ -150,12 +150,16 @@ def read_page(
     query: ActivityQuery,
     cursor: str | None = None,
     redactor: _Redactor | None = None,
-    max_bytes: int = MAX_PAGE_BYTES,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Rows and first-page figures from one bounded read of a fixed record.
 
     Older pages retain the original file boundary. Their figures are null;
     clients retain the first page's figures, including its completeness flag.
+
+    The first page reads up to ``MAX_SUMMARY_BYTES`` so its figures cover as
+    much of the record as a count can; an older page reads up to
+    ``MAX_PAGE_BYTES``. ``max_bytes`` sets the bound for either.
     """
     limit = query.limit
     if limit < 1 or limit > MAX_LIMIT:
@@ -168,6 +172,8 @@ def read_page(
         parsed = None
     boundary = _boundary(spool, rotated) if parsed is None else parsed[3]
     position = None if parsed is None else (parsed[0], parsed[2])
+    if max_bytes is None:
+        max_bytes = MAX_SUMMARY_BYTES if parsed is None else MAX_PAGE_BYTES
     try:
         located, complete = _collect(spool, rotated, max_bytes, position, boundary)
         if not _boundary_valid(spool, rotated, boundary):

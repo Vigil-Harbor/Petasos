@@ -15,8 +15,8 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     base = str(request["url"])
     case = request["case"]
-    report: dict[str, Any] = {"errors": [], "failed_reads": 0}
-    state: dict[str, Any] = {"fail": False, "unknown": False, "secret": "signed"}
+    report: dict[str, Any] = {"errors": [], "failed_reads": 0, "status_reads": 0}
+    state: dict[str, Any] = {"fail": False, "unknown": False, "secret": "signed", "lose": False}
     sync = _playwright()
     with sync.sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
@@ -34,6 +34,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                 report["failed_reads"] += 1
                 route.fulfill(status=503, json={"detail": "Injected status read failure"})
                 return
+            report["status_reads"] += 1
             response = route.fetch()
             body = response.json()
             if state["unknown"]:
@@ -51,6 +52,12 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             route.fulfill(response=response, json=body)
 
         def write_response(route: Any) -> None:
+            if state["lose"] and route.request.method == "PUT":
+                # Hermes saves the change; only its answer is lost.
+                state["lose"] = False
+                route.fetch()
+                route.fulfill(status=502, json={"detail": "Injected lost answer"})
+                return
             response = route.fetch()
             body = response.json()
             if state["fail"] and case != "saved_pause":
@@ -139,6 +146,14 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             )
             report["banner_title"] = banner.locator(".petasos-notice-title").inner_text()
             report["banner_reason"] = banner.locator(".petasos-notice-body").inner_text()
+        elif case == "lost_answer":
+            state["lose"] = True
+            before = report["status_reads"]
+            pause()
+            report["status_reads_after_save"] = report["status_reads"] - before
+            report["checks"] = page.locator("#petasos-checks [data-petasos-state]").evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-petasos-state'))"
+            )
         else:
             pause()
             note = page.locator(".petasos-setup [role=status]")

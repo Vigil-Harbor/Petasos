@@ -1374,7 +1374,9 @@ from the agent's next tool call. When one save changes both, the sentence
 says so. If the save succeeds but status cannot be computed, the save still
 succeeds: `status` is null and `status_reason` is `status_unreadable` or
 `status_unavailable`. The tab installs settings and status from this answer
-without another status request; null status leaves the saved state unconfirmed.
+without another status request. When no status came with a settled write (a
+null status, or an answer that was lost and the settings read back), the tab
+reads the status once; if that read fails the saved state stays unconfirmed.
 
 Clearing is not a patch. Hermes's writer deep-merges a mapping and keeps
 keys the new document omits, and `None` does not replace a mapping. A list
@@ -1551,8 +1553,10 @@ rather than mixing readings.
 `skipped_lines` counts unreadable lines only in the portion consumed by this
 page; summing consecutive pages counts each once. A trailing partial line is
 left unread. The rotated sibling `<spool>.rot` is older than the live file.
-One request reads at most 1 MiB, from the boundary or the cursor, and sets
-`complete` false when older bytes remain.
+The first page reads at most 4 MB from the boundary, so its figures cover as
+much of the record as the count did when it was a separate request. An older
+page reads at most 1 MB from its cursor. Either sets `complete` false when
+older bytes remain.
 
 The first page also returns `summary` (the fully filtered figures) and `options`
 (the same figures with kind, tool, session, severity and outcome filters removed,

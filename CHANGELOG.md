@@ -12,7 +12,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - PET-310: settings writes return fresh post-write status with the saved settings,
   so the tab updates Checks without a second status request. A failed post-write
-  read reports a successful save with an explicitly unavailable status.
+  read reports a successful save with an explicitly unavailable status, and the
+  tab then reads the status once before saying the save is not re-read.
 
 - The dashboard uses the current protection reading for paused banners, scope,
   Setup notes and signing details. Failed status reads after a save no longer

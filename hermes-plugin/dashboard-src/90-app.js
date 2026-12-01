@@ -296,23 +296,34 @@ function PetasosTab() {
     [dirty]
   );
 
-  // Publish the settings and the post-write status from the same answer.
+  // Publish the settings and the post-write status from the same answer. When
+  // no status came with it (the answer was lost and the settings were read
+  // back, or Petasos could not read the status), read the status once; the
+  // promise says whether the page now holds a status from after the write.
   function onSaved(body) {
-    beginCatalog();
-    beginStatus();
-    catalogState[1](body);
-    catalogFailureState[1](null);
-    catalogReadState[1](Date.now());
-    if (body.status) {
+    if (body && body.settings) {
+      beginCatalog();
+      catalogState[1](body);
+      catalogFailureState[1](null);
+      catalogReadState[1](Date.now());
+    } else {
+      readCatalog();
+    }
+    refreshState[1](function (n) {
+      return n + 1;
+    });
+    if (body && body.status) {
+      beginStatus();
       statusState[1](body.status);
       failureState[1](null);
       checkedState[1](Date.now());
       staleState[1](null);
-    } else {
-      staleState[1]({ readAt: checkedState[0] });
+      return Promise.resolve(true);
     }
-    refreshState[1](function (n) {
-      return n + 1;
+    var readAt = checkedState[0];
+    return readStatus().then(function (read) {
+      if (!read) staleState[1]({ readAt: readAt });
+      return read;
     });
   }
 
@@ -333,8 +344,11 @@ function PetasosTab() {
             return draftAfterSave(held, sent, known);
           });
         }
-        onSaved(result.settings);
-        return result;
+        // The write stays in flight until the page holds a status from after
+        // it, so a reading from before it is never shown as current.
+        return onSaved(result.settings).then(function () {
+          return result;
+        });
       })
       .catch(function (failure) {
         failure.what = what;

@@ -145,7 +145,9 @@ def current_dashboard(petasos_wheel: Path) -> Iterator[str]:
         assert stop(board.pid)
 
 
-@pytest.mark.parametrize("case", ["scope", "signing", "saved_pause", "resume", "resume_compare"])
+@pytest.mark.parametrize(
+    "case", ["scope", "signing", "saved_pause", "lost_answer", "resume", "resume_compare"]
+)
 def test_claims_follow_the_current_reading(
     petasos_wheel: Path, current_dashboard: str, case: str
 ) -> None:
@@ -173,6 +175,11 @@ def test_claims_follow_the_current_reading(
         assert report["banner_title"] == report["verdict_title"], report
         assert report["banner_reason"] == report["verdict_reason"], report
         assert report["checks"], report
+        assert "paused" in report["checks"], report
+        assert "running" not in report["checks"], report
+    elif case == "lost_answer":
+        # No status came with the save, so the page reads it before showing Checks.
+        assert report["status_reads_after_save"] >= 1, report
         assert "paused" in report["checks"], report
         assert "running" not in report["checks"], report
     else:
