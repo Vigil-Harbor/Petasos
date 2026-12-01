@@ -40,7 +40,7 @@ start, stop, or signal any of them.
 
 Python 3.11 or newer runs the script. Hermes itself is installed on
 CPython 3.14, which is the version its dependency pins target. `uv` must
-be on `PATH`. The tag defaults to `v0.23.3`.
+be on `PATH`. The tag defaults to `v0.23.4`.
 
 ```bash
 .venv/bin/python tests/hermes_host/prepare_sandbox.py --name lane-1

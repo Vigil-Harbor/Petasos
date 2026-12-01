@@ -27,7 +27,7 @@ except ModuleNotFoundError:  # run as a script: the module sits beside this file
     from sandbox_guard import protected_directory  # type: ignore[import-not-found,no-redef]
 
 HERMES_REPO = "https://github.com/NousResearch/hermes-agent.git"
-DEFAULT_TAG = "v0.23.3"
+DEFAULT_TAG = "v0.23.4"
 NODE_VERSION = "26.13.1"
 PNPM_VERSION = "12.15.0"
 PLAYWRIGHT_VERSION = "1.56.0"
