@@ -113,6 +113,12 @@ def _development(
     color: bool,
 ) -> InstallResult:
     target = plugin_dir(home)
+    if target.is_symlink() or not target.resolve().is_relative_to(home.resolve()):
+        return InstallResult(
+            f"Nothing was written. The plugin directory {target} is a symlink "
+            "or resolves outside the selected home. Remove the link before installing.\n",
+            2,
+        )
     if tab_source() is None:
         text = (
             "Nothing was written. This copy of Petasos does not carry the files for "
