@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 _MAX_RECORDS = 1024
 _LIFETIME_S = 300.0
-_Key = tuple[str, str | None, str, str, str, str]
+_Key = tuple[str, str, str, str, str, str]
 
 
 @dataclass
@@ -69,7 +69,7 @@ class Replays:
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         return (
             session,
-            call.host_session,
+            call.host_session or "",
             call.turn_id,
             call.tool_call_id,
             canonicalize_tool_name(call.tool),
@@ -114,6 +114,16 @@ class Replays:
             and reservation.decision is None
         ):
             reservation.decision = decision
+
+    def cancel(self, key: _Key | None, reservation: _Record | None) -> None:
+        """Release only the caller's unfinished reservation, under ``lock``."""
+        if (
+            key is not None
+            and reservation is not None
+            and self._records.get(key) is reservation
+            and reservation.decision is None
+        ):
+            del self._records[key]
 
     def request(self, notice: ApprovalNotice) -> None:
         """Remember that this recorded ask actually reached a human surface."""

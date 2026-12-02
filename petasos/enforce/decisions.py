@@ -259,10 +259,11 @@ def dangerous_tool_decision(
     if pii and egress:
         top = worst(pii)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — PII to egress sink: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s — PII to egress sink: %s (%s)",
             tool_name,
             session_id,
-            top.message,
+            top.rule_id,
+            top.severity.name,
         )
         emit(
             session_id=session_id,

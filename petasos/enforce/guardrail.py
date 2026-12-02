@@ -267,6 +267,8 @@ def note_blocked(core: Core, call: ToolCall, session_id: str, *, kind: str, targ
 
 def note_answer(core: Core, notice: ApprovalNotice) -> None:
     """Remember a session answer, and record once, session, and denied."""
+    if notice.decided_by not in {None, "human"}:
+        return
     parsed = parse_rule_key(notice.pattern_key)
     if parsed is None:
         return
@@ -423,7 +425,7 @@ def _shown(core: Core, target: str) -> str:
     if not isinstance(text, str):
         text = target
     shown, _status = redact_display_text(text, 160, redact=core.host.redactor)
-    return shown or text[:160]
+    return shown
 
 
 def refused_message(tool: str) -> str:

@@ -136,7 +136,8 @@ class Core:
             if self._started or self._closed:
                 return
             self._started = True
-            self.phase = Phase.STARTING
+            if self._building or self.phase is not Phase.STARTING:
+                return
             self._observe(announce=False)
             self._thread = threading.Thread(
                 target=self._initialise, name="petasos-init", daemon=True
@@ -269,11 +270,13 @@ class Core:
         return min(60.0, max(0.05, value))
 
     def _initialise(self) -> None:
+        owns_build = False
         try:
             with self._init_lock:
                 if self.phase is not Phase.STARTING or self._closed or self._building:
                     return
                 self._building = True
+                owns_build = True
             error: str | None = None
             if self.gate is not None:
                 error = self.gate.wait()
@@ -312,7 +315,8 @@ class Core:
             self.phase = Phase.FAILED
             logger.error("Petasos initialization failed: %s", exc, exc_info=True)
         finally:
-            self._init_done.set()
+            if owns_build:
+                self._init_done.set()
 
     def _observe(self, *, announce: bool) -> None:
         if self._closed:
@@ -326,7 +330,13 @@ class Core:
             self.book.log_reload_failure(snap.error or "build failed")
             return
         engine = self.engine
-        if engine is not None and self.phase is Phase.READY:
+        pending = self._pending
+        if (
+            engine is not None
+            and self.phase is Phase.READY
+            and snap.token != self._token
+            and (pending is None or snap.token != pending.token)
+        ):
             try:
                 validate_snapshot(engine, snap.config)
             except Exception as exc:
@@ -338,12 +348,12 @@ class Core:
         self.armed = snap.armed
         self.fail_mode = snap.config.fail_mode
         self._pending = snap
-        if engine is not None and self.phase is Phase.READY:
+        if engine is not None and self.phase is Phase.READY and before_armed != snap.armed:
             record_applied_settings(self, engine.config, before_armed=before_armed)
         if announce:
             self.apply_pending(announce=True)
 
-    def apply_pending(self, *, announce: bool) -> None:
+    def apply_pending(self, *, announce: bool, wait: float = 0.0) -> None:
         """Apply the observed tree at the existing live-call or refresh boundary."""
         snap = self._pending
         engine = self.engine
@@ -356,7 +366,7 @@ class Core:
             or snap.token == self._token
         ):
             return
-        if not self.runtime.inspect.acquire(timeout=self.limits.eval_timeout_s):
+        if not self.runtime.inspect.acquire(timeout=wait):
             # A scan was still running. The settings are valid and stay pending,
             # so the next call applies them. Only a failed apply is a rejection.
             self.book.log_reload_failure("apply delayed: a scan was still running")

@@ -36,13 +36,13 @@ class Cadence:
         self._clock = clock
         self._interval = interval
         self._lock = threading.Lock()
-        self._last = 0.0
+        self._last: float | None = None
 
     def due(self) -> bool:
         """True when the interval has elapsed, and this call consumes it."""
         now = self._clock.monotonic()
         with self._lock:
-            if now - self._last < self._interval:
+            if self._last is not None and now - self._last < self._interval:
                 return False
             self._last = now
             return True
@@ -62,8 +62,8 @@ class KeyCadence:
         """True when ``key`` may log, and this call consumes that slot."""
         now = self._clock.monotonic()
         with self._lock:
-            last = self._last.get(key, 0.0)
-            if now - last < self._interval:
+            last = self._last.get(key)
+            if last is not None and now - last < self._interval:
                 return False
             self._last[key] = now
             if len(self._last) > self._cap:
@@ -96,7 +96,7 @@ class Book:
         self._cold_anon_failed = False
         self._no_arm_guard = False
         self._no_arm_uncorrelated = False
-        self._degraded_sessions: set[str] = set()
+        self._degraded_sessions: dict[str, None] = {}
         self._degraded_pending: dict[tuple[str, str, str], str] = {}
         self._eval_logged: dict[str | None, None] = {}
         self._ingest_seen: dict[tuple[str, str], None] = {}
@@ -261,7 +261,9 @@ class Book:
         with self._lock:
             session = self._degraded_pending.pop(key, None)
             if confirmed and session is not None:
-                self._degraded_sessions.add(session)
+                self._degraded_sessions[session] = None
+                if len(self._degraded_sessions) > _MAX_DEGRADED:
+                    del self._degraded_sessions[next(iter(self._degraded_sessions))]
 
     def log_reconfigured(self, logger: logging.Logger | None = None) -> None:
         """The live-change line, at most once per interval."""

@@ -81,7 +81,7 @@ class Limits:
     ``log_every_s`` is the operator-log cadence.
     """
 
-    init_wait_s: float = 2.0
+    init_wait_s: float | None = None
     eval_timeout_s: float = 15.0
     result_margin_s: float = 5.0
     log_every_s: float = 30.0
