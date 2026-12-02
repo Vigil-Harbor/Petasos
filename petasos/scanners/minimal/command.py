@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from petasos.scanners.minimal.scanner import MinimalScanner
 
 
+import json
 import re
 
 from petasos.model import (
@@ -18,6 +19,7 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
+from petasos.normalize import normalize
 
 # See docs/architecture/rationale.md, "Command detection boundaries".
 _COMMAND_PATTERNS: list[tuple[str, re.Pattern[str], float]] = [
@@ -99,11 +101,41 @@ _COMMAND_ANCHOR = re.compile(
 )
 
 
+def _json_command_views(text: str) -> tuple[str, ...]:
+    """Decode complete JSON string tokens in one pass, including nested scripts.
+
+    Projected offsets do not index the serialized input, so these are extra views.
+    A malformed token is skipped without discarding later complete tokens.
+    """
+    views: list[str] = []
+    start: int | None = None
+    escaped = False
+    for index, char in enumerate(text):
+        if start is None:
+            if char == '"':
+                start = index
+        elif escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            token = text[start : index + 1]
+            start = None
+            if "\\" not in token:
+                continue
+            try:
+                decoded = json.loads(token)
+            except ValueError:
+                continue
+            views.extend(_family_search_views(normalize(decoded)))
+    return tuple(views)
+
+
 def _check_command(
     self: MinimalScanner, normalized: NormalizedText, findings: list[ScanFinding]
 ) -> None:
     # See docs/architecture/rationale.md, "Syntactic anchor soundness".
-    views = _family_search_views(normalized)
+    views = (*_family_search_views(normalized), *_json_command_views(normalized.normalized))
     if not any(_COMMAND_ANCHOR.search(v) for v in views):
         return
     for slug, pattern, confidence in _COMMAND_PATTERNS:
