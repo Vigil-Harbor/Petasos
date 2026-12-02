@@ -14,6 +14,16 @@ from tests.scanners.semgrep.helpers import require
 from tests.scanners.semgrep.test_review_cleanup import scanner as scanner
 
 
+def _semgrep_health(pipeline: Pipeline) -> dict[str, Any]:
+    # The recorded scan outcome; the public report shows availability first.
+    slot = pipeline._semgrep_slot
+    assert slot is not None
+    return {
+        "last_ms": pipeline._last_scan_durations.get(slot),
+        "last_error": pipeline._last_scan_errors.get(slot),
+    }
+
+
 @pytest.mark.parametrize("path", ["capacity", "envelope", "closed", "success", "exception"])
 async def test_preparation_records_terminal_health_once(
     scanner: SemgrepScanner, monkeypatch: pytest.MonkeyPatch, path: str
@@ -42,8 +52,9 @@ async def test_preparation_records_terminal_health_once(
     token = require(await pipeline._prepare_semgrep("```python\neval(payload)\n```", **kwargs))
     try:
         assert seen == [token.outcome]
-        assert pipeline._last_scan_durations["semgrep"] == token.outcome.duration_ms
-        assert pipeline._last_scan_errors.get("semgrep") == token.outcome.error
+        health = _semgrep_health(pipeline)
+        assert health["last_ms"] == token.outcome.duration_ms
+        assert health["last_error"] == token.outcome.error
         expected = {
             "capacity": "semgrep.prepared_capacity",
             "envelope": "semgrep.invalid_envelope",
@@ -73,7 +84,7 @@ async def test_unavailable_projection_queue_deadline_records_health(
         monkeypatch.setattr(adapter, "time", SimpleNamespace(monotonic=lambda: next(clock, 10.0)))
         token = require(await pipeline._prepare_semgrep("eval(payload)"))
         assert token.outcome.error == "semgrep.queue_deadline"
-        assert pipeline._last_scan_errors.get("semgrep") == token.outcome.error
+        assert _semgrep_health(pipeline)["last_error"] == token.outcome.error
         await token.discard()
 
 

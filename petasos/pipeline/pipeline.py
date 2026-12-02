@@ -528,13 +528,20 @@ class Pipeline:
                 rules.injection_floor_scope,
             )
 
-        merged = merge_findings(
-            all_results, direction=direction, scope=rules.injection_floor_scope
+        standalone_tier3 = _standalone_tier3_check(
+            merge_findings(all_results, direction=direction, scope=rules.injection_floor_scope)
         )
 
-        standalone_tier3 = _standalone_tier3_check(merged)
-
-        merged = self._apply_finding_rules(merged, direction=direction)
+        # Overlaps are resolved on the severities the settings leave in force, so a
+        # finding that an override lowers cannot first evict a stronger one.
+        merged = merge_findings(
+            [
+                replace(r, findings=self._apply_finding_rules(r.findings, direction=direction))
+                for r in all_results
+            ],
+            direction=direction,
+            scope=rules.injection_floor_scope,
+        )
 
         try:
             freq_result = await self._frequency_hook(merged, session_id, weight_cap=weight_cap)
