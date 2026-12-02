@@ -441,15 +441,28 @@ def recommendations(composition: Composition, role: str | None = None) -> tuple[
         for status in composition.statuses
         if status.state == "unavailable"
     ]
+
+    def advice(capability: Capability, fallback: str) -> str:
+        return next(
+            (
+                status.reason
+                for status in composition.statuses
+                if status.state == "off" and capability in status.detects and status.reason
+            ),
+            fallback,
+        )
+
     if not _capability_active(composition, "injection"):
         lines.append(
             "No injection scanner is active. "
-            "Install the prompt-guard extra: pip install petasos[prompt-guard]."
+            + advice(
+                "injection", "Install the prompt-guard extra: pip install petasos[prompt-guard]."
+            )
         )
     if role in _PII_ROLES and not _capability_active(composition, "pii"):
         lines.append(
             f"Role {role} has no active personal-information scanner. "
-            "Install the presidio extra: pip install petasos[presidio]."
+            + advice("pii", "Install the presidio extra: pip install petasos[presidio].")
         )
     return tuple(lines)
 
