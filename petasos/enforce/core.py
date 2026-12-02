@@ -330,7 +330,13 @@ class Core:
             self.book.log_reload_failure(snap.error or "build failed")
             return
         engine = self.engine
-        if engine is not None and self.phase is Phase.READY:
+        pending = self._pending
+        if (
+            engine is not None
+            and self.phase is Phase.READY
+            and snap.token != self._token
+            and (pending is None or snap.token != pending.token)
+        ):
             try:
                 validate_snapshot(engine, snap.config)
             except Exception as exc:
@@ -342,7 +348,7 @@ class Core:
         self.armed = snap.armed
         self.fail_mode = snap.config.fail_mode
         self._pending = snap
-        if engine is not None and self.phase is Phase.READY:
+        if engine is not None and self.phase is Phase.READY and before_armed != snap.armed:
             record_applied_settings(self, engine.config, before_armed=before_armed)
         if announce:
             self.apply_pending(announce=True)
