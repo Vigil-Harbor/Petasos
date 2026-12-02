@@ -39,6 +39,7 @@ from petasos.guard.shell_parse import (
     _heredocs,
     _program,
     _python_module,
+    _python_selector,
     _Simple,
     _spelled,
     _strip_wrappers,
@@ -418,6 +419,11 @@ def _one_command(
     is not read, and is reported as too deep to inspect.
     """
     written, assignments = _strip_wrappers(command.argv)
+    if written and _program(written[0]) == "python":
+        try:
+            _python_selector(written)
+        except ValueError:
+            return GuardrailHit("settings", _UNREADABLE)
     prepared = _invocation(written, surface)
     program = _program(prepared[0]) if prepared else ""
     helping = program in {"hermes", "petasos"} and _asks_help(prepared)

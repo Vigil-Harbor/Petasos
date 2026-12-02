@@ -281,35 +281,59 @@ def _heredocs(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def _python_module(argv: tuple[str, ...]) -> tuple[str, ...] | None:
-    """The module and its arguments for Python's ``-m``, after any interpreter options.
+def _python_selector(argv: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
+    """Read interpreter options, stopping at code, a module or the first operand.
 
-    ``-m`` may be separate, joined to the module (``-mpkg``) or the last letter
-    of a cluster (``-um pkg``). ``-W`` and ``-X`` take the next word. ``-c``
-    runs code, not a module.
+    Unknown options and missing required values leave the layout unreadable.
+    Value-taking short options consume the rest of their word before another
+    option letter can be interpreted.
     """
     index = 1
     while index < len(argv):
         word = argv[index]
-        if not word.startswith("-") or word in ("-", "--") or word.startswith("--"):
-            return None
-        letters = word[1:]
-        if "m" in letters and letters.isalpha():
-            at = letters.index("m")
-            if "c" in letters[:at]:
-                return None
-            joined = letters[at + 1 :]
-            rest = argv[index + 1 :]
-            return (joined, *rest) if joined else (rest or None)
-        if letters.startswith("m"):
-            return (letters[1:], *argv[index + 1 :])
-        if letters.startswith("c"):
-            return None
-        index += 2 if word in ("-W", "-X") else 1
-    return None
+        if not word.startswith("-") or word in {"-", "--"}:
+            return "script", argv[index + (word == "--") :]
+        if word == "--check-hash-based-pycs":
+            if index + 1 >= len(argv):
+                raise ValueError("missing interpreter option value")
+            index += 2
+            continue
+        if word in {"--help", "--help-env", "--help-xoptions", "--help-all", "--version"}:
+            return "", ()
+        if word.startswith("--"):
+            raise ValueError("unknown interpreter option")
+        for at, letter in enumerate(word[1:], start=1):
+            if letter in "cmWX":
+                value = word[at + 1 :]
+                rest = index + 1
+                if not value:
+                    if rest >= len(argv):
+                        raise ValueError("missing interpreter option value")
+                    value = argv[rest]
+                    rest += 1
+                if letter in "cm":
+                    return letter, (value, *argv[rest:])
+                index = rest
+                break
+            if letter not in "bBdEhiIOPqRsSuvV":
+                raise ValueError("unknown interpreter option")
+        else:
+            index += 1
+    return "", ()
+
+
+def _python_module(argv: tuple[str, ...]) -> tuple[str, ...] | None:
+    try:
+        kind, words = _python_selector(argv)
+    except ValueError:
+        return None
+    return words if kind == "m" else None
 
 
 def _c_argument(argv: tuple[str, ...]) -> str | None:
+    if argv and _program(argv[0]) == "python":
+        kind, words = _python_selector(argv)
+        return words[0] if kind == "c" else None
     for index, word in enumerate(argv[1:], start=1):
         if word == "--":
             return None

@@ -39,3 +39,34 @@ def test_empty_option_value_keeps_following_command(tmp_path: Path, flag: str) -
 
 def test_empty_words_and_whitespace() -> None:
     assert _parse("printf  '%s' ''  \"\" end")[0].argv == ("printf", "%s", "", "", "end")
+
+
+@pytest.mark.parametrize(
+    "options", ["-Xtracemalloc", "-Wonce", "-X tracemalloc", "-W once", "-uXtracemalloc"]
+)
+def test_python_interpreter_values_do_not_hide_code(tmp_path: Path, options: str) -> None:
+    import shlex
+
+    code = (
+        f"import shutil; shutil.rmtree({str(tmp_path / 'account/guard-home/plugins/petasos')!r})"
+    )
+    assert command_hit(tmp_path, f"python3 {options} -c {shlex.quote(code)}") is not None
+    assert command_hit(tmp_path, f"python3 {options} -c 'print(1)'") is None
+    assert (
+        command_hit(tmp_path, f"python3 {options} -m hermes_cli plugins disable petasos")
+        is not None
+    )
+    assert command_hit(tmp_path, f"python3 {options} -m hermes_cli plugins list") is None
+
+
+def test_python_script_arguments_are_not_interpreter_options(tmp_path: Path) -> None:
+    code = f"print({str(tmp_path / 'account/guard-home/config.yaml')!r})"
+    import shlex
+
+    assert command_hit(tmp_path, f"python3 app.py -c {shlex.quote(code)}") is None
+    assert command_hit(tmp_path, "python3 -m pytest -c pytest.ini") is None
+
+
+@pytest.mark.parametrize("options", ["-X", "-c", "-m", "--unknown-option", "-z"])
+def test_uncertain_python_options_are_not_safe(tmp_path: Path, options: str) -> None:
+    assert command_hit(tmp_path, f"python3 {options}") is not None
