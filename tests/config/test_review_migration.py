@@ -60,3 +60,43 @@ def test_unique_padded_weight_keys_still_normalize() -> None:
     result = migrate({"frequency_weights": {" rule ": 2}})
 
     assert resolve(result.settings).config.frequency.weights == {"rule": 2.0}
+
+
+@pytest.mark.parametrize(
+    ("old", "value", "path"),
+    [
+        ("anonymize", 0, "anonymization.enabled"),
+        ("audit_enabled", 1, "audit.enabled"),
+        ("frequency_enabled", 1.0, "frequency.enabled"),
+        ("max_sessions", 10000.0, "sessions.max"),
+    ],
+)
+def test_wrong_types_equal_to_the_base_are_reported(old: str, value: object, path: str) -> None:
+    result = migrate({old: value})
+
+    assert any(f"overrides.{path}" in problem for problem in migration_problems(result))
+
+
+def test_invalid_boolean_does_not_select_a_level() -> None:
+    result = migrate(
+        {
+            "fail_mode": "closed",
+            "tier1_threshold": 10,
+            "tier2_threshold": 22,
+            "tier3_threshold": 40,
+            "presidio_score_threshold": 0.30,
+            "anonymize": 1,
+        }
+    )
+
+    assert result.settings["level"] == "balanced"
+    assert any("anonymization.enabled" in problem for problem in migration_problems(result))
+
+
+@pytest.mark.parametrize("enabled", ["true", "false", 0, 1, None])
+def test_invalid_arm_switch_is_dropped_and_reported(enabled: object) -> None:
+    result = migrate({"enabled": enabled})
+
+    assert result.settings["enabled"] is True
+    assert "enabled" in result.dropped
+    assert migration_problems(result)

@@ -183,9 +183,9 @@ _REVERSE: dict[str, str] = {
 class Migration:
     """Hold converted settings and dropped-field notes without secret values.
 
-    ``settings`` is a document ``resolve`` accepts. ``dropped`` names every key
-    that was not copied, in the order it appeared. ``notes`` says why, in that
-    same order, and never includes a secret value."""
+    ``settings`` carries invalid old leaf values for ``resolve`` to report.
+    ``dropped`` names keys that were not copied. ``notes`` explains omissions
+    and other conversion decisions, and never includes a secret value."""
 
     settings: Mapping[str, Any]
     dropped: tuple[str, ...]
@@ -297,7 +297,7 @@ def _user_level_values(section: Mapping[str, Any]) -> dict[str, Any]:
 def _match_level(section: Mapping[str, Any]) -> str:
     user = _user_level_values(section)
     for name in LEVEL_NAMES:
-        if user == _level_values(LEVELS[name].document):
+        if _same_value(user, _level_values(LEVELS[name].document)):
             return name
     return "balanced"
 
@@ -401,6 +401,21 @@ def _plain(value: object) -> object:
     return value
 
 
+def _same_value(left: object, right: object) -> bool:
+    """Compare canonical containers and their members by type as well as value."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(
+            _same_value(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _same_value(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
+
 def _pin_general_block(
     role_name: str,
     section: Mapping[str, Any],
@@ -417,7 +432,7 @@ def _pin_general_block(
 def _overrides_for(base: Mapping[str, Any], leaves: Mapping[str, object]) -> dict[str, Any]:
     overrides: dict[str, Any] = {}
     for path, value in leaves.items():
-        if _plain(value) != _plain(_get(base, path)):
+        if not _same_value(_plain(value), _plain(_get(base, path))):
             _set(overrides, path, _plain(value))
     return overrides
 
@@ -460,7 +475,9 @@ def migrate(section: Mapping[str, Any]) -> Migration:
     ``profile_name`` becomes ``role``. Level-owned fields that equal a level
     become that level; otherwise the level is ``balanced``. A value that still
     differs from what that role and level resolve to becomes an override.
-    Unknown keys and secrets are reported and not copied.
+    Invalid leaf values are retained for the caller to report with ``resolve``.
+    Unknown keys, secrets, non-text map names and a non-boolean ``enabled``
+    are reported and not copied; an invalid arm switch keeps protection on.
     """
     if not isinstance(section, Mapping):
         raise ConfigError("a petasos section must be a group of named values")
@@ -490,6 +507,10 @@ def migrate(section: Mapping[str, Any]) -> Migration:
 
     level_name = _match_level(section)
     enabled = section.get("enabled", True)
+    if type(enabled) is not bool:
+        notes.append("enabled must be true or false and was not copied; protection stays on.")
+        dropped.append("enabled")
+        enabled = True
     leaves = _explicit_leaves(section, role_name, notes, dropped)
     leaves.update(_scanner_values(section, notes, dropped))
     _pin_general_block(role_name, section, leaves, notes)
