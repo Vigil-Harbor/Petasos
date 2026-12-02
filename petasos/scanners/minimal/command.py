@@ -110,10 +110,15 @@ def _json_command_views(text: str) -> tuple[str, ...]:
     views: list[str] = []
     start: int | None = None
     escaped = False
+    previous = ""
+    json_context = False
     for index, char in enumerate(text):
         if start is None:
             if char == '"':
                 start = index
+                json_context = previous in {"", "{", "[", ":", ","}
+            elif not char.isspace():
+                previous = char
         elif escaped:
             escaped = False
         elif char == "\\":
@@ -121,7 +126,8 @@ def _json_command_views(text: str) -> tuple[str, ...]:
         elif char == '"':
             token = text[start : index + 1]
             start = None
-            if "\\" not in token:
+            previous = '"'
+            if not json_context or "\\" not in token:
                 continue
             try:
                 decoded = json.loads(token)
@@ -151,8 +157,7 @@ def _check_command(
                 continue
             if idx == 0:
                 position: Position | None = Position(start=span[0], end=span[1])
-                # Cap: bounded `[^|\n]*` runs make m.group() attacker-
-                # inflatable (cf. the base64-in-text [:50] cap).
+                # A long pipe-free segment must not inflate the finding snippet.
                 matched_text: str | None = text[span[0] : span[1]][:120]
             else:
                 position = None

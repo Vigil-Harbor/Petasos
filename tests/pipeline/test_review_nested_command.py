@@ -18,3 +18,10 @@ async def test_nested_script_line_is_detected_for_coding_job(command: str) -> No
     )
     assert not result.safe
     assert any(f.rule_id.endswith((".fetch-exec", ".decode-exec")) for f in result.findings)
+
+
+async def test_shell_assignment_preserves_literal_backslash_newline() -> None:
+    text = 'command="echo safe # comment\\nrm -rf /example/project"'
+    result = await Pipeline().inspect(text, direction="outbound")
+    assert result.safe
+    assert not any(f.finding_type == "command" for f in result.findings)

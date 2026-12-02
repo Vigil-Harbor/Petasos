@@ -55,15 +55,18 @@ async def test_overlap_preserves_injection_and_risk(override: bool) -> None:
 def test_floor_survives_stronger_overlap(floor_id: str, reverse: bool) -> None:
     floor = ScanFinding(
         rule_id=floor_id,
-        finding_type="injection",
+        finding_type="structural" if ".structural." in floor_id else "injection",
         severity=Severity.HIGH,
         confidence=0.8,
         message="floor",
         scanner_name="minimal",
-        position=Position(0, 20),
+        position=Position(1, 20) if reverse else Position(0, 20),
     )
     other = replace(
-        floor, rule_id="vendor.rule", severity=Severity.CRITICAL, position=Position(1, 10)
+        floor,
+        rule_id="vendor.rule",
+        severity=Severity.CRITICAL,
+        position=Position(0, 10) if reverse else Position(1, 10),
     )
     findings = (other, floor) if reverse else (floor, other)
     assert floor in merge_findings([ScanResult(scanner_name="mixed", findings=findings)])
