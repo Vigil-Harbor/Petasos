@@ -1,3 +1,4 @@
+# Shell command recognition, nested inspection and shared work accounting.
 """Recognize commands that change a guardrail."""
 
 from __future__ import annotations
@@ -22,11 +23,11 @@ from petasos.guard.mutations import (
     _operands,
 )
 from petasos.guard.native_shell import (
-    _NativeLimit,
     _native_parse,
     _native_reads,
     _native_script,
     _native_shell,
+    _NativeLimit,
     _passive_after,
     _ps_home,
 )
@@ -291,23 +292,28 @@ def _each_command(
     A command's Windows-path spelling (see ``_spelled``) is checked for what
     it names, not for what it runs, so it adds no nested work.
     """
-    directories = (cwd,)
-    scopes: list[tuple[str, ...]] = []
+    directories: tuple[str, ...] = (cwd,)
+    chain: tuple[str, ...] | None = None
+    scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
     for command, spelled in commands:
         if command.scope == "(":
-            scopes.append(directories)
+            scopes.append((directories, chain))
+            chain = None
+            piped = False
             continue
         if command.scope == ")":
             if scopes:
-                directories = scopes.pop()
+                directories, chain = scopes.pop()
             piped = False
             continue
+        if chain is None and command.ending in {"&&", "||"}:
+            chain = directories
         moved_directories: dict[str, None] = {}
-        for directory in directories:
+        for candidate_index, directory in enumerate(directories):
             # Candidate directories share the recognition's budget. Even commands
             # without paths cannot multiply inspection work without being charged.
-            if not owned.work.spend_words(len(command.argv) + 1):
+            if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
                 return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
                 command, owned, surface, rules, env, directory, depth=depth, plain=plain
@@ -334,7 +340,11 @@ def _each_command(
             moved_directories[moved] = None
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
-        directories = tuple(moved_directories)
+        directories = (
+            chain if command.ending == "&" and chain is not None else tuple(moved_directories)
+        )
+        if command.ending not in {"&&", "||"}:
+            chain = None
         piped = command.ending == "|"
     return None
 
@@ -454,7 +464,10 @@ def _one_command(
         except _NativeLimit:
             return GuardrailHit("settings", _TOO_LONG)
     if written and _program(written[0]) == "git":
-        directories.extend(_git_directories(written))
+        try:
+            directories.extend(_git_directories(written))
+        except _Unreadable:
+            return GuardrailHit("settings", _UNREADABLE)
     for directory in directories:
         if not directory:
             # Git's empty -C is explicitly a no-op; other missing/empty
@@ -562,7 +575,9 @@ def _git_directories(argv: tuple[str, ...]) -> list[str]:
         if not word.startswith("-") or word == "--":
             break
         if word == "-C":
-            directories.append(argv[index + 1] if index + 1 < len(argv) else "")
+            if index + 1 >= len(argv):
+                raise _Unreadable
+            directories.append(argv[index + 1])
             index += 2
         elif word.startswith("-C"):
             directories.append(word[2:])
@@ -766,30 +781,41 @@ def _native(
         pipelines = _native_parse(script, shell, env, owned.work)
     except _NativeLimit:
         return GuardrailHit("settings", _TOO_LONG)
+    directories: tuple[str, ...] = (cwd,)
     for pipeline in pipelines:
         passive = _passive_after(shell, pipeline)
         for index, (command, plain) in enumerate(pipeline):
-            argv = command.argv
-            if plain and _native_reads(shell, argv, passive[index + 1]):
-                hit = _mutation((), command.redirects, owned, env, cwd)
-            else:
-                hit = _one_command(command, owned, surface, rules, env, cwd, depth=depth)
-            evaluates = (
-                shell != "cmd" and bool(argv) and _program(argv[0]) in {"iex", "invoke-expression"}
-            )
-            if hit is None and evaluates and len(argv) > 1:
-                if depth >= _MAX_DEPTH:
-                    return GuardrailHit("settings", _TOO_DEEP)
-                rest = " ".join(argv[1:])
-                hit = _native(rest, shell, owned, surface, rules, env, cwd, depth + 1)
-            if hit is not None:
-                return hit
-            moved = _after_cd(command, owned, env, cwd, native=True)
-            if moved is None:
-                return GuardrailHit("settings", _UNREADABLE)
-            cwd = moved
-            if owned.work.spent:
-                return GuardrailHit("settings", _TOO_LONG)
+            moved_directories: dict[str, None] = {}
+            for candidate_index, directory in enumerate(directories):
+                if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
+                    return GuardrailHit("settings", _TOO_LONG)
+                argv = command.argv
+                if plain and _native_reads(shell, argv, passive[index + 1]):
+                    hit = _mutation((), command.redirects, owned, env, directory)
+                else:
+                    hit = _one_command(command, owned, surface, rules, env, directory, depth=depth)
+                evaluates = (
+                    shell != "cmd"
+                    and bool(argv)
+                    and _program(argv[0]) in {"iex", "invoke-expression"}
+                )
+                if hit is None and evaluates and len(argv) > 1:
+                    if depth >= _MAX_DEPTH:
+                        return GuardrailHit("settings", _TOO_DEEP)
+                    rest = " ".join(argv[1:])
+                    hit = _native(rest, shell, owned, surface, rules, env, directory, depth + 1)
+                if hit is not None:
+                    return hit
+                moved: str | None = directory
+                if shell != "cmd" or len(pipeline) == 1:
+                    moved = _after_cd(command, owned, env, directory, native=True)
+                if moved is None:
+                    return GuardrailHit("settings", _UNREADABLE)
+                moved_directories[directory] = None
+                moved_directories[moved] = None
+                if owned.work.spent:
+                    return GuardrailHit("settings", _TOO_LONG)
+            directories = tuple(moved_directories)
     return None
 
 

@@ -74,3 +74,39 @@ def test_repeated_start_directories_are_relative(tmp_path: Path, launcher: str) 
 def test_start_directory_does_not_change_outer_shell(tmp_path: Path) -> None:
     plugins = tmp_path / "account/guard-home/plugins"
     assert command_hit(tmp_path, f"env -C {plugins} true; rm -rf petasos") is None
+
+
+def test_pipeline_subshell_tracks_its_own_cd(tmp_path: Path) -> None:
+    plugins = tmp_path / "account/guard-home/plugins"
+    assert command_hit(tmp_path, f"true | (cd {plugins}; rm -rf petasos)") is not None
+    assert command_hit(tmp_path, f"true | (cd {plugins}); rm -rf petasos") is None
+
+
+@pytest.mark.parametrize(("shell", "separator"), [("cmd /c", "&"), ("pwsh -c", ";")])
+def test_native_failed_cd_keeps_previous_candidate(
+    tmp_path: Path, shell: str, separator: str
+) -> None:
+    plugins = tmp_path / "account/guard-home/plugins"
+    assert (
+        command_hit(
+            tmp_path, f'{shell} "cd missing-directory {separator} rm -rf petasos"', cwd=plugins
+        )
+        is not None
+    )
+    assert (
+        command_hit(
+            tmp_path, f'{shell} "cd missing-directory {separator} rm -rf ordinary"', cwd=plugins
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("launcher", ["env -C", "git -C", "pwsh -wd"])
+def test_missing_start_directory_is_not_safe(tmp_path: Path, launcher: str) -> None:
+    assert command_hit(tmp_path, launcher) is not None
+
+
+def test_background_and_list_keeps_parent_directory(tmp_path: Path) -> None:
+    plugins = tmp_path / "account/guard-home/plugins"
+    assert command_hit(tmp_path, f"cd {plugins} && true & rm -rf petasos") is None
+    assert command_hit(tmp_path, f"cd {plugins} && rm -rf petasos &") is not None

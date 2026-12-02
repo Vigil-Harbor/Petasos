@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-
 from petasos.guard.bounds import _TOO_LONG
 from tests.guard.test_review_shell_words import command_hit
 

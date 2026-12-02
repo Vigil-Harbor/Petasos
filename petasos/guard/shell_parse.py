@@ -176,6 +176,10 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
         if words or redirects:
             assignments, argv = _leading_assignments(words)
             commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments), ending))
+        elif ending == "&":
+            # A background separator can follow a closing subshell with no
+            # simple command between them. Keep its effect on the parent list.
+            commands.append(_Simple((), (), (), ending))
         words.clear()
         redirects.clear()
         redirect = False
