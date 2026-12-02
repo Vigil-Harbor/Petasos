@@ -11,7 +11,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +52,10 @@ logger = logging.getLogger("petasos.hermes.dashboard")
 MAX_CHARS = 20_000
 COMPOSE_BUDGET_S = 2.0
 SCAN_BUDGET_S = 2.0
+# A timed-out awaiter cannot stop a model build. Retain its slot until done,
+# and keep that work out of Hermes's shared executor.
+_COMPOSE_SLOT = threading.Lock()
+_COMPOSE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
 _SESSION = "petasos-playground"
 _DISPLAY_LIMIT = 500
 # A tool's name in a message when the input was text, not a tool call.
@@ -233,13 +239,25 @@ async def _try(
         raise ApiError("invalid_settings", first[1], path=first[0] or None) from exc
     specs, skipped = _registry(registry)
     paths = protected_paths if protected_paths is not None else (lambda: ())
-    try:
-        composition = await asyncio.wait_for(
-            asyncio.to_thread(compose, resolved.config, BuildContext(), registry=specs),
-            timeout=COMPOSE_BUDGET_S,
-        )
-    except TimeoutError:
-        logger.warning("playground scanner composition exceeded %ss", COMPOSE_BUDGET_S)
+    composition = None
+    reason = "Another Try it check is still starting. Using basic checks for this trial."
+    if _COMPOSE_SLOT.acquire(blocking=False):
+        try:
+            worker = _COMPOSE_EXECUTOR.submit(
+                compose, resolved.config, BuildContext(), registry=specs
+            )
+        except BaseException:
+            _COMPOSE_SLOT.release()
+            raise
+        worker.add_done_callback(lambda _done: _COMPOSE_SLOT.release())
+        pending = asyncio.wrap_future(worker)
+        pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        try:
+            composition = await asyncio.wait_for(asyncio.shield(pending), timeout=COMPOSE_BUDGET_S)
+        except TimeoutError:
+            logger.warning("playground scanner composition exceeded %ss", COMPOSE_BUDGET_S)
+            reason = "Did not finish starting within Try it's time limit."
+    if composition is None:
         return await _syntactic_only(
             resolved,
             text=text,
@@ -250,7 +268,7 @@ async def _try(
             protected_paths=paths,
             time_budget=time_budget,
             skipped=skipped,
-            reason="Did not finish starting within Try it's time limit.",
+            reason=reason,
         )
     if text is not None:
         return await _text(
