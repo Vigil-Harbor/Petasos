@@ -284,7 +284,7 @@ def coverage(
             running.append(entry)
             continue
         scanner_id = row.get("id")
-        add = f"{command('scanner add')} {scanner_id}"
+        add = command(f"scanner add {scanner_id}")
         named = isinstance(scanner_id, str) and any(line.endswith(add) for line in suggestions)
         fix = row.get("fix")
         entry["recommended"] = bool(named)

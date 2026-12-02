@@ -29,7 +29,7 @@ _HOST_ONLY = "semgrep.host_lifecycle_unavailable"
 
 
 def _add_command(scanner_id: str) -> str:
-    return f"{command('scanner add')} {scanner_id}"
+    return command(f"scanner add {scanner_id}")
 
 
 def scanner_report(

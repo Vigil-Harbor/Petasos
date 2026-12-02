@@ -13,7 +13,6 @@ from petasos.hermes.doctor_support import (
     enable_command,
     install_command,
     plugin_lists,
-    quote_path,
     version_ok,
 )
 from petasos.hermes.invocation import command
@@ -190,9 +189,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             status="fail",
             summary="The plugin directory is not Petasos's.",
             meaning="Hermes would load whatever is there instead of Petasos.",
-            next_step=(
-                f"{command('hermes install', registered=False)} --home {quote_path(home)} --force"
-            ),
+            next_step=(f"{command('hermes install', registered=False, home=home)} --force"),
         )
     forbidden = [word for word in _FORBIDDEN_INIT if word in text]
     if forbidden:

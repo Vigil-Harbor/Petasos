@@ -17,6 +17,7 @@ RELEASED_SPEC = "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petas
 RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
 
 _REGISTERED: ContextVar[bool] = ContextVar("petasos_registered_invocation", default=False)
+_ADVICE_HOME: ContextVar[Path | None] = ContextVar("petasos_advice_home", default=None)
 
 
 @contextmanager
@@ -29,12 +30,27 @@ def invocation(*, registered: bool) -> Iterator[None]:
         _REGISTERED.reset(token)
 
 
+@contextmanager
+def advice_home(home: Path | None) -> Iterator[None]:
+    """Name ``home`` in every command printed inside the block.
+
+    Set when the operator pointed a command at a home or a profile, so the
+    next command it suggests acts on the same one. ``None`` leaves commands
+    as they are, which is right when Hermes or the environment chose the home.
+    """
+    token = _ADVICE_HOME.set(home)
+    try:
+        yield
+    finally:
+        _ADVICE_HOME.reset(token)
+
+
 def command(
     tail: str,
     *,
     registered: bool | None = None,
     registered_available: bool = True,
-    home: Path | None = None,
+    home: Path | Literal[False] | None = None,
 ) -> str:
     """Format a standalone command tail, retaining its arguments unchanged.
 
@@ -43,6 +59,11 @@ def command(
     change removes that command, doctor can use the Python running Petasos now.
     Install repairs instead name the published and checkout routes explicitly.
     """
+    if home is None:
+        home = _ADVICE_HOME.get()
+    elif home is False:
+        # The caller names the home another way, such as an environment variable.
+        home = None
     if home is not None:
         tail += f" --home {quote_path(home)}"
     if _REGISTERED.get() if registered is None else registered:

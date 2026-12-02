@@ -90,7 +90,7 @@ def _build(
     registry: tuple[ScannerSpec, ...],
 ) -> Report:
     document, read_problem = read_config(home / "config.yaml")
-    pin_checks, pin_detail, effective = pin_report(document)
+    pin_checks, pin_detail, effective = pin_report(document, home=home)
     if read_problem is None:
         document = effective
     hermes = hermes_view_fn()

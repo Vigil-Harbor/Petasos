@@ -41,9 +41,7 @@ def join_reasons(parts: list[str]) -> str:
 
 def install_command(home: Path, *, registered_available: bool = True) -> str:
     """The install command for ``home``."""
-    return command(
-        f"hermes install --home {quote_path(home)}", registered_available=registered_available
-    )
+    return command("hermes install", home=home, registered_available=registered_available)
 
 
 def enable_command(home: Path) -> str:
@@ -60,13 +58,16 @@ def enable_command(home: Path) -> str:
 def refresh_command(home: Path) -> str:
     """The command that admits a saved development wheel through Hermes."""
     if os.name == "nt":
-        return f"{command('hermes refresh', registered=True)}, with HERMES_HOME set to {home}"
-    return f"HERMES_HOME={quote_path(home)} {command('hermes refresh', registered=True)}"
+        refresh = command("hermes refresh", registered=True, home=False)
+        return f"{refresh}, with HERMES_HOME set to {home}"
+    return (
+        f"HERMES_HOME={quote_path(home)} {command('hermes refresh', registered=True, home=False)}"
+    )
 
 
 def migrate_command(home: Path) -> str:
     """The migrate command for ``home``."""
-    return f"{command('config migrate')} --home {quote_path(home)}"
+    return command("config migrate", home=home)
 
 
 def at_path(document: object, path: str) -> object:

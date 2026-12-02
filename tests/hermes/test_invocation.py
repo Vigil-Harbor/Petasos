@@ -11,7 +11,7 @@ import pytest
 
 from petasos.hermes.commands import _parser, install_registered_cli, main, run_registered
 from petasos.hermes.doctor import examine
-from petasos.hermes.invocation import RELEASED_COMMAND, command, invocation
+from petasos.hermes.invocation import RELEASED_COMMAND, command, invocation, quote_path
 from petasos.scanners.registry import REGISTRY, BuildContext
 from tests.hermes.conftest import enabled_config, healthy_home, write_config
 
@@ -58,10 +58,12 @@ def test_doctor_advice_follows_the_entry_point(
     assert code == report["exit_code"]
     prefix = "hermes petasos" if registered else "petasos"
     scanner = next(row for row in report["detail"]["scanners"] if row["id"] == "prompt_guard")
-    assert scanner["fix"] == f"{prefix} scanner add prompt_guard"
+    # The operator named the home, so each suggested command names it too.
+    named = f" --home {quote_path(home)}"
+    assert scanner["fix"] == f"{prefix} scanner add prompt_guard{named}"
     checks = {row["id"]: row for row in report["checks"]}
     assert checks["scanner_semgrep"]["next_step"] == (
-        f"{prefix} config set scanners.semgrep.enabled off"
+        f"{prefix} config set scanners.semgrep.enabled off{named}"
     )
     assert command("doctor") == "petasos doctor"
     library_report = examine(home, home_reason="test", registry=registry)
@@ -127,3 +129,16 @@ def test_host_commands_keep_flags_and_restore_context(verb: str) -> None:
         assert command("doctor") == "hermes petasos doctor"
         raise RuntimeError("restore on failure")
     assert command(tail) == f"petasos {tail}"
+
+
+def test_a_plain_doctor_run_names_no_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hermes or the environment chose the home, so a plain command reaches it."""
+    home = healthy_home(tmp_path, monkeypatch)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    code = main(["doctor", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == report["exit_code"]
+    for row in report["detail"]["scanners"]:
+        assert "--home" not in str(row.get("fix") or "")

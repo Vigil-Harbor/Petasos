@@ -7,14 +7,15 @@ The words a person reads are produced by ``doctor``, ``install``, and
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from typing import Any
 
 from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor import examine, render_json, render_text
 from petasos.hermes.install import install_plugin, refresh_plugin
+from petasos.hermes.invocation import advice_home, invocation
 from petasos.hermes.invocation import command as advice_command
-from petasos.hermes.invocation import invocation
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
 from petasos.hermes.scanners_cmd import change_scanner
@@ -30,6 +31,27 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         code = exc.code
         return 2 if code is None else int(code)
+    with _advice_for(args):
+        return _dispatch(args, parser)
+
+
+def _advice_for(args: argparse.Namespace) -> contextlib.AbstractContextManager[None]:
+    """Make suggested commands name the home or profile this command was given.
+
+    Nothing is added when the operator named neither: Hermes or the environment
+    chose the home, and a plain command reaches the same one.
+    """
+    home = getattr(args, "home", None)
+    profile = getattr(args, "profile", None)
+    chosen = None
+    if home is not None or profile is not None:
+        # A target that cannot be resolved is reported by the command itself.
+        with contextlib.suppress(Exception):
+            chosen, _reason = resolve_target(home=home, profile=profile)
+    return advice_home(chosen)
+
+
+def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     command = getattr(args, "command", None)
     if command == "doctor":
         return _doctor(args)
@@ -411,6 +433,11 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
 @invocation(registered=True)
 def run_registered(args: argparse.Namespace) -> int:
     """Run the subcommand Hermes parsed for ``hermes petasos``. Return the exit status."""
+    with _advice_for(args):
+        return _dispatch_registered(args)
+
+
+def _dispatch_registered(args: argparse.Namespace) -> int:
     command = getattr(args, "petasos_command", None)
     if command == "doctor":
         return _doctor(args)
