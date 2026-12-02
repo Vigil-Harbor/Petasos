@@ -579,6 +579,18 @@ def test_new_api_refusals_remain_visible_and_preserve_only_confirmed_readings(
     ), report
 
 
+@pytest.mark.parametrize("case", ["unknown_secrets", "unknown_status_secrets"])
+def test_unknown_secret_readings_do_not_repeat_old_claims(
+    petasos_wheel: Path, current_dashboard: str, case: str
+) -> None:
+    """Unread secrets and settings stay unknown until fresh reads succeed."""
+    report = run_browser(
+        petasos_wheel, {"action": "current", "url": current_dashboard, "case": case}, timeout=120
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
 def test_unknown_activity_outcomes_keep_the_api_label_and_neutral_style(
     petasos_wheel: Path, activity_dashboard: str
 ) -> None:
@@ -586,6 +598,19 @@ def test_unknown_activity_outcomes_keep_the_api_label_and_neutral_style(
     report = run_browser(
         petasos_wheel,
         {"action": "current", "url": activity_dashboard, "case": "unknown_outcome"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_unknown_signing_secrets_are_not_presented_as_absent(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Unread secrets cannot turn an unavailable signature check into a setup claim."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unknown_signing"},
         timeout=120,
     )
     assert report["errors"] == [], report

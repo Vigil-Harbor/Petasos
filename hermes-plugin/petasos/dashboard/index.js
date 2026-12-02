@@ -2564,7 +2564,14 @@
     var signing = props.signing || {};
     var openState = useState(false);
     if (!integrity) return null;
-    if (integrity.mode === "off" && props.secretSet) {
+    if (integrity.mode === "off" && props.secretState === "unknown") {
+      return h(
+        Notice,
+        { tone: "warning", title: "Signing state is not known" },
+        "The profile's secrets could not be read, so this page cannot confirm whether new records are signed."
+      );
+    }
+    if (integrity.mode === "off" && props.secretState === "set") {
       return h(
         Notice,
         { tone: "warning", title: "Signatures cannot be checked" },
@@ -3543,7 +3550,7 @@
         ? h(IntegrityNotice, {
             integrity: listIntegrity,
             signing: props.status.record_signing,
-            secretSet: Boolean(props.status.secrets && props.status.secrets.session_secret === "set"),
+            secretState: props.detailsCurrent === false ? "unknown" : (props.status.secrets && props.status.secrets.session_secret) || "unknown",
           })
         : null,
       !list
@@ -5764,6 +5771,9 @@
       return row.origin === "override";
     }).length;
     var secrets = catalog.secrets || {};
+    var statusSecrets = props.status.secrets || {};
+    var sessionSecret = statusSecrets.session_secret === "unknown" ? "unknown" : secrets.session_secret;
+    var hashKey = statusSecrets.hash_key === "unknown" ? "unknown" : secrets.hash_key;
     var sessionCheck = props.detailsCurrent && ((props.status.doctor && props.status.doctor.checks) || []).filter(function (check) {
       return check.id === "session_secret";
     })[0];
@@ -5852,15 +5862,17 @@
             "Session secret",
             !props.detailsCurrent
               ? "The current signing state could not be confirmed. Check the protection state again."
-              : secrets.session_secret !== "set"
-                ? "Not set. Activity records are not signed."
-                : props.status.record_signing && props.status.record_signing.signed
+              : sessionSecret !== "set" && sessionSecret !== "unset"
+                ? "Not known. The profile's secrets could not be read."
+                : sessionSecret === "unset"
+                  ? "Not set. Activity records are not signed."
+                  : props.status.record_signing && props.status.record_signing.signed
                   ? "Set and usable. New activity records are signed; Activity shows whether each one still matches."
                   : sessionCheck && (sessionCheck.status === "warn" || sessionCheck.status === "fail")
                     ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
                     : "Set. Petasos has not confirmed whether it can sign new activity records.",
           ],
-          ["Hash key", secrets.hash_key === "set" ? "Set." : "Not set. Only needed to hide personal details as fingerprints."],
+          ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The profile’s secrets could not be read."],
         ],
       }),
       h("p", { className: "petasos-help" }, "The session secret and hash key live in the profile's .env file and are never shown here."),

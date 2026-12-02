@@ -14,32 +14,35 @@ from tests.hermes_host.dashboard_server import TOKEN
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
-        "api_refusal",
-        "clipboard_failure",
-        "comparison",
-        "disclosure_targets",
-        "dotted_key",
-        "examples",
-        "fragment",
-        "invalid_unquiet",
-        "link_text",
-        "mapping_error",
+        "trial_keys",
+        "refused_pause",
+        "refused_resume",
+        "refused_keep",
         "page_reload",
         "page_reload_before_newest",
         "page_roundtrip",
-        "pause_trial",
         "pending_refresh",
-        "refused_keep",
-        "refused_pause",
-        "refused_resume",
-        "setup_preview",
+        "examples",
+        "fragment",
+        "comparison",
         "signatures",
-        "superseded_pending_status",
+        "mapping_error",
+        "invalid_unquiet",
+        "dotted_key",
+        "setup_preview",
         "superseded_status",
-        "trial_keys",
-        "unknown_outcome",
+        "superseded_pending_status",
+        "pause_trial",
+        "link_text",
         "unknown_range",
+        "disclosure_targets",
+        "clipboard_failure",
+        "api_refusal",
+        "unknown_secrets",
+        "unknown_status_secrets",
         "unreadable_settings",
+        "unknown_outcome",
+        "unknown_signing",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -259,7 +262,39 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "api_refusal":
+        if case == "unknown_signing":
+
+            def unknown_secret_status(route: Any) -> None:
+                response = route.fetch()
+                body = response.json()
+                body["secrets"] = {"session_secret": "unknown", "hash_key": "unknown"}
+                route.fulfill(response=response, json=body)
+
+            def unknown_integrity(route: Any) -> None:
+                response = route.fetch()
+                body = response.json()
+                integrity = {
+                    "mode": "off",
+                    "label": "Signature status is not known",
+                    "reason": "The secrets could not be read.",
+                }
+                body["integrity"] = integrity
+                if body.get("summary"):
+                    body["summary"]["integrity"] = integrity
+                route.fulfill(response=response, json=body)
+
+            page.route(re.compile(r"/api/plugins/petasos/status(?:\?|$)"), unknown_secret_status)
+            page.route(re.compile(r"/api/plugins/petasos/activity\?"), unknown_integrity)
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            _open(page, base, "activity", "?range=all")
+            notices = " ".join(page.locator(".petasos-view .petasos-notice").all_text_contents())
+            report["correct"] = (
+                "not known" in notices.lower()
+                and "Records are not signed yet" not in notices
+                and "A session secret is set" not in notices
+            )
+        elif case == "api_refusal":
             reset = page.request.put(
                 base + "/api/plugins/petasos/settings",
                 headers={"X-Hermes-Session-Token": TOKEN},

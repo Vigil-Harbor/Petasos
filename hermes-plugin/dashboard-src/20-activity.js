@@ -168,7 +168,14 @@ function IntegrityNotice(props) {
   var signing = props.signing || {};
   var openState = useState(false);
   if (!integrity) return null;
-  if (integrity.mode === "off" && props.secretSet) {
+  if (integrity.mode === "off" && props.secretState === "unknown") {
+    return h(
+      Notice,
+      { tone: "warning", title: "Signing state is not known" },
+      "The profile's secrets could not be read, so this page cannot confirm whether new records are signed."
+    );
+  }
+  if (integrity.mode === "off" && props.secretState === "set") {
     return h(
       Notice,
       { tone: "warning", title: "Signatures cannot be checked" },
@@ -1147,7 +1154,7 @@ function Activity(props) {
       ? h(IntegrityNotice, {
           integrity: listIntegrity,
           signing: props.status.record_signing,
-          secretSet: Boolean(props.status.secrets && props.status.secrets.session_secret === "set"),
+          secretState: props.detailsCurrent === false ? "unknown" : (props.status.secrets && props.status.secrets.session_secret) || "unknown",
         })
       : null,
     !list
