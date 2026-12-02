@@ -502,6 +502,9 @@ async def _tool(
         timed_out = True
         evaluated = None
         logger.warning("playground tool check exceeded %ss", time_budget)
+    if pipeline.result is not None and "CancelledError" in pipeline.result.errors:
+        timed_out = True
+        evaluated = None
     findings: tuple[ScanFinding, ...] = ()
     deferred_to: str | None = None
     host_refuses = False
@@ -588,7 +591,7 @@ async def _tool(
         timed_out,
         redactor,
     )
-    body["checks_incomplete"] = _errored(pipeline.result)
+    body["checks_incomplete"] = timed_out or _errored(pipeline.result)
     if deferred_to is not None:
         body["outcome"] = {
             "code": "allow",
