@@ -53,6 +53,8 @@ class _Simple:
     argv: tuple[str, ...]
     redirects: tuple[str, ...]
     assignments: tuple[tuple[str, str], ...]
+    ending: str = ""
+    scope: str = ""
 
 
 def _strip_wrappers(
@@ -161,12 +163,12 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             return
         words.append(word)
 
-    def finish_command() -> None:
+    def finish_command(ending: str = "") -> None:
         nonlocal redirect
         finish_word()
         if words or redirects:
             assignments, argv = _leading_assignments(words)
-            commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments)))
+            commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments), ending))
         words.clear()
         redirects.clear()
         redirect = False
@@ -223,11 +225,13 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             index += 1
             continue
         if text.startswith("&&", index) or text.startswith("||", index):
-            finish_command()
+            finish_command(text[index : index + 2])
             index += 2
             continue
         if char in {";", "|", "&", "(", ")", "`"}:
-            finish_command()
+            finish_command(char)
+            if char in {"(", ")"}:
+                commands.append(_Simple((), (), (), scope=char))
             index += 1
             continue
         if char in {">", "<"}:

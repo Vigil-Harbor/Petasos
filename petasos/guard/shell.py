@@ -289,28 +289,51 @@ def _each_command(
     A command's Windows-path spelling (see ``_spelled``) is checked for what
     it names, not for what it runs, so it adds no nested work.
     """
+    directories = (cwd,)
+    scopes: list[tuple[str, ...]] = []
+    piped = False
     for command, spelled in commands:
-        hit = _one_command(command, owned, surface, rules, env, cwd, depth=depth, plain=plain)
-        if hit is None and spelled is not None:
+        if command.scope == "(":
+            scopes.append(directories)
+            continue
+        if command.scope == ")":
+            if scopes:
+                directories = scopes.pop()
+            piped = False
+            continue
+        moved_directories: dict[str, None] = {}
+        for directory in directories:
+            # Candidate directories share the recognition's budget. Even commands
+            # without paths cannot multiply inspection work without being charged.
+            if not owned.work.spend_words(len(command.argv) + 1):
+                return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
-                spelled,
-                owned,
-                surface,
-                rules,
-                env,
-                cwd,
-                depth=depth,
-                plain=plain,
-                checks_only=True,
+                command, owned, surface, rules, env, directory, depth=depth, plain=plain
             )
-        if hit is not None:
-            return hit
-        moved = _after_cd(command, owned, env, cwd)
-        if moved is None:
-            return GuardrailHit("settings", _UNREADABLE)
-        cwd = moved
-        if owned.work.spent:
-            return GuardrailHit("settings", _TOO_LONG)
+            if hit is None and spelled is not None:
+                hit = _one_command(
+                    spelled,
+                    owned,
+                    surface,
+                    rules,
+                    env,
+                    directory,
+                    depth=depth,
+                    plain=plain,
+                    checks_only=True,
+                )
+            if hit is not None:
+                return hit
+            isolated = piped or command.ending in {"|", "&"}
+            moved = directory if isolated else _after_cd(command, owned, env, directory)
+            if moved is None:
+                return GuardrailHit("settings", _UNREADABLE)
+            moved_directories[directory] = None
+            moved_directories[moved] = None
+            if owned.work.spent:
+                return GuardrailHit("settings", _TOO_LONG)
+        directories = tuple(moved_directories)
+        piped = command.ending == "|"
     return None
 
 

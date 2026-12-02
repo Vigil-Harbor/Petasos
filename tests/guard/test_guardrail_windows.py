@@ -188,7 +188,9 @@ def test_a_spelling_adds_no_nested_work(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(shell, "_one_command", counting)
     command = "cd C:a\\b; python -c \"import os; os.system('cd C:c\\\\d; echo ok')\""
     assert _recognize(tmp_path, "terminal", {"command": command}) is None
-    assert judged.count(("echo", "ok")) == 1
+    # Each cd may fail: the outer and inner scripts each have two candidate
+    # directories. The spelling itself still adds no nested reading.
+    assert judged.count(("echo", "ok")) == 4
 
 
 @pytest.mark.parametrize(
