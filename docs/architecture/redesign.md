@@ -679,7 +679,9 @@ class Enforcer:
     def start(self) -> None                          # background init, returns at once
     def settle(self, timeout: float = 30.0) -> bool  # optional wait until init finishes
     def tool_call(self, call: ToolCall) -> Decision
-    def tool_result(self, call: ToolCall, result: object) -> str | None
+    def tool_result(
+        self, call: ToolCall, result: object, *, timeout: float | None = None
+    ) -> str | None
     def tool_finished(self, call: ToolCall, result: str = "", *, duration_ms: int = 0) -> None
     def session_started(self, session_id: str = "") -> None
     def subagent_started(self, child: str, parent: str) -> None
@@ -927,8 +929,15 @@ Consequences for the adapter and the enforcer:
 - The enforcer's own time limits sit below the host's, so a slow scan becomes
   a Petasos decision under `fail_mode` and not a host timeout followed by a
   minute of blanket blocking.
-- `tool_result` catches everything and always returns a string, because the
-  host fails open there.
+- `tool_result` catches everything and never raises, because the host fails
+  open there. It returns `None` for a result it leaves unchanged and a string
+  when it adds a notice; the original text is always kept in full. A scan that
+  fails or runs out of time adds the "scan unavailable" notice. The adapter
+  passes each result a cap of four fifths of the host's current hook timeout,
+  read on every call, so the scan wait ends before the host's limit whatever
+  `scanners.timeout_seconds` says; when that timeout cannot be read the host's
+  default is used. (Corrected 2026-12-02: this point first said a string is
+  always returned, and no cap existed.)
 - `HostInfo.host_id` is the stable product id `petasos`. Hermes does not
   expose an installation id, and a hash of the home would change the session
   token when the profile changes.
@@ -1161,9 +1170,11 @@ own package, decided after the order in which Hermes runs plugin hooks and
 its own gate has been run and observed, not read.
 
 One collision needs no decision: when two plugins both rewrite a tool
-result, Hermes keeps the first in load order, and its bundled
-`security-guidance` plugin loads before Petasos. `doctor` warns when both
-are enabled.
+result, Hermes keeps the first in load order. Plugins with no dependency
+between them load in alphabetical order of their keys, so `petasos` loads
+before the bundled `security-guidance` plugin and Petasos's note is the one
+kept. `doctor` names both when both are enabled. (Corrected 2026-12-02: this
+paragraph first had the order reversed.)
 
 The order has been run and the overlap measured in
 `docs/architecture/hermes-command-overlap.md`. The decisions dated November

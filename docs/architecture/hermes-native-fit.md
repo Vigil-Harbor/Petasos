@@ -61,8 +61,10 @@ Do not:
   separate Plugins group under Documentation. `tab.position: after:skills`
   only orders that group.
 - Do not assume a `transform_tool_result` string is shown. The first string
-  in registration order wins, and the bundled `security-guidance` plugin
-  sorts before `petasos`.
+  in registration order wins. `petasos` sorts before the bundled
+  `security-guidance` plugin, so beside that plugin Petasos's string is kept;
+  a plugin whose key sorts earlier would take its place. (Corrected
+  2026-12-02: this point first had the two the wrong way round.)
 - Do not re-prompt, or silently allow, a command Hermes has already decided.
   A second allow-list next to `command_allowlist` will confuse the user who
   pressed Always.
@@ -100,7 +102,7 @@ off.
 | Session score and three tiers | Nothing. Delegation has iteration and concurrency caps, not a risk score. | Keep. |
 | Sub-agent lineage and fan-out budget | Partial. `delegation.max_spawn_depth` (default 1), `max_concurrent_children` (default 10), `oneshot_max_children` (default 2), `subagent_auto_approve` (default false, auto-deny). | Keep lineage and the score-tied budget. Do not add a second depth cap. Read Hermes's depth and the auto-approve flag in `doctor` so the user sees one story. |
 | Egress fence and source taint | Partial around the edges only: `security.website_blocklist`, SSRF in `tools/url_safety.py`, credential-upload patterns on curl/wget, and the Docker egress proxy. No memory of "this span came from a tool result". | Keep taint. Defer URL policy and sandbox credential isolation. |
-| Tool-result annotation | Partial. `security-guidance` annotates writes. Hermes does not annotate reads or web pages. | Keep for ingested content. A string return can be dropped: first `transform_tool_result` string wins (`model_tools.py` lines 873–887), and plugins with no dependency edge load alphabetically (`plugins_manifest.py` lines 280–283). `security-guidance` is before `petasos`. |
+| Tool-result annotation | Partial. `security-guidance` annotates writes. Hermes does not annotate reads or web pages. | Keep for ingested content. A string return can be dropped: first `transform_tool_result` string wins (`model_tools.py` lines 873–887), and plugins with no dependency edge load alphabetically (`plugins_manifest.py` lines 280–283). `petasos` is before `security-guidance` (corrected 2026-12-02). |
 | Approval observation | Hermes owns the prompt, the choices (once / session / always), the timeout, and `command_allowlist`. Hooks `pre_approval_request` and `post_approval_response` are observers. They do not run when nobody is attached. | Keep the record. Do not draw a second approval UI. Do not honour a standing "always" for a guardrail change; Hermes will store one if the user presses Always, and Petasos has to make that key unable to match another session. |
 | Audit events and alerting | `agent.log` in the dashboard Logs page, `hermes doctor`, supply-chain advisories, approval history (`hermes approvals suggest`). No decision spool. | Keep the spool and the Petasos tab. Do not copy events into `agent.log` as the user-facing log. |
 | Self-modification detection | Partial. File tools hard-deny credentials and some Hermes state, and approval-gate `config.yaml` rather than deny it (`agent/file_safety.py` lines 243–250). Nothing stops `hermes plugins disable`, safe mode, or a hook-timeout edit. | Keep, aimed at the switches in host-facts section 7. For `never`, pin the keys in the managed config instead of a Petasos password. |
