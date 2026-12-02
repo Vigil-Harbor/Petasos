@@ -487,12 +487,18 @@ def register(ctx: PluginContext) -> None:
             reg = _Registration(key, enforcer, source, ctx)
             _registrations[key] = reg
             created = True
-        reg.context = ctx
-        if not _already_bound(ctx):
-            reg.attach(ctx)
-            attached = True
-        if created:
-            reg.enforcer.start()
+        try:
+            reg.context = ctx
+            if not _already_bound(ctx):
+                reg.attach(ctx)
+                attached = True
+            if created:
+                reg.enforcer.start()
+        except Exception:
+            if created:
+                del _registrations[key]
+                reg.enforcer.close()
+            raise
     if created or attached:
         _log_resolution()
         if created:
