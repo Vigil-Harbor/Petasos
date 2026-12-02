@@ -232,3 +232,85 @@ def test_records_signed_with_an_earlier_key_are_unverified_and_unchanged(tmp_pat
     assert page["events"][0]["integrity"]["status"] == "failed"
     assert "earlier key" in page["events"][0]["integrity"]["meaning"]
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "choice,code",
+    [("once", "approved"), ("session", "approved"), ("deny", "declined"), ("timeout", "declined")],
+)
+def test_real_sequence_with_host_call_ids(tmp_path: Path, choice: str, code: str) -> None:
+    """The records as a host that supplies call ids writes them, a second call interleaved."""
+    from petasos.config.layers import resolve
+    from petasos.config.secrets import Secrets
+    from petasos.enforce import (
+        ApprovalNotice,
+        Approve,
+        Enforcer,
+        HostInfo,
+        SettingsSnapshot,
+        ToolCall,
+    )
+    from petasos.enforce.events import EventSpool
+
+    path = tmp_path / "events"
+    protected = tmp_path / "config.yaml"
+    resolved = resolve({})
+    enforcer = Enforcer(
+        lambda: SettingsSnapshot(armed=True, config=resolved.config, secrets=Secrets(), token=1),
+        host=HostInfo(
+            approve_directive=True,
+            protected_paths=lambda: frozenset({str(protected)}),
+            redactor=lambda value, **_kw: value,
+        ),
+        events=EventSpool(str(path)),
+    )
+    enforcer.start()
+    assert enforcer.settle(10)
+
+    def write(call_id: str) -> ToolCall:
+        return ToolCall(
+            tool="write_file",
+            args={"path": str(protected), "content": "hello"},
+            session="conversation",
+            tool_call_id=call_id,
+            turn_id="turn-" + call_id,
+        )
+
+    try:
+        first = enforcer.tool_call(write("call-1"))
+        assert isinstance(first, Approve)
+        notice = ApprovalNotice(
+            command="<write_file> (plugin approval rule)",
+            session_id="conversation",
+            pattern_key="plugin_rule:" + first.rule_key,
+            tool_call_id="call-1",
+            turn_id="turn-call-1",
+        )
+        enforcer.approval_requested(notice)
+        # Another attempt lands before the person answers the first.
+        second = enforcer.tool_call(write("call-2"))
+        assert isinstance(second, Approve)
+        from dataclasses import replace
+
+        enforcer.approval_answered(replace(notice, choice=choice, decided_by="human"))
+    finally:
+        enforcer.close()
+    page = read_page(
+        path, path.with_suffix(".rot"), key=None, verification="", query=ActivityQuery()
+    )
+    attempts = {
+        row["tool_call_id"]: row
+        for row in page["events"]
+        if row["event_type"] == "selfmod_attempt"
+    }
+    assert attempts["call-1"]["outcome"]["code"] == code
+    # The unanswered second attempt is still waiting; it must not borrow the answer.
+    assert attempts["call-2"]["outcome"]["code"] not in {"approved", "declined", "outcome_unknown"}
+
+
+def test_an_unanswered_host_prompt_is_not_a_person_refusing(tmp_path: Path) -> None:
+    page = _read(
+        tmp_path / "events",
+        [dict(event_type="approval", phase="response", choice="timeout", session_id="c")],
+    )
+    assert page["events"][0]["outcome"] == {"code": "declined", "label": "Approval timed out"}

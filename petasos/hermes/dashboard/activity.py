@@ -630,7 +630,11 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
             "approval",
             "deferred",
         }:
-            calls.setdefault(key, record)
+            # The host's prompt carries the call's id too. It says a person was
+            # asked; the guardrail record says what came of it, so that one wins.
+            held = calls.get(key)
+            if held is None or (kind == "guardrail" and held.get("event_type") == "approval"):
+                calls[key] = record
     return found
 
 

@@ -167,6 +167,9 @@ def outcome(
         if _text(event.get("phase")) == "request":
             return {"code": "asked", "label": "Asked a person"}
         choice = _text(event.get("choice")).lower()
+        if choice == "timeout":
+            # Nobody answered; that is not a person refusing.
+            return {"code": "declined", "label": "Approval timed out"}
         if choice in _DECLINED:
             return {"code": "declined", "label": "Person said no"}
         if choice in _APPROVED:
