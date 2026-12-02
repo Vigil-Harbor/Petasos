@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 _MAX_BRACES = 64
 _GLOB = re.compile(r"[*?\[]")
-_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+_BRACES = re.compile(r"\{([^{}]*)\}")
 _BASH_DRIVE = re.compile(r"/(?:(?:cygdrive|mnt)/)?([A-Za-z])(/.*)?")
 _DRIVE_PREFIX = re.compile(r"[A-Za-z]:")
 # A drive's administrative share on this machine: //localhost/C$/x is C:/x.
@@ -168,7 +168,11 @@ def _match_path(
     # variables, so two words that expand alike can still name different paths.
     # A brace group can join a name to the text after it, so names are read from
     # each brace reading.
-    named = {name for variant in _brace_variants(raw) for name in _VAR_NAME.findall(variant)}
+    try:
+        variants = _brace_variants(raw)
+    except _BraceLimit:
+        return GuardrailHit("settings", _TOO_LONG)
+    named = {name for variant in variants for name in _VAR_NAME.findall(variant)}
     key: _SeenKey = (
         raw,
         tuple(sorted((name, env.get(name)) for name in named)),
@@ -186,7 +190,9 @@ def _match_path(
     if not owned.work.spend_path(len(raw) + len(cwd) + 16):
         return GuardrailHit("settings", _TOO_LONG)
     try:
-        found: GuardrailHit | None = _find_path(raw, owned, env, cwd, above=above, hedge=hedge)
+        found: GuardrailHit | None = _find_path(
+            variants, owned, env, cwd, above=above, hedge=hedge
+        )
     except _Unreadable:
         owned.work.unreadable = True
         found = GuardrailHit("settings", _UNREADABLE)
@@ -210,7 +216,7 @@ def _match_path(
 
 
 def _find_path(
-    raw: str,
+    variants: list[str],
     owned: _Owned,
     env: Mapping[str, str],
     cwd: str,
@@ -218,9 +224,9 @@ def _find_path(
     above: bool,
     hedge: bool,
 ) -> GuardrailHit | None:
-    if not raw.strip():
-        return None
-    for variant in _brace_variants(raw):
+    for variant in variants:
+        if not variant.strip():
+            continue
         for candidate in _expand_path(variant, env, cwd, hedge=hedge):
             located = _kind_of(candidate, owned)
             if located is not None:
@@ -236,19 +242,32 @@ def _find_path(
     return None
 
 
+class _BraceLimit(ValueError):
+    """A word's complete brace expansion exceeds the inspection limit."""
+
+
 def _brace_variants(word: str) -> list[str]:
-    """``a/{b,c}`` as ``a/b`` and ``a/c``. A word with no such group is itself."""
+    """Expand at most 64 complete readings, checking fan-out before copying.
+
+    The pattern has one non-overlapping character class, so an unterminated
+    group costs one scan. At most 64 bounded expansion steps can copy a word.
+    """
     pending = [word]
     done: list[str] = []
-    while pending and len(done) + len(pending) <= _MAX_BRACES:
+    while pending:
         item = pending.pop()
-        match = _BRACES.search(item)
+        match = next((m for m in _BRACES.finditer(item) if "," in m.group(1)), None)
         if match is None:
             done.append(item)
             continue
-        for option in match.group(1).split(","):
-            pending.append(item[: match.start()] + option + item[match.end() :])
-    return done + pending
+        group = match.group(1)
+        count = group.count(",") + 1
+        if len(done) + len(pending) + count > _MAX_BRACES:
+            raise _BraceLimit
+        prefix, suffix = item[: match.start()], item[match.end() :]
+        for option in group.split(","):
+            pending.append(prefix + option + suffix)
+    return done
 
 
 def _holds(candidate: str, owned: _Owned) -> str | None:

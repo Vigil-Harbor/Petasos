@@ -33,7 +33,7 @@ _WRAPPERS = frozenset(
 )
 # A wrapper option that takes the next word as its value.
 _WRAPPER_VALUES = {
-    "env": frozenset({"-u", "-C"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
     "nice": frozenset({"-n"}),
     "sudo": frozenset({"-u", "-g"}),
     "timeout": frozenset({"-s", "-k"}),
@@ -45,7 +45,7 @@ _DQ_ESCAPED = frozenset({"$", "`", '"', "\\", "\n"})
 # a line break, a quote, another backslash, a separator or a redirect.
 _SHELL_SPECIAL = frozenset(" \t\n'\"\\;|&()`<>")
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
-_HEREDOC_OPEN = re.compile(r"""<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1""")
+_HEREDOC_OPEN = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2""")
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,10 +53,12 @@ class _Simple:
     argv: tuple[str, ...]
     redirects: tuple[str, ...]
     assignments: tuple[tuple[str, str], ...]
+    ending: str = ""
+    scope: str = ""
 
 
 def _strip_wrappers(
-    argv: tuple[str, ...],
+    argv: tuple[str, ...], *, directories: list[str] | None = None
 ) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
     assignments: list[tuple[str, str]] = []
     # An index, not a shorter copy per word: a long chain of wrappers stays linear.
@@ -76,6 +78,13 @@ def _strip_wrappers(
         while index < len(argv) and argv[index].startswith("-") and argv[index] != "-c":
             flag = argv[index]
             index += 1
+            if program == "env" and directories is not None:
+                if flag in {"-C", "--chdir"}:
+                    directories.append(argv[index] if index < len(argv) else "")
+                elif flag.startswith("--chdir="):
+                    directories.append(flag.partition("=")[2])
+                elif flag.startswith("-C"):
+                    directories.append(flag[2:])
             if flag in valued and index < len(argv):
                 index += 1
         if program == "timeout" and index < len(argv):
@@ -143,28 +152,34 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
     redirects: list[str] = []
     buf: list[str] = []
     quote = ""
+    started = False
     redirect = False
     index = 0
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect
-        if not buf and not quote:
+        nonlocal redirect, started
+        if not started:
             return
         word = "".join(buf)
         buf.clear()
+        started = False
         if redirect:
             redirects.append(word)
             redirect = False
             return
         words.append(word)
 
-    def finish_command() -> None:
+    def finish_command(ending: str = "") -> None:
         nonlocal redirect
         finish_word()
         if words or redirects:
             assignments, argv = _leading_assignments(words)
-            commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments)))
+            commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments), ending))
+        elif ending == "&":
+            # A background separator can follow a closing subshell with no
+            # simple command between them. Keep its effect on the parent list.
+            commands.append(_Simple((), (), (), ending))
         words.clear()
         redirects.clear()
         redirect = False
@@ -203,10 +218,12 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
                 index += 1
                 continue
             if nxt != "\n":
+                started = True
                 buf.append(nxt)
             index += 2
             continue
         if char in {"'", '"'}:
+            started = True
             quote = char
             index += 1
             continue
@@ -219,19 +236,25 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             index += 1
             continue
         if text.startswith("&&", index) or text.startswith("||", index):
-            finish_command()
+            finish_command(text[index : index + 2])
             index += 2
             continue
         if char in {";", "|", "&", "(", ")", "`"}:
-            finish_command()
+            finish_command(char)
+            if char in {"(", ")"}:
+                commands.append(_Simple((), (), (), scope=char))
             index += 1
             continue
         if char in {">", "<"}:
             finish_word()
+            heredoc = text.startswith("<<", index)
             while index < length and text[index] in {">", "<", "&", "|"}:
+                index += 1
+            if heredoc and text[index : index + 1] == "-":
                 index += 1
             redirect = char == ">"
             continue
+        started = True
         buf.append(char)
         index += 1
     if quote:
@@ -267,44 +290,72 @@ def _heredocs(text: str) -> list[tuple[str, str]]:
         if opened is None:
             index += 1
             continue
-        tag = opened.group(2)
+        tag = opened.group(3)
+        tabs = bool(opened.group(1))
         end = index + 1
-        while end < len(lines) and lines[end].strip() != tag:
+        while end < len(lines) and (lines[end].lstrip("\t") if tabs else lines[end]) != tag:
             end += 1
-        found.append((lines[index], "\n".join(lines[index + 1 : end])))
+        body = lines[index + 1 : end]
+        found.append(
+            (lines[index], "\n".join(line.lstrip("\t") if tabs else line for line in body))
+        )
         index = end + 1
     return found
 
 
-def _python_module(argv: tuple[str, ...]) -> tuple[str, ...] | None:
-    """The module and its arguments for Python's ``-m``, after any interpreter options.
+def _python_selector(argv: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
+    """Read interpreter options, stopping at code, a module or the first operand.
 
-    ``-m`` may be separate, joined to the module (``-mpkg``) or the last letter
-    of a cluster (``-um pkg``). ``-W`` and ``-X`` take the next word. ``-c``
-    runs code, not a module.
+    Unknown options and missing required values leave the layout unreadable.
+    Value-taking short options consume the rest of their word before another
+    option letter can be interpreted.
     """
     index = 1
     while index < len(argv):
         word = argv[index]
-        if not word.startswith("-") or word in ("-", "--") or word.startswith("--"):
-            return None
-        letters = word[1:]
-        if "m" in letters and letters.isalpha():
-            at = letters.index("m")
-            if "c" in letters[:at]:
-                return None
-            joined = letters[at + 1 :]
-            rest = argv[index + 1 :]
-            return (joined, *rest) if joined else (rest or None)
-        if letters.startswith("m"):
-            return (letters[1:], *argv[index + 1 :])
-        if letters.startswith("c"):
-            return None
-        index += 2 if word in ("-W", "-X") else 1
-    return None
+        if not word.startswith("-") or word in {"-", "--"}:
+            return "script", argv[index + (word == "--") :]
+        if word == "--check-hash-based-pycs":
+            if index + 1 >= len(argv):
+                raise ValueError("missing interpreter option value")
+            index += 2
+            continue
+        if word in {"--help", "--help-env", "--help-xoptions", "--help-all", "--version"}:
+            return "", ()
+        if word.startswith("--"):
+            raise ValueError("unknown interpreter option")
+        for at, letter in enumerate(word[1:], start=1):
+            if letter in "cmWX":
+                value = word[at + 1 :]
+                rest = index + 1
+                if not value:
+                    if rest >= len(argv):
+                        raise ValueError("missing interpreter option value")
+                    value = argv[rest]
+                    rest += 1
+                if letter in "cm":
+                    return letter, (value, *argv[rest:])
+                index = rest
+                break
+            if letter not in "bBdEhiIOPqRsSuvV":
+                raise ValueError("unknown interpreter option")
+        else:
+            index += 1
+    return "", ()
+
+
+def _python_module(argv: tuple[str, ...]) -> tuple[str, ...] | None:
+    try:
+        kind, words = _python_selector(argv)
+    except ValueError:
+        return None
+    return words if kind == "m" else None
 
 
 def _c_argument(argv: tuple[str, ...]) -> str | None:
+    if argv and _program(argv[0]) == "python":
+        kind, words = _python_selector(argv)
+        return words[0] if kind == "c" else None
     for index, word in enumerate(argv[1:], start=1):
         if word == "--":
             return None

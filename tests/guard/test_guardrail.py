@@ -1493,7 +1493,10 @@ def test_a_hash_argument_in_an_argv_list_is_kept(
     ["hermes plugins disable ''\\\n#x petasos", "hermes plugins disable '' \\\n#x petasos"],
 )
 def test_a_line_continuation_before_a_hash_word_keeps_it(tmp_path: Path, command: str) -> None:
-    assert [s.argv for s in _parse(command)] == [("hermes", "plugins", "disable", "#x", "petasos")]
+    empty = ("",) if "'' " in command else ()
+    assert [s.argv for s in _parse(command)] == [
+        ("hermes", "plugins", "disable", *empty, "#x", "petasos")
+    ]
     hit = _hit(tmp_path, "terminal", {"command": command})
     assert hit is not None and hit.kind == "plugin", command
 

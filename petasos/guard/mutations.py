@@ -105,7 +105,8 @@ _INTERPRETERS = frozenset(
         "sed",
     }
 )
-_COPY_DEST_FLAGS = frozenset({"-t", "--target-directory"})
+_COPY_TARGETS = frozenset({"cp", "mv", "install", "ln"})
+_COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St"}
 # PowerShell read cmdlets. A write cmdlet in the same command is not a read.
 _PS_READS = frozenset(
     {
@@ -268,6 +269,8 @@ def _copy_hit(
 
 def _copy_ends(argv: tuple[str, ...]) -> tuple[str | None, list[str], bool]:
     """Destination, sources, and whether the source is deleted afterwards."""
+    program = _program(argv[0])
+    target_options = program in _COPY_TARGETS
     positionals: list[str] = []
     destination: str | None = None
     removes_source = False
@@ -283,15 +286,26 @@ def _copy_ends(argv: tuple[str, ...]) -> tuple[str | None, list[str], bool]:
             continue
         if word.startswith("--") and "=" in word:
             flag, value = word.split("=", 1)
-            if flag in _COPY_DEST_FLAGS:
+            if target_options and flag == "--target-directory":
                 destination = value
             index += 1
             continue
-        if word in _COPY_DEST_FLAGS and index + 1 < len(argv):
+        if target_options and word == "--target-directory" and index + 1 < len(argv):
             destination = argv[index + 1]
             index += 2
             continue
         if word.startswith("-"):
+            if not word.startswith("--"):
+                for at, letter in enumerate(word[1:], start=1):
+                    if letter not in _COPY_SHORT_VALUES.get(program, ""):
+                        continue
+                    value = word[at + 1 :]
+                    if not value and index + 1 < len(argv):
+                        index += 1
+                        value = argv[index]
+                    if letter == "t":
+                        destination = value
+                    break
             index += 1
             continue
         positionals.append(word)

@@ -11,11 +11,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from petasos.guard import shell
 from petasos.guard.guardrail import recognize
 from petasos.guard.paths import _native_drive, _owned
 from petasos.guard.shell import _heredoc_hit
-from petasos.guard.shell_parse import _parse, _program, _Simple, _spelled
+from petasos.guard.shell_parse import _parse, _program, _spelled
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
@@ -171,24 +170,16 @@ def test_a_reading_that_adds_python_keeps_the_other_interpreter_check(tmp_path: 
     assert hit.kind == "settings"
 
 
-def test_a_spelling_adds_no_nested_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A spelling is checked for what it names, not for what it runs.
-
-    Both levels hold a drive-letter word. With a second reading of each whole
-    text, each ending in its own directory, the inner ``echo ok`` was judged
-    four times.
-    """
-    judged: list[tuple[str, ...]] = []
-    original = shell._one_command
-
-    def counting(command: _Simple, *args: object, **kwargs: object) -> GuardrailHit | None:
-        judged.append(command.argv)
-        return original(command, *args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(shell, "_one_command", counting)
+def test_nested_drive_spellings_keep_directory_candidates(tmp_path: Path) -> None:
+    """Nested drive spellings inspect benign and protected operations correctly."""
     command = "cd C:a\\b; python -c \"import os; os.system('cd C:c\\\\d; echo ok')\""
     assert _recognize(tmp_path, "terminal", {"command": command}) is None
-    assert judged.count(("echo", "ok")) == 1
+    hit = _recognize(
+        tmp_path,
+        "terminal",
+        {"command": command.replace("echo ok", "rm $HERMES_HOME/config.yaml")},
+    )
+    assert hit is not None and hit.kind == "settings"
 
 
 @pytest.mark.parametrize(
