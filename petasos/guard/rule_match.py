@@ -62,6 +62,9 @@ def _targets(positionals: list[str]) -> list[str]:
     return positionals
 
 
+_ARTIFACT_ENDINGS = (".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip")
+
+
 def _names_plugin(word: str, name: str, *, distribution: bool = False) -> bool:
     """True when ``word`` names the plugin, everything, or a source for it.
 
@@ -81,8 +84,11 @@ def _names_plugin(word: str, name: str, *, distribution: bool = False) -> bool:
         head = _NAME_END.split(piece, maxsplit=1)[0].removesuffix(".git")
         if distribution:
             head = re.sub(r"[-_.]+", "-", head)
-        artifact = piece.endswith((".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip"))
-        if head == wanted or (artifact and re.match(re.escape(wanted) + r"-\d", head)):
+        # A version after the name still names it in a file or a directory
+        # (``petasos-1.2.tar.gz``, ``./petasos-1.2``). A bare word of that shape
+        # is another distribution's name.
+        versioned = "/" in folded or piece.endswith(_ARTIFACT_ENDINGS)
+        if head == wanted or (versioned and re.match(re.escape(wanted) + r"-\d", head)):
             return True
     return False
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE, _UNWORKED
-from petasos.guard.paths import _match_path, _Owned
+from petasos.guard.paths import _match_path, _Owned, normalize_path_text
 from petasos.guard.shell_parse import _program
 from petasos.guard.surface import GuardrailHit
 
@@ -62,6 +62,13 @@ _HOME_CALL = re.compile(r"(?:pathlib\.)?Path\.home\(\)")
 _JOIN_OPERATOR = re.compile(r"\s*([+/])\s*")
 _COMMA = re.compile(r"\s*,\s*")
 _JOIN_END = re.compile(r"""\s*\)""")
+# Literal names that follow an unread part of a join call or a Path chain.
+_TAIL_JOIN = re.compile(r"""(?:\s*,\s*(['"])[^'"\\\n]+\1){2,}\s*\)""")
+_TAIL_DIVIDE = re.compile(r"""(?:\s*/\s*(['"])[^'"\\\n]+\1){2,}""")
+_TAIL_NAME = re.compile(r"""(['"])([^'"\\\n]+)\1""")
+_TAIL_WINDOW = 512
+# A known prefix this close above a protected path can only be heading for it.
+_NEAR_PARENTS = 2
 # What follows a path given to ``open``: no mode, or a literal one.
 _OPEN_TAIL = re.compile(r"""\s*(?:\)|,\s*(?:(['"])([^'"]*)\1\s*)?\))""")
 _PATH_READ_TAIL = re.compile(r"\s*\)\s*\.(?:" + "|".join(sorted(_PATH_READ_METHODS)) + r")\s*\(")
@@ -311,7 +318,14 @@ def _path_atom(code: str, start: int, env: Mapping[str, str]) -> tuple[str | Non
 def _joined_path_uses(
     code: str, owned: _Owned, env: Mapping[str, str], cwd: str
 ) -> list[tuple[int, int, GuardrailHit]]:
-    """Resolve explicit join calls and Path chains, with bounded prefix work."""
+    """Resolve explicit join calls and Path chains, with bounded prefix work.
+
+    A chain whose parts are all known is checked as the path it builds. A part
+    that cannot be read is a change only when the chain points at something
+    protected: the known prefix reaches a protected path, or the literal names
+    after it spell the end of one. Building a path from a variable is ordinary
+    code, so any other unknown part is left alone.
+    """
     found: list[tuple[int, int, GuardrailHit]] = []
     at = 0
     while (match := _PATH_START.search(code, at)) is not None:
@@ -320,13 +334,14 @@ def _joined_path_uses(
         if not is_join and built is not None and _JOIN_OPERATOR.match(code, cursor) is None:
             at = max(match.end(), cursor)
             continue
+        prefix: str | None = None
         while built is not None:
             operator = (_COMMA if is_join else _JOIN_OPERATOR).match(code, cursor)
             if operator is None:
                 break
             part, cursor = _path_atom(code, operator.end(), env)
             if part is None:
-                built = None
+                prefix, built = built, None
                 break
             if not owned.work.spend_path(len(built) + len(part) + 1):
                 found.append((match.start(), cursor, GuardrailHit("settings", _TOO_LONG)))
@@ -336,21 +351,66 @@ def _joined_path_uses(
                 if not is_join and operator.group(1) == "+"
                 else str(Path(built) / part)
             )
-        if is_join:
+        if is_join and built is not None:
             closing = _JOIN_END.match(code, cursor)
             if closing is None:
-                built = None
+                prefix, built = built, None
             else:
                 cursor = closing.end()
-        hit = (
-            GuardrailHit("settings", _UNREADABLE)
-            if built is None
-            else _match_path(built, owned, env, cwd)
-        )
+        if built is not None:
+            hit = _match_path(built, owned, env, cwd)
+        else:
+            hit = _unread_join(code, cursor, prefix, owned, env, cwd, is_join=is_join)
         if hit is not None:
             found.append((match.start(), cursor, hit))
         at = max(match.end(), cursor)
     return found
+
+
+def _unread_join(
+    code: str,
+    cursor: int,
+    prefix: str | None,
+    owned: _Owned,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    is_join: bool,
+) -> GuardrailHit | None:
+    """Whether a chain with a part that cannot be read still points at a protected path."""
+    if prefix is not None and _reaches_protected(prefix, owned, env, cwd):
+        return GuardrailHit("settings", _UNREADABLE)
+    # The literal names written after the unread part, on the same line.
+    end = code.find("\n", cursor, cursor + _TAIL_WINDOW)
+    window = code[cursor : cursor + _TAIL_WINDOW if end < 0 else end]
+    tail = (_TAIL_JOIN if is_join else _TAIL_DIVIDE).search(window)
+    if tail is None:
+        return None
+    names = [name for _quote, name in _TAIL_NAME.findall(tail.group())]
+    if not owned.work.spend_path(sum(len(name) + 1 for name in names)):
+        return GuardrailHit("settings", _TOO_LONG)
+    wanted = Path(os.path.normcase(os.path.join(*names))).parts
+    if len(wanted) < 2:
+        return None
+    for entry in owned.paths:
+        if Path(entry).parts[-len(wanted) :] == wanted:
+            return GuardrailHit("settings", _UNREADABLE)
+    return None
+
+
+def _reaches_protected(prefix: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
+    """True when ``prefix`` is protected, holds a protected path, or sits just above one."""
+    if _match_path(prefix, owned, env, cwd, above=True, hedge=False) is not None:
+        return True
+    try:
+        base = Path(normalize_path_text(os.path.join(cwd, prefix)))
+    except (OSError, ValueError):
+        return True
+    for entry in owned.paths:
+        parents = Path(entry).parents
+        if base in parents[:_NEAR_PARENTS]:
+            return True
+    return False
 
 
 def _outer_uses(

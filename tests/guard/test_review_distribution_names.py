@@ -56,3 +56,13 @@ def test_distribution_name_uses_python_normalization(tmp_path: Path, name: str) 
         )
         is not None
     )
+
+
+@pytest.mark.parametrize("source", ["./petasos-1.2", "/tmp/src/petasos-1.2/", "../petasos-0.5.0"])
+def test_versioned_source_directory_still_names_the_distribution(
+    tmp_path: Path, source: str
+) -> None:
+    assert (
+        recognize("terminal", {"command": f"pip install {source}"}, environ={}, cwd=str(tmp_path))
+        is not None
+    )
