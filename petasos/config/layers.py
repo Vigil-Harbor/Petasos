@@ -416,7 +416,7 @@ SETTING_HELP: Final[Mapping[str, str]] = MappingProxyType(
         "level": "How soon Petasos blocks a conversation whose warning signs add up.",
         "overrides": (
             "Your own changes on top of the job and strictness, as a JSON object "
-            "keyed by setting path."
+            'nested by group, for example {"anonymization": {"enabled": true}}.'
         ),
     }
 )

@@ -776,12 +776,13 @@ def _got(value: object) -> str:
 
 
 def _unknown(key: str, names: Sequence[str]) -> str:
+    nested = " Write nested settings as nested maps." if "." in key else ""
     suggestion = _suggest(key, names)
     if suggestion is not None:
-        return f'unknown setting "{key}". Did you mean "{suggestion}"?'
+        return f'unknown setting "{key}". Did you mean "{suggestion}"?' + nested
     if len(names) <= 12:
-        return f'unknown setting "{key}". Expected one of {", ".join(names)}.'
-    return f'unknown setting "{key}".'
+        return f'unknown setting "{key}". Expected one of {", ".join(names)}.' + nested
+    return f'unknown setting "{key}".' + nested
 
 
 def _suggest(word: str, names: Sequence[str]) -> str | None:
