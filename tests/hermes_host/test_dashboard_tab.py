@@ -1,0 +1,644 @@
+"""The Petasos tab loads in a real Hermes dashboard and every view renders.
+
+Skipped unless ``PETASOS_HERMES_SANDBOX`` names a prepared sandbox. The
+browser is the sandbox's own (``<sandbox>/shot``; see ``capture_round.py``).
+Without it the test is skipped with that reason.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from tests.hermes_host.capture_round import run_browser
+from tests.hermes_host.client import sandbox_env
+from tests.hermes_host.dashboard_server import start, stop
+from tests.hermes_host.demo_home import prepare, prepare_trial
+from tests.hermes_host.marks import requires_hermes_sandbox
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+pytestmark = requires_hermes_sandbox
+
+_LABELS = {
+    "overview": "Overview",
+    "activity": "Activity",
+    "tryit": "Try it",
+    "settings": "Settings",
+}
+
+
+@pytest.fixture(scope="module")
+def tab_report(petasos_wheel: Path) -> Iterator[dict[str, Any]]:
+    """One demonstration home, one dashboard, one browser pass over every view."""
+    sandbox = petasos_wheel
+    if not (sandbox / "shot" / "bin" / "python").is_file():
+        pytest.skip(f"no browser environment at {sandbox / 'shot'}; see capture_round.py")
+    dist = sandbox / "src" / "hermes-agent" / "hermes_cli" / "web_dist" / "index.html"
+    if not dist.is_file():
+        pytest.fail(f"dashboard bundle is missing: {dist}")
+    home = Path(prepare(sandbox, "tab")["home"])
+    board = start(sandbox, home)
+    try:
+        yield run_browser(sandbox, {"action": "check", "url": board.url}, timeout=300)
+    finally:
+        assert stop(board.pid), f"dashboard {board.pid} is still running"
+
+
+def test_no_script_error_and_no_failed_api_call(tab_report: dict[str, Any]) -> None:
+    """The tab's script runs cleanly and every Petasos API call it makes succeeds."""
+    assert tab_report["errors"] == []
+    assert tab_report["failed"] == []
+
+
+@pytest.mark.parametrize("view", sorted(_LABELS))
+def test_each_view_renders_content(tab_report: dict[str, Any], view: str) -> None:
+    """Each view is selected, finished loading, and shows real content."""
+    seen = tab_report["views"][view]
+    assert seen["selected"].lower().startswith(_LABELS[view].lower()), seen
+    assert seen["loading"] is False, seen
+    assert seen["chars"] > 200, seen
+
+
+@pytest.mark.parametrize("view", sorted(_LABELS))
+def test_each_view_takes_and_gives_focus_well(tab_report: dict[str, Any], view: str) -> None:
+    """Tab reaches the view's controls, shows a ring on each, and moves on past them.
+
+    A view that grabs focus when it opens, a control that takes focus without a
+    visible ring, or a trap that keeps Tab inside the tab fails here.
+    """
+    focus = tab_report["focus"][view]
+    assert focus["stolen"] is False, focus
+    assert focus["entered"] is True, focus
+    assert focus["distinct"] >= 4, focus
+    assert focus["invisible"] == [], focus
+    assert focus["left"] is True, focus
+
+
+def test_a_paused_tab_shows_no_check_running(tab_report: dict[str, Any]) -> None:
+    """While protection is paused, no check anywhere in the tab is drawn as running.
+
+    The Overview's Checks panel and Try it's list of checks both draw a
+    check's state from the API's operating value. Paused through the tab's
+    own button, neither may show a check running, and no sentence may say
+    the checks always run.
+    """
+    paused = tab_report["paused"]
+    assert paused["overview"], paused
+    assert "running" not in paused["overview"], paused
+    assert "paused" in paused["overview"], paused
+    assert paused["tryit"], paused
+    assert "checked" not in paused["tryit"], paused
+    assert "paused" in paused["tryit"], paused
+    assert "always run" not in paused["overview_text"].lower()
+    assert "These apply when protection resumes." in paused["overview_text"]
+    assert "Every rule is on" not in paused["overview_text"]
+
+
+def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> None:
+    """Overview, Activity and the search fields use the words the API serves."""
+    overview = tab_report["views"]["overview"]["text"]
+    activity = tab_report["views"]["activity"]["text"]
+    folded = overview.casefold()
+    assert "uses every built-in rule" in folded
+    assert "open." in folded
+    assert "fresh approval" in folded
+    assert "pinned" not in folded
+    assert "pinning" not in folded
+    assert "attempt to change settings was not stopped" not in folded
+    assert "attempt to change settings were not stopped" not in folded
+    assert "show changed settings" not in folded
+    assert "setting changes not stopped" not in folded
+    assert "Nobody could be asked" in activity
+    assert "not allowed to change its own guardrails" in activity
+    assert "Changed " in activity
+    assert "No approval for a guardrail change was live" in activity
+    assert "signatures verified" in activity
+    assert "Signed ·" not in activity
+    assert "Conversation risk" in activity
+    assert "No rule" in activity
+    assert tab_report["activity_search"] == {
+        "label": "Search activity",
+        "placeholder": "Search activity",
+    }
+    assert tab_report["settings_search"] == {
+        "label": "Search settings",
+        "placeholder": "Search settings",
+    }
+    tryit = tab_report["views"]["tryit"]["text"]
+    assert "adds no Activity record" in tryit
+
+
+@pytest.fixture(scope="module")
+def current_dashboard(petasos_wheel: Path) -> Iterator[str]:
+    """A separate home for saves and injected read failures, with a usable test key."""
+    home = Path(prepare(petasos_wheel, "current-reading", populate=False)["home"])
+    (home / ".env").write_text("PETASOS_SESSION_SECRET=Y3VycmVudC1yZWFkaW5n\n")
+    board = start(petasos_wheel, home)
+    try:
+        yield board.url
+    finally:
+        assert stop(board.pid)
+
+
+@pytest.mark.parametrize(
+    "case", ["scope", "signing", "saved_pause", "lost_answer", "resume", "resume_compare"]
+)
+def test_claims_follow_the_current_reading(
+    petasos_wheel: Path, current_dashboard: str, case: str
+) -> None:
+    """Read failures after real saves cannot pass earlier details off as current."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": case},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    if case == "scope":
+        assert report["current_rows"], report
+        assert report["unknown_rows"] == [], report
+        assert report["recovered_rows"] == report["current_rows"], report
+    elif case == "signing":
+        assert report["write_has_status"] is False, report
+        # Missing, failed, usable and unread are different evidence states.
+        assert len({report[key] for key in ("signed", "failed", "absent", "stale")}) == 4, report
+        assert report["recovered"] == report["signed"], report
+        assert report["after_save"] == report["signed"], report
+        assert report["failed_reads"] > 0, report
+    elif case == "saved_pause":
+        assert report["write_has_status"] is True, report
+        assert report["failed_reads"] > 0, report
+        assert report["banner_title"] == report["verdict_title"], report
+        assert report["banner_reason"] == report["verdict_reason"], report
+        assert report["checks"], report
+        assert "paused" in report["checks"], report
+        assert "running" not in report["checks"], report
+    elif case == "lost_answer":
+        # No status came with the save, so the page reads it before showing Checks.
+        assert report["status_reads_after_save"] >= 1, report
+        assert "paused" in report["checks"], report
+        assert "running" not in report["checks"], report
+    else:
+        assert report["failed_reads"] > 0, report
+        assert report["paused_setup_notes"], report
+        assert report["saved_setup_notes"] == [], report
+        assert report["recovered_setup_notes"] == [], report
+        assert report["result_retained"], report
+        if case == "resume_compare":
+            assert report["paused_live_note"] not in report["stale_live_notes"], report
+        else:
+            assert report["paused_result_notices"], report
+            assert not set(report["paused_result_notices"]) & set(
+                report["stale_result_notices"]
+            ), report
+
+
+def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
+    """Both themes and widths show the API's hidden text, score, limits and version."""
+    home = prepare_trial(petasos_wheel)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "followups", "url": board.url}, timeout=300)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert len(report["states"]) == 4
+    for state in report["states"]:
+        assert state["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
+        assert "conversation risk" in state["result"].casefold()
+        assert "This input alone scores 0: normal." in state["result"]
+        assert "closer watch at 15" in state["result"]
+        assert "blocked at 30" in state["result"]
+        assert "stopped at 50" in state["result"]
+        assert "fades with time" in state["result"]
+        assert "Petasos 0." in state["version"]
+        assert state["overflow"] is False
+        assert state["check_rows"][1] > state["check_rows"][0]
+        assert state["focus"]["entered"] is True
+        assert state["focus"]["left"] is True
+        assert state["focus"]["invisible"] == []
+
+
+def test_readme_loop_records_real_results_without_adding_activity(
+    petasos_wheel: Path, tmp_path: Path
+) -> None:
+    """The capture raises input risk, preserves the spool, and encodes a readable loop."""
+    pillow = subprocess.run(
+        [
+            str(petasos_wheel / "bin" / "with-sandbox"),
+            str(petasos_wheel / "shot" / "bin" / "python"),
+            "-c",
+            "import PIL.Image",
+        ],
+        env=sandbox_env(None),
+        capture_output=True,
+        check=False,
+    )
+    if pillow.returncode:
+        pytest.skip("README loop needs Pillow in sandbox/shot; see the harness README")
+    home = Path(prepare(petasos_wheel, "readme-loop-test")["home"])
+    spool = home / "petasos-enforcement.jsonl"
+    before = spool.read_bytes()
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(
+            petasos_wheel,
+            {
+                "action": "loop",
+                "url": board.url,
+                "out": str(tmp_path / "frames"),
+                "asset": str(tmp_path / "loop.webp"),
+            },
+            timeout=300,
+        )
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["overflow"] is False
+    assert report["states"][0]["findings"] == []
+    assert report["states"][1]["findings"]
+    assert report["states"][1]["risk"]["score"] > report["states"][0]["risk"]["score"]
+    assert report["activity_events"] > 0
+    assert spool.read_bytes() == before
+    assert (report["width"], report["height"]) == (900, 720)
+    assert report["frames"] > 50
+    assert 10_000 <= report["duration_ms"] <= 20_000
+    assert report["loop"] == 0
+    assert report["bytes"] < 4_000_000
+
+
+def test_activity_uses_one_reading_and_adds_each_pages_unreadable_lines(
+    petasos_wheel: Path,
+) -> None:
+    """Rows, count and list signatures load together; older pages add exact corruption counts."""
+    home = Path(prepare(petasos_wheel, "activity-reading")["home"])
+    spool = home / "petasos-enforcement.jsonl"
+    # Insert corrupt lines without changing any signed event's bytes.
+    spool.write_bytes(
+        b"".join(line + b"\nunreadable\n" for line in spool.read_bytes().splitlines())
+    )
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "activity", "url": board.url}, timeout=120)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == [], report
+    assert report["total"] > 2, report
+    assert report["shown_count"] == report["count_after_older"] == report["total"], report
+    assert report["signature_shown"], report
+    assert report["older_has_figures"] is False, report
+    assert report["shown_skipped"] == report["expected_skipped"] > report["initial_skipped"], (
+        report
+    )
+
+
+@pytest.mark.parametrize("key", ["__proto__", "constructor", "prototype"])
+def test_trial_settings_refuse_object_internals(
+    petasos_wheel: Path, current_dashboard: str, key: str
+) -> None:
+    """Linked and typed settings cannot write outside the staged settings tree."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "trial_keys", "key": key},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["polluted"] is False, report
+    assert report["linked_disabled"] is True, report
+    assert report["typed_disabled"] is True, report
+    assert report["problem"], report
+
+
+@pytest.mark.parametrize("control", ["pause", "resume", "keep"])
+def test_refused_controls_show_the_reason(
+    petasos_wheel: Path, current_dashboard: str, control: str
+) -> None:
+    """A field-specific refusal remains visible for controls without a field error."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "refused_" + control},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["shown"] is True, report
+
+
+@pytest.fixture(scope="module")
+def activity_dashboard(petasos_wheel: Path) -> Iterator[str]:
+    """A populated, disposable reading for pagination regressions."""
+    home = Path(prepare(petasos_wheel, "page-reading")["home"])
+    board = start(petasos_wheel, home)
+    try:
+        yield board.url
+    finally:
+        assert stop(board.pid)
+
+
+@pytest.mark.parametrize("case", ["page_reload", "page_reload_before_newest", "page_roundtrip"])
+def test_older_pages_continue_only_their_original_reading(
+    petasos_wheel: Path, activity_dashboard: str, case: str
+) -> None:
+    """Reloads and filter round trips cannot join older pages to a new first page."""
+    report = run_browser(
+        petasos_wheel, {"action": "current", "url": activity_dashboard, "case": case}, timeout=120
+    )
+    assert report["errors"] == [], report
+    assert report["events"] == report["first_page"], report
+
+
+def test_refresh_preserves_a_write_that_became_pending_during_its_reads(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An earlier On reading cannot confirm a pause whose answer was lost later."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "pending_refresh"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["state"] == "unconfirmed", report
+    assert report["recovered"] == "paused", report
+
+
+@pytest.mark.parametrize("input_kind", ["text", "tool", "rule", "check", "retry"])
+def test_delayed_examples_preserve_the_persons_input_and_check(
+    petasos_wheel: Path, current_dashboard: str, input_kind: str
+) -> None:
+    """Example choices may arrive late without resetting or running over edited input."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "examples", "input": input_kind},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["retained"] is True, report
+    assert report["checks_after"] == report["checks_before"], report
+
+
+def test_malformed_fragment_parameters_are_ignored_individually(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Initial routing and later hash changes retain the valid route pieces."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "fragment"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["mounted"] is True, report
+    assert report["search"] == "notes", report
+    assert report["all_selected"] is True, report
+
+
+def test_wide_trial_comparison_has_no_overlapping_content(
+    petasos_wheel: Path, current_dashboard: str, tmp_path: Path
+) -> None:
+    """Different live and trial outcomes each have enough rows for their text."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "comparison",
+            "out": str(tmp_path),
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["different"] is True, report
+    assert report["overlaps"] == [], report
+
+
+def test_failed_signatures_are_visible_without_expanding_repeats(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """An adjacent failed signature cannot disappear behind a verified repeat."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "signatures"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["failed_visible"] is True, report
+    assert report["rows"] == 3, report
+
+
+def test_discarded_mapping_rows_clear_their_validation_error(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Mapping error preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "mapping_error"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_turn_back_on_preserves_unreadable_trial_text(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Invalid unquiet preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "invalid_unquiet"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_flat_trial_keys_cannot_be_copied_as_nested_settings(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Dotted key preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "dotted_key"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_setup_previews_follow_the_saved_settings(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Setup preview preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "setup_preview"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_superseded_followup_does_not_downgrade_a_newer_status(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Superseded status preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "superseded_status"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_pause_trial_names_the_pause_before_copying(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """A linked pause is named alongside the trial that Copy to Settings stages."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "pause_trial"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["named"] is True, report
+    assert report["staged_pause"] is True, report
+
+
+@pytest.mark.parametrize("view", ["tryit", "settings", "activity"])
+def test_link_text_is_not_presented_as_product_guidance(
+    petasos_wheel: Path, current_dashboard: str, view: str
+) -> None:
+    """Link annotations never impersonate rule descriptions or outcome labels."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "link_text", "view": view},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["unattributed"] == [], report
+
+
+def test_unknown_time_ranges_keep_a_keyboard_stop(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Unknown range preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unknown_range"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_scanner_disclosures_have_distinct_accessible_targets(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Disclosure targets preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "disclosure_targets"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_clipboard_failures_offer_manual_copying(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Clipboard failure preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "clipboard_failure"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+@pytest.mark.parametrize("code", ["managed", "unreadable", "restore_failed", "new_refusal"])
+def test_new_api_refusals_remain_visible_and_preserve_only_confirmed_readings(
+    petasos_wheel: Path, current_dashboard: str, code: str
+) -> None:
+    """An unfamiliar refusal still carries its message and uncertainty to the page."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "api_refusal", "code": code},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["shown"] is True, report
+    assert report["saved"] is False, report
+    assert report["state"] == (
+        "unconfirmed" if code in {"unreadable", "restore_failed"} else "protected"
+    ), report
+
+
+@pytest.mark.parametrize("case", ["unknown_secrets", "unknown_status_secrets"])
+def test_unknown_secret_readings_do_not_repeat_old_claims(
+    petasos_wheel: Path, current_dashboard: str, case: str
+) -> None:
+    """Unread secrets and settings stay unknown until fresh reads succeed."""
+    report = run_browser(
+        petasos_wheel, {"action": "current", "url": current_dashboard, "case": case}, timeout=120
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_unknown_activity_outcomes_keep_the_api_label_and_neutral_style(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """New API outcome codes render and filter without borrowing a known verdict."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "unknown_outcome"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_unknown_signing_secrets_are_not_presented_as_absent(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Unread secrets cannot turn an unavailable signature check into a setup claim."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unknown_signing"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_superseded_followup_waits_for_the_newer_pending_read(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Supersession alone cannot publish the status from before a saved write."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "superseded_pending_status"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["pending_state"] == "saved", report
+    assert report["correct"] is True, report
+
+
+def test_unreadable_settings_make_protection_unconfirmed(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An unreadable settings response invalidates the earlier protection reading."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unreadable_settings"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
