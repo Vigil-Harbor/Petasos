@@ -479,3 +479,30 @@ def test_setup_previews_follow_the_saved_settings(
     )
     assert report["errors"] == [], report
     assert report["correct"] is True, report
+
+
+def test_superseded_followup_does_not_downgrade_a_newer_status(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Superseded status preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "superseded_status"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_superseded_followup_waits_for_the_newer_pending_read(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Supersession alone cannot publish the status from before a saved write."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "superseded_pending_status"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["pending_state"] == "saved", report
+    assert report["correct"] is True, report

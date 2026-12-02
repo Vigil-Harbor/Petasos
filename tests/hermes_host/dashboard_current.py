@@ -29,6 +29,8 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "refused_resume",
         "setup_preview",
         "signatures",
+        "superseded_pending_status",
+        "superseded_status",
         "trial_keys",
     }:
         return check_regression(request)
@@ -236,16 +238,18 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             "examples",
             "setup_preview",
             "superseded_status",
+            "superseded_pending_status",
             "comparison",
         }:
             reset = page.request.put(
                 base + "/api/plugins/petasos/settings",
                 headers={"X-Hermes-Session-Token": TOKEN},
-                data={"enabled": True},
+                data={"enabled": True, "role": "general"},
             )
             assert reset.ok, reset.text()
             page.get_by_role("button", name="Refresh now").click()
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
+            _settle(page, 50)
             page.evaluate(_FETCH_GATES)
         if case == "setup_preview":
             page.locator("#petasos-choose-job-research").click()
@@ -275,6 +279,35 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                     """() => [...document.querySelectorAll('.petasos-preview button')].some(
                   b => b.textContent.startsWith('Apply ') && !b.disabled)"""
                 )
+        elif case in {"superseded_status", "superseded_pending_status"}:
+
+            def without_status(route: Any) -> None:
+                response = route.fetch()
+                body = response.json()
+                if route.request.method == "PUT":
+                    body["status"] = None
+                    body["status_reason"] = "status_unavailable"
+                route.fulfill(response=response, json=body)
+
+            page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), without_status)
+            _hold(page, "followup", "/status")
+            page.locator("#petasos-choose-job-research").click()
+            page.get_by_role("button", name=re.compile("^Apply Research with")).click()
+            page.wait_for_function("() => window.tabGates.followup.ready")
+            if case == "superseded_pending_status":
+                _hold(page, "newer", "/status")
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            _release(page, "followup")
+            if case == "superseded_pending_status":
+                report["pending_state"] = page.locator(
+                    ".petasos-verdict [data-petasos-state]"
+                ).first.get_attribute("data-petasos-state")
+                _release(page, "newer")
+            page.wait_for_timeout(300)
+            report["correct"] = (
+                page.locator(".petasos-verdict [data-petasos-state=protected]").count() > 0
+            )
         elif case == "invalid_unquiet":
             overrides = {"rules": {"suppress": ["petasos.syntactic.injection.ignore-previous"]}}
             _open(page, base, "tryit", "?settings=" + quote(json.dumps({"overrides": overrides})))

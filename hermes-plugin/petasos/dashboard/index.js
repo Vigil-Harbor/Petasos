@@ -6426,7 +6426,7 @@
       var latest = beginStatus();
       return call("/status").then(
         function (body) {
-          if (!latest()) return false;
+          if (!latest()) return null;
           statusState[1](body);
           failureState[1](null);
           checkedState[1](Date.now());
@@ -6434,7 +6434,8 @@
           return true;
         },
         function (failure) {
-          if (latest()) failureState[1](failure);
+          if (!latest()) return null;
+          failureState[1](failure);
           return false;
         }
       );
@@ -6541,11 +6542,9 @@
         staleState[1](null);
         return Promise.resolve(true);
       }
-      var readAt = checkedState[0];
-      return readStatus().then(function (read) {
-        if (!read) staleState[1]({ readAt: readAt });
-        return read;
-      });
+      // A superseding read may still be pending. Only an accepted answer clears this.
+      staleState[1]({ readAt: checkedState[0] });
+      return readStatus();
     }
 
     // Every write goes through here, one at a time. `run` performs it; `what`
