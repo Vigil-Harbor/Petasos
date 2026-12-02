@@ -22,6 +22,7 @@ from petasos.guard.mutations import (
     _operands,
 )
 from petasos.guard.native_shell import (
+    _NativeLimit,
     _native_parse,
     _native_reads,
     _native_script,
@@ -713,7 +714,11 @@ def _native(
     past the limit. Whether every later command in a pipeline only reads is
     worked out once per pipeline, from its end.
     """
-    for pipeline in _native_parse(script, shell, env):
+    try:
+        pipelines = _native_parse(script, shell, env, owned.work)
+    except _NativeLimit:
+        return GuardrailHit("settings", _TOO_LONG)
+    for pipeline in pipelines:
         passive = _passive_after(shell, pipeline)
         for index, (command, plain) in enumerate(pipeline):
             argv = command.argv

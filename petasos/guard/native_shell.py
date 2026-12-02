@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from petasos.guard.bounds import _Work
 from petasos.guard.mutations import _PS_READS
 from petasos.guard.shell_parse import _program, _Simple
 
@@ -180,20 +181,37 @@ def _passive_after(shell: str, pipeline: Sequence[tuple[_Simple, bool]]) -> list
     return passive
 
 
-def _native_parse(text: str, shell: str, env: Mapping[str, str]) -> list[_Pipeline]:
+class _NativeLimit(ValueError):
+    """Native variable expansion exhausted the shared inspection budget."""
+
+
+def _charge(work: _Work, size: int) -> None:
+    if not work.spend_path(size):
+        raise _NativeLimit
+
+
+def _native_parse(
+    text: str, shell: str, env: Mapping[str, str], work: _Work | None = None
+) -> list[_Pipeline]:
     """Pipelines of ``(command, plain)``. ``plain`` is false when brackets were inside.
 
     A bracketed command can call a method on what it reads, as in
     ``(Get-Item x).Delete()``, so it is never taken as a plain read.
     """
+    work = work if work is not None else _Work()
+    _charge(work, len(text))
     ps = shell != "cmd"
     singles = _PS_SINGLE if ps else frozenset()
     doubles = _PS_DOUBLE if ps else frozenset('"')
     if not ps:
         # cmd replaces %NAME% before it reads the line.
-        text = _CMD_VARIABLE.sub(
-            lambda match: _lookup(env, match.group(1)) or match.group(0), text
-        )
+        def replace(match: re.Match[str]) -> str:
+            value = _lookup(env, match.group(1))
+            value = match.group(0) if value is None else value
+            _charge(work, len(value))
+            return value
+
+        text = _CMD_VARIABLE.sub(replace, text)
     pipelines: list[_Pipeline] = [[]]
     words: list[str] = []
     redirects: list[str] = []
@@ -213,14 +231,14 @@ def _native_parse(text: str, shell: str, env: Mapping[str, str]) -> list[_Pipeli
         buf.clear()
         started = False
         if redirect:
-            redirects.append(_ps_home(word, env) if ps else word)
+            redirects.append(_ps_home(word, env, work) if ps else word)
             redirect = False
             return
         if not ps and not words:
             word = word.removeprefix("@")
         bound = _PS_BOUND.fullmatch(word) if ps else None
         pieces = [bound.group(1), bound.group(2)] if bound else [word]
-        words.extend(_ps_home(piece, env) if ps else piece for piece in pieces if piece)
+        words.extend(_ps_home(piece, env, work) if ps else piece for piece in pieces if piece)
 
     def finish_command(*, piped: bool) -> None:
         nonlocal plain, redirect
@@ -258,14 +276,14 @@ def _native_parse(text: str, shell: str, env: Mapping[str, str]) -> list[_Pipeli
                 index += 1
                 continue
             if ps and char in {"`", "$"}:
-                index = _ps_special(text, index, buf, env)
+                index = _ps_special(text, index, buf, env, work)
                 continue
             buf.append(char)
             index += 1
             continue
         if ps and char in {"`", "$"}:
             started = True
-            index = _ps_special(text, index, buf, env)
+            index = _ps_special(text, index, buf, env, work)
             continue
         if not ps and char == "^" and nxt:
             started = True
@@ -331,7 +349,7 @@ def _native_parse(text: str, shell: str, env: Mapping[str, str]) -> list[_Pipeli
     return [pipeline for pipeline in pipelines if pipeline]
 
 
-def _ps_special(text: str, index: int, buf: list[str], env: Mapping[str, str]) -> int:
+def _ps_special(text: str, index: int, buf: list[str], env: Mapping[str, str], work: _Work) -> int:
     """A backtick escape or an environment variable at ``index``. Returns the next index."""
     if text[index] == "`":
         nxt = text[index + 1 : index + 2]
@@ -345,18 +363,24 @@ def _ps_special(text: str, index: int, buf: list[str], env: Mapping[str, str]) -
     name = match.group(1) or match.group(2)
     if name:
         # PowerShell expands a variable that is not set to nothing.
-        buf.append(_lookup(env, name) or "")
+        value = _lookup(env, name) or ""
+        _charge(work, len(value))
+        buf.append(value)
         return match.end()
     home = _home(env)
-    buf.append(match.group(0) if home is None else home)
+    value = match.group(0) if home is None else home
+    _charge(work, len(value))
+    buf.append(value)
     return match.end()
 
 
-def _ps_home(word: str, env: Mapping[str, str]) -> str:
+def _ps_home(word: str, env: Mapping[str, str], work: _Work | None = None) -> str:
     """``~`` at the start of a path is the user's home, as PowerShell's file provider reads it."""
     home = _home(env)
     if home is None or not (word == "~" or word.startswith(("~/", "~\\"))):
         return word
+    if work is not None:
+        _charge(work, len(home) + len(word) - 1)
     return home + word[1:]
 
 
