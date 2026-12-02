@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import stat
 import sys
 import tempfile
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from petasos.hermes.doctor_support import plugin_lists, read_config, use_home
-from petasos.hermes.invocation import command
+from petasos.hermes.invocation import command, quote_path
 from petasos.hermes.managed import effective_config, hook_timeout, read_managed, writable
 from petasos.hermes.pinning import (
     LIMITS,
@@ -153,18 +152,18 @@ def write_document(
     source.write_text(body, encoding="utf-8")
     source.chmod(0o600)
     if expected is None:
-        guard = f"[ ! -e {shlex.quote(str(target))} ] && [ ! -L {shlex.quote(str(target))} ]"
+        guard = f"[ ! -e {quote_path(target)} ] && [ ! -L {quote_path(target)} ]"
     else:
         original = staging / "original.yaml"
         original.write_bytes(expected)
         original.chmod(0o600)
-        guard = f"cmp -s {shlex.quote(str(target))} {shlex.quote(str(original))}"
+        guard = f"cmp -s {quote_path(target)} {quote_path(original)}"
     return (
         f"Prepared the complete managed document at {source}.\n"
         "Run these system commands with administrator rights:\n"
-        f"mkdir -p -- {shlex.quote(str(directory))}\n"
+        f"mkdir -p -- {quote_path(directory)}\n"
         f"if {guard}; then\n"
-        f"install -m 0644 -- {shlex.quote(str(source))} {shlex.quote(str(target))}\n"
+        f"install -m 0644 -- {quote_path(source)} {quote_path(target)}\n"
         "else\n"
         "  printf '%s\\n' 'The managed file changed. Prepare this change again.' >&2\n"
         "  (exit 2)\n"

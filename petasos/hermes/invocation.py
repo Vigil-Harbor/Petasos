@@ -44,7 +44,7 @@ def command(
     Install repairs instead name the published and checkout routes explicitly.
     """
     if home is not None:
-        tail += f" --home {shlex.quote(str(home))}"
+        tail += f" --home {quote_path(home)}"
     if _REGISTERED.get() if registered is None else registered:
         if not registered_available:
             if tail == "hermes install" or tail.startswith("hermes install "):
@@ -52,7 +52,8 @@ def command(
                     f"{released_command(home)} (published install) or "
                     f"petasos {tail} (from the checkout's Python environment)"
                 )
-            return f"{shlex.quote(sys.executable)} -m petasos {tail}"
+            prefix = "& " if os.name == "nt" else ""
+            return f"{prefix}{quote_path(sys.executable)} -m petasos {tail}"
         if tail.split(maxsplit=2)[:2] in (
             ["hermes", "install"],
             ["hermes", "refresh"],
@@ -70,4 +71,12 @@ def released_command(home: Path | None = None) -> str:
         return RELEASED_COMMAND
     if os.name == "nt":
         return f"{RELEASED_COMMAND}, with HERMES_HOME set to {home}"
-    return f"HERMES_HOME={shlex.quote(str(home))} {RELEASED_COMMAND}"
+    return f"HERMES_HOME={quote_path(home)} {RELEASED_COMMAND}"
+
+
+def quote_path(path: Path | str) -> str:
+    """One literal path argument for POSIX shells, or PowerShell on Windows."""
+    text = str(path)
+    if os.name == "nt":
+        return "'" + text.replace("'", "''") + "'"
+    return shlex.quote(text)

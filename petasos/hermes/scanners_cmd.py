@@ -66,7 +66,7 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         return (
             "The Petasos plugin is not installed for this profile, so there is no "
             "dependency list to change.\n"
-            f"Next: {command('hermes install')} --home {_quote(home)}\n",
+            f"Next: {command('hermes install', home=home)}\n",
             2,
         )
     try:
@@ -109,10 +109,3 @@ def _job(scanner_id: str) -> str:
         "semgrep": "risky code",
     }
     return jobs.get(scanner_id, "what that scanner looks for")
-
-
-def _quote(path: Path) -> str:
-    text = str(path)
-    if any(character.isspace() for character in text):
-        return "'" + text.replace("'", "'\\''") + "'"
-    return text

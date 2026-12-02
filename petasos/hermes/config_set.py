@@ -40,7 +40,7 @@ def set_one(home: Path, path: str, raw: str) -> tuple[str, int]:
         return (
             "The Petasos plugin is not installed for this profile, so there is no "
             "settings file to change.\n"
-            f"Next: {command('hermes install')} --home {_quote(home)}\n",
+            f"Next: {command('hermes install', home=home)}\n",
             2,
         )
     if pinned_settings() is not None:
@@ -173,10 +173,3 @@ def _nest(path: str, value: object) -> dict[str, Any]:
         cursor = child
     cursor[parts[-1]] = copy_tree(value)
     return node
-
-
-def _quote(path: Path) -> str:
-    text = str(path)
-    if any(character.isspace() for character in text):
-        return "'" + text.replace("'", "'\\''") + "'"
-    return text

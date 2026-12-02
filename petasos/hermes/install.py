@@ -502,10 +502,3 @@ def _owned(target: Path) -> tuple[bool, str]:
         f"{target} already has files, and none of them is a Petasos plugin description. "
         "Nothing was replaced."
     )
-
-
-def _quote(path: Path) -> str:
-    text = str(path)
-    if any(character.isspace() for character in text):
-        return "'" + text.replace("'", "'\\''") + "'"
-    return text
