@@ -35,7 +35,20 @@ def safe_json_dumps(
                 return "[Circular]"
             seen.add(obj_id)
             try:
-                return {k: _walk(v, depth + 1) for k, v in obj.items()}
+                result: dict[Any, Any] = {}
+                for key, item in obj.items():
+                    safe_key = (
+                        key
+                        if isinstance(key, (str, int, float, bool, type(None)))
+                        else _default(key)
+                    )
+                    walked = _walk(item, depth + 1)
+                    if safe_key in result:
+                        # Coercing unusual keys must not overwrite another value.
+                        result[safe_key] = [result[safe_key], walked]
+                    else:
+                        result[safe_key] = walked
+                return result
             finally:
                 seen.discard(obj_id)
         if isinstance(obj, (list, tuple)):
