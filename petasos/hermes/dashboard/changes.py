@@ -93,7 +93,7 @@ def clear_overrides(
     current = _overrides(document)
     if path is None:
         desired: dict[str, Any] = {}
-        removed = bool(current)
+        removed = bool(current) or not isinstance(document.get("overrides", {}), Mapping)
     else:
         try:
             if not has_path(current, path):
@@ -257,11 +257,8 @@ def _write_overrides(
         return
     try:
         _call(write, {"overrides": []}, plugin_dir)
-    except ApiError:
-        raise
-    try:
         _call(write, {"overrides": desired}, plugin_dir)
-    except ApiError:
+    except Exception:
         _restore(current, plugin_dir, write)
         raise
 
@@ -269,8 +266,15 @@ def _write_overrides(
 def _restore(current: Mapping[str, Any], plugin_dir: Path, write: Writer) -> None:
     try:
         write({"overrides": copy_tree(current)}, plugin_dir)
-    except Exception:
+    except Exception as exc:
         logger.exception("could not restore overrides after a refused save")
+        raise ApiError(
+            "restore_failed",
+            "The reset failed and the previous overrides could not be restored. "
+            "Some or all overrides may have been removed. The settings need repair; "
+            "use Reset all to return to the job and strictness settings.",
+            status=500,
+        ) from exc
 
 
 def _call(write: Writer, values: Mapping[str, object], plugin_dir: Path) -> None:
