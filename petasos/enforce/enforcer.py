@@ -26,7 +26,7 @@ from petasos.enforce.calls import _terminated, decide
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
 from petasos.enforce.fallback import tier3_unavailable_block
-from petasos.enforce.messages import format_content_block
+from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.enforce.observe import (
     approval_answered,
     approval_requested,
@@ -156,8 +156,8 @@ class Enforcer:
 
         ``timeout`` optionally caps the entire scan wait, including queueing.
         Omit it to use the configured scanner timeout plus the result margin.
-        Never raises. ``None`` is also the answer when the scan itself fails,
-        because the host keeps the original string in that case.
+        Never raises. An unexpected scan failure adds an unavailable notice
+        to a nonempty string result, preserving the entire original text.
         """
         if self._core._closed:
             return None
@@ -169,6 +169,8 @@ class Enforcer:
                 call.tool,
                 exc,
             )
+            if isinstance(result, str) and result:
+                return format_result_notice("scan_unavailable", call.tool) + "\n\n" + result
             return None
 
     def tool_finished(self, call: ToolCall, result: str = "", *, duration_ms: int = 0) -> None:
