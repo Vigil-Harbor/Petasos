@@ -13,7 +13,7 @@ from tests.hermes_host.dashboard_server import TOKEN
 
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
-    if request["case"] in {"trial_keys"}:
+    if request["case"] in {"refused_keep", "refused_pause", "refused_resume", "trial_keys"}:
         return check_regression(request)
     base = str(request["url"])
     case = request["case"]
@@ -214,7 +214,64 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
         page.on("pageerror", lambda error: report["errors"].append(str(error)))
         _open(page, base, "overview")
         page.locator(".petasos-verdict").wait_for()
-        if case == "trial_keys":
+        if case.startswith("refused_"):
+            if case == "refused_resume":
+                reset = page.request.put(
+                    base + "/api/plugins/petasos/settings",
+                    headers={"X-Hermes-Session-Token": TOKEN},
+                    data={"enabled": False},
+                )
+                assert reset.ok, reset.text()
+                page.get_by_role("button", name="Refresh now").click()
+                page.locator(".petasos-verdict [data-petasos-state=paused]").wait_for()
+            else:
+                reset = page.request.put(
+                    base + "/api/plugins/petasos/settings",
+                    headers={"X-Hermes-Session-Token": TOKEN},
+                    data={"enabled": True},
+                )
+                assert reset.ok, reset.text()
+                page.get_by_role("button", name="Refresh now").click()
+                page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
+            refusal = "This change cannot be saved until the unavailable check is turned off."
+
+            def refuse(route: Any) -> None:
+                if route.request.method == "PUT":
+                    route.fulfill(
+                        status=400,
+                        json={
+                            "error": {
+                                "code": "invalid_settings",
+                                "message": refusal,
+                                "path": "scanners.semgrep.enabled",
+                            }
+                        },
+                    )
+                elif case == "refused_keep":
+                    response = route.fetch()
+                    body = response.json()
+                    body["chosen"] = []
+                    route.fulfill(response=response, json=body)
+                else:
+                    route.continue_()
+
+            page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), refuse)
+            if case == "refused_keep":
+                page.get_by_role("button", name="Refresh now").click()
+                page.wait_for_timeout(200)
+            if case == "refused_pause":
+                page.get_by_role("button", name=_named("Pause protection")).click()
+                page.get_by_role("alertdialog").get_by_role("button", name=_named("Pause")).click()
+            elif case == "refused_resume":
+                page.get_by_role("button", name=_named("Resume protection")).click()
+            else:
+                page.get_by_role("button", name=re.compile(r"^Keep .+ and .+")).click()
+            page.wait_for_timeout(500)
+            report["shown"] = any(
+                refusal in text
+                for text in page.locator(".petasos > .petasos-notice").all_text_contents()
+            )
+        elif case == "trial_keys":
             key = request["key"]
             overrides = {"rules": {key: {"trialMarker": "changed", "enabled": False}}}
             params = "?settings=" + quote(json.dumps({"overrides": overrides}))

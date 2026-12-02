@@ -6489,7 +6489,7 @@
     }
 
     // Every write goes through here, one at a time. `run` performs it; `what`
-    // names it for the person. A refusal tied to one field is left to the caller.
+    // names it for the person. Refusals stay visible here, even when a field also marks them.
     // `sent`, when given, is the draft body this write carries: once saved, those
     // values leave the draft, and anything staged since stays.
     function write(run, what, notes, sent, payload) {
@@ -6520,7 +6520,7 @@
             pendingState[1](pendingRef.current);
           }
           // The reason stays on the page until dismissed; a toast would vanish with it.
-          if (!failure.path) problemState[1](failure);
+          problemState[1](failure);
           if (failure.settings) onSaved(failure.settings);
           throw failure;
         })

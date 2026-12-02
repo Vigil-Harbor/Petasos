@@ -313,3 +313,17 @@ def test_trial_settings_refuse_object_internals(
     assert report["linked_disabled"] is True, report
     assert report["typed_disabled"] is True, report
     assert report["problem"], report
+
+
+@pytest.mark.parametrize("control", ["pause", "resume", "keep"])
+def test_refused_controls_show_the_reason(
+    petasos_wheel: Path, current_dashboard: str, control: str
+) -> None:
+    """A field-specific refusal remains visible for controls without a field error."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "refused_" + control},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["shown"] is True, report
