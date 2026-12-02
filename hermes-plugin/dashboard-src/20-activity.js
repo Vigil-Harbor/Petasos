@@ -734,7 +734,7 @@ function EventDetail(props) {
 
 function filtersFromRoute(params) {
   return {
-    range: params.range || "24h",
+    range: RANGES.some(function (range) { return range.value === params.range; }) ? params.range : "24h",
     from: params.from || "",
     to: params.to || "",
     q: params.q || "",

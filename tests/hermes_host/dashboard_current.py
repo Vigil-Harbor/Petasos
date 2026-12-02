@@ -34,6 +34,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "superseded_pending_status",
         "superseded_status",
         "trial_keys",
+        "unknown_range",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -253,7 +254,14 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "setup_preview":
+        if case == "unknown_range":
+            _open(page, base, "activity", "?range=unlisted")
+            group = page.get_by_role("radiogroup", name="Time", exact=True)
+            report["correct"] = (
+                group.locator('[tabindex="0"]').count() == 1
+                and group.locator('[aria-checked="true"]').count() == 1
+            )
+        elif case == "setup_preview":
             page.locator("#petasos-choose-job-research").click()
             apply = page.get_by_role("button", name=re.compile("^Apply Research with"))
             page.wait_for_function(

@@ -655,6 +655,7 @@
     var values = props.options.map(function (option) {
       return option.value;
     });
+    var anyActive = values.indexOf(props.value) >= 0;
     var prefix = (props.id || "petasos-seg") + "-";
     return h(
       "div",
@@ -675,7 +676,7 @@
             type: "button",
             role: "radio",
             "aria-checked": active,
-            tabIndex: active || (props.value === undefined && option === props.options[0]) ? 0 : -1,
+            tabIndex: active || (!anyActive && option === props.options[0]) ? 0 : -1,
             disabled: props.disabled,
             className: cn("petasos-segment", active && "petasos-segment-on"),
             onClick: function () {
@@ -3124,7 +3125,7 @@
 
   function filtersFromRoute(params) {
     return {
-      range: params.range || "24h",
+      range: RANGES.some(function (range) { return range.value === params.range; }) ? params.range : "24h",
       from: params.from || "",
       to: params.to || "",
       q: params.q || "",
