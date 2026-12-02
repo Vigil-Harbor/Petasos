@@ -414,6 +414,8 @@ class PromptGuardScanner:
 
         Omitting ``threshold`` uses the module cutoff.
         """
+        if not 0.0 <= threshold <= 1.0:
+            raise ValueError("threshold must be finite and between 0 and 1")
         self._threshold = threshold
 
     @property
