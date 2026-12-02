@@ -403,6 +403,15 @@ class ToolCallGuard:
             findings, param_scan_unsafe, param_scan_degraded = await self._scan_params(
                 tool_params, session_id
             )
+            if self._derive_tier(session_id) == "tier3":
+                return _finish(
+                    replace(
+                        _TERMINATED,
+                        findings=findings,
+                        param_scan_unsafe=param_scan_unsafe,
+                        param_scan_degraded=param_scan_degraded,
+                    )
+                )
             return _finish(
                 GuardResult(
                     allowed=True,
@@ -417,6 +426,16 @@ class ToolCallGuard:
         findings, param_scan_unsafe, param_scan_degraded = await self._scan_params(
             tool_params, session_id
         )
+        # Calls already blocked at tier two retain their recorded decision.
+        if tier != "tier2" and self._derive_tier(session_id) == "tier3":
+            return _finish(
+                replace(
+                    _TERMINATED,
+                    findings=findings,
+                    param_scan_unsafe=param_scan_unsafe,
+                    param_scan_degraded=param_scan_degraded,
+                )
+            )
 
         if tier == "tier2":
             return _finish(
