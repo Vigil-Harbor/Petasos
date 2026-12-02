@@ -121,8 +121,13 @@ def _standalone_tier3_check(findings: tuple[ScanFinding, ...]) -> bool:
     return critical_count >= _STANDALONE_TIER3_CRITICAL_COUNT
 
 
-def merge_findings(results: Sequence[ScanResult]) -> tuple[ScanFinding, ...]:
-    """Resolve overlapping findings by severity, then confidence."""
+def merge_findings(
+    results: Sequence[ScanResult],
+    *,
+    direction: Direction = "inbound",
+    scope: FloorScope = "all",
+) -> tuple[ScanFinding, ...]:
+    """Resolve overlaps by severity/confidence without evicting protected signals."""
     all_findings: list[ScanFinding] = []
     for r in results:
         all_findings.extend(r.findings)
@@ -162,14 +167,21 @@ def merge_findings(results: Sequence[ScanResult]) -> tuple[ScanFinding, ...]:
         if nxt.position.start < current.position.end:
             nxt_rank = severity_rank(nxt.severity)
             cur_rank = severity_rank(current.severity)
-            if nxt_rank > cur_rank:
-                current = nxt
-            elif nxt_rank == cur_rank:
-                if nxt.confidence > current.confidence:
-                    current = nxt
-                elif nxt.confidence == current.confidence:
+            nxt_priority = (nxt_rank, nxt.confidence)
+            cur_priority = (cur_rank, current.confidence)
+            if nxt_priority > cur_priority:
+                if _is_floor_rule(current.rule_id, direction, scope) and not _is_floor_rule(
+                    nxt.rule_id, direction, scope
+                ):
                     surviving.append(current)
-                    current = nxt
+                current = nxt
+            elif nxt_priority == cur_priority:
+                surviving.append(current)
+                current = nxt
+            elif _is_floor_rule(nxt.rule_id, direction, scope) and not _is_floor_rule(
+                current.rule_id, direction, scope
+            ):
+                surviving.append(nxt)
         else:
             surviving.append(current)
             current = nxt

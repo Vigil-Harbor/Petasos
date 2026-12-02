@@ -473,7 +473,9 @@ class Pipeline:
                 rules.injection_floor_scope,
             )
 
-        merged = merge_findings(all_results)
+        merged = merge_findings(
+            all_results, direction=direction, scope=rules.injection_floor_scope
+        )
 
         standalone_tier3 = _standalone_tier3_check(merged)
 
