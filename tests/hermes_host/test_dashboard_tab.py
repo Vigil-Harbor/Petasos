@@ -379,3 +379,18 @@ def test_delayed_examples_preserve_the_persons_input_and_check(
     assert report["errors"] == [], report
     assert report["retained"] is True, report
     assert report["checks_after"] == report["checks_before"], report
+
+
+def test_malformed_fragment_parameters_are_ignored_individually(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Initial routing and later hash changes retain the valid route pieces."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "fragment"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["mounted"] is True, report
+    assert report["search"] == "notes", report
+    assert report["all_selected"] is True, report

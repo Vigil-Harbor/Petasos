@@ -15,6 +15,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
         "examples",
+        "fragment",
         "page_reload",
         "page_reload_before_newest",
         "page_roundtrip",
@@ -240,7 +241,26 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.get_by_role("button", name="Refresh now").click()
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             page.evaluate(_FETCH_GATES)
-        if case == "pending_refresh":
+        if case == "fragment":
+            page.evaluate(
+                "() => { window.location.hash = 'activity?q=%&range=all&%ZZ=ignored&q=notes'; }"
+            )
+            page.wait_for_timeout(100)
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_timeout(1000)
+            report["mounted"] = page.locator(".petasos-view").count() > 0
+            report["search"] = (
+                page.get_by_role("searchbox", name="Search activity").input_value()
+                if report["mounted"]
+                else None
+            )
+            report["all_selected"] = (
+                page.get_by_role("radio", name="All", exact=True).get_attribute("aria-checked")
+                == "true"
+                if report["mounted"]
+                else False
+            )
+        elif case == "pending_refresh":
             _hold(page, "write", "/settings", "PUT", '503: {"detail":"Lost answer"}', before=True)
             _hold(page, "catalog", "/settings")
             page.get_by_role("button", name=_named("Pause protection")).click()

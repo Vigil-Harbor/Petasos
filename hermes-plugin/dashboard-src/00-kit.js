@@ -127,7 +127,11 @@ function readRoute() {
   if (parts[1]) {
     parts[1].split("&").forEach(function (pair) {
       var kv = pair.split("=");
-      if (kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || "");
+      try {
+        if (kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || "");
+      } catch (_e) {
+        // Ignore this pair; valid parameters still choose the view and its filters.
+      }
     });
   }
   return { view: view, params: params };
