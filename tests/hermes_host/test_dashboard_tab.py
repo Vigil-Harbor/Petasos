@@ -364,3 +364,18 @@ def test_refresh_preserves_a_write_that_became_pending_during_its_reads(
     assert report["errors"] == [], report
     assert report["state"] == "unconfirmed", report
     assert report["recovered"] == "paused", report
+
+
+@pytest.mark.parametrize("input_kind", ["text", "tool", "rule", "check", "retry"])
+def test_delayed_examples_preserve_the_persons_input_and_check(
+    petasos_wheel: Path, current_dashboard: str, input_kind: str
+) -> None:
+    """Example choices may arrive late without resetting or running over edited input."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "examples", "input": input_kind},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["retained"] is True, report
+    assert report["checks_after"] == report["checks_before"], report

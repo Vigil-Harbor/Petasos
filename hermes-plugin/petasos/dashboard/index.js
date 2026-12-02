@@ -3888,6 +3888,7 @@
     var copyState = useState(null);
     var announceState = useState("");
     var showResult = useRef(false);
+    var interacted = useRef(false);
     var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
 
     function current() {
@@ -3915,6 +3916,7 @@
           var list = body.examples || [];
           examplesState[1](list);
           noteState[1](body.check_note || "");
+          if (interacted.current) return;
           if (params.rule) {
             modeState[1]("text");
             textState[1]("");
@@ -3973,6 +3975,7 @@
     }
 
     function run(nextCandidate, given) {
+      interacted.current = true;
       var using = nextCandidate === undefined ? (trialOpenState[0] ? candidate : null) : nextCandidate;
       var input = given || current();
       // With Trial settings chosen and its editor unreadable, nothing runs: not the last trial that parsed, and not a live check passed off as the trial.
@@ -4079,6 +4082,7 @@
     }
 
     function updateCandidate(patch) {
+      interacted.current = true;
       var next = Object.assign({}, candidate || {}, patch);
       Object.keys(next).forEach(function (key) {
         if (next[key] === "" || next[key] === undefined) delete next[key];
@@ -4155,6 +4159,7 @@
               return { value: example.id, label: example.label };
             }),
             onChange: function (value) {
+              interacted.current = true;
               var example = exampleIn(examples, value);
               if (!example) return;
               load(example);
@@ -4213,6 +4218,7 @@
               { value: "tool", label: "Tool call" },
             ],
             onChange: function (value) {
+              interacted.current = true;
               modeState[1](value);
               exampleState[1]("");
             },
@@ -4230,6 +4236,7 @@
                 value: textState[0],
                 placeholder: focus ? "Paste the text here" : undefined,
                 onChange: function (e) {
+                  interacted.current = true;
                   textState[1](e.target.value);
                   exampleState[1]("");
                 },
@@ -4242,7 +4249,7 @@
                   { value: "inbound", label: "Coming in: a tool result, page or file the agent reads" },
                   { value: "outbound", label: "Going out: text the agent writes into a tool call" },
                 ],
-                onChange: directionState[1],
+                onChange: function (value) { interacted.current = true; directionState[1](value); },
               })
             )
           : h(
@@ -4254,6 +4261,7 @@
                 value: toolState[0],
                 "aria-describedby": "petasos-try-tool-help",
                 onChange: function (e) {
+                  interacted.current = true;
                   toolState[1](e.target.value);
                   exampleState[1]("");
                 },
@@ -4267,6 +4275,7 @@
                 value: argsState[0],
                 "aria-describedby": "petasos-try-args-help",
                 onChange: function (e) {
+                  interacted.current = true;
                   argsState[1](e.target.value);
                   exampleState[1]("");
                 },
@@ -4605,6 +4614,7 @@
               placeholder: '{"rules": {"confidence_floor": 0.8}}',
               value: advancedState[0],
               onChange: function (e) {
+                interacted.current = true;
                 var text = e.target.value;
                 advancedState[1](text);
                 if (!text.trim()) {

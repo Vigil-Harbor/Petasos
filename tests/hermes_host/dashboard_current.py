@@ -14,6 +14,7 @@ from tests.hermes_host.dashboard_server import TOKEN
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
+        "examples",
         "page_reload",
         "page_reload_before_newest",
         "page_roundtrip",
@@ -265,6 +266,57 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.get_by_role("button", name="Refresh now").click()
             page.locator(".petasos-verdict [data-petasos-state=paused]").wait_for()
             report["recovered"] = "paused"
+        elif case == "examples":
+            _hold(
+                page,
+                "examples",
+                "/playground/examples",
+                error='503: {"detail":"Examples unavailable"}'
+                if request["input"] == "retry"
+                else None,
+            )
+            checks: list[Any] = []
+            page.on(
+                "request",
+                lambda req: (
+                    checks.append(req.post_data_json)
+                    if req.url.split("?", 1)[0].endswith("/playground")
+                    else None
+                ),
+            )
+            params = (
+                "?rule=petasos.syntactic.injection.ignore-previous"
+                if request["input"] == "rule"
+                else ""
+            )
+            _open(page, base, "tryit", params)
+            if request["input"] == "retry":
+                _release(page, "examples")
+                page.get_by_role("button", name="Try again", exact=True).wait_for()
+            editor_toggle = page.get_by_role("button", name="Edit the input", exact=True)
+            if editor_toggle.count():
+                editor_toggle.click()
+            kind = request["input"]
+            if kind != "tool":
+                page.get_by_role("radio", name="Text", exact=True).click()
+                page.locator("#petasos-try-text").fill("The person's own meeting notes.")
+                locator = page.locator("#petasos-try-text")
+            else:
+                page.locator("#petasos-try-tool").fill("terminal")
+                page.locator("#petasos-try-args").fill('{"command":"echo own-input"}')
+                locator = page.locator("#petasos-try-args")
+            original = locator.input_value()
+            if kind == "check":
+                page.get_by_role("button", name=_named("Check")).first.click()
+                page.wait_for_timeout(300)
+            report["checks_before"] = checks.copy()
+            if kind == "retry":
+                page.get_by_role("button", name="Try again", exact=True).click()
+            else:
+                _release(page, "examples")
+            page.wait_for_timeout(300)
+            report["checks_after"] = checks.copy()
+            report["retained"] = locator.count() > 0 and locator.input_value() == original
         elif case.startswith("page_"):
             readings: list[dict[str, Any]] = []
 
