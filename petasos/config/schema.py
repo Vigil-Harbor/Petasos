@@ -320,7 +320,7 @@ def _store_plan(cls: type[Any], plan: tuple[_Field, ...]) -> None:
 
 
 def _install_init(cls: type[Any]) -> None:
-    def __init__(self: object, *args: object, **kwargs: object) -> None:
+    def __init__(self: object, /, *args: object, **kwargs: object) -> None:
         if args:
             names = ", ".join(item.name for item in _require_plan(type(self)))
             raise TypeError(f"{type(self).__name__}() takes keyword arguments only ({names})")
