@@ -774,6 +774,138 @@
         "enforcer",
         "hermes"
       ]
+    },
+    {
+      "scenario": "pii-and-sinks",
+      "step": "egress",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "pii-and-sinks",
+      "step": "camel",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=SendEmail session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=SendEmail session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "pii-and-sinks",
+      "step": "suffix",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email_tool session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email_tool session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "pii-and-sinks",
+      "step": "namespaced",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=mcp__acme__send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=mcp__acme__send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "settings-while-running",
+      "step": "before",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "settings-while-running",
+      "step": "still-blocked",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "profile-general",
+      "step": "pii",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "profile-code_generation",
+      "step": "pii",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "profile-research",
+      "step": "pii",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "profile-customer_service",
+      "step": "pii",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "profile-admin",
+      "step": "pii",
+      "field": "logs",
+      "old": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: credit card number",
+      "new": "PETASOS_QUARANTINE tool=send_email session=s1 — PII to egress sink: petasos.presidio.credit_card (CRITICAL)",
+      "reason": "PII egress logs use rule id and severity instead of scanner-provided prose, which may contain the matched private value. Enforcement decisions and events are unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
     }
   ]
 }
