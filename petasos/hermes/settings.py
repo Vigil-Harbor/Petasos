@@ -412,3 +412,29 @@ def write_settings(
     for key, value in secrets.items():
         env_name = SESSION_ENV if key == "session_secret" else HASH_ENV
         save_env(env_name, value)
+
+
+def effective_plugin_settings(document: object) -> dict[str, object]:
+    """The stored keys seen by Hermes's ``PluginContext.get_config``.
+
+    Mirrors ``hermes_cli/plugins_context.py``: each key in ``settings`` wins,
+    including a stored null; a missing key falls back to ``config``. Missing
+    or non-mapping blocks contain no keys. Values are left for the resolver
+    to validate.
+    """
+    node = document
+    for key in ("plugins", "entries", PLUGIN_ID):
+        if not isinstance(node, Mapping):
+            return {}
+        node = node.get(key)
+    if not isinstance(node, Mapping):
+        return {}
+    settings = node.get("settings")
+    legacy = node.get("config")
+    result: dict[str, object] = {}
+    for key in _KEYS:
+        if isinstance(settings, Mapping) and key in settings:
+            result[key] = settings[key]
+        elif isinstance(legacy, Mapping) and key in legacy:
+            result[key] = legacy[key]
+    return result

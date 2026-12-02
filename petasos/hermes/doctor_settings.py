@@ -15,7 +15,6 @@ from petasos.hermes.doctor_support import (
     expansions,
     legacy_present,
     migrate_command,
-    plugin_settings,
     sentence,
     settings_mapping,
 )
@@ -171,7 +170,7 @@ def settings_check(
         purpose = role.description.partition(".")[0]
         lines.append(f"{purpose}, with {_LEVEL_PLAIN[resolved.settings.level]}.")
         detail.extend((role.description, level, *extra_lines(resolved)))
-    if plugin_settings(document, PLUGIN_ID) is None and not legacy:
+    if not raw and not legacy:
         lines.append(
             "No Petasos settings are stored, so a new start uses the usual settings. "
             "If they were removed while Hermes was running, Petasos keeps the last "

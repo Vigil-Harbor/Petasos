@@ -106,15 +106,17 @@ def plugin_settings(document: object, plugin_id: str) -> dict[str, object] | Non
 
 
 def settings_mapping(document: object, plugin_id: str) -> dict[str, object]:
-    """The four settings keys that are actually stored."""
+    """The four effective settings keys, including Hermes's legacy fallback."""
+    from petasos.hermes.settings import PLUGIN_ID, effective_plugin_settings
+
+    if plugin_id == PLUGIN_ID:
+        return effective_plugin_settings(document)
     settings = plugin_settings(document, plugin_id)
-    if settings is None:
-        return {}
-    chosen: dict[str, object] = {}
-    for key in ("enabled", "role", "level", "overrides"):
-        if key in settings:
-            chosen[key] = settings[key]
-    return chosen
+    return {
+        key: settings[key]
+        for key in ("enabled", "role", "level", "overrides")
+        if settings is not None and key in settings
+    }
 
 
 def plugin_lists(document: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
