@@ -1,5 +1,6 @@
 """Migration reports invalid legacy values without weakening or changing input."""
 
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -17,3 +18,31 @@ def test_non_text_weight_keys_drop_the_whole_field(weights: dict[Any, int]) -> N
     assert migration_problems(result)
     assert "frequency" not in result.settings["overrides"]
     assert resolve(result.settings).config.frequency.weights is None
+
+
+@pytest.mark.parametrize("entities", [[["PERSON"]], [5]])
+def test_invalid_entity_extras_are_reported_without_mutating_input(entities: list[Any]) -> None:
+    source = {"profile_name": "admin", "presidio_entities_extra": entities}
+    before = deepcopy(source)
+
+    result = migrate(source)
+
+    assert source == before
+    assert any(
+        "overrides.scanners.presidio.entities_extra[0]" in problem
+        for problem in migration_problems(result)
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "value", "path"),
+    [
+        ("scanner_timeout_seconds", 10**400, "scanners.timeout_seconds"),
+        ("tier1_threshold", 10**400, "escalation.tier1"),
+        ("frequency_weights", {"rule": 10**400}, "frequency.weights.rule"),
+    ],
+)
+def test_oversized_migration_numbers_are_reported(old: str, value: object, path: str) -> None:
+    result = migrate({old: value})
+
+    assert any(f"overrides.{path}" in problem for problem in migration_problems(result))

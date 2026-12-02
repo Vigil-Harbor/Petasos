@@ -238,7 +238,10 @@ def _canon_map(info: FieldInfo, value: object) -> object:
             if type(key) is not str:
                 return value
             if type(item) is int:
-                numbers[key.strip()] = float(item)
+                try:
+                    numbers[key.strip()] = float(item)
+                except OverflowError:
+                    return value
             elif type(item) is float:
                 numbers[key.strip()] = item
             else:
@@ -257,7 +260,10 @@ def canon(info: FieldInfo, value: object) -> object:
     if value is None:
         return None
     if info.type_name == "float" and type(value) is int:
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:
+            return value
     if info.type_name == "float" and type(value) is float:
         return value
     if info.type_name == "tuple[str, ...]":
@@ -312,7 +318,7 @@ def _union_entities(flat: object, role_extra: tuple[str, ...]) -> object:
     Both sources were additive at scan time. A replacing override would drop one.
     """
     canon_flat = _canon_strings(_ENTITY_EXTRA, flat)
-    if not isinstance(canon_flat, list):
+    if canon_flat is flat or not isinstance(canon_flat, list):
         return flat
     seen = set(canon_flat)
     for name in role_extra:
