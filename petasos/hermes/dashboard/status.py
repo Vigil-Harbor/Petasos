@@ -8,9 +8,10 @@ again: Hermes's validator would import it in a subprocess.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from petasos.hermes.dashboard.errors import envelope
+from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.words import (
     ADD_CHECK_WHERE,
     BASIC_CHECKS_COVER,
@@ -43,12 +44,35 @@ def status(
     """Protection, the two switches, and the doctor report for ``state``."""
     import petasos
 
-    report = examine(
-        state.home,
-        home_reason="the home Hermes is using",
-        probe_plugin=False,
-        registry=registry,
-    )
+    try:
+        report = examine(
+            state.home,
+            home_reason="the home Hermes is using",
+            probe_plugin=False,
+            registry=registry,
+        )
+    except UnicodeError as exc:
+        raise ApiError(
+            "unreadable",
+            "The profile files could not be decoded, so status is unavailable.",
+            status=409,
+        ) from exc
+    if state.secrets.get("session_secret") == "unknown":
+        report = replace(
+            report,
+            detail=dict(report.detail, secrets=dict(state.secrets)),
+            checks=tuple(
+                replace(
+                    check,
+                    status="warn",
+                    summary="The profile's .env file cannot be read.",
+                    meaning="The key's presence is unknown; record signatures cannot be checked.",
+                )
+                if check.id in {"session_secret", "hash_key"}
+                else check
+                for check in report.checks
+            ),
+        )
     detail = report.detail
     settings_error = detail.get("settings_error")
     readable = detail.get("readable") is True
@@ -57,9 +81,16 @@ def status(
     petasos_raw = detail.get("petasos_enabled")
     petasos_flag = petasos_raw if isinstance(petasos_raw, bool) or petasos_raw is None else None
     valid = settings_error is None and readable
-    environment_off = any(
-        check.id == "hermes_environment" and check.status == "fail" for check in report.checks
+    load_failure = next(
+        (
+            check
+            for check in report.checks
+            if check.id in {"hermes_environment", "plugin_files", "plugin_manifest", "plugin_load"}
+            and check.status == "fail"
+        ),
+        None,
     )
+    environment_off = load_failure is not None
     armed = hermes_flag is True and petasos_flag is True and valid and not environment_off
     scanners = detail.get("scanners")
     if not isinstance(scanners, list):
@@ -80,7 +111,12 @@ def status(
     body = envelope(
         protection="on" if armed else "off",
         switches={
-            "hermes": {"on": hermes_flag, "detail": _hermes_detail(detail)},
+            "hermes": {
+                "on": hermes_flag,
+                "detail": load_failure.summary
+                if load_failure is not None
+                else _hermes_detail(detail),
+            },
             "petasos": {"on": petasos_flag, "detail": _petasos_detail(petasos_flag, readable)},
         },
         settings={
@@ -167,7 +203,7 @@ def operating(row: dict[str, Any], *, loaded: bool, paused: bool) -> dict[str, s
         code = "off"
     elif not loaded:
         code = "stopped"
-    elif paused:
+    elif paused and state == "active":
         code = "paused"
     elif state == "active":
         code = "running"
@@ -200,8 +236,9 @@ def record_signing(
             "Make a random value: openssl rand -base64 32",
             f"Add a line to {env_file}: PETASOS_SESSION_SECRET=<that value>",
             "Restart Hermes (Restart Gateway in the sidebar).",
-            "New records are signed from then on. Older records stay unsigned and are "
-            "shown as having no signature.",
+            "New records are signed from then on. Existing records are unchanged: "
+            "unsigned records stay unsigned, and records signed with an earlier key "
+            "may not verify with the current key.",
         ],
     }
 
@@ -246,8 +283,9 @@ def coverage(
         if row.get("state") == "active":
             running.append(entry)
             continue
-        extra = row.get("extra")
-        named = isinstance(extra, str) and any(f"petasos[{extra}]" in line for line in suggestions)
+        scanner_id = row.get("id")
+        add = f"{command('scanner add')} {scanner_id}"
+        named = isinstance(scanner_id, str) and any(line.endswith(add) for line in suggestions)
         fix = row.get("fix")
         entry["recommended"] = bool(named)
         entry["held"] = row.get("state") == "unavailable"
