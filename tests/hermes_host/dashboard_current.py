@@ -17,6 +17,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "page_reload",
         "page_reload_before_newest",
         "page_roundtrip",
+        "pending_refresh",
         "refused_keep",
         "refused_pause",
         "refused_resume",
@@ -222,7 +223,49 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
         page.on("pageerror", lambda error: report["errors"].append(str(error)))
         _open(page, base, "overview")
         page.locator(".petasos-verdict").wait_for()
-        if case.startswith("page_"):
+        if case in {
+            "pending_refresh",
+            "examples",
+            "setup_preview",
+            "superseded_status",
+            "comparison",
+        }:
+            reset = page.request.put(
+                base + "/api/plugins/petasos/settings",
+                headers={"X-Hermes-Session-Token": TOKEN},
+                data={"enabled": True},
+            )
+            assert reset.ok, reset.text()
+            page.get_by_role("button", name="Refresh now").click()
+            page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
+            page.evaluate(_FETCH_GATES)
+        if case == "pending_refresh":
+            _hold(page, "write", "/settings", "PUT", '503: {"detail":"Lost answer"}', before=True)
+            _hold(page, "catalog", "/settings")
+            page.get_by_role("button", name=_named("Pause protection")).click()
+            page.get_by_role("alertdialog").get_by_role("button", name=_named("Pause")).click()
+            page.wait_for_function("() => window.tabGates.write.ready")
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_function("() => window.tabGates.catalog.ready")
+
+            def fail_readback(route: Any) -> None:
+                if route.request.method == "GET":
+                    route.fulfill(status=503, json={"detail": "Readback unavailable"})
+                else:
+                    route.continue_()
+
+            page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), fail_readback)
+            _release(page, "write")
+            page.locator(".petasos-verdict [data-petasos-state=unconfirmed]").wait_for()
+            _release(page, "catalog")
+            report["state"] = page.locator(".petasos-verdict [data-petasos-state]").get_attribute(
+                "data-petasos-state"
+            )
+            page.unroute(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), fail_readback)
+            page.get_by_role("button", name="Refresh now").click()
+            page.locator(".petasos-verdict [data-petasos-state=paused]").wait_for()
+            report["recovered"] = "paused"
+        elif case.startswith("page_"):
             readings: list[dict[str, Any]] = []
 
             def small_page(route: Any) -> None:

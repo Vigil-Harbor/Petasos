@@ -237,13 +237,14 @@ function PetasosTab() {
   }
   // Both reads, started now. Only this clears an unconfirmed change.
   function reconcile() {
+    var pendingAtStart = pendingRef.current;
     checkingState[1](true);
     refreshState[1](function (n) {
       return n + 1;
     });
     return Promise.all([readStatus(), readCatalog()]).then(function (read) {
       checkingState[1](false);
-      if (!read[0] || !read[1]) return false;
+      if (!read[0] || !read[1] || pendingRef.current !== pendingAtStart) return false;
       pendingRef.current = null;
       pendingState[1](null);
       problemState[1](function (problem) {

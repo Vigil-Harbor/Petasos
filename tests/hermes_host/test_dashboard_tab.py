@@ -350,3 +350,17 @@ def test_older_pages_continue_only_their_original_reading(
     )
     assert report["errors"] == [], report
     assert report["events"] == report["first_page"], report
+
+
+def test_refresh_preserves_a_write_that_became_pending_during_its_reads(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An earlier On reading cannot confirm a pause whose answer was lost later."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "pending_refresh"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["state"] == "unconfirmed", report
+    assert report["recovered"] == "paused", report
