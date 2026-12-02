@@ -4074,6 +4074,7 @@
     }
 
     function unquiet(rule) {
+      if (trialInvalid) return;
       var next = clone(candidate || {});
       var list = listOf(next.overrides && next.overrides.rules && next.overrides.rules.suppress).filter(function (item) {
         return item !== rule;
@@ -4591,7 +4592,7 @@
                         h("span", { className: "petasos-block" }, sentences[rule] || lastPart(rule)),
                         h(Ident, { className: "petasos-faint" }, rule)
                       ),
-                      h(Btn, { outlined: true, onClick: function () { unquiet(rule); }, "aria-label": "Turn " + rule + " back on" }, "Turn back on")
+                      h(Btn, { outlined: true, disabled: trialInvalid, onClick: function () { unquiet(rule); }, "aria-label": "Turn " + rule + " back on" }, "Turn back on")
                     );
                   })
                 )

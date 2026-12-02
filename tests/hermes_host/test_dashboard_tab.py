@@ -440,3 +440,16 @@ def test_discarded_mapping_rows_clear_their_validation_error(
     )
     assert report["errors"] == [], report
     assert report["correct"] is True, report
+
+
+def test_turn_back_on_preserves_unreadable_trial_text(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Invalid unquiet preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "invalid_unquiet"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report

@@ -17,6 +17,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "comparison",
         "examples",
         "fragment",
+        "invalid_unquiet",
         "mapping_error",
         "page_reload",
         "page_reload_before_newest",
@@ -244,7 +245,21 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.get_by_role("button", name="Refresh now").click()
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             page.evaluate(_FETCH_GATES)
-        if case == "mapping_error":
+        if case == "invalid_unquiet":
+            overrides = {"rules": {"suppress": ["petasos.syntactic.injection.ignore-previous"]}}
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps({"overrides": overrides})))
+            editor = page.locator("#petasos-try-overrides")
+            if not editor.is_visible():
+                page.locator("#petasos-trial").get_by_role(
+                    "button", name="Technical detail", exact=True
+                ).click()
+            editor.fill('{"unfinished input":')
+            back = page.get_by_role("button", name=re.compile("^Turn .* back on$"))
+            disabled = back.is_disabled()
+            if not disabled:
+                back.click()
+            report["correct"] = disabled and editor.input_value() == '{"unfinished input":'
+        elif case == "mapping_error":
             _open(page, base, "settings", "?path=tools.aliases")
             page.locator("#petasos-expert").click()
             group = page.locator('[aria-labelledby="petasos-field-tools-aliases-label"]')
