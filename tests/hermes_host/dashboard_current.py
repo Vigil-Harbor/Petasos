@@ -15,6 +15,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
         "comparison",
+        "disclosure_targets",
         "dotted_key",
         "examples",
         "fragment",
@@ -261,6 +262,37 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 group.locator('[tabindex="0"]').count() == 1
                 and group.locator('[aria-checked="true"]').count() == 1
             )
+        elif case in {"disclosure_targets", "clipboard_failure"}:
+            toggles = page.get_by_role("button", name="How to add it", exact=True)
+            count = toggles.count()
+            for _ in range(count):
+                toggles.first.click()
+            if case == "disclosure_targets":
+                ids = page.get_by_role(
+                    "button", name="Hide how to add it", exact=True
+                ).evaluate_all("nodes => nodes.map(n => n.getAttribute('aria-controls'))")
+                report["correct"] = (
+                    len(ids) >= 2
+                    and len(set(ids)) == len(ids)
+                    and all(
+                        page.locator("[id='" + identity + "']").count() == 1 for identity in ids
+                    )
+                )
+            else:
+                page.evaluate(
+                    """() => Object.defineProperty(navigator, 'clipboard', {
+                      configurable:true, value:{writeText: () => Promise.reject(
+                        new Error('Clipboard denied'))}
+                    })"""
+                )
+                page.locator(".petasos-copy").first.click()
+                page.wait_for_timeout(100)
+                report["correct"] = any(
+                    "select" in text.lower() and "cop" in text.lower()
+                    for text in page.locator('[role="status"]').all_text_contents()
+                )
+                report["copied"] = page.locator(".petasos-copy").first.inner_text() == "Copied"
+                report["correct"] = report["correct"] and not report["copied"]
         elif case == "setup_preview":
             page.locator("#petasos-choose-job-research").click()
             apply = page.get_by_role("button", name=re.compile("^Apply Research with"))

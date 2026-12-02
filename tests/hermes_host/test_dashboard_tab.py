@@ -535,6 +535,19 @@ def test_unknown_time_ranges_keep_a_keyboard_stop(
     assert report["correct"] is True, report
 
 
+def test_scanner_disclosures_have_distinct_accessible_targets(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Disclosure targets preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "disclosure_targets"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
 def test_superseded_followup_waits_for_the_newer_pending_read(
     petasos_wheel: Path, current_dashboard: str
 ) -> None:

@@ -745,7 +745,7 @@ function ChecksPanel(props) {
           fixable
             ? h(
                 Disclosure,
-                { label: "How to add it", openLabel: "Hide how to add it" },
+                { id: "petasos-scanner-add-" + row.id, label: "How to add it", openLabel: "Hide how to add it" },
                 info.command
                   ? h(
                       Fragment,
