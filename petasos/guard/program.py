@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -428,5 +429,5 @@ def _embedded(script: str) -> list[str]:
             continue
         words = _QUOTED.findall(match.group("body"))
         if words:
-            found.append(" ".join(words))
+            found.append(shlex.join(words))
     return found
