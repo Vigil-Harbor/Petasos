@@ -80,7 +80,7 @@ def test_scanner_health_reports_each_status() -> None:
         scanners=[MinimalScanner(), missing],
         config=PetasosConfig(fail_mode="open"),
     )
-    unavailable._breaker_open_until["test_ml"] = time.monotonic() + 999
+    unavailable._breaker_open_until[0] = time.monotonic() + 999
     row = _row(unavailable.scanner_health(), "test_ml")
     assert row["status"] == "unavailable"
     assert row["last_error"] == "test backend missing"
@@ -90,7 +90,7 @@ def test_scanner_health_reports_each_status() -> None:
         scanners=[MinimalScanner(), crashed],
         config=PetasosConfig(fail_mode="open"),
     )
-    errored._last_scan_errors["test_ml"] = "stale"
+    errored._last_scan_errors[0] = "stale"
     row = _row(errored.scanner_health(), "test_ml")
     assert row["status"] == "error"
     assert row["last_error"] == ""
@@ -106,7 +106,7 @@ def test_scanner_health_reports_each_status() -> None:
         scanners=[MinimalScanner(), stale],
         config=PetasosConfig(fail_mode="open"),
     )
-    degraded._last_scan_errors["test_ml"] = "model exploded"
+    degraded._last_scan_errors[0] = "model exploded"
     row = _row(degraded.scanner_health(), "test_ml")
     assert row["status"] == "degraded"
     assert row["last_error"] == "model exploded"
@@ -115,7 +115,7 @@ def test_scanner_health_reports_each_status() -> None:
         scanners=[MinimalScanner(), _AvailableScanner("test_ml")],
         config=PetasosConfig(fail_mode="open"),
     )
-    open_breaker._breaker_open_until["test_ml"] = time.monotonic() + 999
+    open_breaker._breaker_open_until[0] = time.monotonic() + 999
     assert _row(open_breaker.scanner_health(), "test_ml")["status"] == "circuit_open"
 
 

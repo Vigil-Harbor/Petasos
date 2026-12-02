@@ -444,8 +444,8 @@ class TestPromptGuardFailModes:
             await pipe.inspect(_BENIGN)
         finally:
             pg._INFER_LOCK.release()
-        assert pipe._last_scan_errors["prompt_guard"].startswith(_BREAKER_OPEN_ERROR_PREFIX) or (
-            pipe._breaker_open_until.get("prompt_guard") is not None
+        assert pipe._last_scan_errors[0].startswith(_BREAKER_OPEN_ERROR_PREFIX) or (
+            pipe._breaker_open_until.get(0) is not None
         )
 
     @pytest.mark.parametrize(

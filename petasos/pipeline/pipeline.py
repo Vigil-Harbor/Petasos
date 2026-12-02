@@ -112,10 +112,14 @@ class Pipeline:
         self._alert_manager = AlertManager(self._config, on_alert=on_alert)
 
         # Per-scanner circuit-breaker state. Single-threaded asyncio access only.
-        self._breaker_consecutive_timeouts: dict[str, int] = {}
-        self._breaker_open_until: dict[str, float] = {}
-        self._last_scan_durations: dict[str, float] = {}
-        self._last_scan_errors: dict[str, str] = {}
+        self._breaker_consecutive_timeouts: dict[str | int, int] = {}
+        self._breaker_open_until: dict[str | int, float] = {}
+        self._last_scan_durations: dict[str | int, float] = {}
+        self._last_scan_errors: dict[str | int, str] = {}
+        self._semgrep_slot = next(
+            (slot for slot, s in enumerate(self._ml_scanners) if isinstance(s, SemgrepScanner)),
+            None,
+        )
         self._semgrep_lock = threading.Lock()
 
     @property
@@ -241,17 +245,19 @@ class Pipeline:
         segments: tuple[tuple[int, int], ...] | None = None,
         upstream_total_chars: int | None = None,
     ) -> PreparedSemgrepScan | None:
-        scanner = next((s for s in self._ml_scanners if isinstance(s, SemgrepScanner)), None)
-        if scanner is None:
+        slot = self._semgrep_slot
+        if slot is None:
             return None
+        scanner = self._ml_scanners[slot]
+        assert isinstance(scanner, SemgrepScanner)
         refusal = None
         with self._semgrep_lock:
-            until = self._breaker_open_until.get("semgrep")
+            until = self._breaker_open_until.get(slot)
             if until is not None and time.monotonic() < until:
                 refusal = "ScannerCircuitOpen: semgrep.cooldown"
             elif until is not None:
-                self._breaker_open_until.pop("semgrep", None)
-                self._breaker_consecutive_timeouts.pop("semgrep", None)
+                self._breaker_open_until.pop(slot, None)
+                self._breaker_consecutive_timeouts.pop(slot, None)
 
         return await scanner.prepare(
             original_text,
@@ -263,6 +269,8 @@ class Pipeline:
         )
 
     def _record_semgrep(self, result: ScanResult) -> None:
+        slot = self._semgrep_slot
+        assert slot is not None
         neutral = {
             "semgrep.queue_full",
             "semgrep.queue_deadline",
@@ -276,23 +284,23 @@ class Pipeline:
             "ScannerCircuitOpen: semgrep.cooldown",
         }
         with self._semgrep_lock:
-            self._last_scan_durations["semgrep"] = result.duration_ms
+            self._last_scan_durations[slot] = result.duration_ms
             if result.error:
-                self._last_scan_errors["semgrep"] = result.error
+                self._last_scan_errors[slot] = result.error
             else:
-                self._last_scan_errors.pop("semgrep", None)
+                self._last_scan_errors.pop(slot, None)
             if result.error in neutral or (result.coverage and result.coverage.target_count == 0):
                 return
             if result.error and result.error.startswith(_TIMEOUT_ERROR_PREFIX):
-                count = self._breaker_consecutive_timeouts.get("semgrep", 0) + 1
-                self._breaker_consecutive_timeouts["semgrep"] = count
+                count = self._breaker_consecutive_timeouts.get(slot, 0) + 1
+                self._breaker_consecutive_timeouts[slot] = count
                 if count >= self._config.scanners.breaker_threshold:
-                    self._breaker_open_until["semgrep"] = (
+                    self._breaker_open_until[slot] = (
                         time.monotonic() + self._config.scanners.breaker_cooldown_seconds
                     )
             else:
-                self._breaker_consecutive_timeouts.pop("semgrep", None)
-                self._breaker_open_until.pop("semgrep", None)
+                self._breaker_consecutive_timeouts.pop(slot, None)
+                self._breaker_open_until.pop(slot, None)
 
     async def _scan_semgrep(self, original_text: str) -> ScanResult:
         token = await self._prepare_semgrep(original_text)
@@ -428,8 +436,8 @@ class Pipeline:
 
         # Prepared results retain ownership; only unstarted work is skipped.
         fanout_scanners = [
-            s
-            for s in self._ml_scanners
+            (slot, s)
+            for slot, s in enumerate(self._ml_scanners)
             if prepared_semgrep is None or not isinstance(s, SemgrepScanner)
         ]
         if early_exit:
@@ -441,6 +449,7 @@ class Pipeline:
                 else self._scan_with_breaker(
                     s,
                     normalized_text,
+                    slot=slot,
                     direction=direction,
                     session_id=session_id,
                     # Presidio alone accepts per-call entity extras so scope can change live.
@@ -450,12 +459,12 @@ class Pipeline:
                         else None
                     ),
                 )
-                for s in fanout_scanners
+                for slot, s in fanout_scanners
             ]
             raw_results = await asyncio.gather(*tasks, return_exceptions=True)
             ml_results = [
                 _normalize_gather_result(r, getattr(s, "name", "unknown"))
-                for r, s in zip(raw_results, fanout_scanners, strict=True)
+                for r, (_, s) in zip(raw_results, fanout_scanners, strict=True)
             ]
         else:
             ml_results = []
