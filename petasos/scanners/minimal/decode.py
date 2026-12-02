@@ -118,9 +118,13 @@ def _rescan_candidate(
     nt = normalize(cand.scan_text)
     extras = _extra_match_views(cand.scan_text, nt)
     separator_extras = _separator_extras(cand.scan_text, nt)
+    # Blob positions refer to the carrier, so canonicalization cannot shift them.
+    # ROT13 positions still index its length-preserving primary view.
+    canonical = (nt.normalized,) if cand.position is not None else ()
+    separator_extras = (*canonical, *separator_extras)
     decode_views: tuple[tuple[str, bool], ...] = (
         (cand.scan_text, False),
-        *tuple((v, True) for v in extras),
+        *tuple((v, True) for v in (*canonical, *extras)),
     )
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
