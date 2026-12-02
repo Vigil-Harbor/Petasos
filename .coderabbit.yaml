@@ -3,6 +3,8 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    base_branches:
+      - "review/.*"
   request_changes_workflow: true
   path_instructions:
     - path: "petasos/**"

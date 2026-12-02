@@ -1,6 +1,21 @@
-"""Retain host-asserted ancestry without calling back into the risk tracker.
+"""Sub-agent delegation lineage registry (PET-107, Option A).
 
-See docs/architecture/rationale.md, "Lineage lock order"."""
+A thread-safe ``child_session_id -> parent_session_id`` edge store that lets the
+``ToolCallGuard`` derive a child's tier as ``max(own, parent-chain)``. Edges are
+asserted by the *host* (Hermes) on its ``subagent_start``/``subagent_stop``
+hooks; the child agent never registers its own edge and never chooses its parent
+(see spec D2 — the untrusted surface is the child's tool *content*, already
+scanned, not the lineage edge).
+
+Invariant (load-bearing): **no method here ever calls into ``FrequencyTracker``.**
+The lock order across the two structures is always tracker → registry (the only
+nested case is eviction calling ``is_pinned``/``on_terminate``); because the
+registry never reaches back into the tracker, no opposite-order nesting exists
+and no deadlock cycle is possible (spec D10).
+
+The clock is ``time.monotonic()`` — the *same* clock ``FrequencyTracker`` uses —
+so edge-TTL comparisons here and session-TTL comparisons there agree.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +25,7 @@ import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from petasos.config.sections import PetasosConfig
+    from petasos.config import PetasosConfig
 
 _logger = logging.getLogger(__name__)
 
@@ -19,27 +34,26 @@ class LineageRegistry:
     """Thread-safe store of ``child -> (parent, registered_monotonic)`` edges."""
 
     def __init__(self, config: PetasosConfig) -> None:
-        self._config = config
-        self._apply_bounds(config)
+        self._max_depth = config.lineage_max_depth
+        self._max_edges = config.lineage_max_edges
+        self._edge_ttl = config.lineage_edge_ttl_seconds
         self._lock = threading.Lock()
         self._edges: dict[str, tuple[str, float]] = {}
 
-    @property
-    def config(self) -> PetasosConfig:
-        """The config tree this registry reads."""
-        return self._config
-
-    def _apply_bounds(self, config: PetasosConfig) -> None:
-        lineage = config.tools.lineage
-        self._max_depth = lineage.max_depth
-        self._max_edges = lineage.max_edges
-        self._edge_ttl = lineage.edge_ttl_seconds
-
     def apply_config(self, new_config: PetasosConfig) -> None:
-        """Apply cached lineage bounds under the registry lock, preserving edges."""
+        """PET-126: rebind the cached bounds in place, preserving ``_edges``.
+
+        ``_max_depth`` / ``_max_edges`` / ``_edge_ttl`` are cached at construction
+        and read live in ``register`` / ``ancestors`` / ``is_pinned``. The rebind
+        runs under ``_lock`` (the same lock those reads take), which is the
+        happens-before for the next live scalar read. The load-bearing lock-order
+        invariant is preserved: this method touches only registry state and never
+        calls into ``FrequencyTracker`` (spec D10).
+        """
         with self._lock:
-            self._config = new_config
-            self._apply_bounds(new_config)
+            self._max_depth = new_config.lineage_max_depth
+            self._max_edges = new_config.lineage_max_edges
+            self._edge_ttl = new_config.lineage_edge_ttl_seconds
 
     def register(self, child: str, parent: str) -> None:
         """Record (or re-parent) the ``child -> parent`` edge.
@@ -64,7 +78,7 @@ class LineageRegistry:
         with self._lock:
             self._prune_expired_locked(now)
             if child in self._edges:
-                # Reparenting must not evict an unrelated edge.
+                # Re-parent in place — last-writer-wins, no eviction.
                 self._edges[child] = (parent, now)
                 return
             if len(self._edges) >= self._max_edges:
@@ -99,7 +113,7 @@ class LineageRegistry:
                 if now - registered > self._edge_ttl:
                     break
                 if parent in visited:
-                    break
+                    break  # cycle guard
                 result.append(parent)
                 visited.add(parent)
                 current = parent

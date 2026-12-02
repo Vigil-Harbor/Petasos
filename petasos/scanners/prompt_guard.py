@@ -1,6 +1,14 @@
-"""Share bounded PromptGuard inference across scanner copies without eager ML imports.
+"""Direct PromptGuard 2 scanner on torch and transformers (PET-242).
 
-See docs/architecture/rationale.md, "PromptGuard loading and sharing"."""
+Module-level imports are stdlib plus ``petasos._types``. torch and transformers
+import locally inside ``_load`` and ``_score``, so ``import petasos.scanners``
+stays ML-free. ``_score`` holds every torch use in the inference path, which lets
+the default test lane replace it and test the rest of the scanner without torch.
+
+The loaded model is module state, not instance state. One multiplexed Hermes
+gateway builds a scanner list per guarded profile home, and every copy imports
+this one module, so N copies share one model in memory.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +24,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from petasos.model import (
+from petasos._types import (
     AVAILABILITY_CAUSE_ABSENT,
     AVAILABILITY_CAUSE_LOAD_FAILED,
     AvailabilityCause,
@@ -80,7 +88,8 @@ def _reset_for_tests() -> None:
 
 
 def _hf_home() -> str:
-    # HF_HOME may be stored as a literal "~/..." path.
+    # expanduser: llamafirewall sets HF_HOME to a literal "~/.cache/huggingface"
+    # and the two backends can share a process during migration.
     home = os.environ.get("HF_HOME", "")
     return os.path.expanduser(home) if home else os.path.expanduser("~/.cache/huggingface")
 
@@ -251,27 +260,6 @@ def _load(*, local_files_only: bool) -> tuple[Any, Any]:
     return model, tokenizer
 
 
-def would_download() -> bool:
-    """True when the next scan would fetch model weights.
-
-    Does not import the model and does not use the network. A model already
-    in memory, a complete snapshot, offline mode, a missing token, or a
-    missing package is False.
-    """
-    if _MODEL is not None or _snapshot_complete():
-        return False
-    if _offline() or not _has_token():
-        return False
-    for pkg in _REQUIRED_PACKAGES:
-        try:
-            spec = importlib.util.find_spec(pkg)
-        except Exception:
-            return False
-        if spec is None or spec.origin is None:
-            return False
-    return True
-
-
 def _availability() -> tuple[bool, str | None, AvailabilityCause | None]:
     if _MODEL is not None:
         return (True, None, None)
@@ -288,9 +276,7 @@ def _availability() -> tuple[bool, str | None, AvailabilityCause | None]:
     if failure is not None and (failure.retry_at is None or time.monotonic() < failure.retry_at):
         return (False, failure.message, AVAILABILITY_CAUSE_LOAD_FAILED)
     if not _snapshot_complete() and (_offline() or not _has_token()):
-        # Installed but unusable, not absent: the registry keeps the scanner
-        # registered, so its failure reaches the fail mode instead of vanishing.
-        return (False, _prerequisite_message(), None)
+        return (False, _prerequisite_message(), AVAILABILITY_CAUSE_ABSENT)
     return (True, None, None)
 
 
@@ -333,9 +319,7 @@ def _ensure_model() -> None:
         _LOAD_LOCK.release()
 
 
-def _map_score(
-    score: float, duration_ms: float, threshold: float = _BLOCK_THRESHOLD
-) -> ScanResult:
+def _map_score(score: float, duration_ms: float) -> ScanResult:
     """Score to verdict. Pure, so the default test lane exercises it without torch."""
     if not math.isfinite(score):
         # upstream's `score >= threshold` is false for NaN, so a broken model
@@ -347,7 +331,7 @@ def _map_score(
             error=f"prompt_guard produced a non-finite score ({score})",
         )
     findings: tuple[ScanFinding, ...] = ()
-    if score >= threshold:
+    if score >= _BLOCK_THRESHOLD:
         findings = (
             ScanFinding(
                 rule_id=_RULE_ID,
@@ -395,9 +379,10 @@ def _scan_sync(text: str, cancelled: threading.Event) -> float | None:
         finally:
             _INFER_LOCK.release()
     if not cancelled.is_set():
-        # The shared prefix makes a miss count toward the breaker; a plain error would clear
+        # pipeline.py imports petasos.scanners, so this import stays local. The
+        # prefix makes a miss count toward the breaker; a plain error would clear
         # the streak and a wedged forward would cost every call this wait forever.
-        from petasos.model import _TIMEOUT_ERROR_PREFIX
+        from petasos.pipeline import _TIMEOUT_ERROR_PREFIX
 
         raise _ScanRefused(
             f"{_TIMEOUT_ERROR_PREFIX}: prompt_guard inference lock not acquired "
@@ -407,18 +392,8 @@ def _scan_sync(text: str, cancelled: threading.Event) -> float | None:
 
 
 class PromptGuardScanner:
-    """Detect injection with bounded, shared PromptGuard inference."""
-
-    def __init__(self, *, threshold: float = _BLOCK_THRESHOLD) -> None:
-        """Report injection when the score is at least ``threshold``.
-
-        Omitting ``threshold`` uses the module cutoff.
-        """
-        self._threshold = threshold
-
     @property
     def name(self) -> str:
-        """Return the stable scanner id."""
         return "prompt_guard"
 
     def availability(self) -> tuple[bool, str | None, AvailabilityCause | None]:
@@ -434,7 +409,7 @@ class PromptGuardScanner:
     ) -> ScanResult:
         """Scan ``text`` and return a ScanResult (never raises).
 
-        Both directions score identically.
+        Both directions score identically, as the LlamaFirewall wrapper does.
 
         Load and inference run in a worker thread, so ``asyncio.wait_for`` in the
         pipeline can return during a slow load. Cancellation abandons queued
@@ -452,7 +427,7 @@ class PromptGuardScanner:
             score = await asyncio.to_thread(_scan_sync, text, cancelled)
             if score is None:
                 return ScanResult(scanner_name=self.name, findings=(), duration_ms=elapsed())
-            return _map_score(score, elapsed(), self._threshold)
+            return _map_score(score, elapsed())
         except Exception as exc:
             return ScanResult(
                 scanner_name=self.name,
