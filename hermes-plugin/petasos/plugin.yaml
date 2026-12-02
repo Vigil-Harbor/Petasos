@@ -36,7 +36,7 @@ config_schema:
     default: balanced
   overrides:
     type: dict
-    description: "Your own changes on top of the job and strictness, as a JSON object keyed by setting path."
+    description: "Your own changes on top of the job and strictness, as a JSON object nested by group, for example {\"anonymization\": {\"enabled\": true}}."
     default: {}
   session_secret:
     type: secret

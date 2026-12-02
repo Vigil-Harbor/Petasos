@@ -248,9 +248,12 @@ def _bound(name: str, value: object) -> float | None:
     # bool is an int, and it is not a numeric bound.
     if type(value) is int:
         try:
-            return float(value)
+            number = float(value)
         except OverflowError:
             raise TypeError(f"setting() {name} must be a finite number") from None
+        if int(number) != value:
+            raise TypeError(f"setting() {name} must be a finite number without rounding")
+        return number
     if type(value) is float and math.isfinite(value):
         return value
     raise TypeError(f"setting() {name} must be a finite number")
@@ -259,11 +262,11 @@ def _bound(name: str, value: object) -> float | None:
 def _bounds_possible(
     ge: float | None, gt: float | None, le: float | None, lt: float | None
 ) -> None:
-    lower = gt if gt is not None else ge
-    upper = lt if lt is not None else le
+    lower = max((value for value in (ge, gt) if value is not None), default=None)
+    upper = min((value for value in (le, lt) if value is not None), default=None)
     if lower is None or upper is None:
         return
-    exclusive = gt is not None or lt is not None
+    exclusive = gt == lower or lt == upper
     impossible = lower >= upper if exclusive else lower > upper
     if impossible:
         raise TypeError("setting() bounds leave no valid number")
@@ -320,7 +323,7 @@ def _store_plan(cls: type[Any], plan: tuple[_Field, ...]) -> None:
 
 
 def _install_init(cls: type[Any]) -> None:
-    def __init__(self: object, *args: object, **kwargs: object) -> None:
+    def __init__(self: object, /, *args: object, **kwargs: object) -> None:
         if args:
             names = ", ".join(item.name for item in _require_plan(type(self)))
             raise TypeError(f"{type(self).__name__}() takes keyword arguments only ({names})")
@@ -429,11 +432,15 @@ def _choices(cls: type[object], name: str, args: tuple[Any, ...]) -> tuple[Any, 
         raise TypeError(f"{cls.__name__}.{name}: a choice list must not be empty")
     seen: list[object] = []
     for choice in args:
-        if type(choice) not in (bool, int, float, str, NoneType) or (
+        if choice is None:
+            raise TypeError(
+                f"{cls.__name__}.{name}: use Literal[...] | None for a nullable choice"
+            )
+        if type(choice) not in (bool, int, float, str) or (
             type(choice) is float and not math.isfinite(choice)
         ):
             raise TypeError(
-                f"{cls.__name__}.{name}: choices must be text, numbers, true, false, or nothing"
+                f"{cls.__name__}.{name}: choices must be text, numbers, true, or false"
             )
         if any(type(choice) is type(previous) and choice == previous for previous in seen):
             raise TypeError(f"{cls.__name__}.{name}: the choice {_got(choice)} is repeated")
@@ -769,12 +776,13 @@ def _got(value: object) -> str:
 
 
 def _unknown(key: str, names: Sequence[str]) -> str:
+    nested = " Write nested settings as nested maps." if "." in key else ""
     suggestion = _suggest(key, names)
     if suggestion is not None:
-        return f'unknown setting "{key}". Did you mean "{suggestion}"?'
+        return f'unknown setting "{key}". Did you mean "{suggestion}"?' + nested
     if len(names) <= 12:
-        return f'unknown setting "{key}". Expected one of {", ".join(names)}.'
-    return f'unknown setting "{key}".'
+        return f'unknown setting "{key}". Expected one of {", ".join(names)}.' + nested
+    return f'unknown setting "{key}".' + nested
 
 
 def _suggest(word: str, names: Sequence[str]) -> str | None:

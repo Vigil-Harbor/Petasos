@@ -10,7 +10,7 @@ Regenerate with `python -m scripts.generate_reference`.
 | `enabled` | Protection | Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records each one. | bool | `true` | — | No |
 | `role` | Job | What the agent mostly does. It decides which checks matter. | choice | `"general"` | `general`: General; `coding`: Coding; `research`: Research; `support`: Customer support; `admin`: Admin | No |
 | `level` | Strictness | How soon Petasos blocks a conversation whose warning signs add up. | choice | `"balanced"` | `relaxed`: Relaxed; `balanced`: Balanced; `strict`: Strict | No |
-| `overrides` | Your changes | Your own changes on top of the job and strictness, as a JSON object keyed by setting path. | mapping | `{}` | — | No |
+| `overrides` | Your changes | Your own changes on top of the job and strictness, as a JSON object nested by group, for example {"anonymization": {"enabled": true}}. | mapping | `{}` | — | No |
 
 ## Resolved tree
 
