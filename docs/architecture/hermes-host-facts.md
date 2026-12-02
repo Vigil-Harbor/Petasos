@@ -1551,7 +1551,51 @@ than starting at Petasos's shortest spelling, so a newly accepted shorter
 prefix cannot silently escape the guard. The flag commands remain parser
 inputs and recognition strings; no chat session or model is started.
 
+## 21. Attended check on a live install, 2026-12-01
+
+One profile of a real Hermes `v0.23.4` gateway ran Petasos 0.5.0 (the
+`arch/redesign` build of 2026-11-25; the later commits changed the dashboard
+and advice wording only). The operator sent each message over a messaging
+platform and answered the prompts there. Every result below was read back
+from that profile's Petasos record after the step.
+
+- **A block reaches the agent with no prompt.** A terminal call holding a
+  recursive delete produced one `quarantine` line (the destructive-recursive
+  rule, high severity). The agent reported the block and did the harmless part
+  of the job with other commands, which were not flagged.
+- **A guardrail change asks one person once.** A terminal call naming
+  `hermes plugins disable` produced an attempt line, a `guardrail` line with
+  decision `held` and one approval request through the gateway. Deny stopped
+  the call and was recorded as `denied`.
+- **A denial is not remembered.** The same call again raised a new prompt.
+- **A session approval holds inside the conversation and stops at its
+  limit.** The session choice was recorded with an expiry 1,800 seconds
+  later, which is `tools.self_change_minutes` at 30. The same call again in
+  that conversation was recorded as `covered`, with the same expiry and no
+  prompt. Each covered call still writes its attempt line.
+- **A session approval does not carry to a new conversation.** After `/new`
+  the same call was held and asked again under a new session id.
+- **An unanswered prompt is a refusal.** Hermes resolved that prompt as
+  `timeout` and Petasos recorded `denied`; the call did not run. The prompt
+  expired after 61 seconds. Hermes's default is 300 and the deadline is
+  Hermes's own; that profile's Hermes configuration was not read.
+- **A settings change reaches a running gateway at its next tool call.**
+  `hermes petasos config set tools.self_change_minutes 31` was run from a
+  shell while the gateway ran. The gateway was not restarted. The agent's
+  next tool call wrote a `settings_changed` line with the new value, and the
+  same happened when the value was set back to 30. This closes the first gap
+  in section 8.
+- **Hermes's own prompts appear in the record beside Petasos's.** Two
+  `execute_code` runs each asked through Hermes's approval rule of that name.
+  Petasos recorded the requests and answers and added no prompt of its own.
+
+Not covered: a prompt on a terminal surface, an ask that is not a guardrail
+change, and a kanban worker that started before a settings change. The second
+gap in section 8 stays open.
+
 ## What was not run
+
+These apply to the sandbox passes; sections 17 and 21 are the live ones.
 
 - No Hermes gateway, no messaging platform, no model provider, and no
   model API call.

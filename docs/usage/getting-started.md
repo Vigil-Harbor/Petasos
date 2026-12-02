@@ -22,4 +22,4 @@ Hermes's plugin list controls whether Petasos loads. Petasos's Protection switch
 
 Read [guardrail integrity](guardrail-integrity.md) before allowing unattended work or handing the agent powerful tools. A recognized attempt to change a guardrail needs a person or is refused; account permissions still determine what a disguised write can change.
 
-The [host evidence](../architecture/hermes-host-facts.md) records isolated checks. A live gateway and a kanban worker were not exercised there; settings refresh in those processes still needs operator verification.
+The [host evidence](../architecture/hermes-host-facts.md) records isolated checks and two live ones. A running gateway used a saved setting from the agent's next tool call. A kanban worker that started before a change has not been checked; verify settings refresh there yourself.

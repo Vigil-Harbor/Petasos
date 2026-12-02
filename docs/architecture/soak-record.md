@@ -236,3 +236,7 @@ note on a tool result, which matters beside `security-guidance` and Tirith
   before it.
 - The optional scanners inside a working Hermes.
 - The version with the fixes above: the soak ran `d519061` throughout.
+
+Later, on 2026-12-01, an attended check covered the first item and the
+gateway half of the second. Its results are in
+[host facts section 21](hermes-host-facts.md#21-attended-check-on-a-live-install-2026-12-01).
