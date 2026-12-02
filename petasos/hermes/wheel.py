@@ -7,16 +7,19 @@ look up.
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import csv
 import hashlib
 import importlib.metadata
+import io
 import json
 import shutil
 import subprocess
 import tempfile
 import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import petasos
 from petasos.hermes.environment import file_url_path
@@ -199,29 +202,47 @@ def _pack_installed(target: Path) -> bool:
     files = dist.files
     if not files:
         return False
-    rows: list[str] = []
+    rows: list[tuple[str, str, str]] = []
     payload: list[tuple[str, bytes]] = []
     for entry in files:
         name = entry.as_posix()
-        if name.endswith(".dist-info/RECORD"):
+        path = PurePosixPath(name)
+        if (
+            path.is_absolute()
+            or PureWindowsPath(name).drive
+            or ".." in path.parts
+            or "\\" in name
+            or "\x00" in name
+        ):
+            continue
+        if ".dist-info/" in name and path.name in {
+            "RECORD",
+            "INSTALLER",
+            "REQUESTED",
+            "direct_url.json",
+            "uv_cache.json",
+            "uv_build.json",
+        }:
             continue
         source = Path(str(dist.locate_file(entry)))
         if not source.is_file():
             continue
         data = source.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
         payload.append((name, data))
-        rows.append(f"{name},sha256={digest},{len(data)}")
+        rows.append((name, f"sha256={digest}", str(len(data))))
     if not payload:
         return False
     info = next((name.split("/", 1)[0] for name, _ in payload if ".dist-info/" in name), "")
     if info == "":
         return False
     record_name = f"{info}/RECORD"
-    record = "".join(row + "\n" for row in rows) + f"{record_name},,\n"
+    record = io.StringIO(newline="")
+    writer = csv.writer(record, lineterminator="\n")
+    writer.writerows((*rows, (record_name, "", "")))
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(target, "w") as archive:
         for name, data in payload:
             archive.writestr(zipfile.ZipInfo(name), data)
-        archive.writestr(zipfile.ZipInfo(record_name), record)
+        archive.writestr(zipfile.ZipInfo(record_name), record.getvalue())
     return True
