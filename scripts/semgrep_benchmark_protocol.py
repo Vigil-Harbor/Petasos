@@ -152,7 +152,7 @@ def result_evidence(result: Any, fixture: dict[str, Any]) -> dict[str, Any]:
 
 
 def finish_case(case: dict[str, Any]) -> None:
-    """Record case completeness and evaluate its required measurement limits."""
+    """Record case completeness and latency summaries."""
     samples = [s for s in case["samples"] if not s["warmup"]]
     success = [s["seconds"] for s in samples if s.get("status") == "ok"]
     errors = [s["seconds"] for s in samples if s.get("status") == "error"]

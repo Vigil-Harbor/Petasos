@@ -72,14 +72,15 @@ def _ingestion(tool_name: str) -> bool:
     return is_ingestion(tool_name, _NON_INGESTING)
 
 
-def _budget(core: Core) -> float:
+def _budget(core: Core, timeout: float | None = None) -> float:
     engine = core.engine
     raw = _DEFAULT_TIMEOUT
     if engine is not None:
         raw = float(engine.config.scanners.timeout_seconds)
     if raw <= 0:
         raw = _DEFAULT_TIMEOUT
-    return min(60.0, raw) + core.limits.result_margin_s
+    budget = min(60.0, raw) + core.limits.result_margin_s
+    return budget if timeout is None else min(budget, max(0.0, timeout))
 
 
 def _skip(core: Core, tool: str, kind: str) -> None:
@@ -130,7 +131,9 @@ async def _ingest(
         )
 
 
-def transform(core: Core, call: ToolCall, result: object) -> str | None:
+def transform(
+    core: Core, call: ToolCall, result: object, *, timeout: float | None = None
+) -> str | None:
     """Annotate an ingested result, or return ``None`` to leave it unchanged."""
     core.observe(announce=False)
     if not core.armed:
@@ -150,7 +153,7 @@ def transform(core: Core, call: ToolCall, result: object) -> str | None:
         return None
 
     session_id = core.book.session_id(call.session, call.agent)
-    budget = _budget(core)
+    budget = _budget(core, timeout)
     engine = core.engine
     pipeline = engine.pipeline
     guard = engine.guard

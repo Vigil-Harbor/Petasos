@@ -18,6 +18,7 @@ a manager and calls ``register`` again. The table below is how a repeated
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -45,6 +46,7 @@ from petasos.hermes.host import (
     rule_always_approved,
     subagent_hooks_available,
 )
+from petasos.hermes.managed import hook_timeout
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
 
 if TYPE_CHECKING:
@@ -81,6 +83,18 @@ class PluginContext(Protocol):
     def register_hook(self, name: str, handler: object) -> None:
         """Bind ``handler`` to the hook named ``name``."""
         ...
+
+
+def _result_timeout() -> float | None:
+    """Leave a fifth of Hermes's current hook deadline for hook bookkeeping."""
+    try:
+        timeout = hook_timeout()
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("invalid hook timeout")
+    except ValueError:
+        # Hermes uses this default when its configured value cannot be read.
+        timeout = 30.0
+    return timeout * 0.8 if timeout > 0 else None
 
 
 def _home_key(ctx: object) -> str:
@@ -172,7 +186,7 @@ class _Registration:
             return None
         try:
             call = _tool_call(tool_name, args, task_id, kwargs)
-            return reg.enforcer.tool_result(call, result)
+            return reg.enforcer.tool_result(call, result, timeout=_result_timeout())
         except Exception:
             logger.exception("Petasos transform_tool_result failed")
             return None
@@ -473,12 +487,18 @@ def register(ctx: PluginContext) -> None:
             reg = _Registration(key, enforcer, source, ctx)
             _registrations[key] = reg
             created = True
-        reg.context = ctx
-        if not _already_bound(ctx):
-            reg.attach(ctx)
-            attached = True
-        if created:
-            reg.enforcer.start()
+        try:
+            reg.context = ctx
+            if not _already_bound(ctx):
+                reg.attach(ctx)
+                attached = True
+            if created:
+                reg.enforcer.start()
+        except Exception:
+            if created:
+                del _registrations[key]
+                reg.enforcer.close()
+            raise
     if created or attached:
         _log_resolution()
         if created:
