@@ -163,13 +163,14 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
             "Run the same command as hermes petasos ..., which uses Hermes's own Python."
         )
     admit = getattr(command, "_admit_and_save_plugin_sets", None)
-    enabled_set = getattr(command, "_get_enabled_set", None)
-    disabled_set = getattr(command, "_get_disabled_set", None)
+    state = load_module("pm.plugins_state")
+    read_selection = getattr(state, "read_home_selection", None)
+    get_home = getattr(command, "get_hermes_home", None)
     version_of = getattr(command, "_plugin_selection_version", None)
     if (
         not callable(admit)
-        or not callable(enabled_set)
-        or not callable(disabled_set)
+        or not callable(read_selection)
+        or not callable(get_home)
         or not callable(version_of)
     ):
         return False, "This Hermes has no way to rebuild the environment a new process runs."
@@ -179,10 +180,13 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
             # restores the recorded graph and cannot change the selection.
             _repair()
         else:
+            expected_config = version_of()
+            config = read_selection(get_home()) or {}
+            plugins = config.get("plugins") or {}
             admit(
-                enabled_set(),
-                disabled_set(),
-                expected_config=version_of(),
+                set(plugins.get("enabled") or ()),
+                set(plugins.get("disabled") or ()),
+                expected_config=expected_config,
                 action="Rebuild the environment",
             )
     except SystemExit as exc:
