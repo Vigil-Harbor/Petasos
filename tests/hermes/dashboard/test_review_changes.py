@@ -137,6 +137,24 @@ def test_managed_value_can_be_left_unchanged_while_saving_an_unlocked_sibling(
     assert store.settings["enabled"] is False
 
 
+def test_origin_only_change_does_not_require_restart(tmp_path: Path) -> None:
+    from petasos.hermes.dashboard.changes import preview
+
+    store = Store(overrides={})
+    patch = {"overrides": {"scanners": {"prompt_guard": {"enabled": "auto"}}}}
+    trial = preview(store.settings, patch)
+    assert trial["changes"]
+    assert "restart" not in trial["applies"]
+    saved = save_settings(
+        store.settings, patch, plugin_dir=tmp_path, write=store.write, secrets={}
+    )
+    assert saved["restart"] == []
+    reset = clear_overrides(
+        store.settings, None, plugin_dir=tmp_path, write=store.write, secrets={}
+    )
+    assert reset["restart"] == []
+
+
 def test_reset_restores_when_the_first_write_changes_disk_then_raises(tmp_path: Path) -> None:
     store = Store(overrides={"fail_mode": "open"})
     before = deepcopy(store.settings)

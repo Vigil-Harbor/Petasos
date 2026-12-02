@@ -163,6 +163,7 @@ def _view(
 def _effect(before: Any, after: Any) -> tuple[list[str], bool]:
     """Restart-bound paths that changed, and whether another change is live."""
     changed = setting_changes(before, after)
+    changed = [row for row in changed if row["before"] != row["after"]]
     restart = [row["path"] for row in changed if row["restart"] is True]
     return restart, any(row["restart"] is not True for row in changed)
 
