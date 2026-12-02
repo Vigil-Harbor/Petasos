@@ -24,6 +24,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "refused_keep",
         "refused_pause",
         "refused_resume",
+        "signatures",
         "trial_keys",
     }:
         return check_regression(request)
@@ -294,6 +295,26 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 Math.min(a.box.bottom,b.box.bottom) - Math.max(a.box.top,b.box.top) > 1
               ).map(b => [a.text,b.text]));
             })""")
+        elif case == "signatures":
+
+            def mixed_signatures(route: Any) -> None:
+                response = route.fetch()
+                body = response.json()
+                first = body["events"][0]
+                body["events"] = [
+                    dict(first, scan_id="signature-" + str(i), integrity={"status": status})
+                    for i, status in enumerate(["verified", "failed", "verified"])
+                ]
+                body["next_cursor"] = None
+                route.fulfill(response=response, json=body)
+
+            page.route(re.compile(r"/api/plugins/petasos/activity\?"), mixed_signatures)
+            _open(page, base, "activity", "?range=all")
+            page.locator(".petasos-event").first.wait_for()
+            report["rows"] = page.locator(".petasos-event").count()
+            report["failed_visible"] = (
+                page.get_by_role("button", name=re.compile("signature does not match")).count() > 0
+            )
         elif case == "pending_refresh":
             _hold(page, "write", "/settings", "PUT", '503: {"detail":"Lost answer"}', before=True)
             _hold(page, "catalog", "/settings")

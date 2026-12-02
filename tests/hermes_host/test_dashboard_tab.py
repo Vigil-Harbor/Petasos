@@ -413,3 +413,17 @@ def test_wide_trial_comparison_has_no_overlapping_content(
     assert report["errors"] == [], report
     assert report["different"] is True, report
     assert report["overlaps"] == [], report
+
+
+def test_failed_signatures_are_visible_without_expanding_repeats(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """An adjacent failed signature cannot disappear behind a verified repeat."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "signatures"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["failed_visible"] is True, report
+    assert report["rows"] == 3, report

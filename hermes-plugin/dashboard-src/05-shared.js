@@ -193,6 +193,7 @@ function groupEvents(events) {
       event.tool || "",
       (event.outcome && event.outcome.code) || "",
       String(event.severity || "").toLowerCase(),
+      (event.integrity && event.integrity.status) || "",
     ].join("|");
     if (last && last.key === key) {
       last.events.push(event);
