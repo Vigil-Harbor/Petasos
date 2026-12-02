@@ -60,6 +60,9 @@ class ReplayClock:
     def monotonic(self) -> float:
         return self.now
 
+    def time(self) -> float:
+        return self.now
+
 
 @contextmanager
 def quiet_library() -> Iterator[None]:
@@ -250,11 +253,13 @@ def replay(
         closing(open_store(path)) as store,
         quiet_library(),
         patch("petasos.session.frequency.time", clock),
+        patch("petasos.guard.guard.time", clock),
         patch("petasos.enforce.results.scan_ingestion_result", report.ingestion),
     ):
         enforcer = Enforcer(
             lambda: snapshot,
             events=report,
+            clock=clock,
             host=HostInfo(host_id="hermes", approve_directive=True, subagent_hooks=False),
         )
         try:
