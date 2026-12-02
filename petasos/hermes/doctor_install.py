@@ -302,7 +302,7 @@ def enabled_check(document: object, home: Path, *, files_in_place: bool) -> Chec
             meaning=(
                 "A plugin on that list does not run, even when it is also on the switched-on list."
             ),
-            next_step=enable_command(home),
+            next_step=enable_command(home) if files_in_place else install_command(home),
         )
     if not on:
         return Check(

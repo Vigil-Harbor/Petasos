@@ -49,3 +49,45 @@ def test_disabled_scanner_advice_turns_it_on(
     assert next(row for row in rows if row["id"] == scanner)["state"] == "off"
     assert any(f"config set scanners.{scanner}.enabled auto" in line for line in suggestions)
     assert not any(f"scanner add {scanner}" in line for line in suggestions)
+
+
+def test_unresolved_settings_leave_guardrail_mode_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.hermes.conftest import enabled_config
+
+    home = healthy_home(tmp_path, monkeypatch)
+    write_config(home, enabled_config(role="support", level="invalid"))
+    report = examine(home, home_reason="test")
+    guardrail = next(c for c in report.checks if c.id == "guardrail")
+    assert "unknown" in guardrail.summary.lower()
+    assert "30 minutes" not in guardrail.meaning
+
+
+def test_missing_disabled_plugin_advises_installation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    healthy_home(tmp_path, monkeypatch)
+    from petasos.hermes.doctor_install import enabled_check
+
+    check = enabled_check({"plugins": {"disabled": ["petasos"]}}, tmp_path, files_in_place=False)
+    assert "hermes install" in check.next_step
+    assert "plugins enable" not in check.next_step
+
+
+def test_scanner_construction_failure_points_to_visible_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.config.layers import resolve
+    from petasos.hermes.doctor_advice import scanner_report
+
+    healthy_home(tmp_path, monkeypatch)
+
+    def broken(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("scanner registration failed")
+
+    monkeypatch.setattr("petasos.hermes.doctor_advice.compose", broken)
+    checks, _, rows = scanner_report(resolve({}))
+    assert checks[0].meaning == "scanner registration failed"
+    assert "log" not in str(rows[1]["fix"])
+    assert "scanners check" in str(rows[1]["fix"])

@@ -62,7 +62,7 @@ def scanner_report(
             "label": "Optional scanners",
             "state": "unavailable",
             "reason": "The scanners could not be checked.",
-            "fix": "Try again. If it keeps happening, the detail is in the log.",
+            "fix": "Try again. If it keeps happening, the error detail is in the scanners check.",
             "extra": None,
         }
         none: tuple[str, ...] = ()

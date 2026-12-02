@@ -173,18 +173,32 @@ def _build(
             )
         )
     paths = current_paths()
-    if resolved is None:
-        mode, minutes = "approve", 30
-    else:
-        mode = resolved.config.tools.self_change
-        minutes = resolved.config.tools.self_change_minutes
     if pin_checks and pin_detail.get("state") not in {"unknown", "unpinned"}:
         first = pin_checks[0]
         checks.append(
             Check(id="guardrail", status="info", summary=first.summary, meaning=first.meaning)
         )
+    elif resolved is None:
+        checks.append(
+            Check(
+                id="guardrail",
+                status="info",
+                summary="Unknown. The guardrail change policy could not be read.",
+                meaning=(
+                    "A running Petasos may keep its last accepted policy. "
+                    "Repair the settings to check the mode and approval duration. "
+                    + paths_summary(paths)
+                ),
+            )
+        )
     else:
-        checks.append(guardrail_check(paths, mode=mode, minutes=minutes))
+        checks.append(
+            guardrail_check(
+                paths,
+                mode=resolved.config.tools.self_change,
+                minutes=resolved.config.tools.self_change_minutes,
+            )
+        )
     checks.extend(pin_checks)
     detail = _detail(
         home,
