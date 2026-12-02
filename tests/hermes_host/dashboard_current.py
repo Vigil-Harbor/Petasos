@@ -14,6 +14,7 @@ from tests.hermes_host.dashboard_server import TOKEN
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
+        "clipboard_failure",
         "comparison",
         "disclosure_targets",
         "dotted_key",
@@ -293,6 +294,11 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 )
                 report["copied"] = page.locator(".petasos-copy").first.inner_text() == "Copied"
                 report["correct"] = report["correct"] and not report["copied"]
+                page.evaluate("() => { navigator.clipboard.writeText = () => Promise.resolve(); }")
+                page.locator(".petasos-copy").first.click()
+                page.wait_for_timeout(100)
+                report["success"] = page.locator(".petasos-copy").first.inner_text() == "Copied"
+                report["correct"] = report["correct"] and report["success"]
         elif case == "setup_preview":
             page.locator("#petasos-choose-job-research").click()
             apply = page.get_by_role("button", name=re.compile("^Apply Research with"))

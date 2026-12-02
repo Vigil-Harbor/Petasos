@@ -575,6 +575,7 @@ function Ident(props) {
 
 function CopyButton(props) {
   var doneState = useState(false);
+  var failedState = useState(false);
   return h(
     "button",
     {
@@ -583,8 +584,12 @@ function CopyButton(props) {
       "aria-label": props.label || "Copy",
       title: props.label || "Copy",
       onClick: function () {
+        doneState[1](false);
+        failedState[1](false);
         var text = String(props.value || "");
-        var write = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+        var write = Promise.resolve().then(function () {
+          return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+        });
         write
           .then(function () {
             doneState[1](true);
@@ -592,11 +597,11 @@ function CopyButton(props) {
               doneState[1](false);
             }, 1500);
           })
-          .catch(function () {});
+          .catch(function () { failedState[1](true); });
       },
     },
     h(Icon, { name: "copy", size: 14 }),
-    h("span", { className: "petasos-copy-text" }, doneState[0] ? "Copied" : "Copy")
+    h("span", { className: "petasos-copy-text", role: "status" }, failedState[0] ? "Copy failed. Select and copy the displayed text." : doneState[0] ? "Copied" : "Copy")
   );
 }
 
