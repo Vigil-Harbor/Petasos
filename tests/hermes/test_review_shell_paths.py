@@ -96,3 +96,25 @@ def test_posix_system_advice_quotes_for_its_shell_on_windows(
     home = tmp_path / "Hermes's"
     monkeypatch.setattr(invocation, "os", SimpleNamespace(name="nt"))
     assert shlex.split("install -- " + quote_path(home, shell="posix"))[-1] == str(home)
+
+
+@pytest.mark.parametrize(
+    ("python", "expected"),
+    [
+        ("C:\\Python314\\python.exe", "C:\\Python314\\python.exe -m petasos doctor"),
+        (
+            "C:\\Program Files\\Python\\python.exe",
+            "& 'C:\\Program Files\\Python\\python.exe' -m petasos doctor",
+        ),
+    ],
+)
+def test_windows_python_fallback_uses_the_call_operator_only_when_quoted(
+    monkeypatch: pytest.MonkeyPatch, python: str, expected: str
+) -> None:
+    from types import SimpleNamespace
+
+    from petasos.hermes import invocation
+
+    monkeypatch.setattr(invocation, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr("sys.executable", python)
+    assert command("doctor", registered=True, registered_available=False) == expected

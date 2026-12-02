@@ -75,8 +75,10 @@ def command(
                     f"{released_command(home)} (published install) or "
                     f"petasos {tail} (from the checkout's Python environment)"
                 )
-            prefix = "& " if os.name == "nt" else ""
-            return f"{prefix}{quote_path(sys.executable)} -m petasos {tail}"
+            python = quote_path(sys.executable)
+            # PowerShell runs a quoted path only through its call operator.
+            prefix = "& " if os.name == "nt" and python.startswith("'") else ""
+            return f"{prefix}{python} -m petasos {tail}"
         if tail.split(maxsplit=2)[:2] in (
             ["hermes", "install"],
             ["hermes", "refresh"],

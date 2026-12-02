@@ -533,7 +533,7 @@ def test_unpin_advice_works_when_the_profile_no_longer_loads_the_plugin(
     administrator: bool,
     registered: bool,
 ) -> None:
-    from petasos.hermes.invocation import invocation
+    from petasos.hermes.invocation import invocation, quote_path
 
     change_pin(scope.home, write=True)
     scope.profile["plugins"]["disabled"] = ["petasos"]
@@ -543,6 +543,6 @@ def test_unpin_advice_works_when_the_profile_no_longer_loads_the_plugin(
     with invocation(registered=registered):
         text, code = change_pin(scope.home, remove=True, write=True, accept_profile_changes=True)
     assert code == 0
-    prefix = f"{shlex.quote(sys.executable)} -m petasos" if registered else "petasos"
+    prefix = f"{quote_path(sys.executable)} -m petasos" if registered else "petasos"
     assert f"{prefix} doctor" in text
     assert "hermes petasos doctor" not in text
