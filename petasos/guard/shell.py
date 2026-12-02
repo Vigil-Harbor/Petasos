@@ -28,6 +28,7 @@ from petasos.guard.native_shell import (
     _native_script,
     _native_shell,
     _passive_after,
+    _ps_home,
 )
 from petasos.guard.options import _readings
 from petasos.guard.paths import _expand_path, _Owned, _Unreadable
@@ -442,7 +443,31 @@ def _one_command(
     names, and a command it starts one level further; a script it carries
     is not read, and is reported as too deep to inspect.
     """
-    written, assignments = _strip_wrappers(command.argv)
+    directories: list[str] = []
+    written, assignments = _strip_wrappers(command.argv, directories=directories)
+    shell = _native_shell(written[0]) if written else None
+    if shell is not None:
+        native_directories: list[str] = []
+        _native_script(shell, written, directories=native_directories)
+        try:
+            directories.extend(_ps_home(word, env, owned.work) for word in native_directories)
+        except _NativeLimit:
+            return GuardrailHit("settings", _TOO_LONG)
+    if written and _program(written[0]) == "git":
+        directories.extend(_git_directories(written))
+    for directory in directories:
+        if not directory:
+            # Git's empty -C is explicitly a no-op; other missing/empty
+            # startup paths cannot be resolved with certainty.
+            if written and _program(written[0]) == "git":
+                continue
+            return GuardrailHit("settings", _UNREADABLE)
+        if not owned.work.spend_path(len(directory) + len(cwd)):
+            return GuardrailHit("settings", _TOO_LONG)
+        try:
+            cwd = _expand_path(directory, env, cwd, hedge=False)[0 if shell else -1]
+        except _Unreadable:
+            return GuardrailHit("settings", _UNREADABLE)
     if written and _program(written[0]) == "python":
         try:
             _python_selector(written)
@@ -526,6 +551,29 @@ def _one_command(
     if found is not None or program in _TEXT_ONLY or program in _READERS:
         return found
     return _started(prepared, owned, surface, rules, env, cwd, depth)
+
+
+def _git_directories(argv: tuple[str, ...]) -> list[str]:
+    """Git's repeated global -C options are relative to the previous one."""
+    directories: list[str] = []
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        if not word.startswith("-") or word == "--":
+            break
+        if word == "-C":
+            directories.append(argv[index + 1] if index + 1 < len(argv) else "")
+            index += 2
+        elif word.startswith("-C"):
+            directories.append(word[2:])
+            index += 1
+        else:
+            index += (
+                2
+                if word in {"-c", "--config-env", "--git-dir", "--work-tree", "--namespace"}
+                else 1
+            )
+    return directories
 
 
 def _as_written(

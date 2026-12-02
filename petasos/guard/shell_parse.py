@@ -33,7 +33,7 @@ _WRAPPERS = frozenset(
 )
 # A wrapper option that takes the next word as its value.
 _WRAPPER_VALUES = {
-    "env": frozenset({"-u", "-C"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
     "nice": frozenset({"-n"}),
     "sudo": frozenset({"-u", "-g"}),
     "timeout": frozenset({"-s", "-k"}),
@@ -58,7 +58,7 @@ class _Simple:
 
 
 def _strip_wrappers(
-    argv: tuple[str, ...],
+    argv: tuple[str, ...], *, directories: list[str] | None = None
 ) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
     assignments: list[tuple[str, str]] = []
     # An index, not a shorter copy per word: a long chain of wrappers stays linear.
@@ -78,6 +78,13 @@ def _strip_wrappers(
         while index < len(argv) and argv[index].startswith("-") and argv[index] != "-c":
             flag = argv[index]
             index += 1
+            if program == "env" and directories is not None:
+                if flag in {"-C", "--chdir"}:
+                    directories.append(argv[index] if index < len(argv) else "")
+                elif flag.startswith("--chdir="):
+                    directories.append(flag.partition("=")[2])
+                elif flag.startswith("-C"):
+                    directories.append(flag[2:])
             if flag in valued and index < len(argv):
                 index += 1
         if program == "timeout" and index < len(argv):

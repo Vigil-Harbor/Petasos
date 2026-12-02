@@ -103,11 +103,13 @@ def _native_shell(word: str) -> str | None:
     return name if name in _NATIVE_SHELLS else None
 
 
-def _native_script(shell: str, argv: Sequence[str]) -> str | None:
+def _native_script(
+    shell: str, argv: Sequence[str], *, directories: list[str] | None = None
+) -> str | None:
     """The script ``argv`` hands to the shell, or ``None`` when it hands none that can be read."""
     if shell == "cmd":
         return _cmd_script(argv)
-    return _powershell_script(argv, file_first=shell == "pwsh")
+    return _powershell_script(argv, file_first=shell == "pwsh", directories=directories)
 
 
 def _cmd_script(argv: Sequence[str]) -> str | None:
@@ -122,7 +124,9 @@ def _cmd_script(argv: Sequence[str]) -> str | None:
     return None
 
 
-def _powershell_script(argv: Sequence[str], *, file_first: bool) -> str | None:
+def _powershell_script(
+    argv: Sequence[str], *, file_first: bool, directories: list[str] | None = None
+) -> str | None:
     """The words after ``-Command`` or any prefix of it, joined by spaces.
 
     Without ``-Command`` Windows PowerShell runs the first word that is not an
@@ -143,6 +147,10 @@ def _powershell_script(argv: Sequence[str], *, file_first: bool) -> str | None:
             return None
         if key in {"commandwithargs", "cwa"}:
             return argv[index + 1] if index + 1 < len(argv) else None
+        if directories is not None and (
+            key == "wd" or (key.startswith("wo") and "workingdirectory".startswith(key))
+        ):
+            directories.append(argv[index + 1] if index + 1 < len(argv) else "")
         valued = key in {"ep", "wd"} or any(
             name.startswith(key) and key.startswith(shortest) for name, shortest in _PS_VALUED
         )
