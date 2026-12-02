@@ -364,6 +364,8 @@ def _scanner_values(
 def _explicit_leaves(
     section: Mapping[str, Any],
     role_name: str,
+    notes: list[str],
+    dropped: list[str],
 ) -> dict[str, object]:
     leaves: dict[str, object] = {}
     for move in MOVES:
@@ -375,7 +377,12 @@ def _explicit_leaves(
         info = _INFO.get(move.path)
         if info is None:
             continue
-        leaves[move.path] = canon(info, section[move.old])
+        value = section[move.old]
+        if isinstance(value, Mapping) and any(type(key) is not str for key in value):
+            notes.append(f"{move.old} has a non-text name and was not copied.")
+            dropped.append(move.old)
+            continue
+        leaves[move.path] = canon(info, value)
     return leaves
 
 
@@ -477,7 +484,7 @@ def migrate(section: Mapping[str, Any]) -> Migration:
 
     level_name = _match_level(section)
     enabled = section.get("enabled", True)
-    leaves = _explicit_leaves(section, role_name)
+    leaves = _explicit_leaves(section, role_name, notes, dropped)
     leaves.update(_scanner_values(section, notes, dropped))
     _pin_general_block(role_name, section, leaves, notes)
     # Disabled-scanner notes are about keys we did consume. Keep them, and do
