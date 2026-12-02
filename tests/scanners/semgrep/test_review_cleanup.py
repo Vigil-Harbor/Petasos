@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from petasos.scanners.semgrep import SemgrepLifecycleOwner, SemgrepScanner
-from petasos.scanners.semgrep import roots, runtime as rt
+from petasos.model import ScanResult
+from petasos.scanners.semgrep import SemgrepLifecycleOwner, SemgrepScanner, roots
+from petasos.scanners.semgrep import runtime as rt
 from tests.scanners.semgrep.helpers import require
 
 
@@ -150,7 +151,7 @@ async def test_owner_close_waits_for_its_cleanup_despite_sibling_failure(
         lambda self, job, now: now + (0.5 if job.lease is scanner._lease else 2),
     )
     first_scan = asyncio.create_task(scanner.scan("```python\neval(first)\n```"))
-    second_scan: asyncio.Task[rt.ScanResult] | None = None
+    second_scan: asyncio.Task[ScanResult] | None = None
     try:
         await wait_event(first_entered)
         second_scan = asyncio.create_task(second.scan("```python\neval(second)\n```"))
@@ -185,7 +186,6 @@ async def test_discard_keeps_a_job_that_completes_during_its_snapshot(
 ) -> None:
     from concurrent.futures import Future
 
-    from petasos.model import ScanResult
     from petasos.scanners.semgrep.adapter import PreparedSemgrepScan
 
     token = PreparedSemgrepScan(scanner, object(), "eval(payload)")

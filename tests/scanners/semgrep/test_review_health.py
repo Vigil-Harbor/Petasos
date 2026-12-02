@@ -9,6 +9,7 @@ import pytest
 
 from petasos import Pipeline, ScanResult
 from petasos.scanners.semgrep import SemgrepLifecycleOwner, SemgrepScanner, adapter
+from petasos.scanners.semgrep.runtime import await_job
 from tests.scanners.semgrep.helpers import require
 from tests.scanners.semgrep.test_review_cleanup import scanner as scanner
 
@@ -79,7 +80,7 @@ async def test_unavailable_projection_queue_deadline_records_health(
 async def test_late_job_completion_does_not_record_an_exception_twice(
     scanner: SemgrepScanner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = adapter.await_job
+    original = await_job
     seen: list[ScanResult] = []
     finished = asyncio.Event()
 
@@ -102,3 +103,26 @@ async def test_late_job_completion_does_not_record_an_exception_twice(
     assert len(seen) == 1
     assert seen[0].error == "semgrep.engine_error"
     await token.discard()
+
+
+async def test_cancelled_preflight_records_its_terminal_health(
+    scanner: SemgrepScanner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered = asyncio.Event()
+    seen: list[ScanResult] = []
+
+    async def paused(text: str) -> bool:
+        entered.set()
+        await asyncio.Event().wait()
+        return True
+
+    monkeypatch.setattr(adapter, "preflight", paused)
+    task = asyncio.create_task(
+        scanner.prepare("eval(payload)", binding=object(), _on_complete=seen.append)
+    )
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [result.error for result in seen] == ["semgrep.cancelled"]
+    assert not require(scanner._lease).tokens

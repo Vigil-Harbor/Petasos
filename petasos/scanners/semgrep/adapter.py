@@ -414,6 +414,8 @@ class SemgrepScanner:
             return token
         except asyncio.CancelledError:
             token._retire()
+            if token._job is None:
+                report(token.outcome)
             raise
         except Exception:
             token._set_result(error_result("semgrep.engine_error"))
