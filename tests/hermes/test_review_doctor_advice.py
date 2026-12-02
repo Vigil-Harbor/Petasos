@@ -32,3 +32,20 @@ def test_unreadable_config_requires_read_repair(
             assert "not turned on" not in check.summary
             assert "could not" in check.summary
             assert "plugins enable" not in check.next_step
+
+
+@pytest.mark.parametrize("scanner", ["prompt_guard", "presidio"])
+def test_disabled_scanner_advice_turns_it_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scanner: str
+) -> None:
+    from petasos.config.layers import resolve
+    from petasos.hermes.doctor_advice import scanner_report
+
+    healthy_home(tmp_path, monkeypatch)
+    resolved = resolve(
+        {"role": "support", "overrides": {"scanners": {scanner: {"enabled": "off"}}}}
+    )
+    _, suggestions, rows = scanner_report(resolved)
+    assert next(row for row in rows if row["id"] == scanner)["state"] == "off"
+    assert any(f"config set scanners.{scanner}.enabled auto" in line for line in suggestions)
+    assert not any(f"scanner add {scanner}" in line for line in suggestions)

@@ -276,14 +276,36 @@ def hermes_suggestions(composition: Composition, role: str | None) -> tuple[str,
     """
     lines: list[str] = []
     if not _capability_active(composition, "injection"):
+        off = next(
+            (
+                row
+                for row in composition.statuses
+                if row.id == "prompt_guard" and row.state == "off"
+            ),
+            None,
+        )
         lines.append(
-            "The extra model that looks for hidden instructions is not installed. "
+            (
+                "The extra model that looks for hidden instructions is turned off. "
+                f"Turn it on: {command('config set scanners.prompt_guard.enabled auto')}"
+            )
+            if off is not None
+            else "The extra model that looks for hidden instructions is not installed. "
             "The built-in checks still run. "
             "Add it: " + _add_command("prompt_guard")
         )
     if role in _PII_ROLES and not _capability_active(composition, "pii"):
+        off = next(
+            (row for row in composition.statuses if row.id == "presidio" and row.state == "off"),
+            None,
+        )
         lines.append(
-            f"The {role} job has no extra check for personal information. "
+            (
+                "The extra check for personal information is turned off. "
+                f"Turn it on: {command('config set scanners.presidio.enabled auto')}"
+            )
+            if off is not None
+            else f"The {role} job has no extra check for personal information. "
             "The built-in checks do not look for it. "
             "Add it: " + _add_command("presidio")
         )
