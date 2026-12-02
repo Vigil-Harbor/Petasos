@@ -66,3 +66,28 @@ def test_republish_uses_raw_selection_with_prior_digest(
         assert json.loads(path.read_text())["plugins"]["enabled"] == ["new"]
     else:
         assert json.loads(path.read_text()) == original
+
+
+def test_republish_still_works_without_the_raw_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "profile"
+    home.mkdir()
+    admitted: list[tuple[set[str], set[str]]] = []
+
+    def admit(enabled: set[str], disabled: set[str], **_kwargs: object) -> None:
+        admitted.append((enabled, disabled))
+
+    modules = {
+        "hermes_cli.plugins_cmd": SimpleNamespace(
+            _get_enabled_set=lambda: {"petasos"},
+            _get_disabled_set=lambda: set(),
+            _plugin_selection_version=lambda: b"v",
+            _admit_and_save_plugin_sets=admit,
+        ),
+    }
+    monkeypatch.setattr("petasos.hermes.host.load_module", modules.get)
+    with use_home(home):
+        ok, _text = republish()
+    assert ok
+    assert admitted == [({"petasos"}, set())]

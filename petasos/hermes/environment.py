@@ -167,12 +167,12 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
     read_selection = getattr(state, "read_home_selection", None)
     get_home = getattr(command, "get_hermes_home", None)
     version_of = getattr(command, "_plugin_selection_version", None)
-    if (
-        not callable(admit)
-        or not callable(read_selection)
-        or not callable(get_home)
-        or not callable(version_of)
-    ):
+    raw = callable(read_selection) and callable(get_home)
+    # A Hermes without the raw reader still has the two getters it used before.
+    enabled_set = getattr(command, "_get_enabled_set", None)
+    disabled_set = getattr(command, "_get_disabled_set", None)
+    merged = callable(enabled_set) and callable(disabled_set)
+    if not callable(admit) or not callable(version_of) or not (raw or merged):
         return False, "This Hermes has no way to rebuild the environment a new process runs."
     try:
         if repair:
@@ -180,12 +180,22 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
             # restores the recorded graph and cannot change the selection.
             _repair()
         else:
+            # The digest first, then the lists: a change made in between is
+            # refused by Hermes's admission and not overwritten.
             expected_config = version_of()
-            config = read_selection(get_home()) or {}
-            plugins = config.get("plugins") or {}
+            if raw:
+                # The profile's own selection. The merged view would copy a
+                # machine-level list into the profile.
+                config = read_selection(get_home()) or {}  # type: ignore[misc]
+                plugins = config.get("plugins") or {}
+                enabled = set(plugins.get("enabled") or ())
+                disabled = set(plugins.get("disabled") or ())
+            else:
+                enabled = enabled_set()  # type: ignore[misc]
+                disabled = disabled_set()  # type: ignore[misc]
             admit(
-                set(plugins.get("enabled") or ()),
-                set(plugins.get("disabled") or ()),
+                enabled,
+                disabled,
                 expected_config=expected_config,
                 action="Rebuild the environment",
             )
