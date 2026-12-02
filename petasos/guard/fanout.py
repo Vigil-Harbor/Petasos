@@ -32,14 +32,17 @@ class SpawnBudget:
             cutoff = now - self._window
             # See docs/architecture/rationale.md, "Spawn budget atomicity".
             if now - self._last_sweep >= self._window:
-                stale = [sid for sid, ev in self._events.items() if not ev or ev[-1] <= cutoff]
-                for sid in stale:
-                    del self._events[sid]
+                for sid in list(self._events):
+                    live = deque(t for t in self._events[sid] if t > cutoff)
+                    if live:
+                        self._events[sid] = live
+                    else:
+                        del self._events[sid]
                 self._last_sweep = now
             dq = self._events.get(session_id)
             if dq is not None:
-                while dq and dq[0] <= cutoff:
-                    dq.popleft()
+                dq = deque(t for t in dq if t > cutoff)
+                self._events[session_id] = dq
                 if not dq:
                     del self._events[session_id]
                     dq = None
