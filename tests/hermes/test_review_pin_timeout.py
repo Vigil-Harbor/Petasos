@@ -9,6 +9,7 @@ import pytest
 from petasos.hermes.dashboard.scope import load_home
 from petasos.hermes.dashboard.status import status
 from petasos.hermes.doctor_pin import pin_report
+from petasos.hermes.invocation import quote_path
 from petasos.hermes.pin_cmd import change_pin
 from petasos.hermes.pinning import normalize_timeout
 from tests.hermes.test_pin import scope as scope
@@ -39,4 +40,4 @@ def test_pin_repair_advice_retains_selected_home(
     (scope.directory / "config.yaml").write_text(json.dumps(document))
     checks, _, _ = pin_report(scope.profile, home=scope.home)
     disabled = next(check for check in checks if check.id == "pin_disabled")
-    assert f"--home {scope.home}" in disabled.next_step
+    assert f"--home {quote_path(scope.home)}" in disabled.next_step

@@ -14,14 +14,19 @@ from tests.guard.test_review_shell_words import command_hit
 )
 def test_attached_and_clustered_target_directory(tmp_path: Path, program: str, flags: str) -> None:
     home = tmp_path / "account/guard-home"
-    assert command_hit(tmp_path, f"{program} {flags}{home} /tmp/config.yaml") is not None
-    assert command_hit(tmp_path, f"{program} {flags}{home} /tmp/ordinary") is None
+    assert (
+        command_hit(tmp_path, f"{program} {flags}{home.as_posix()} /tmp/config.yaml") is not None
+    )
+    assert command_hit(tmp_path, f"{program} {flags}{home.as_posix()} /tmp/ordinary") is None
 
 
 def test_rsync_times_option_is_not_a_directory(tmp_path: Path) -> None:
     home = tmp_path / "account/guard-home"
-    assert command_hit(tmp_path, f"rsync -t /tmp/config.yaml {home}/config.yaml") is not None
-    assert command_hit(tmp_path, f"rsync -t /tmp/ordinary {home}/ordinary") is None
+    assert (
+        command_hit(tmp_path, f"rsync -t /tmp/config.yaml {home.as_posix()}/config.yaml")
+        is not None
+    )
+    assert command_hit(tmp_path, f"rsync -t /tmp/ordinary {home.as_posix()}/ordinary") is None
 
 
 def test_double_dash_keeps_target_like_names_as_operands() -> None:

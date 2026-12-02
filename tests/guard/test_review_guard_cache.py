@@ -9,6 +9,7 @@ import pytest
 from petasos.config.schema import from_mapping
 from petasos.config.sections import PetasosConfig
 from petasos.guard.guard import ToolCallGuard
+from petasos.guard.paths import normalize_path_text
 from petasos.pipeline import Pipeline
 from petasos.session.frequency import FrequencyTracker
 
@@ -59,9 +60,10 @@ def test_changed_supplier_paths_are_used_immediately(tmp_path: Path) -> None:
     entries = [str(tmp_path / "first" / "config.yaml")]
     pipe = Pipeline(config=config)
     guard = ToolCallGuard(pipe, FrequencyTracker(config), config, protected_paths=lambda: entries)
-    assert guard.selfmod_target_paths() == frozenset(entries)
+    # The guard compares paths in its own normalised form, which folds case on Windows.
+    assert guard.selfmod_target_paths() == frozenset(map(normalize_path_text, entries))
     entries[:] = [str(tmp_path / "second" / "config.yaml")]
-    assert guard.selfmod_target_paths() == frozenset(entries)
+    assert guard.selfmod_target_paths() == frozenset(map(normalize_path_text, entries))
 
 
 def test_changed_symlink_target_is_used_immediately(tmp_path: Path) -> None:
@@ -76,10 +78,14 @@ def test_changed_symlink_target_is_used_immediately(tmp_path: Path) -> None:
     guard = ToolCallGuard(
         pipe, FrequencyTracker(config), config, protected_paths=lambda: [str(link / "config.yaml")]
     )
-    assert guard.selfmod_target_paths() == frozenset({str(first / "config.yaml")})
+    assert guard.selfmod_target_paths() == frozenset(
+        {normalize_path_text(str(first / "config.yaml"))}
+    )
     link.unlink()
     link.symlink_to(second, target_is_directory=True)
-    assert guard.selfmod_target_paths() == frozenset({str(second / "config.yaml")})
+    assert guard.selfmod_target_paths() == frozenset(
+        {normalize_path_text(str(second / "config.yaml"))}
+    )
 
 
 async def test_profile_change_protects_new_path_without_flagging_ordinary_path(
@@ -90,10 +96,10 @@ async def test_profile_change_protects_new_path_without_flagging_ordinary_path(
     pipe = Pipeline(config=config)
     guard = ToolCallGuard(pipe, FrequencyTracker(config), config, protected_paths=lambda: entries)
     first = await guard.evaluate("write_file", {"path": entries[0]}, "first")
-    assert first.selfmod_target == entries[0]
+    assert first.selfmod_target == normalize_path_text(entries[0])
     entries[:] = [str(tmp_path / "second" / "config.yaml")]
     second = await guard.evaluate("write_file", {"path": entries[0]}, "second")
-    assert second.selfmod_target == entries[0]
+    assert second.selfmod_target == normalize_path_text(entries[0])
     ordinary = await guard.evaluate(
         "write_file", {"path": str(tmp_path / "notes.txt")}, "ordinary"
     )

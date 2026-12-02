@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import sys
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
 
 _REGISTERED: ContextVar[bool] = ContextVar("petasos_registered_invocation", default=False)
 _ADVICE_HOME: ContextVar[Path | None] = ContextVar("petasos_advice_home", default=None)
+_PLAIN_WINDOWS_PATH = re.compile(r"[A-Za-z0-9_@%+=:,./\\-]+")
 
 
 @contextmanager
@@ -99,5 +101,8 @@ def quote_path(path: Path | str, *, shell: Literal["posix", "powershell"] | None
     """One literal path argument for POSIX shells, or PowerShell on Windows."""
     text = str(path)
     if shell == "powershell" or (shell is None and os.name == "nt"):
+        # A path of ordinary characters is the same word in every Windows shell.
+        if _PLAIN_WINDOWS_PATH.fullmatch(text):
+            return text
         return "'" + text.replace("'", "''") + "'"
     return shlex.quote(text)

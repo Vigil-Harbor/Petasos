@@ -1,5 +1,7 @@
 """Repair advice preserves home paths as a single literal shell argument."""
 
+import os
+import re
 import shlex
 from pathlib import Path
 
@@ -11,6 +13,19 @@ from petasos.hermes.install import install_plugin
 from petasos.hermes.invocation import command
 from petasos.hermes.scanners_cmd import change_scanner
 from tests.hermes.test_review_install_support import isolated_home as isolated_home
+
+
+def _words(advice: str) -> list[str]:
+    """The words of ``advice`` as the shell it was written for reads them."""
+    if os.name == "nt":
+        # PowerShell: a single-quoted word is literal, and '' inside it is one quote.
+        words: list[str] = []
+        for quoted, plain in re.findall(r"'((?:[^']|'')*)'|(\S+)", advice):
+            words.append(quoted.replace("''", "'") if quoted or not plain else plain)
+        return words
+    lexer = shlex.shlex(advice, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    return list(lexer)
 
 
 @pytest.mark.parametrize(
@@ -25,11 +40,13 @@ def test_advice_round_trips_shell_characters(tmp_path: Path, suffix: str) -> Non
     assert code == 2
     scanner = text.split("Next: ")[1].strip()
     for advice in (config, scanner, install_command(home)):
-        lexer = shlex.shlex(advice, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        assert list(lexer)[-2:] == ["--home", str(home)]
-    assert shlex.split(enable_command(home))[0] == f"HERMES_HOME={home}"
-    assert shlex.split(command("hermes install", home=home))[-2:] == ["--home", str(home)]
+        assert _words(advice)[-2:] == ["--home", str(home)]
+    if os.name == "nt":
+        # There the home is named in words after the command, not in a shell assignment.
+        assert str(home) in enable_command(home)
+    else:
+        assert shlex.split(enable_command(home))[0] == f"HERMES_HOME={home}"
+    assert _words(command("hermes install", home=home))[-2:] == ["--home", str(home)]
     target = home / "plugins" / "petasos"
     target.mkdir(parents=True)
     (target / "plugin.yaml").write_text("name: other\n")
@@ -48,9 +65,24 @@ def test_advice_round_trips_shell_characters(tmp_path: Path, suffix: str) -> Non
         for line in result.text.splitlines()
         if line.startswith("Next: ")
     )
-    lexer = shlex.shlex(repair, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    assert list(lexer)[-3:] == ["--home", str(home), "--force"]
+    assert _words(repair)[-3:] == ["--home", str(home), "--force"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("C:\\Users\\me\\AppData\\Local\\hermes", "C:\\Users\\me\\AppData\\Local\\hermes"),
+        ("C:\\Users\\me\\My Hermes", "'C:\\Users\\me\\My Hermes'"),
+        ("C:\\Users\\O'Neil\\hermes", "'C:\\Users\\O''Neil\\hermes'"),
+        ("C:\\x\\a;b", "'C:\\x\\a;b'"),
+        ("C:\\x\\a&b", "'C:\\x\\a&b'"),
+        ("C:\\x\\$(y)", "'C:\\x\\$(y)'"),
+    ],
+)
+def test_powershell_quoting_leaves_plain_paths_alone(text: str, expected: str) -> None:
+    from petasos.hermes.invocation import quote_path
+
+    assert quote_path(text, shell="powershell") == expected
 
 
 def test_posix_system_advice_quotes_for_its_shell_on_windows(

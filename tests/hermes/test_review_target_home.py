@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from petasos.hermes.install import install_plugin
-from petasos.hermes.invocation import RELEASED_COMMAND, command, invocation
+from petasos.hermes.invocation import command, invocation, quote_path, released_command
 from petasos.hermes.target import resolve_target
 from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
@@ -35,11 +35,13 @@ def test_released_install_advice_names_header_home(tmp_path: Path) -> None:
         run=False,
         color=False,
     )
-    assert f"HERMES_HOME={home} {RELEASED_COMMAND}" in result.text
+    assert released_command(home) in result.text
+    assert str(home) in released_command(home)
 
 
 def test_unavailable_registered_command_scopes_both_install_routes(tmp_path: Path) -> None:
     with invocation(registered=True):
         advice = command("hermes install", home=tmp_path, registered_available=False)
-    assert f"HERMES_HOME={tmp_path} {RELEASED_COMMAND}" in advice
-    assert f"petasos hermes install --home {tmp_path}" in advice
+    assert released_command(tmp_path) in advice
+    assert str(tmp_path) in released_command(tmp_path)
+    assert f"petasos hermes install --home {quote_path(tmp_path)}" in advice
