@@ -7,6 +7,7 @@ import pytest
 from petasos.hermes.install import install_plugin
 from petasos.hermes.invocation import RELEASED_COMMAND, command, invocation
 from petasos.hermes.target import resolve_target
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize("blank", ["", "  ", "\t"])

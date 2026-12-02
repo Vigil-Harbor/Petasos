@@ -1,6 +1,7 @@
 """A pin owns only the managed values it introduced."""
 
 from petasos.hermes.pinning import OWNER, merge_pin, pin_values, remove_pin
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 def test_unpin_preserves_existing_machine_policy() -> None:

@@ -3,14 +3,17 @@
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from petasos.hermes.pin_cmd import change_pin
 from petasos.hermes.pinning import merge_pin
 from tests.hermes.test_pin import scope as scope
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX administrator command preview")
@@ -56,7 +59,7 @@ def test_direct_pin_refuses_edit_after_snapshot(
     target = scope.directory / "config.yaml"
     target.write_text(json.dumps({"model": "before"}))
 
-    def concurrent_edit(existing: object, values: object) -> object:
+    def concurrent_edit(existing: Mapping[str, Any], values: Mapping[str, Any]) -> dict[str, Any]:
         proposed = merge_pin(existing, values)
         target.write_text(json.dumps({"model": "new", "approvals": "keep"}))
         return proposed

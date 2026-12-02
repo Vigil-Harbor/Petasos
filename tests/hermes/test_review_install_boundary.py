@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from petasos.hermes import install, wheel
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize("link_parent", [False, True])

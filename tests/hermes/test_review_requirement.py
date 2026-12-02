@@ -8,6 +8,7 @@ import pytest
 from packaging.requirements import Requirement
 
 from petasos.hermes.dependencies import petasos_requirement, set_extra
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize("space", [" ", "\t"])

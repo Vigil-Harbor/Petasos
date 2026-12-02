@@ -6,6 +6,7 @@ import pytest
 
 from petasos.hermes import install
 from petasos.hermes.scanners_cmd import change_scanner
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize("operation", ["manifest", "dependency"])

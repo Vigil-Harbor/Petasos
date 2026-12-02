@@ -8,6 +8,7 @@ import pytest
 
 from petasos.hermes.doctor_support import use_home
 from petasos.hermes.environment import republish
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize("concurrent_change", [False, True])

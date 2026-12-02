@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from petasos.hermes.wheel import _pack_installed
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 def test_fallback_wheel_has_valid_hashes_and_no_install_artifacts(

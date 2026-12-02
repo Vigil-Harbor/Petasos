@@ -10,6 +10,7 @@ from petasos.hermes.environment import runtime_python
 from petasos.hermes.home import resolve_active_profile_dir
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.target import resolve_target
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize("failure", ["encoding", "disappeared"])
