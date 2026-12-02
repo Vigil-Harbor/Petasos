@@ -180,7 +180,10 @@ def _absent_text(home: Path, home_reason: str, kind: str) -> str:
             f"Run {command('config migrate', registered=True)}, which uses Hermes's own Python.\n"
         )
     if kind == "invalid-section":
-        return f"The old petasos: value in {path} must be a settings mapping. Nothing was converted.\n"
+        return (
+            f"The old petasos: value in {path} must be a settings mapping. "
+            "Nothing was converted.\n"
+        )
     return (
         f"The config file at {path} is damaged, so the old section could not be read.\n"
         f"Repair the file and run {command('config migrate')} again.\n"

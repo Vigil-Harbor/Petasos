@@ -23,7 +23,6 @@ from petasos.hermes.pinning import (
     unset_words,
 )
 
-
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -59,7 +58,10 @@ def pin_report(
                 "The machine-level file has Petasos settings, but Hermes is not using it. "
                 "Changing the managed-directory environment variable bypasses that pin. " + LIMITS
             ),
-            next_step=f"Remove the managed-directory override and run {command('doctor', home=home)} again.",
+            next_step=(
+                "Remove the managed-directory override and run "
+                f"{command('doctor', home=home)} again."
+            ),
         )
         try:
             redirected: object = effective_config()
