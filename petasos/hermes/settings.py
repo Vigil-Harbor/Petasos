@@ -350,11 +350,14 @@ class HermesSettings:
             four, stored = _four_from_mapping(pinned), True
         elif home is not None:
             kind, settings = profile_binding(home / "config.yaml")
-            if kind == "broken" or settings is None:
+            if kind == "empty":
+                four, stored = _four_from_mapping({}), False
+            elif settings is None:
                 return self._unusable(
                     home, ("unreadable", str(home)), "build failed: malformed settings"
                 )
-            four, stored = _four_from_mapping(settings), any(key in settings for key in _KEYS)
+            else:
+                four, stored = _four_from_mapping(settings), any(key in settings for key in _KEYS)
         else:
             read = _four_from_store(self._ctx)
             four, stored = _with_defaults(read), any(value is not _ABSENT for value in read)
