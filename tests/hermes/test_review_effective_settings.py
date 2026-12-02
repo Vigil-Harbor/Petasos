@@ -86,3 +86,20 @@ def test_missing_or_nonmapping_entry_has_no_keys(document: object) -> None:
     from petasos.hermes.settings import effective_plugin_settings
 
     assert effective_plugin_settings(document) == {}
+
+
+@pytest.mark.parametrize("settings", ["", "settings: {role: coding}"])
+def test_reading_a_home_file_follows_the_legacy_fallback(tmp_path: Path, settings: str) -> None:
+    from petasos.hermes.settings import profile_binding
+
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "plugins:\n  entries:\n    petasos:\n"
+        f"      {settings}\n      config: {{enabled: false, role: research}}\n",
+        encoding="utf-8",
+    )
+    kind, stored = profile_binding(path)
+    assert kind == "settings"
+    assert stored is not None
+    assert stored["enabled"] is False
+    assert stored["role"] == ("coding" if settings else "research")

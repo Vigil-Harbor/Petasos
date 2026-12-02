@@ -174,7 +174,8 @@ def pinned_settings() -> dict[str, object] | None:
 def profile_binding(path: Path) -> tuple[str, dict[str, object] | None]:
     """How ``path`` holds Petasos settings.
 
-    The kind is ``settings`` (the plugin block is present), ``legacy`` (a
+    The kind is ``settings`` (the plugin block holds a value, in ``settings``
+    or in the older ``config`` block Hermes still reads), ``legacy`` (a
     non-empty top-level ``petasos:`` section and no plugin block), ``empty``,
     or ``broken``. The legacy section's contents are not returned.
     """
@@ -194,8 +195,15 @@ def profile_binding(path: Path) -> tuple[str, dict[str, object] | None]:
         return "settings", pinned
     document = managed_overlay(document)
     settings = _plugin_settings(document)
-    if settings is not None:
-        return "settings", settings
+    # Hermes hands the running plugin a key from the older ``config`` block when
+    # ``settings`` does not hold it. Read the file the same way.
+    effective = effective_plugin_settings(document)
+    if settings is not None or effective:
+        merged = dict(settings or {})
+        for key, value in effective.items():
+            if key not in merged:
+                merged[key] = _plain(value)
+        return "settings", merged
     legacy = document.get("petasos")
     if isinstance(legacy, dict) and len(legacy) > 0:
         return "legacy", None
