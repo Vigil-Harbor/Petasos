@@ -210,6 +210,10 @@ async def _scan_with_breaker(
         timeout=self._config.scanners.timeout_seconds,
         extra_entities=extra_entities,
     )
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        # Keep cancellation contained without attributing abandoned work to the scanner.
+        return result
     self._last_scan_durations[slot] = (time.monotonic() - _t0) * 1000
     if result.error is not None:
         self._last_scan_errors[slot] = result.error
