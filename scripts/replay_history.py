@@ -8,6 +8,7 @@ Only built-in scanners are enabled; no host settings or secrets are loaded.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import math
@@ -130,8 +131,9 @@ class Report:
         self.events: list[dict[str, str]] = []
         self.failed: set[tuple[int, str]] = set()
 
-    def scan_failed(self) -> None:
-        key = (self.current["message_id"], self.current["phase"])
+    def scan_failed(self, key: tuple[int, str] | None = None) -> None:
+        if key is None:
+            key = (self.current["message_id"], self.current["phase"])
         if key not in self.failed:
             self.failed.add(key)
             self.counts["scan_failures"] += 1
@@ -164,14 +166,19 @@ class Report:
             self.tiers[session] = max(self.tiers.get(session, "none"), tier)
 
     async def ingestion(self, *args: Any, **kwargs: Any) -> IngestionScanResult:
+        # Cancellation can finish after the caller has moved to the next row.
+        key = (self.current["message_id"], self.current["phase"])
         # Observe the real merged head+sweep result; do not scan a second time.
         try:
             result = await scan_ingestion_result(*args, **kwargs)
+        except asyncio.CancelledError:
+            self.scan_failed(key)
+            raise
         except Exception:
-            self.scan_failed()
+            self.scan_failed(key)
             raise
         if result.errors or result.inspect_failed or result.head is None:
-            self.scan_failed()
+            self.scan_failed(key)
         self.counts["results_scanned"] += 1
         # The head and sweep can report the same rule at different positions.
         # List each rule/severity once per stored message, without positions.
