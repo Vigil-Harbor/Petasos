@@ -337,7 +337,7 @@ def _python_selector(argv: tuple[str, ...]) -> tuple[str, tuple[str, ...]]:
                     return letter, (value, *argv[rest:])
                 index = rest
                 break
-            if letter not in "bBdEhiIOPqRsSuvV":
+            if letter not in "bBdEhiIOPqRsSuvVx?":
                 raise ValueError("unknown interpreter option")
         else:
             index += 1

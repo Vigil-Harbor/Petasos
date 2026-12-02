@@ -150,9 +150,18 @@ def _command_change(
     """
     rules = _index(library_rules() + surface.commands, surface)
     commands = _spelled(text)
-    hit = _each_command(commands, owned, surface, rules, env, cwd, depth=depth, plain=plain)
+    reached: dict[str, None] = {cwd: None}
+    hit = _each_command(
+        commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+    )
     if hit is None:
-        hit = _heredoc_hit(text, owned, surface, env, cwd, depth)
+        # A here-document's program runs in whichever directory its line reached.
+        for index, directory in enumerate(reached):
+            if index and not owned.work.spend_words(1):
+                return GuardrailHit("settings", _TOO_LONG)
+            hit = _heredoc_hit(text, owned, surface, env, directory, depth)
+            if hit is not None:
+                break
     if hit is None:
         hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
     return hit
@@ -286,11 +295,13 @@ def _each_command(
     *,
     depth: int,
     plain: tuple[str, ...] | None = None,
+    reached: dict[str, None] | None = None,
 ) -> GuardrailHit | None:
     """Judge commands in order. A ``cd`` moves the directory the later ones run in.
 
     A command's Windows-path spelling (see ``_spelled``) is checked for what
-    it names, not for what it runs, so it adds no nested work.
+    it names, not for what it runs, so it adds no nested work. ``reached``
+    collects every directory a command may have run in.
     """
     directories: tuple[str, ...] = (cwd,)
     chain: tuple[str, ...] | None = None
@@ -343,6 +354,8 @@ def _each_command(
         directories = (
             chain if command.ending == "&" and chain is not None else tuple(moved_directories)
         )
+        if reached is not None:
+            reached.update(moved_directories)
         if command.ending not in {"&&", "||"}:
             chain = None
         piped = command.ending == "|"
