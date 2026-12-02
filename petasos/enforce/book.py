@@ -96,7 +96,7 @@ class Book:
         self._cold_anon_failed = False
         self._no_arm_guard = False
         self._no_arm_uncorrelated = False
-        self._degraded_sessions: set[str] = set()
+        self._degraded_sessions: dict[str, None] = {}
         self._degraded_pending: dict[tuple[str, str, str], str] = {}
         self._eval_logged: dict[str | None, None] = {}
         self._ingest_seen: dict[tuple[str, str], None] = {}
@@ -261,7 +261,9 @@ class Book:
         with self._lock:
             session = self._degraded_pending.pop(key, None)
             if confirmed and session is not None:
-                self._degraded_sessions.add(session)
+                self._degraded_sessions[session] = None
+                if len(self._degraded_sessions) > _MAX_DEGRADED:
+                    del self._degraded_sessions[next(iter(self._degraded_sessions))]
 
     def log_reconfigured(self, logger: logging.Logger | None = None) -> None:
         """The live-change line, at most once per interval."""
