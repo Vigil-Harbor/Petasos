@@ -235,7 +235,7 @@ def _canon_map(info: FieldInfo, value: object) -> object:
     if info.type_name == "mapping[str, float]":
         numbers: dict[str, float] = {}
         for key, item in value.items():
-            if type(key) is not str:
+            if type(key) is not str or key.strip() in numbers:
                 return value
             if type(item) is int:
                 try:
@@ -249,7 +249,7 @@ def _canon_map(info: FieldInfo, value: object) -> object:
         return numbers
     texts: dict[str, str] = {}
     for key, item in value.items():
-        if type(key) is not str or type(item) is not str:
+        if type(key) is not str or type(item) is not str or key.strip() in texts:
             return value
         texts[key.strip()] = item.strip()
     return texts

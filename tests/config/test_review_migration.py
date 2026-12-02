@@ -46,3 +46,17 @@ def test_oversized_migration_numbers_are_reported(old: str, value: object, path:
     result = migrate({old: value})
 
     assert any(f"overrides.{path}" in problem for problem in migration_problems(result))
+
+
+@pytest.mark.parametrize("weights", [{"rule": 1, " rule ": 2}, {" rule ": 2, "rule": 1}])
+def test_trimmed_weight_key_collisions_are_reported(weights: dict[str, int]) -> None:
+    result = migrate({"frequency_weights": weights})
+
+    assert result.settings["overrides"]["frequency"]["weights"] == weights
+    assert any('the name "rule" is repeated' in problem for problem in migration_problems(result))
+
+
+def test_unique_padded_weight_keys_still_normalize() -> None:
+    result = migrate({"frequency_weights": {" rule ": 2}})
+
+    assert resolve(result.settings).config.frequency.weights == {"rule": 2.0}
