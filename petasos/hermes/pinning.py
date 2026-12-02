@@ -250,6 +250,6 @@ def normalize_timeout(raw: object) -> float:
     """Hermes v0.23.1 defaults to 30 seconds and caps the setting at 600 seconds."""
     try:
         value = float(raw) if isinstance(raw, (str, int, float)) else 30.0
-    except ValueError:
+    except (ValueError, OverflowError):
         return 30.0
     return 30.0 if value < 0 else min(value, 600.0)
