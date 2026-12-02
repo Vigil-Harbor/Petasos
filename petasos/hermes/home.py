@@ -86,7 +86,7 @@ def resolve_active_profile_dir(
     try:
         root_profiles = (root / "profiles").resolve(strict=False)
         candidate = (root_profiles / name).resolve(strict=False)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None, (
             f"active_profile {name!r} could not be resolved — falling back to root config"
         )
@@ -95,8 +95,13 @@ def resolve_active_profile_dir(
             f"active_profile {name!r} resolves to {candidate} which "
             f"escapes {root_profiles} — falling back to root config"
         )
-    if candidate.is_dir():
-        return candidate, None
+    try:
+        if candidate.is_dir():
+            return candidate, None
+    except (OSError, RuntimeError, ValueError):
+        return None, (
+            f"active_profile {name!r} could not be inspected — falling back to root config"
+        )
     return None, (
         f"active_profile points to {name!r} but "
         f"{candidate} is not an existing directory — "

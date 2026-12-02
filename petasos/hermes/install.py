@@ -73,7 +73,7 @@ def install_plugin(
             force=force,
             color=color,
         )
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         detail = " ".join(str(exc).splitlines())
         return InstallResult(
             f"The plugin files could not be saved ({detail}). "
@@ -471,7 +471,7 @@ def _write_if_changed(path: Path, text: str) -> bool:
         try:
             if path.read_text(encoding="utf-8") == text:
                 return False
-        except OSError:
+        except (OSError, UnicodeError):
             pass
     atomic_write(path, text.encode("utf-8"))
     return True
@@ -489,7 +489,7 @@ def _owned(target: Path) -> tuple[bool, str]:
     if manifest.is_file():
         try:
             text = manifest.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             return False, f"The plugin directory could not be read ({exc}). Nothing was replaced."
         match = _NAME_LINE.search(text)
         name = match.group(1) if match is not None else ""

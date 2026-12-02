@@ -45,7 +45,7 @@ def set_extra(
     """
     try:
         text = project.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise ValueError(f"The plugin's dependency list could not be read ({exc}).") from exc
     matches = list(_DEPENDENCIES.finditer(text))
     if len(matches) != 1:
@@ -84,7 +84,7 @@ def set_extra(
     if updated != text:
         try:
             atomic_write(project, updated.encode("utf-8"))
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             detail = " ".join(str(exc).splitlines())
             raise ValueError(
                 f"The plugin's dependency list could not be saved ({detail})."
@@ -100,7 +100,7 @@ def petasos_requirement(project: Path) -> tuple[tuple[str, ...], str] | None:
     """The extras and version specifier of the petasos requirement, if it is listed."""
     try:
         text = project.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     matches = list(_DEPENDENCIES.finditer(text))
     if len(matches) != 1:

@@ -123,7 +123,7 @@ def _load_section(home: Path) -> dict[str, Any] | str:
         return "missing"
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return "broken"
     from petasos.hermes.host import load_mapping
 
@@ -137,7 +137,9 @@ def _load_section(home: Path) -> dict[str, Any] | str:
     section = document.get("petasos")
     if section is None:
         return "absent"
-    if not isinstance(section, dict) or len(section) == 0:
+    if not isinstance(section, dict):
+        return "invalid-section"
+    if len(section) == 0:
         return "absent"
     copied: dict[str, Any] = {}
     for key, value in section.items():
@@ -177,6 +179,8 @@ def _absent_text(home: Path, home_reason: str, kind: str) -> str:
             f"The config at {path} could not be read. This Python has no YAML reader.\n"
             f"Run {command('config migrate', registered=True)}, which uses Hermes's own Python.\n"
         )
+    if kind == "invalid-section":
+        return f"The old petasos: value in {path} must be a settings mapping. Nothing was converted.\n"
     return (
         f"The config file at {path} is damaged, so the old section could not be read.\n"
         f"Repair the file and run {command('config migrate')} again.\n"

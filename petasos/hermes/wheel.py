@@ -110,7 +110,7 @@ def _existing_wheel() -> Path | None:
     """A wheel file this install was taken from, when that file is still there."""
     try:
         raw = importlib.metadata.distribution("petasos").read_text("direct_url.json")
-    except importlib.metadata.PackageNotFoundError:
+    except (importlib.metadata.PackageNotFoundError, OSError, UnicodeError):
         return None
     if not raw:
         return None
@@ -131,7 +131,7 @@ def _source_root() -> Path | None:
     """The checkout this process was installed from, when it is an editable install."""
     try:
         raw = importlib.metadata.distribution("petasos").read_text("direct_url.json")
-    except importlib.metadata.PackageNotFoundError:
+    except (importlib.metadata.PackageNotFoundError, OSError, UnicodeError):
         raw = None
     if raw:
         try:
@@ -197,7 +197,7 @@ def _pack_installed(target: Path) -> bool:
     """Zip the installed files when no checkout and no original wheel remain."""
     try:
         dist = importlib.metadata.distribution("petasos")
-    except importlib.metadata.PackageNotFoundError:
+    except (importlib.metadata.PackageNotFoundError, OSError, UnicodeError):
         return False
     files = dist.files
     if not files:
