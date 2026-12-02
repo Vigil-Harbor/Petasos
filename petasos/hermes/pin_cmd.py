@@ -66,7 +66,7 @@ def change_pin(
                 enabled, disabled = plugin_lists(profile)
                 registered_available = "petasos" in enabled and "petasos" not in disabled
             return write_document(
-                scope.directory, proposed, registered_available=registered_available
+                scope.directory, proposed, registered_available=registered_available, home=home
             ), 0
     except (OSError, ValueError, RuntimeError) as exc:
         return f"Nothing was written. {exc}\n", 2
@@ -100,11 +100,15 @@ def describe_pin(home: Path, values: dict[str, Any]) -> str:
 
 
 def write_document(
-    directory: Path, document: dict[str, Any], *, registered_available: bool = True
+    directory: Path,
+    document: dict[str, Any],
+    *,
+    registered_available: bool = True,
+    home: Path | None = None,
 ) -> str:
     """Atomically replace a writable file, or stage the complete document privately."""
     body = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    doctor = command("doctor", registered_available=registered_available)
+    doctor = command("doctor", registered_available=registered_available, home=home)
     target = directory / "config.yaml"
     if writable(directory):
         try:

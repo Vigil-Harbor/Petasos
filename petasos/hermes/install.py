@@ -24,7 +24,7 @@ from petasos.hermes.doctor_support import (
     use_home,
 )
 from petasos.hermes.environment import probe_petasos, republish, runtime_python
-from petasos.hermes.invocation import RELEASED_COMMAND, RELEASED_SPEC, command
+from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
 from petasos.hermes.manifest import render_manifest
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.wheel import place_wheel, prune_wheels, wheel_filename, wheel_source
@@ -123,7 +123,7 @@ def _development(
         text = (
             "Nothing was written. This copy of Petasos does not carry the files for "
             "the Petasos tab, so it cannot set up a profile.\n"
-            f"Next: reinstall Petasos, then run {command('hermes install')} again.\n\n"
+            f"Next: reinstall Petasos, then run {command('hermes install', home=home)} again.\n\n"
         )
         report = examine(home, home_reason=home_reason)
         text += render_text(report, verbose=False, color=color)
@@ -135,7 +135,7 @@ def _development(
         "This is the development install, for a copy of Petasos that is not the "
         "published package. It writes the plugin files and this copy's wheel, and "
         "Hermes installs that wheel into the environment a new Hermes process runs.",
-        f"For a published release, run: {command('hermes install')} --released",
+        f"For a published release, run: {command('hermes install --released', home=home)}",
         "",
         "It will write:",
         f"  {target / 'plugin.yaml'}",
@@ -154,7 +154,7 @@ def _development(
                 "",
                 "Nothing was written.",
                 why,
-                f"Next: {command('hermes install')} --home {_quote(home)} --force",
+                f"Next: {command('hermes install', home=home)} --force",
             ]
         )
         text = "\n".join(lines) + "\n"
@@ -296,7 +296,7 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
     if not target.is_dir() or wheel is None:
         return InstallResult(
             "Nothing was changed. Refresh is for a development plugin directory that "
-            f"declares a local Petasos wheel. Put it in place with {command('hermes install')}.\n",
+            f"declares a local Petasos wheel. Put it in place with {command('hermes install', home=home)}.\n",
             2,
         )
     document, problem = read_config(home / "config.yaml")
@@ -343,7 +343,7 @@ def _released(
         "a new Hermes process runs. It is not the development install.",
         "Hermes picks the new environment up the next time it starts.",
         "",
-        RELEASED_COMMAND,
+        released_command(home),
     ]
     if dry_run or not run:
         lines.extend(
@@ -355,7 +355,7 @@ def _released(
         text = "\n".join(lines) + "\n"
         return InstallResult(text=text, exit_code=0, report=None)
     with use_home(home):
-        ok, message = run_released_install()
+        ok, message = run_released_install(home=home)
     lines.extend(["", message])
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
@@ -394,7 +394,7 @@ def enable_plugin() -> tuple[bool, str]:
     return False, f"Hermes did not turn the plugin on: {error}"
 
 
-def run_released_install() -> tuple[bool, str]:
+def run_released_install(*, home: Path | None = None) -> tuple[bool, str]:
     """Run Hermes's installer for the published plugin. Nothing is written here."""
     from petasos.hermes.host import load_module
 
@@ -403,7 +403,7 @@ def run_released_install() -> tuple[bool, str]:
     if not callable(command):
         return False, (
             "Hermes is not available in this Python, so the installer was not run. "
-            f"Run this in your terminal: {RELEASED_COMMAND}"
+            f"Run this in your terminal: {released_command(home)}"
         )
     try:
         command(RELEASED_SPEC, enable=True, yes_deps=True)

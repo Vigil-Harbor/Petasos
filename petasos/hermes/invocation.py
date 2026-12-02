@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 RELEASED_SPEC = "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos"
 RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
@@ -28,7 +30,11 @@ def invocation(*, registered: bool) -> Iterator[None]:
 
 
 def command(
-    tail: str, *, registered: bool | None = None, registered_available: bool = True
+    tail: str,
+    *,
+    registered: bool | None = None,
+    registered_available: bool = True,
+    home: Path | None = None,
 ) -> str:
     """Format a standalone command tail, retaining its arguments unchanged.
 
@@ -37,11 +43,13 @@ def command(
     change removes that command, doctor can use the Python running Petasos now.
     Install repairs instead name the published and checkout routes explicitly.
     """
+    if home is not None:
+        tail += f" --home {shlex.quote(str(home))}"
     if _REGISTERED.get() if registered is None else registered:
         if not registered_available:
             if tail == "hermes install" or tail.startswith("hermes install "):
                 return (
-                    f"{RELEASED_COMMAND} (published install) or "
+                    f"{released_command(home)} (published install) or "
                     f"petasos {tail} (from the checkout's Python environment)"
                 )
             return f"{shlex.quote(sys.executable)} -m petasos {tail}"
@@ -54,3 +62,12 @@ def command(
             tail = tail.removeprefix("hermes ")
         return f"hermes petasos {tail}"
     return f"petasos {tail}"
+
+
+def released_command(home: Path | None = None) -> str:
+    """Hermes's published installer, scoped to the home being discussed."""
+    if home is None:
+        return RELEASED_COMMAND
+    if os.name == "nt":
+        return f"{RELEASED_COMMAND}, with HERMES_HOME set to {home}"
+    return f"HERMES_HOME={shlex.quote(str(home))} {RELEASED_COMMAND}"

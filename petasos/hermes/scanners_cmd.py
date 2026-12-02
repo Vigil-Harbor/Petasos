@@ -70,7 +70,7 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             2,
         )
     try:
-        edit = set_extra(project, spec.extra, label=spec.label, present=present)
+        edit = set_extra(project, spec.extra, label=spec.label, present=present, home=home)
     except ValueError as exc:
         return str(exc) + "\n", 2
     with use_home(home):
