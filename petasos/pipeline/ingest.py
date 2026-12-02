@@ -258,7 +258,13 @@ async def scan_ingestion_result(
                 continue
             if result.error is not None:
                 errors.append(result.error)
-            mapped.extend(_map_finding(f, origin) for f in result.findings)
+            apply_rules = getattr(pipeline, "_apply_finding_rules", None)
+            findings = (
+                apply_rules(result.findings, direction=direction)
+                if apply_rules is not None
+                else result.findings
+            )
+            mapped.extend(_map_finding(f, origin) for f in findings)
 
         head_findings: tuple[ScanFinding, ...] = () if head is None else head.findings
         merged = merge_findings(
@@ -267,7 +273,9 @@ async def scan_ingestion_result(
                     scanner_name="ingest-combined",
                     findings=tuple(dict.fromkeys((*head_findings, *mapped))),
                 ),
-            )
+            ),
+            direction=direction,
+            scope=pipeline.config.rules.injection_floor_scope,
         )
         return IngestionScanResult(
             findings=merged,
