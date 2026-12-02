@@ -945,17 +945,25 @@ async def close_leases(leases: set[Lease], deadline: float) -> SemgrepCloseResul
         }
         if not any(residual.values()):
             return SemgrepCloseResult("closed", cleanup_seconds=time.monotonic() - start)
-        if any(r.failed for r in runtimes):
+        failed_runtimes = set()
+        for runtime in runtimes:
+            with runtime.lock:
+                owned_retained = any(
+                    job.lease in leases or (job.lease is None and not runtime.leases)
+                    for job in runtime.retained
+                )
+                remaining = runtime.residuals(leases)
+                manager_only = remaining["manager_threads"] and not remaining["jobs"]
+                if runtime.failed and (owned_retained or manager_only):
+                    failed_runtimes.add(runtime)
+        if failed_runtimes:
             return SemgrepCloseResult(
                 "failed",
                 cleanup_seconds=time.monotonic() - start,
                 **residual,
                 reasons=("cleanup_failed",),
                 diagnostics=tuple(
-                    line
-                    for runtime in runtimes
-                    if runtime.failed
-                    for line in runtime._diagnostic_snapshot()
+                    line for runtime in failed_runtimes for line in runtime._diagnostic_snapshot()
                 ),
             )
         if time.monotonic() >= deadline:

@@ -108,3 +108,73 @@ async def test_stale_probe_does_not_publish_availability(scanner: SemgrepScanner
         await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(finish_stale(), runtime.loop))
     finally:
         await wait_ready(scanner)
+
+
+async def test_owner_close_waits_for_its_cleanup_despite_sibling_failure(
+    scanner: SemgrepScanner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = require(scanner._lease).runtime
+    original = roots.remove_owned_root
+    first_entered, second_entered = threading.Event(), threading.Event()
+    first_release, second_release = threading.Event(), threading.Event()
+    first_root: list[Path] = []
+
+    def blocked(root: Path) -> None:
+        if not first_root:
+            first_root.append(root)
+        if root == first_root[0]:
+            first_entered.set()
+            assert first_release.wait(5)
+        else:
+            second_entered.set()
+            assert second_release.wait(5)
+        original(root)
+
+    async def wait_event(event: threading.Event) -> None:
+        end = time.monotonic() + 4
+        while not event.is_set() and time.monotonic() < end:
+            await asyncio.sleep(0.005)
+        assert event.is_set()
+
+    second_owner = SemgrepLifecycleOwner()
+    await second_owner.__aenter__()
+    second = SemgrepScanner(
+        owner=second_owner,
+        engine_path=scanner.settings.engine,
+        engine_sha256=scanner.settings.digest,
+    )
+    monkeypatch.setattr(roots, "remove_owned_root", blocked)
+    monkeypatch.setattr(
+        rt.Runtime,
+        "_removal_deadline",
+        lambda self, job, now: now + (0.5 if job.lease is scanner._lease else 2),
+    )
+    first_scan = asyncio.create_task(scanner.scan("```python\neval(first)\n```"))
+    second_scan: asyncio.Task[rt.ScanResult] | None = None
+    try:
+        await wait_event(first_entered)
+        second_scan = asyncio.create_task(second.scan("```python\neval(second)\n```"))
+        await wait_event(second_entered)
+        assert (await first_scan).error == "semgrep.cleanup_failed"
+        assert runtime.failed
+
+        async def release_second() -> None:
+            await asyncio.sleep(0.1)
+            second_release.set()
+
+        release_task = asyncio.create_task(release_second())
+        try:
+            result = await second_owner.aclose()
+            assert result.status == "closed", result
+            assert result.jobs == result.source_roots == 0
+            assert not result.diagnostics
+        finally:
+            await release_task
+    finally:
+        first_release.set()
+        second_release.set()
+        await first_scan
+        if second_scan is not None:
+            await second_scan
+        await wait_recovered(scanner)
+        await second_owner.aclose()
