@@ -136,7 +136,8 @@ class Core:
             if self._started or self._closed:
                 return
             self._started = True
-            self.phase = Phase.STARTING
+            if self._building or self.phase is not Phase.STARTING:
+                return
             self._observe(announce=False)
             self._thread = threading.Thread(
                 target=self._initialise, name="petasos-init", daemon=True
@@ -269,11 +270,13 @@ class Core:
         return min(60.0, max(0.05, value))
 
     def _initialise(self) -> None:
+        owns_build = False
         try:
             with self._init_lock:
                 if self.phase is not Phase.STARTING or self._closed or self._building:
                     return
                 self._building = True
+                owns_build = True
             error: str | None = None
             if self.gate is not None:
                 error = self.gate.wait()
@@ -312,7 +315,8 @@ class Core:
             self.phase = Phase.FAILED
             logger.error("Petasos initialization failed: %s", exc, exc_info=True)
         finally:
-            self._init_done.set()
+            if owns_build:
+                self._init_done.set()
 
     def _observe(self, *, announce: bool) -> None:
         if self._closed:
