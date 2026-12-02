@@ -39,6 +39,10 @@ class Secrets:
     session_secret: bytes | None = None
     hash_key: str | None = None
 
+    def __post_init__(self) -> None:
+        if self.session_secret == b"":
+            raise ValueError("session_secret must be non-empty when provided")
+
     def __repr__(self) -> str:
         session = "set" if self.session_secret is not None else "unset"
         digest = "set" if self.hash_key is not None else "unset"
