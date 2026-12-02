@@ -430,7 +430,7 @@ def approval_event(
     decided_by = approval_decided_by(fields.get("decided_by"))
     stored_choice = approval_choice(phase, choice)
     rule_id = approval_text(fields.get("pattern_key"))
-    tool = approval_tool(approval_text(fields.get("command")))
+    tool = approval_tool(command)
     session_id = approval_session_id(fields.get("session_id"), fields.get("session_key"))
     coalesced = fields.get("coalesced") is True
     reason = credential_reason(

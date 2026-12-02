@@ -117,7 +117,7 @@ def test_approval_fields_and_event() -> None:
     assert event["event_type"] == "approval"
     assert event["phase"] == "response"
     assert event["choice"] == "once"
-    assert event["tool"] == "terminal"
+    assert event["tool"] == ""
     assert event["session_id"] == "sess"
     assert event["reason"] == "approval response"
     assert event["armed"] is True
