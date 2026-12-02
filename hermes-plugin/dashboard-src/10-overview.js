@@ -371,7 +371,8 @@ function SetupControls(props) {
   var pending = pendingState[0];
   var setPending = pendingState[1];
   var previewState = useState(null);
-  var previewed = previewState[0];
+  var previewKey = JSON.stringify([pending, catalog.stored]);
+  var previewed = previewState[0] && previewState[0].key === previewKey ? previewState[0].body : null;
   var busyState = useState(false);
   var retryState = useState(0);
   var locked = catalog.locked || {};
@@ -392,16 +393,16 @@ function SetupControls(props) {
       previewState[1](null);
       call("/settings/preview", { method: "POST", body: pending })
         .then(function (body) {
-          if (live) previewState[1](body);
+          if (live) previewState[1]({ key: previewKey, body: body });
         })
         .catch(function (failure) {
-          if (live) previewState[1]({ failure: failure });
+          if (live) previewState[1]({ key: previewKey, body: { failure: failure } });
         });
       return function () {
         live = false;
       };
     },
-    [JSON.stringify(pending), retryState[0]]
+    [previewKey, retryState[0]]
   );
 
   function choose(kind, name) {
@@ -413,6 +414,7 @@ function SetupControls(props) {
   }
 
   function apply(extra) {
+    if (!pending || !previewed || previewed.failure || !previewed.valid || busyState[0] || props.saving) return;
     busyState[1](true);
     props
       .onSave(Object.assign({}, pending, extra || {}), "Change the " + (pending.role ? "job" : "strictness"), previewed && previewed.applies)

@@ -27,6 +27,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "refused_keep",
         "refused_pause",
         "refused_resume",
+        "setup_preview",
         "signatures",
         "trial_keys",
     }:
@@ -246,7 +247,35 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.get_by_role("button", name="Refresh now").click()
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             page.evaluate(_FETCH_GATES)
-        if case == "invalid_unquiet":
+        if case == "setup_preview":
+            page.locator("#petasos-choose-job-research").click()
+            apply = page.get_by_role("button", name=re.compile("^Apply Research with"))
+            page.wait_for_function(
+                """() => [...document.querySelectorAll('.petasos-preview button')].some(
+                  b => b.textContent.startsWith('Apply ') && !b.disabled)"""
+            )
+            _hold(page, "preview", "/settings/preview", "POST")
+            changed = page.request.put(
+                base + "/api/plugins/petasos/settings",
+                headers={"X-Hermes-Session-Token": TOKEN},
+                data={"overrides": {"fail_mode": "closed"}},
+            )
+            assert changed.ok, changed.text()
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(500)
+            refreshed = page.evaluate("() => window.tabGates.preview.ready")
+            report["correct"] = (
+                refreshed
+                and apply.is_disabled()
+                and page.locator(".petasos-preview .petasos-when").count() == 0
+            )
+            if refreshed:
+                _release(page, "preview")
+                page.wait_for_function(
+                    """() => [...document.querySelectorAll('.petasos-preview button')].some(
+                  b => b.textContent.startsWith('Apply ') && !b.disabled)"""
+                )
+        elif case == "invalid_unquiet":
             overrides = {"rules": {"suppress": ["petasos.syntactic.injection.ignore-previous"]}}
             _open(page, base, "tryit", "?settings=" + quote(json.dumps({"overrides": overrides})))
             editor = page.locator("#petasos-try-overrides")
