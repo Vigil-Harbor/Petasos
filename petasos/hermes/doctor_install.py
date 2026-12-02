@@ -401,11 +401,11 @@ def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
 
 
 def rewriter_check(document: object) -> Check:
-    """Warn when security-guidance would keep Petasos's tool-result notes out.
+    """Warn when Petasos would keep security-guidance's tool-result notes out.
 
     Hermes keeps the first string returned from ``transform_tool_result``.
     Plugins with no dependency between them load in alphabetical order, so
-    ``security-guidance`` runs before ``petasos``.
+    ``petasos`` runs before ``security-guidance``.
     """
     enabled, disabled = plugin_lists(document)
     both = PLUGIN_ID in enabled and _GUIDANCE in enabled
@@ -421,14 +421,10 @@ def rewriter_check(document: object) -> Check:
         status="warn",
         summary=(
             "Hermes's security-guidance plugin and Petasos both add a note to tool results. "
-            "Hermes keeps only the first note, and security-guidance runs first, "
-            "so Petasos's note is left out."
+            "Hermes keeps only the first note, and Petasos runs first, "
+            "so security-guidance's note is left out."
         ),
         meaning="Tool calls are still checked. Only the note added to a tool result is affected.",
-        next_step=(
-            "Run hermes plugins disable security-guidance if you want Petasos's notes. "
-            "Leave security-guidance on if you want its notes instead."
-        ),
     )
 
 
