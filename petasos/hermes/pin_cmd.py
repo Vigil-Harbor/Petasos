@@ -9,7 +9,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from petasos.hermes.doctor_support import plugin_lists, read_config, use_home
 from petasos.hermes.invocation import command
@@ -33,6 +33,14 @@ def change_pin(
             scope = read_managed()
             if scope.directory is None:
                 return "Machine-level pinning is not available on this platform.\n", 2
+            expected = _read_target(scope.directory / "config.yaml")
+            if expected is not None:
+                from petasos.hermes.host import load_mapping
+
+                if load_mapping(expected.decode("utf-8-sig")) != scope.document:
+                    raise ValueError("The managed file changed. Run this command again.")
+            elif scope.document:
+                raise ValueError("The managed file changed. Run this command again.")
             if remove:
                 profile, problem = read_config(home / "config.yaml")
                 if problem is not None:
@@ -66,7 +74,11 @@ def change_pin(
                 enabled, disabled = plugin_lists(profile)
                 registered_available = "petasos" in enabled and "petasos" not in disabled
             return write_document(
-                scope.directory, proposed, registered_available=registered_available, home=home
+                scope.directory,
+                proposed,
+                registered_available=registered_available,
+                home=home,
+                expected=expected,
             ), 0
     except (OSError, ValueError, RuntimeError) as exc:
         return f"Nothing was written. {exc}\n", 2
@@ -105,11 +117,14 @@ def write_document(
     *,
     registered_available: bool = True,
     home: Path | None = None,
+    expected: bytes | None | Literal[False] = False,
 ) -> str:
     """Atomically replace a writable file, or stage the complete document privately."""
     body = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     doctor = command("doctor", registered_available=registered_available, home=home)
     target = directory / "config.yaml"
+    if expected is False:
+        expected = _read_target(target)
     if writable(directory):
         try:
             mode = stat.S_IMODE(target.stat().st_mode)
@@ -123,6 +138,8 @@ def write_document(
                 stream.write(body)
                 stream.flush()
                 os.fsync(stream.fileno())
+            if _read_target(target) != expected:
+                raise ValueError("The managed file changed. Run this command again.")
             os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
@@ -135,13 +152,32 @@ def write_document(
     source = staging / "config.yaml"
     source.write_text(body, encoding="utf-8")
     source.chmod(0o600)
+    if expected is None:
+        guard = f"[ ! -e {shlex.quote(str(target))} ] && [ ! -L {shlex.quote(str(target))} ]"
+    else:
+        original = staging / "original.yaml"
+        original.write_bytes(expected)
+        original.chmod(0o600)
+        guard = f"cmp -s {shlex.quote(str(target))} {shlex.quote(str(original))}"
     return (
         f"Prepared the complete managed document at {source}.\n"
         "Run these system commands with administrator rights:\n"
         f"mkdir -p -- {shlex.quote(str(directory))}\n"
+        f"if {guard}; then\n"
         f"install -m 0644 -- {shlex.quote(str(source))} {shlex.quote(str(target))}\n"
+        "else\n"
+        "  printf '%s\\n' 'The managed file changed. Prepare this change again.' >&2\n"
+        "  (exit 2)\n"
+        "fi\n"
         f"Then run {doctor} with the same home and profile "
         "to check what was installed.\n"
         "The prepared file belongs to this account. Inspect it before installing it, "
         "and do not run Petasos or Python with administrator rights.\n"
     )
+
+
+def _read_target(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
