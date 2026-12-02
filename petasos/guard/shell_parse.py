@@ -143,16 +143,18 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
     redirects: list[str] = []
     buf: list[str] = []
     quote = ""
+    started = False
     redirect = False
     index = 0
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect
-        if not buf and not quote:
+        nonlocal redirect, started
+        if not started:
             return
         word = "".join(buf)
         buf.clear()
+        started = False
         if redirect:
             redirects.append(word)
             redirect = False
@@ -203,10 +205,12 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
                 index += 1
                 continue
             if nxt != "\n":
+                started = True
                 buf.append(nxt)
             index += 2
             continue
         if char in {"'", '"'}:
+            started = True
             quote = char
             index += 1
             continue
@@ -232,6 +236,7 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
                 index += 1
             redirect = char == ">"
             continue
+        started = True
         buf.append(char)
         index += 1
     if quote:

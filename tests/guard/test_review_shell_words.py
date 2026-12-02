@@ -1,0 +1,41 @@
+"""Regressions for shell words and interpreter option boundaries."""
+
+from pathlib import Path
+
+import pytest
+
+from petasos.guard.guardrail import recognize
+from petasos.guard.shell_parse import _parse
+from petasos.guard.surface import GuardrailHit
+from petasos.hermes.guardrail import hermes_surface
+
+
+def command_hit(
+    tmp_path: Path,
+    command: str,
+    *,
+    cwd: Path | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> GuardrailHit | None:
+    home = tmp_path / "account" / "guard-home"
+    surface = hermes_surface(
+        (str(home / "config.yaml"), str(home / "plugins" / "petasos")),
+        roots=(str(home),),
+    )
+    return recognize(
+        "terminal",
+        {"command": command},
+        surface=surface,
+        environ={"HOME": str(tmp_path / "account"), "HERMES_HOME": str(home), **(extra_env or {})},
+        cwd=str(cwd or tmp_path / "work"),
+    )
+
+
+@pytest.mark.parametrize("flag", ["--model", "-m", "--provider"])
+def test_empty_option_value_keeps_following_command(tmp_path: Path, flag: str) -> None:
+    assert command_hit(tmp_path, f"hermes {flag} '' plugins disable petasos") is not None
+    assert command_hit(tmp_path, f"hermes {flag} '' plugins list") is None
+
+
+def test_empty_words_and_whitespace() -> None:
+    assert _parse("printf  '%s' ''  \"\" end")[0].argv == ("printf", "%s", "", "", "end")
