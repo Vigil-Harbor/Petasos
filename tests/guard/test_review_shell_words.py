@@ -70,3 +70,16 @@ def test_python_script_arguments_are_not_interpreter_options(tmp_path: Path) -> 
 @pytest.mark.parametrize("options", ["-X", "-c", "-m", "--unknown-option", "-z"])
 def test_uncertain_python_options_are_not_safe(tmp_path: Path, options: str) -> None:
     assert command_hit(tmp_path, f"python3 {options}") is not None
+
+
+@pytest.mark.parametrize(
+    ("operator", "fake"), [("<<", "pass "), ("<<", "\tpass"), ("<<-", "\tpass "), ("<<-", " pass")]
+)
+def test_heredoc_terminators_follow_shell_rules(tmp_path: Path, operator: str, fake: str) -> None:
+    import shlex
+
+    target = str(tmp_path / "account/guard-home/plugins/petasos")
+    body = f"import shutil\n{fake}\nshutil.rmtree({target!r})"
+    assert command_hit(tmp_path, f"python3 {operator}pass\n{body}\npass") is not None
+    assert command_hit(tmp_path, f"python3 {operator}pass\n{fake}\nprint(1)\npass") is None
+    assert command_hit(tmp_path, f"python3 -c {shlex.quote('print(1)')}") is None

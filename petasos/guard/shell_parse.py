@@ -45,7 +45,7 @@ _DQ_ESCAPED = frozenset({"$", "`", '"', "\\", "\n"})
 # a line break, a quote, another backslash, a separator or a redirect.
 _SHELL_SPECIAL = frozenset(" \t\n'\"\\;|&()`<>")
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
-_HEREDOC_OPEN = re.compile(r"""<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1""")
+_HEREDOC_OPEN = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2""")
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,7 +232,10 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             continue
         if char in {">", "<"}:
             finish_word()
+            heredoc = text.startswith("<<", index)
             while index < length and text[index] in {">", "<", "&", "|"}:
+                index += 1
+            if heredoc and text[index : index + 1] == "-":
                 index += 1
             redirect = char == ">"
             continue
@@ -272,11 +275,15 @@ def _heredocs(text: str) -> list[tuple[str, str]]:
         if opened is None:
             index += 1
             continue
-        tag = opened.group(2)
+        tag = opened.group(3)
+        tabs = bool(opened.group(1))
         end = index + 1
-        while end < len(lines) and lines[end].strip() != tag:
+        while end < len(lines) and (lines[end].lstrip("\t") if tabs else lines[end]) != tag:
             end += 1
-        found.append((lines[index], "\n".join(lines[index + 1 : end])))
+        body = lines[index + 1 : end]
+        found.append(
+            (lines[index], "\n".join(line.lstrip("\t") if tabs else line for line in body))
+        )
         index = end + 1
     return found
 
