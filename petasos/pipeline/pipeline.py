@@ -530,7 +530,12 @@ class Pipeline:
         sanitized_content: str | None = None
         anonymization = self._config.anonymization
         if anonymization.enabled:
-            pii_findings = [f for f in merged if f.finding_type == "pii"]
+            pii_findings = [
+                f
+                for r in all_results
+                for f in r.findings
+                if f.finding_type == "pii" and f.confidence >= rules.confidence_floor
+            ]
             # See docs/architecture/rationale.md, "Pipeline ordering and attribution".
             if anonymization.entities:
                 from petasos.scanners.presidio import _recover_entity_type
@@ -539,6 +544,11 @@ class Pipeline:
                 pii_findings = [
                     f for f in pii_findings if _recover_entity_type(f.rule_id) in allowed
                 ]
+            pii_findings = list(
+                merge_findings(
+                    [ScanResult(scanner_name="anonymization", findings=tuple(pii_findings))]
+                )
+            )
             if pii_findings:
                 try:
                     from petasos.scanners.presidio import anonymize as _anonymize
