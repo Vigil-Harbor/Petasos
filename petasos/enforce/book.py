@@ -36,13 +36,13 @@ class Cadence:
         self._clock = clock
         self._interval = interval
         self._lock = threading.Lock()
-        self._last = 0.0
+        self._last: float | None = None
 
     def due(self) -> bool:
         """True when the interval has elapsed, and this call consumes it."""
         now = self._clock.monotonic()
         with self._lock:
-            if now - self._last < self._interval:
+            if self._last is not None and now - self._last < self._interval:
                 return False
             self._last = now
             return True
@@ -62,8 +62,8 @@ class KeyCadence:
         """True when ``key`` may log, and this call consumes that slot."""
         now = self._clock.monotonic()
         with self._lock:
-            last = self._last.get(key, 0.0)
-            if now - last < self._interval:
+            last = self._last.get(key)
+            if last is not None and now - last < self._interval:
                 return False
             self._last[key] = now
             if len(self._last) > self._cap:
