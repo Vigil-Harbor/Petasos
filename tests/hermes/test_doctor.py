@@ -71,7 +71,7 @@ def test_fresh_home_is_not_protected(
     code, out = _run(monkeypatch, ["doctor", "--home", str(tmp_path)], capsys)
 
     assert code == 2
-    assert "Not protected. Petasos is not checking tool calls" in out
+    assert "Not protected." in out
     assert "Hermes is not installed in this Python" in out
     assert "hermes petasos doctor" in out
     assert "plugin is not installed" in out

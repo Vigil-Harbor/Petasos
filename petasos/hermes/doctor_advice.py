@@ -83,6 +83,12 @@ def scanner_report(
     consequence = held_consequence(
         resolved.config.fail_mode, resolved.config.tools.dangerous_posture
     )
+    if paused:
+        consequence = {
+            "holds": False,
+            "title": "Protection is paused",
+            "sentence": "Protection is paused, so tool calls are not held for this check.",
+        }
     checks = [
         Check(
             id="scanner_builtin",
@@ -109,7 +115,7 @@ def scanner_report(
                 next_step=step,
             )
         )
-        rows.append(_scanner_row(status, consequence))
+        rows.append(_scanner_row(status, consequence, paused=paused))
     return tuple(checks), hermes_suggestions(composition, resolved.settings.role), tuple(rows)
 
 
@@ -194,9 +200,9 @@ def approval_check(resolved: Resolved | None, *, hermes_available: bool) -> Chec
             status="warn",
             summary=(
                 "You asked for a person to confirm dangerous tool calls. "
-                f"Hermes would allow them without asking, because {because}."
+                f"Petasos blocks them because {because}; Hermes would proceed without asking."
             ),
-            meaning="A person who expects to be asked will not be asked.",
+            meaning="These calls are blocked instead of being sent for approval without a person.",
             next_step=(
                 "Turn Hermes approvals back on, and turn off unattended approval, "
                 "or change the job so dangerous tool calls are blocked."
@@ -388,10 +394,12 @@ def _syntactic_row() -> dict[str, object]:
     }
 
 
-def _scanner_row(status: ScannerStatus, consequence: dict[str, object]) -> dict[str, object]:
+def _scanner_row(
+    status: ScannerStatus, consequence: dict[str, object], *, paused: bool = False
+) -> dict[str, object]:
     # Unavailable means the check errors on every scan. That holds tool calls
     # under the usual fail mode, including Semgrep, which Hermes cannot run.
-    held = status.state == "unavailable"
+    held = status.state == "unavailable" and not paused
     return {
         "id": status.id,
         "label": status.label,

@@ -146,7 +146,8 @@ def settings_check(
                 status="warn",
                 summary=(
                     "The settings were rejected. A running Petasos keeps the last settings "
-                    "it accepted, and a new start uses its usual settings."
+                    "it accepted. A new start stays armed with built-in defaults; the stored "
+                    "settings, including enabled, do not apply until they are fixed."
                 ),
                 meaning=meaning,
                 next_step=" Then ".join(steps),

@@ -99,7 +99,7 @@ def headline(report: Report) -> str:
             "Protected, with warnings. Petasos is checking tool calls, "
             "and something below needs a look."
         )
-    return "Not protected. Petasos is not checking tool calls for this agent."
+    return "Not protected. Doctor could not confirm the required protection for this agent."
 
 
 def _verbose_lines(report: Report) -> list[str]:
