@@ -76,8 +76,7 @@ def install_plugin(
     except (OSError, UnicodeError) as exc:
         detail = " ".join(str(exc).splitlines())
         return InstallResult(
-            f"The plugin files could not be saved ({detail}). "
-            "The plugin was not turned on or rebuilt. "
+            f"The install could not finish ({detail}). "
             f"Retry: {command('hermes install', home=home)}\n",
             2,
         )
@@ -178,15 +177,21 @@ def _development(
         text += "\nCurrent check, before any change:\n\n"
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=0, report=report)
-    wheel, problem = place_wheel(target / "wheels")
+    try:
+        wheel, problem = place_wheel(target / "wheels")
+    except OSError as exc:
+        return _save_failure(home, exc)
     if wheel is None:
         lines.extend(["", problem, "Nothing was turned on."])
         text = "\n".join(lines) + "\n\n"
         report = examine(home, home_reason=home_reason)
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=2, report=report)
-    previous = wheel_source(target / "pyproject.toml")
-    written = _write_tree(target, wheel_name=wheel.relative_to(target / "wheels").as_posix())
+    try:
+        previous = wheel_source(target / "pyproject.toml")
+        written = _write_tree(target, wheel_name=wheel.relative_to(target / "wheels").as_posix())
+    except OSError as exc:
+        return _save_failure(home, exc)
     if written:
         lines.append("")
         lines.append("Wrote the plugin files.")
@@ -241,6 +246,16 @@ def _development(
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
     return InstallResult(text=text, exit_code=max(report.exit_code, int(pending)), report=report)
+
+
+def _save_failure(home: Path, exc: OSError) -> InstallResult:
+    detail = " ".join(str(exc).splitlines())
+    return InstallResult(
+        f"The plugin files could not be saved ({detail}). "
+        "The plugin was not turned on or rebuilt. "
+        f"Retry: {command('hermes install', home=home)}\n",
+        2,
+    )
 
 
 def _refresh_build(
