@@ -745,7 +745,7 @@ async def select_sources(
         if total > selection.examined:
             selection.error = "semgrep.incomplete"
             selection.reasons.add("upstream_truncated")
-            selection.tail = selection.examined
+            selection.tail = min(selection.tail or selection.examined, selection.examined)
     except UnicodeError:
         selection.error = "semgrep.invalid_encoding"
         selection.reasons.add("invalid_encoding")
