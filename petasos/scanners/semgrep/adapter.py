@@ -200,9 +200,10 @@ class PreparedSemgrepScan:
         """Retire the preparation and await any cleanup it still owns."""
         self._retire()
         # Terminal access after runtime join requires no new loop work.
-        if self._job is not None and not self._job.future.done():
+        job = self._job
+        if job is not None and not job.future.done():
             with contextlib.suppress(asyncio.CancelledError):
-                await await_job(self._job)
+                await await_job(job)
         return self.outcome
 
     def consume(self, binding: object, text: str) -> ScanResult | None:

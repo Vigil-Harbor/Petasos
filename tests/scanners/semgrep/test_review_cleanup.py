@@ -178,3 +178,33 @@ async def test_owner_close_waits_for_its_cleanup_despite_sibling_failure(
             await second_scan
         await wait_recovered(scanner)
         await second_owner.aclose()
+
+
+async def test_discard_keeps_a_job_that_completes_during_its_snapshot(
+    scanner: SemgrepScanner,
+) -> None:
+    from concurrent.futures import Future
+
+    from petasos.model import ScanResult
+    from petasos.scanners.semgrep.adapter import PreparedSemgrepScan
+
+    token = PreparedSemgrepScan(scanner, object(), "eval(payload)")
+
+    class CompletingFuture(Future[ScanResult]):
+        observations = 0
+
+        def done(self) -> bool:
+            self.observations += 1
+            if self.observations == 2:
+                result = rt.error_result("semgrep.cancelled")
+                self.set_result(result)
+                token._set_result(result)
+                return False  # The incomplete snapshot the caller already observed.
+            return super().done()
+
+    job = rt.Job(
+        scanner._lease, object(), None, time.monotonic() + 8, 8, future=CompletingFuture()
+    )
+    token._job = job
+    assert (await token.discard()).error == "semgrep.cancelled"
+    assert token._job is None
