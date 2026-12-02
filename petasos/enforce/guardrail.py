@@ -267,6 +267,8 @@ def note_blocked(core: Core, call: ToolCall, session_id: str, *, kind: str, targ
 
 def note_answer(core: Core, notice: ApprovalNotice) -> None:
     """Remember a session answer, and record once, session, and denied."""
+    if notice.decided_by not in {None, "human"}:
+        return
     parsed = parse_rule_key(notice.pattern_key)
     if parsed is None:
         return
