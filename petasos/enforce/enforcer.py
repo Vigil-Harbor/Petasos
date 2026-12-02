@@ -149,16 +149,20 @@ class Enforcer:
                 decision = self._failed_call(call)
         return _CLOSED_CALL if self._core._closed else decision
 
-    def tool_result(self, call: ToolCall, result: object) -> str | None:
+    def tool_result(
+        self, call: ToolCall, result: object, *, timeout: float | None = None
+    ) -> str | None:
         """Annotate a tool result, or return ``None`` to leave it unchanged.
 
+        ``timeout`` optionally caps the entire scan wait, including queueing.
+        Omit it to use the configured scanner timeout plus the result margin.
         Never raises. ``None`` is also the answer when the scan itself fails,
         because the host keeps the original string in that case.
         """
         if self._core._closed:
             return None
         try:
-            return transform(self._core, call, result)
+            return transform(self._core, call, result, timeout=timeout)
         except Exception as exc:
             logger.warning(
                 "PETASOS_RESULT_SCAN_ERROR tool=%s: %r; content passed through untouched",

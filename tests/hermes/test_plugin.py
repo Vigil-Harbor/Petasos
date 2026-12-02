@@ -204,7 +204,9 @@ def test_transform_failure_returns_none(monkeypatch: pytest.MonkeyPatch, tmp_pat
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
 
     class _Boom(Enforcer):
-        def tool_result(self, call: ToolCall, result: object) -> str | None:
+        def tool_result(
+            self, call: ToolCall, result: object, *, timeout: float | None = None
+        ) -> str | None:
             raise RuntimeError("scan broke")
 
     monkeypatch.setattr(plugin_mod, "Enforcer", _Boom)
