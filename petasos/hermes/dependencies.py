@@ -146,6 +146,8 @@ def _split(spec: str) -> tuple[str, tuple[str, ...], str]:
     while index < len(text) and (text[index].isalnum() or text[index] in "._-"):
         index += 1
     name = text[:index]
+    while index < len(text) and text[index] in " \t":
+        index += 1
     extras: tuple[str, ...] = ()
     if index < len(text) and text[index] == "[":
         end = text.index("]", index)
