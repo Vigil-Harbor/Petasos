@@ -1537,11 +1537,17 @@ is the word for the severity column: a stored rank in plain words, `Conversation
 for a block from the conversation's risk score, `No rule` when no rule
 matched, and `Not recorded` when a rule is named and the event stored no
 rank. There is no dash. An attempt to
-change the guardrails (`selfmod_attempt`) takes its outcome from the event
-the enforcer wrote next for the same call (same conversation and tool,
-within seconds): `attempt_blocked`, `attempt_asked`, or `not_stopped`,
-with `outcome_note` and the `target`. Recording an attempt does not stop
-the call. `risk_block` is true when the call was stopped by the
+change the guardrails (`selfmod_attempt`) takes its outcome from the
+decision the enforcer wrote for the same call. Records carry the host's
+`tool_call_id` and `turn_id` when the host supplies them, and the two are
+paired on the call id; an answer to a held call is tied to it by `rule_id`.
+A record without a call id is paired only with a guardrail decision written
+directly after it for the same conversation and tool. Nearness in time pairs
+nothing. The outcome is the decision's own (`attempt_blocked`,
+`attempt_asked`, `approved`, `declined`), or `outcome_unknown` when no
+decision can be tied to the attempt, with `outcome_note` and the `target`.
+Recording an attempt does not stop the call. (Changed 2026-12-02: pairing
+was by time, and an unpaired attempt read `not_stopped`.) `risk_block` is true when the call was stopped by the
 conversation's risk score (a `block` or `tier3` event, or an attempt the
 enforcer then blocked that way), so the tab can lead to the earlier
 warnings that built it. `integrity.status`
@@ -1596,6 +1602,34 @@ read as the first page, capped at 1 MiB.
 
 `{version, event, complete, integrity}` for one event, or HTTP 404
 `not_found`.
+
+#### Corrections after outside review, 2026-12-02
+
+- **Bad rows.** A record line the reader cannot use (a wrong type where text
+  is expected, a non-finite number, nesting deeper than 64) is counted in
+  `skipped_lines` and the page still loads.
+- **Saves.** `PUT /settings` writes only the keys the request names, so a
+  save cannot undo a pause or a resume made since the tab last read. A change
+  to a setting an administrator has pinned is refused before any write with
+  error `managed` and the stored `path`. A reset whose second write fails puts
+  the previous overrides back; if that fails too the error is
+  `restore_failed`. Reset all repairs an `overrides` value that is not a
+  mapping.
+- **Unreadable files.** Settings that cannot be read or decoded answer 409
+  with error `unreadable`; Try it and the preview give no verdict from
+  defaults. The secrets reading is `unknown` when the profile's `.env` cannot
+  be read.
+- **Status.** `protection` is `off` when Hermes cannot load or run the plugin
+  (the files, manifest, load or environment check fails). It can still be
+  `on` beside a doctor verdict of `not_protected` when the plugin runs and
+  another check fails: a Hermes older than the minimum, a scanner set that
+  cannot be composed, or a pin redirected to another managed directory. The
+  tab's headline follows the doctor verdict. Status is assembled off the event
+  loop.
+- **Try it.** A trial uses the same protected-path list the gateway builds,
+  a cancelled scan gives no verdict, and one composition runs at a time.
+- **Wording.** A prompt nobody answered reads "Approval timed out". A once
+  approval reads "Allowed once".
 
 #### What the install command copies
 

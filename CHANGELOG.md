@@ -31,6 +31,22 @@ Found by an outside review of the redesign before release.
   the `open` failure policy, and a call whose own scan reaches tier three stops.
 - A newline inside a nested tool argument is read as a line break, so a command
   on its own line there is matched.
+- A crafted Try it link can no longer write onto the page's shared objects or
+  stage an unrequested pause, and text supplied in a link is not shown as
+  Petasos's own words.
+- Activity pairs an attempt to change the guardrails with its own decision, by
+  the host's call id, and not with a neighbouring call's. An attempt with no
+  decision it can be tied to reads "Outcome not known".
+- Unpin no longer removes machine-level plugin lists or a timeout that an
+  administrator set before the pin, and a pin write keeps the managed file
+  readable to the accounts that could read it.
+- Install refuses a plugin directory that is a symbolic link or resolves
+  outside the home, and a blank `--home` or `--profile` is an error instead of
+  a fall back to the default home.
+- The dashboard status is `off`, and doctor fails, when Hermes cannot load the
+  plugin's files. Doctor reads a setting from Hermes's older `config` block
+  when `settings` lacks it, as the running plugin does, so a profile paused
+  there is no longer reported as protected.
 
 ### Fixed
 
@@ -53,6 +69,30 @@ Found by an outside review of the redesign before release.
 - An approved call that failed after approval no longer asks again.
 - `pip uninstall` of another distribution whose name starts with `petasos-` is
   not reported as removing Petasos.
+- A result scan's wait is capped under Hermes's current hook timeout, so a slow
+  scanner gives the model the "scan unavailable" notice instead of Hermes
+  dropping the hook. An unexpected scan failure gives the same notice.
+- Doctor reports a damaged home (undecodable `config.yaml` or `.env`, a damaged
+  plugin `pyproject.toml`, a self-referencing YAML alias) as a failed check and
+  exits 2 on any unexpected error, never 1. Its sentences about what happens
+  to a call now match what the enforcer does, and its note about
+  `security-guidance` no longer has the load order reversed.
+- A dashboard save writes only the settings it was asked to change, so it
+  cannot undo a pause or resume made in between; a failed reset restores the
+  previous overrides; one bad line in the record no longer takes Activity down;
+  a refused save, pause or resume shows its reason.
+- The tab keeps what a person typed when examples load late, ignores a link
+  fragment it cannot decode, shows a failed signature without expanding a
+  group, and no longer overlaps text in the Try it comparison on wide screens.
+- `refresh`, `scanner add` and `scanner remove` hand Hermes the profile's own
+  plugin lists, read after its config digest, so machine-level lists are not
+  copied into the profile and a concurrent change is refused, not overwritten.
+- Installer and dependency files are written atomically, the fallback wheel is
+  well formed, printed repair commands quote the home for the shell they are
+  pasted into, and a command run with `--home` or `--profile` suggests
+  follow-up commands for that same home.
+- The history replay script drives the guard and the enforcer from recorded
+  time and counts a cancelled scan once.
 
 - Command advice and help use `hermes petasos` in Hermes and the dashboard, and `petasos` for standalone callers (PET-321).
 
@@ -101,6 +141,15 @@ Found by an outside review of the redesign before release.
 
 - The PII-to-egress log line names the rule and severity instead of the
   scanner's own message.
+- Guardrail attempt and decision records carry the host's `tool_call_id` and
+  `turn_id` when it supplies them, and an answer record carries the `rule_id`
+  of the ask it answers. Older records are still read.
+- `Enforcer.tool_result` takes an optional keyword `timeout` that caps the
+  whole scan wait.
+- Dashboard API: unreadable settings answer 409 `unreadable` instead of 500; a
+  save can be refused with `managed` or `restore_failed`; the unpaired-attempt
+  outcome code is `outcome_unknown` (was `not_stopped`); the secrets reading
+  can be `unknown`.
 - `Secrets` refuses an empty `session_secret`, `PromptGuardScanner` refuses a
   cutoff that is not a number from 0 to 1, and `Pipeline` refuses a shared
   tracker bound to a different session secret.

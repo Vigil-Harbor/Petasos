@@ -477,6 +477,17 @@ Each is now read as described here; the limits listed above still stand.
   conversation to tier three is stopped; the tier is read again after the scan.
 - **Session approvals.** Only a person's answer opens one. An answer from any
   other decider leaves the ask open.
+- **Pin ownership.** A pin records as its own only the paths it created. A
+  machine-level plugin list or timeout that was already in the managed file
+  stays the administrator's, and unpin leaves it in place.
+- **Pin file mode.** Writing a pin keeps the managed file's mode, and a new
+  file is `0644`, so other accounts can still read the policy.
+- **Pin and concurrent edits.** A pin is refused when the managed file changed
+  after it was read. The staged route's printed commands compare the file with
+  the copy the pin was prepared from before installing over it. This is a
+  check at the moment of replacement, not a lock.
+- **Install boundary.** Install refuses a plugin directory that is a symbolic
+  link or resolves outside the home.
 
 ## Behaviour change
 

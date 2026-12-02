@@ -51,7 +51,11 @@ were not rewritten.
 4. The hook timeout defaults to 30 seconds and is
    `plugins.hook_callback_timeout`. After a `pre_tool_call` timeout the
    callback is suppressed for 60 seconds and later calls fail closed
-   immediately. A block directive with no message is ignored. A callback
+   immediately. The same 60-second suppression follows a timeout in the
+   other time-bounded hooks Petasos uses (`transform_tool_result`,
+   `post_tool_call`, `on_session_start`), where a suppressed call is skipped
+   and nothing is blocked (read from `plugins_dispatch.py` at v0.23.4, added
+   2026-12-02). A block directive with no message is ignored. A callback
    exception becomes a block whose text names the callback. Two
    `transform_tool_result` strings: the first in registration order wins.
    `{"action": "modify", "args": {...}}` is a third `pre_tool_call`
