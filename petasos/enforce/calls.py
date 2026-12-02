@@ -433,6 +433,8 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
                 rule_id=getattr(finding, "rule_id", None),
                 severity=getattr(getattr(finding, "severity", None), "value", None),
                 reason=f"selfmod target: {core.host.display_path(str(target))}",
+                tool_call_id=call.tool_call_id,
+                turn_id=call.turn_id,
             )
         except Exception:
             pass
@@ -541,6 +543,8 @@ def _guardrail_or_fallback(
             rule_id="petasos.selfmod.config_write",
             severity="critical",
             reason=f"selfmod target: {core.host.display_path(hit.target)}",
+            tool_call_id=call.tool_call_id,
+            turn_id=call.turn_id,
         )
     if fallback is not None:
         note_blocked(core, call, session_id, kind=hit.kind, target=hit.target)

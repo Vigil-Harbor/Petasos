@@ -237,6 +237,12 @@ class Core:
                 event["deferred_to"] = kwargs["deferred_to"]
             if kwargs.get("host_refuses") is True:
                 event["host_refuses"] = True
+            # The host's ids for the call, when it supplied them, tie an attempt
+            # to its own decision.
+            for name in ("tool_call_id", "turn_id"):
+                value = kwargs.get(name)
+                if isinstance(value, str) and value:
+                    event[name] = value
             sink = self._sink
             if sink is None:
                 return False

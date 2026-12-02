@@ -281,6 +281,8 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         )
         return
     choice = notice.choice.strip().lower() if isinstance(notice.choice, str) else ""
+    # The ask this answers, so a reader can tie the two records together.
+    asked = notice.pattern_key.removeprefix("plugin_rule:")
     if choice in _SESSION_CHOICES:
         minutes = _minutes(core)
         now = core.clock.monotonic()
@@ -296,14 +298,35 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
             target="",
             until=until,
             scope="always" if choice == "always" else "session",
+            rule_id=asked,
             tool="",
         )
         return
     if choice in _ONCE_CHOICES:
-        _emit(core, None, session_id, name="once", kind="", target="", scope="once", tool="")
+        _emit(
+            core,
+            None,
+            session_id,
+            name="once",
+            kind="",
+            target="",
+            scope="once",
+            rule_id=asked,
+            tool="",
+        )
         return
     if choice in _DENIED_CHOICES:
-        _emit(core, None, session_id, name="denied", kind="", target="", scope=choice, tool="")
+        _emit(
+            core,
+            None,
+            session_id,
+            name="denied",
+            kind="",
+            target="",
+            scope=choice,
+            rule_id=asked,
+            tool="",
+        )
 
 
 def hit_for(core: Core, call: ToolCall, session_id: str) -> GuardrailHit | CheckFailure | None:
@@ -487,8 +510,19 @@ def _emit(
             "param_scan_degraded": False,
             "bypassed_count": None,
             "credential_redaction": "unchanged",
+            **_call_ids(call),
         },
     )
+
+
+def _call_ids(call: ToolCall | None) -> dict[str, str]:
+    """The host's ids for the call, when it supplied them."""
+    ids: dict[str, str] = {}
+    for name in ("tool_call_id", "turn_id"):
+        value = getattr(call, name, None)
+        if isinstance(value, str) and value:
+            ids[name] = value
+    return ids
 
 
 def _severity(name: str) -> str | None:
