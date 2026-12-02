@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -55,20 +56,16 @@ _ENV_LOOKUP = re.compile(
     r"""|os\.getenv\(\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\5\s*\))"""
 )
 _JOINED = re.compile(r"""\s*(?:\+|/)\s*(['"])([^'"]+)\1""")
-_JOIN_HEAD = re.compile(
-    r"""os\.path\.join\(\s*(?P<head>"""
-    r"""os\.environ\[\s*(['"])(?P<var>[A-Za-z_][A-Za-z0-9_]*)\2\s*\]"""
-    r"""|os\.environ\.get\(\s*(['"])(?P<var2>[A-Za-z_][A-Za-z0-9_]*)\4\s*\)"""
-    r"""|os\.getenv\(\s*(['"])(?P<var3>[A-Za-z_][A-Za-z0-9_]*)\6\s*\)"""
-    r"""|(?:pathlib\.)?Path\.home\(\)"""
-    r"""|(?:os\.path\.)?expanduser\(\s*(['"])~(?P<tilde>[^'"]*)\8\s*\)"""
-    r""")"""
-)
-_JOIN_PART = re.compile(r"""\s*,\s*(['"])([^'"]+)\1""")
+_PATH_START = re.compile(r"os\.path\.join\(\s*|(?:pathlib\.)?Path(?:\.home\(\)|\(\s*)")
+_PATH_WRAPPER = re.compile(r"(?:pathlib\.)?Path\(\s*")
+_HOME_CALL = re.compile(r"(?:pathlib\.)?Path\.home\(\)")
+_JOIN_OPERATOR = re.compile(r"\s*([+/])\s*")
+_COMMA = re.compile(r"\s*,\s*")
 _JOIN_END = re.compile(r"""\s*\)""")
 # What follows a path given to ``open``: no mode, or a literal one.
 _OPEN_TAIL = re.compile(r"""\s*(?:\)|,\s*(?:(['"])([^'"]*)\1\s*)?\))""")
 _PATH_READ_TAIL = re.compile(r"\s*\)\s*\.(?:" + "|".join(sorted(_PATH_READ_METHODS)) + r")\s*\(")
+_PATH_METHOD_TAIL = re.compile(r"\s*\.(?:" + "|".join(sorted(_PATH_READ_METHODS)) + r")\s*\(")
 
 
 def _strip_python_comments(code: str) -> str:
@@ -147,6 +144,10 @@ def _is_plain_code_read(code: str, start: int, end: int) -> bool:
     length of the call around it, not of the whole program.
     """
     called = _call_before(code, start).rsplit(".", 1)[-1]
+    if (
+        _PATH_WRAPPER.match(code, start) or _HOME_CALL.match(code, start)
+    ) and _PATH_METHOD_TAIL.match(code, end):
+        return True
     if called == "open":
         tail = _OPEN_TAIL.match(code, end)
         return tail is not None and (tail.group(2) is None or tail.group(2) in _READ_MODES)
@@ -263,24 +264,92 @@ def _expression_uses(
                 last = (cursor, hit)
         if last is not None:
             found.append((match.start(), last[0], last[1]))
-    for match in _JOIN_HEAD.finditer(code):
-        root = _join_root(match, env)
-        if not root:
-            continue
-        segments: list[str] = []
-        cursor = match.end()
-        while True:
-            piece = _JOIN_PART.match(code, cursor)
-            if piece is None:
-                break
-            segments.append(piece.group(2))
-            cursor = piece.end()
+    found.extend(_joined_path_uses(code, owned, env, cwd))
+    return found
+
+
+def _path_atom(code: str, start: int, env: Mapping[str, str]) -> tuple[str | None, int]:
+    """Read a literal or known home expression, optionally wrapped in Path.
+
+    Wrappers are counted iteratively, so even deeply nested input is read
+    once without using the Python call stack. Unknown values remain unknown.
+    """
+    cursor = start
+    wrappers = 0
+    while (wrapper := _PATH_WRAPPER.match(code, cursor)) is not None:
+        wrappers += 1
+        cursor = wrapper.end()
+    value: str | None = None
+    if (match := _QUOTED_STRING.match(code, cursor)) is not None:
+        value = next((group for group in match.groups() if group is not None), "")
+        # These literals need a Python string decoder; do not guess their value.
+        if "\\" in value:
+            value = None
+    elif (match := _ENV_LOOKUP.match(code, cursor)) is not None:
+        var = next((group for group in match.groups()[1::2] if group), "")
+        value = env.get(var)
+    elif (match := _HOME_CALL.match(code, cursor)) is not None:
+        value = env.get("HOME")
+    elif (match := _EXPANDUSER.match(code, cursor)) is not None:
+        value = match.group(2)
+        if value == "~" or value.startswith("~/"):
+            home = env.get("HOME")
+            value = str(Path(home) / value[2:]) if home else None
+        elif value.startswith("~") or "\\" in value:
+            value = None
+    if match is None:
+        return None, cursor
+    cursor = match.end()
+    for _ in range(wrappers):
         closing = _JOIN_END.match(code, cursor)
         if closing is None:
+            return None, cursor
+        cursor = closing.end()
+    return value, cursor
+
+
+def _joined_path_uses(
+    code: str, owned: _Owned, env: Mapping[str, str], cwd: str
+) -> list[tuple[int, int, GuardrailHit]]:
+    """Resolve explicit join calls and Path chains, with bounded prefix work."""
+    found: list[tuple[int, int, GuardrailHit]] = []
+    at = 0
+    while (match := _PATH_START.search(code, at)) is not None:
+        is_join = match.group().startswith("os.path.join")
+        built, cursor = _path_atom(code, match.end() if is_join else match.start(), env)
+        if not is_join and built is not None and _JOIN_OPERATOR.match(code, cursor) is None:
+            at = max(match.end(), cursor)
             continue
-        hit = _match_path(str(Path(root, *segments)), owned, env, cwd)
+        while built is not None:
+            operator = (_COMMA if is_join else _JOIN_OPERATOR).match(code, cursor)
+            if operator is None:
+                break
+            part, cursor = _path_atom(code, operator.end(), env)
+            if part is None:
+                built = None
+                break
+            if not owned.work.spend_path(len(built) + len(part) + 1):
+                found.append((match.start(), cursor, GuardrailHit("settings", _TOO_LONG)))
+                return found
+            built = (
+                built + part
+                if not is_join and operator.group(1) == "+"
+                else str(Path(built) / part)
+            )
+        if is_join:
+            closing = _JOIN_END.match(code, cursor)
+            if closing is None:
+                built = None
+            else:
+                cursor = closing.end()
+        hit = (
+            GuardrailHit("settings", _UNREADABLE)
+            if built is None
+            else _match_path(built, owned, env, cwd)
+        )
         if hit is not None:
-            found.append((match.start(), closing.end(), hit))
+            found.append((match.start(), cursor, hit))
+        at = max(match.end(), cursor)
     return found
 
 
@@ -309,18 +378,6 @@ def _outer_uses(
             continue
         kept.append((start, end, hit))
     return kept
-
-
-def _join_root(match: re.Match[str], env: Mapping[str, str]) -> str:
-    head = match.group("head")
-    if "Path.home" in head:
-        return env.get("HOME", "")
-    if "expanduser" in head:
-        home = env.get("HOME", "")
-        tilde = match.group("tilde") or ""
-        return str(Path(home) / tilde) if home else ""
-    var = match.group("var") or match.group("var2") or match.group("var3") or ""
-    return env.get(var, "")
 
 
 def _system_call_bodies(script: str) -> list[str]:
@@ -372,5 +429,5 @@ def _embedded(script: str) -> list[str]:
             continue
         words = _QUOTED.findall(match.group("body"))
         if words:
-            found.append(" ".join(words))
+            found.append(shlex.join(words))
     return found

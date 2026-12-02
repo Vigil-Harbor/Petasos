@@ -130,6 +130,9 @@ class ToolCallGuard:
         self._protected_paths = protected_paths
         self._guardrail_surface = guardrail_surface
         self._check_failures = check_failures if check_failures is not None else CheckFailures()
+        self._selfmod_owned_cache: frozenset[str] = frozenset()
+        self._selfmod_empty_warned = False
+        self._cap_threshold_warned = False
 
         self._delegate_tool_names = self._delegates_from(config)
         # Exempt delegates would bypass the tier ladder and fan-out ceiling.
@@ -148,7 +151,11 @@ class ToolCallGuard:
 
     def _delegates_from(self, config: PetasosConfig) -> frozenset[str]:
         return frozenset(
-            n for n in (self._normalize_tool_name(raw) for raw in config.tools.delegate_names) if n
+            n
+            for n in (
+                self._normalize_tool_name(raw, config) for raw in config.tools.delegate_names
+            )
+            if n
         )
 
     def _reject_exempt_delegates(self, delegates: frozenset[str], config: PetasosConfig) -> None:
@@ -158,10 +165,6 @@ class ToolCallGuard:
                 f"delegate tool name(s) {sorted(exempt_overlap)} appear in the profile "
                 f"exempt list; a delegate must not be exempt (it would skip the tier ladder)"
             )
-        self._selfmod_owned_cache: tuple[float, frozenset[str]] = (0.0, frozenset())
-        self._selfmod_empty_warned: bool = False
-        # Threshold changes rearm the once-only cap diagnostics.
-        self._cap_threshold_warned: bool = False
 
     def session_tier(self, session_id: str, *, include_rolling: bool = False) -> str:
         """The tier enforcement uses for ``session_id``, including an inherited one.
@@ -173,7 +176,7 @@ class ToolCallGuard:
 
     def forget_protected_paths(self) -> None:
         """Drop the cached owned-path set so the next check reads it again."""
-        self._selfmod_owned_cache = (0.0, frozenset())
+        self._selfmod_owned_cache = frozenset()
 
     _surface = _surface
 
@@ -400,6 +403,15 @@ class ToolCallGuard:
             findings, param_scan_unsafe, param_scan_degraded = await self._scan_params(
                 tool_params, session_id
             )
+            if self._derive_tier(session_id) == "tier3":
+                return _finish(
+                    replace(
+                        _TERMINATED,
+                        findings=findings,
+                        param_scan_unsafe=param_scan_unsafe,
+                        param_scan_degraded=param_scan_degraded,
+                    )
+                )
             return _finish(
                 GuardResult(
                     allowed=True,
@@ -414,6 +426,16 @@ class ToolCallGuard:
         findings, param_scan_unsafe, param_scan_degraded = await self._scan_params(
             tool_params, session_id
         )
+        # Calls already blocked at tier two retain their recorded decision.
+        if tier != "tier2" and self._derive_tier(session_id) == "tier3":
+            return _finish(
+                replace(
+                    _TERMINATED,
+                    findings=findings,
+                    param_scan_unsafe=param_scan_unsafe,
+                    param_scan_degraded=param_scan_degraded,
+                )
+            )
 
         if tier == "tier2":
             return _finish(
@@ -465,10 +487,11 @@ class ToolCallGuard:
                 "selfmod frequency update failed for session=%s", session_id, exc_info=True
             )
 
-    def _normalize_tool_name(self, tool_name: str) -> str:
+    def _normalize_tool_name(self, tool_name: str, config: PetasosConfig | None = None) -> str:
         # See docs/architecture/rationale.md, "Tool alias canonicalization".
+        config = self._config if config is None else config
         name = canonicalize_tool_name(tool_name)
-        aliases = dict(self._config.tools.aliases)
+        aliases = dict(config.tools.aliases)
         if aliases:
             raw_aliases = {**DEFAULT_TOOL_ALIASES, **aliases}
         else:
@@ -481,7 +504,7 @@ class ToolCallGuard:
         if (
             resolved != pre_alias
             and name in {canonicalize_tool_name(k) for k in aliases}
-            and resolved.strip().casefold() in self._config.tools.exempt
+            and resolved.strip().casefold() in config.tools.exempt
         ):
             _logger.warning(
                 "profile alias %r -> %r blocked: target is exempt (GUARD-03)",

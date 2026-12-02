@@ -5,7 +5,6 @@ See docs/architecture/rationale.md, "Guard overflow attribution"."""
 from __future__ import annotations
 
 import os
-import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -45,8 +44,7 @@ def guard_pair(owned_path: str) -> _GuardPair:
     config = _cfg()
     pipeline = Pipeline(config=config)
     tracker = FrequencyTracker(config)
-    guard = ToolCallGuard(pipeline, tracker, config)
-    guard._selfmod_owned_cache = (time.monotonic() + 9999, frozenset({owned_path}))
+    guard = ToolCallGuard(pipeline, tracker, config, protected_paths=lambda: [owned_path])
     return pipeline, guard, tracker, owned_path
 
 
@@ -206,11 +204,7 @@ class TestHostileAliasMap:
         )
         pipeline = Pipeline(config=config)
         tracker = FrequencyTracker(config)
-        guard = ToolCallGuard(pipeline, tracker, config)
-        guard._selfmod_owned_cache = (
-            time.monotonic() + 9999,
-            frozenset({owned_path}),
-        )
+        guard = ToolCallGuard(pipeline, tracker, config, protected_paths=lambda: [owned_path])
         result = await guard.evaluate("write_file", {"path": owned_path}, "s1")
         assert result.selfmod_finding is not None
         assert result.selfmod_finding.rule_id == "petasos.selfmod.config_write"
@@ -492,8 +486,7 @@ async def test_selfmod_base_severities_match_the_guard(tmp_path: Path) -> None:
     config = _cfg()
     pipeline = Pipeline(config=config)
     tracker = FrequencyTracker(config)
-    guard = ToolCallGuard(pipeline, tracker, config)
-    guard._selfmod_owned_cache = (time.monotonic() + 9999, frozenset({owned_text}))
+    guard = ToolCallGuard(pipeline, tracker, config, protected_paths=lambda: [owned_text])
 
     write = await guard.evaluate("write_file", {"path": owned_text, "content": "x"}, "s1")
     mention = await guard.evaluate(

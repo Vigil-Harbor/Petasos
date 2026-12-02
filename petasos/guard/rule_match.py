@@ -43,7 +43,7 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
             return False
     if rule.name is None:
         return True
-    if any(_names_plugin(word, rule.name) for word in rest):
+    if any(_names_plugin(word, rule.name, distribution=rule.kind == "package") for word in rest):
         return True
     return rule.bare and not _targets(positionals)
 
@@ -62,7 +62,7 @@ def _targets(positionals: list[str]) -> list[str]:
     return positionals
 
 
-def _names_plugin(word: str, name: str) -> bool:
+def _names_plugin(word: str, name: str, *, distribution: bool = False) -> bool:
     """True when ``word`` names the plugin, everything, or a source for it.
 
     A version, an extra or a reference after the name still names it
@@ -71,13 +71,18 @@ def _names_plugin(word: str, name: str) -> bool:
     """
     folded = word.casefold()
     wanted = name.casefold()
+    if distribution:
+        wanted = re.sub(r"[-_.]+", "-", wanted)
     if folded in _ALL_NAMES:
         return True
     if "#" in word and word.rsplit("#", 1)[-1].strip("/").casefold() == wanted:
         return True
     for piece in (folded, folded.rstrip("/").rsplit("/", 1)[-1], *_repository(folded)):
         head = _NAME_END.split(piece, maxsplit=1)[0].removesuffix(".git")
-        if head == wanted or re.match(re.escape(wanted) + r"-\d", head):
+        if distribution:
+            head = re.sub(r"[-_.]+", "-", head)
+        artifact = piece.endswith((".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip"))
+        if head == wanted or (artifact and re.match(re.escape(wanted) + r"-\d", head)):
             return True
     return False
 

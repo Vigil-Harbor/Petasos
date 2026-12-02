@@ -93,7 +93,6 @@ async def test_a_failed_read_of_the_protected_paths_keeps_the_last_set(
     first = await guard.evaluate("write_file", {"path": str(owned), "content": "x"}, "s1")
     assert first.selfmod_target is not None
     state["fail"] = True
-    guard._selfmod_owned_cache = (0.0, guard._selfmod_owned_cache[1])
     again = await guard.evaluate("write_file", {"path": str(owned), "content": "x"}, "s1")
     assert again.selfmod_target is not None
     assert again.guardrail_check_failed is False
