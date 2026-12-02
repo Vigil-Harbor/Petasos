@@ -312,7 +312,10 @@ def _add_config_set(config_sub: Any) -> None:
         description=f"Change one setting. Example: {example}",
     )
     setter.add_argument("key", help="The setting, such as scanners.semgrep.enabled or role.")
-    setter.add_argument("value", help="The new value, such as off, balanced, or true.")
+    setter.add_argument(
+        "value",
+        help="The new value: true or false for switches; a choice such as off or balanced.",
+    )
     _target_flags(setter)
     setter.set_defaults(command="config", config_command="set")
 
