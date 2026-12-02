@@ -1,0 +1,177 @@
+"""Dashboard routes refuse unverifiable inputs and keep damaged profiles readable."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from petasos.hermes.dashboard import router
+from petasos.hermes.dashboard.scope import load_home
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    (tmp_path / "config.yaml").write_text(
+        "plugins:\n  enabled: [petasos]\n  entries:\n    petasos:\n      settings: {}\n"
+    )
+    monkeypatch.setattr(router, "active_home", lambda: tmp_path)
+    monkeypatch.setattr("petasos.hermes.home._SPOOL_PATH_OVERRIDE", None)
+    app = FastAPI()
+    app.include_router(router.build_router())
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    "path,payload",
+    [("/settings/preview", {"level": "strict"}), ("/playground", {"text": "hello"})],
+)
+def test_unreadable_settings_cannot_produce_a_trial_verdict(
+    client: TestClient, tmp_path: Path, path: str, payload: dict[str, Any]
+) -> None:
+    (tmp_path / "config.yaml").write_text("- not a settings mapping\n")
+    response = client.post(path, json=payload)
+    assert 400 <= response.status_code < 500
+    assert response.json()["error"]["code"] == "unreadable"
+
+
+@pytest.mark.parametrize(
+    "field,value", [("direction", 123), ("tool", 123), ("text", 123), ("arguments", [])]
+)
+def test_trial_rejects_invalid_input_instead_of_coercing_it(
+    client: TestClient, field: str, value: Any
+) -> None:
+    payload = {"text": "hello", field: value}
+    if field == "arguments":
+        payload = {"tool": "write_file", "arguments": value}
+    response = client.post("/playground", json=payload)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_input"
+
+
+@pytest.mark.parametrize("bound", ["since", "until"])
+def test_nan_activity_bound_is_refused(client: TestClient, bound: str) -> None:
+    response = client.get("/activity", params={bound: "nan"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_query"
+
+
+@pytest.mark.parametrize(
+    "name", [".env", "petasos-enforcement.jsonl", "petasos-enforcement.jsonl.rot"]
+)
+def test_trial_protects_the_same_profile_files_as_the_gateway(
+    client: TestClient, tmp_path: Path, name: str
+) -> None:
+    response = client.post(
+        "/playground",
+        json={
+            "tool": "write_file",
+            "arguments": {"path": str(tmp_path / name), "content": "hello"},
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["decision"] in {"approve", "block"}
+    assert not (tmp_path / name).exists()
+
+
+@pytest.mark.parametrize("name", ["config.yaml", ".env"])
+@pytest.mark.parametrize("shared_readers_guarded", [False, True])
+def test_undecodable_profile_is_reported_without_internal_errors(
+    client: TestClient,
+    tmp_path: Path,
+    name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    shared_readers_guarded: bool,
+) -> None:
+    if shared_readers_guarded:
+        from petasos.hermes import doctor_report, doctor_settings
+        from petasos.hermes.dashboard import scope
+        from petasos.hermes.doctor_support import read_config
+        from petasos.hermes.settings import profile_binding, read_profile_env
+
+        binding = profile_binding
+        env = read_profile_env
+        config = read_config
+
+        def safe_binding(path: Path) -> Any:
+            try:
+                return binding(path)
+            except UnicodeError:
+                return "broken", None
+
+        def safe_env(home: Path, key: str) -> str | None:
+            try:
+                return env(home, key)
+            except UnicodeError:
+                return None
+
+        def safe_config(path: Path) -> Any:
+            try:
+                return config(path)
+            except UnicodeError:
+                return None, "broken"
+
+        monkeypatch.setattr(scope, "profile_binding", safe_binding)
+        monkeypatch.setattr(scope, "read_profile_env", safe_env)
+        monkeypatch.setattr(doctor_report, "read_config", safe_config)
+        monkeypatch.setattr(doctor_settings, "read_profile_env", safe_env)
+    (tmp_path / name).write_bytes(b"\xff\xfe")
+    state = load_home(tmp_path)
+    if name == "config.yaml":
+        assert state.readable is False
+    else:
+        assert state.spool_key is None
+        assert "cannot" in state.verification.lower()
+        assert state.secrets["session_secret"] == "unknown"
+    for path in ("/status", "/settings", "/activity"):
+        response = client.get(path)
+        assert response.status_code < 500
+        if response.status_code >= 400:
+            assert response.json()["error"]["code"] == "unreadable"
+        elif path == "/status" and name == ".env":
+            assert response.json()["secrets"]["session_secret"] == "unknown"
+            assert response.json()["record_signing"]["signed"] is False
+    assert client.get("/activity").status_code == 200
+    if name == ".env":
+        assert client.get("/settings").status_code == 200
+
+
+async def test_save_does_not_undo_a_pause_while_the_request_body_arrives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    config = tmp_path / "config.yaml"
+    document: dict[str, Any] = {
+        "plugins": {
+            "enabled": ["petasos"],
+            "entries": {"petasos": {"settings": {"enabled": True, "level": "balanced"}}},
+        }
+    }
+    config.write_text(yaml.safe_dump(document))
+    plugin = tmp_path / "plugins" / "petasos"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.yaml").write_text("name: petasos\n")
+    monkeypatch.setattr(router, "active_home", lambda: tmp_path)
+
+    class Request:
+        async def json(self) -> dict[str, Any]:
+            document["plugins"]["entries"]["petasos"]["settings"]["enabled"] = False
+            config.write_text(yaml.safe_dump(document))
+            await asyncio.sleep(0)
+            return {"level": "strict"}
+
+    def persist(values: Any, _plugin: Path) -> None:
+        document["plugins"]["entries"]["petasos"]["settings"].update(values)
+        config.write_text(yaml.safe_dump(document))
+
+    monkeypatch.setattr(router, "_writer", persist)
+    result = await router._save(Request())
+    assert result["saved"] is True
+    assert load_home(tmp_path).stored["enabled"] is False
