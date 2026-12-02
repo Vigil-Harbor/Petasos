@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from petasos.hermes.file_write import atomic_write
 from petasos.hermes.invocation import command
 
 if TYPE_CHECKING:
@@ -34,7 +35,9 @@ class DependencyEdit:
     summary: str
 
 
-def set_extra(project: Path, extra: str, *, label: str, present: bool) -> DependencyEdit:
+def set_extra(
+    project: Path, extra: str, *, label: str, present: bool, home: Path | None = None
+) -> DependencyEdit:
     """Add or remove ``extra`` on the petasos requirement in ``project``.
 
     Raises ``ValueError`` when the file has no one-line dependency list, or
@@ -42,13 +45,13 @@ def set_extra(project: Path, extra: str, *, label: str, present: bool) -> Depend
     """
     try:
         text = project.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise ValueError(f"The plugin's dependency list could not be read ({exc}).") from exc
     matches = list(_DEPENDENCIES.finditer(text))
     if len(matches) != 1:
         raise ValueError(
             "The plugin's dependency list is not on one line, so it was left unchanged. "
-            f"Run {command('hermes install')} to write it again."
+            f"Run {command('hermes install', home=home)} to write it again."
         )
     line = matches[0].group(0)
     specs = _specs(line)
@@ -56,7 +59,7 @@ def set_extra(project: Path, extra: str, *, label: str, present: bool) -> Depend
     if index is None:
         raise ValueError(
             "The plugin's dependency list does not name Petasos, so nothing was added. "
-            f"Run {command('hermes install')}, then this command."
+            f"Run {command('hermes install', home=home)}, then this command."
         )
     name, extras, specifier = _split(specs[index])
     wanted = list(extras)
@@ -79,7 +82,13 @@ def set_extra(project: Path, extra: str, *, label: str, present: bool) -> Depend
     replacement = "dependencies = [" + ", ".join(json.dumps(item) for item in specs) + "]"
     updated = text[: matches[0].start()] + replacement + text[matches[0].end() :]
     if updated != text:
-        project.write_text(updated, encoding="utf-8")
+        try:
+            atomic_write(project, updated.encode("utf-8"))
+        except (OSError, UnicodeError) as exc:
+            detail = " ".join(str(exc).splitlines())
+            raise ValueError(
+                f"The plugin's dependency list could not be saved ({detail})."
+            ) from exc
     return DependencyEdit(
         changed=updated != text,
         extras=tuple(wanted),
@@ -91,7 +100,7 @@ def petasos_requirement(project: Path) -> tuple[tuple[str, ...], str] | None:
     """The extras and version specifier of the petasos requirement, if it is listed."""
     try:
         text = project.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     matches = list(_DEPENDENCIES.finditer(text))
     if len(matches) != 1:
@@ -137,6 +146,8 @@ def _split(spec: str) -> tuple[str, tuple[str, ...], str]:
     while index < len(text) and (text[index].isalnum() or text[index] in "._-"):
         index += 1
     name = text[:index]
+    while index < len(text) and text[index] in " \t":
+        index += 1
     extras: tuple[str, ...] = ()
     if index < len(text) and text[index] == "[":
         end = text.index("]", index)

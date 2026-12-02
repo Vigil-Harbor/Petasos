@@ -174,7 +174,8 @@ Change one setting. Example: petasos config set scanners.semgrep.enabled off
 
 positional arguments:
   key                The setting, such as scanners.semgrep.enabled or role.
-  value              The new value, such as off, balanced, or true.
+  value              The new value: true or false for switches; a choice such as off or
+                     balanced.
 
 options:
   -h, --help         show this help message and exit
@@ -393,7 +394,8 @@ Change one setting. Example: hermes petasos config set scanners.semgrep.enabled 
 
 positional arguments:
   key                The setting, such as scanners.semgrep.enabled or role.
-  value              The new value, such as off, balanced, or true.
+  value              The new value: true or false for switches; a choice such as off or
+                     balanced.
 
 options:
   -h, --help         show this help message and exit

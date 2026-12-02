@@ -12,6 +12,7 @@ from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING
 
 from petasos.hermes.invocation import command
+from petasos.hermes.invocation import quote_path as quote_path
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,14 +37,6 @@ def join_reasons(parts: list[str]) -> str:
     if len(parts) == 2:
         return f"{parts[0]} and {parts[1]}"
     return ", ".join(parts[:-1]) + f", and {parts[-1]}"
-
-
-def quote_path(path: Path) -> str:
-    """A path safe to paste into a shell command."""
-    text = str(path)
-    if any(character.isspace() for character in text):
-        return "'" + text.replace("'", "'\\''") + "'"
-    return text
 
 
 def install_command(home: Path, *, registered_available: bool = True) -> str:

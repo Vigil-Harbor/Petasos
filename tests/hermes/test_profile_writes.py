@@ -41,7 +41,8 @@ def test_commands_write_only_the_named_profile(
     def save(values: Mapping[str, object], *, plugin_dir: Path) -> None:
         write_config(current.get(), json.dumps({"saved": dict(values)}))
 
-    def released() -> tuple[bool, str]:
+    def released(*, home: Path) -> tuple[bool, str]:
+        assert home == current.get()
         write_config(current.get(), json.dumps({"installed": True}))
         return True, "Installed."
 

@@ -24,7 +24,8 @@ from petasos.hermes.doctor_support import (
     use_home,
 )
 from petasos.hermes.environment import probe_petasos, republish, runtime_python
-from petasos.hermes.invocation import RELEASED_COMMAND, RELEASED_SPEC, command
+from petasos.hermes.file_write import atomic_write
+from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
 from petasos.hermes.manifest import render_manifest
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.wheel import place_wheel, prune_wheels, wheel_filename, wheel_source
@@ -64,13 +65,21 @@ def install_plugin(
     """Install or refresh Petasos for ``home`` and return the text to print."""
     if released:
         return _released(home, home_reason=home_reason, dry_run=dry_run, run=run, color=color)
-    return _development(
-        home,
-        home_reason=home_reason,
-        dry_run=dry_run,
-        force=force,
-        color=color,
-    )
+    try:
+        return _development(
+            home,
+            home_reason=home_reason,
+            dry_run=dry_run,
+            force=force,
+            color=color,
+        )
+    except (OSError, UnicodeError) as exc:
+        detail = " ".join(str(exc).splitlines())
+        return InstallResult(
+            f"The install could not finish ({detail}). "
+            f"Retry: {command('hermes install', home=home)}\n",
+            2,
+        )
 
 
 def render_project(wheel_name: str, *, extras: tuple[str, ...] = ()) -> str:
@@ -113,11 +122,17 @@ def _development(
     color: bool,
 ) -> InstallResult:
     target = plugin_dir(home)
+    if target.is_symlink() or not target.resolve().is_relative_to(home.resolve()):
+        return InstallResult(
+            f"Nothing was written. The plugin directory {target} is a symlink "
+            "or resolves outside the selected home. Remove the link before installing.\n",
+            2,
+        )
     if tab_source() is None:
         text = (
             "Nothing was written. This copy of Petasos does not carry the files for "
             "the Petasos tab, so it cannot set up a profile.\n"
-            f"Next: reinstall Petasos, then run {command('hermes install')} again.\n\n"
+            f"Next: reinstall Petasos, then run {command('hermes install', home=home)} again.\n\n"
         )
         report = examine(home, home_reason=home_reason)
         text += render_text(report, verbose=False, color=color)
@@ -129,7 +144,7 @@ def _development(
         "This is the development install, for a copy of Petasos that is not the "
         "published package. It writes the plugin files and this copy's wheel, and "
         "Hermes installs that wheel into the environment a new Hermes process runs.",
-        f"For a published release, run: {command('hermes install')} --released",
+        f"For a published release, run: {command('hermes install --released', home=home)}",
         "",
         "It will write:",
         f"  {target / 'plugin.yaml'}",
@@ -148,7 +163,7 @@ def _development(
                 "",
                 "Nothing was written.",
                 why,
-                f"Next: {command('hermes install')} --home {_quote(home)} --force",
+                f"Next: {command('hermes install', home=home)} --force",
             ]
         )
         text = "\n".join(lines) + "\n"
@@ -162,15 +177,21 @@ def _development(
         text += "\nCurrent check, before any change:\n\n"
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=0, report=report)
-    wheel, problem = place_wheel(target / "wheels")
+    try:
+        wheel, problem = place_wheel(target / "wheels")
+    except OSError as exc:
+        return _save_failure(home, exc)
     if wheel is None:
         lines.extend(["", problem, "Nothing was turned on."])
         text = "\n".join(lines) + "\n\n"
         report = examine(home, home_reason=home_reason)
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=2, report=report)
-    previous = wheel_source(target / "pyproject.toml")
-    written = _write_tree(target, wheel_name=wheel.relative_to(target / "wheels").as_posix())
+    try:
+        previous = wheel_source(target / "pyproject.toml")
+        written = _write_tree(target, wheel_name=wheel.relative_to(target / "wheels").as_posix())
+    except OSError as exc:
+        return _save_failure(home, exc)
     if written:
         lines.append("")
         lines.append("Wrote the plugin files.")
@@ -225,6 +246,16 @@ def _development(
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
     return InstallResult(text=text, exit_code=max(report.exit_code, int(pending)), report=report)
+
+
+def _save_failure(home: Path, exc: OSError) -> InstallResult:
+    detail = " ".join(str(exc).splitlines())
+    return InstallResult(
+        f"The plugin files could not be saved ({detail}). "
+        "The plugin was not turned on or rebuilt. "
+        f"Retry: {command('hermes install', home=home)}\n",
+        2,
+    )
 
 
 def _refresh_build(
@@ -290,7 +321,8 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
     if not target.is_dir() or wheel is None:
         return InstallResult(
             "Nothing was changed. Refresh is for a development plugin directory that "
-            f"declares a local Petasos wheel. Put it in place with {command('hermes install')}.\n",
+            "declares a local Petasos wheel. "
+            f"Put it in place with {command('hermes install', home=home)}.\n",
             2,
         )
     document, problem = read_config(home / "config.yaml")
@@ -337,7 +369,7 @@ def _released(
         "a new Hermes process runs. It is not the development install.",
         "Hermes picks the new environment up the next time it starts.",
         "",
-        RELEASED_COMMAND,
+        released_command(home),
     ]
     if dry_run or not run:
         lines.extend(
@@ -349,7 +381,7 @@ def _released(
         text = "\n".join(lines) + "\n"
         return InstallResult(text=text, exit_code=0, report=None)
     with use_home(home):
-        ok, message = run_released_install()
+        ok, message = run_released_install(home=home)
     lines.extend(["", message])
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
@@ -388,7 +420,7 @@ def enable_plugin() -> tuple[bool, str]:
     return False, f"Hermes did not turn the plugin on: {error}"
 
 
-def run_released_install() -> tuple[bool, str]:
+def run_released_install(*, home: Path | None = None) -> tuple[bool, str]:
     """Run Hermes's installer for the published plugin. Nothing is written here."""
     from petasos.hermes.host import load_module
 
@@ -397,7 +429,7 @@ def run_released_install() -> tuple[bool, str]:
     if not callable(command):
         return False, (
             "Hermes is not available in this Python, so the installer was not run. "
-            f"Run this in your terminal: {RELEASED_COMMAND}"
+            f"Run this in your terminal: {released_command(home)}"
         )
     try:
         command(RELEASED_SPEC, enable=True, yes_deps=True)
@@ -454,9 +486,9 @@ def _write_if_changed(path: Path, text: str) -> bool:
         try:
             if path.read_text(encoding="utf-8") == text:
                 return False
-        except OSError:
+        except (OSError, UnicodeError):
             pass
-    path.write_text(text, encoding="utf-8")
+    atomic_write(path, text.encode("utf-8"))
     return True
 
 
@@ -472,7 +504,7 @@ def _owned(target: Path) -> tuple[bool, str]:
     if manifest.is_file():
         try:
             text = manifest.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             return False, f"The plugin directory could not be read ({exc}). Nothing was replaced."
         match = _NAME_LINE.search(text)
         name = match.group(1) if match is not None else ""
@@ -485,10 +517,3 @@ def _owned(target: Path) -> tuple[bool, str]:
         f"{target} already has files, and none of them is a Petasos plugin description. "
         "Nothing was replaced."
     )
-
-
-def _quote(path: Path) -> str:
-    text = str(path)
-    if any(character.isspace() for character in text):
-        return "'" + text.replace("'", "'\\''") + "'"
-    return text

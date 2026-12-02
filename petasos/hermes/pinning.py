@@ -88,7 +88,7 @@ def merge_pin(existing: Mapping[str, Any], values: Mapping[str, Any]) -> dict[st
     from petasos.hermes.dashboard.values import hermes_merge
 
     result = hermes_merge(existing, values)
-    paths = leaf_paths(values)
+    paths = [path for path in leaf_paths(values) if not _has_segments(existing, path)]
     previous = existing.get(OWNER)
     if previous is not None:
         paths = owned_paths(existing) + paths
@@ -99,6 +99,15 @@ def merge_pin(existing: Mapping[str, Any], values: Mapping[str, Any]) -> dict[st
     return result
 
 
+def _has_segments(document: Mapping[str, Any], path: list[str]) -> bool:
+    node: object = document
+    for part in path:
+        if not isinstance(node, Mapping) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
 def owned_paths(document: Mapping[str, Any]) -> list[list[str]]:
     """Reject damaged ownership rather than deleting an uncertain set of keys."""
     marker = document.get(OWNER)
@@ -107,7 +116,7 @@ def owned_paths(document: Mapping[str, Any]) -> list[list[str]]:
             "This managed file has no readable Petasos pin record. Nothing was removed."
         )
     paths = marker.get("paths")
-    if not isinstance(paths, list) or not paths:
+    if not isinstance(paths, list):
         raise ValueError("The Petasos pin record is damaged. Nothing was removed.")
     result: list[list[str]] = []
     for path in paths:
@@ -241,6 +250,6 @@ def normalize_timeout(raw: object) -> float:
     """Hermes v0.23.1 defaults to 30 seconds and caps the setting at 600 seconds."""
     try:
         value = float(raw) if isinstance(raw, (str, int, float)) else 30.0
-    except ValueError:
+    except (ValueError, OverflowError):
         return 30.0
     return 30.0 if value < 0 else min(value, 600.0)

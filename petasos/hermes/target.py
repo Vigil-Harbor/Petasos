@@ -14,13 +14,17 @@ from petasos.hermes.home import resolve_hermes_config_path
 
 def resolve_target(*, home: str | None, profile: str | None) -> tuple[Path, str]:
     """The profile directory to use, and a sentence saying why it was chosen."""
-    if home is not None and home.strip() != "":
-        base = Path(home).expanduser().resolve()
+    if home is not None and not home.strip():
+        raise ValueError("--home must name a non-blank directory.")
+    if profile is not None and not profile.strip():
+        raise ValueError("--profile must name a non-blank profile.")
+    if home is not None:
+        base = _expand_home(home)
         reason = "the home you named with --home"
     else:
         env_home = os.environ.get("HERMES_HOME", "").strip()
         if env_home:
-            base = Path(env_home).expanduser().resolve()
+            base = _expand_home(env_home)
             reason = "the HERMES_HOME environment variable"
         else:
             resolution = resolve_hermes_config_path()
@@ -35,10 +39,17 @@ def resolve_target(*, home: str | None, profile: str | None) -> tuple[Path, str]
                 reason = "the Hermes root, because no profile is selected"
             if resolution.warning:
                 reason = f"{reason}. {resolution.warning}"
-    if profile is None or profile.strip() == "":
+    if profile is None:
         return base, reason
     chosen = profile_home(base, profile.strip())
     return chosen, f"profile {profile.strip()}, under {reason}"
+
+
+def _expand_home(value: str) -> Path:
+    try:
+        return Path(value).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"The home {value!r} could not be resolved: {exc}") from exc
 
 
 def profile_home(base: Path, name: str) -> Path:
