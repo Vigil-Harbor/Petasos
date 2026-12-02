@@ -85,6 +85,49 @@ def test_guardrail_answer_is_linked_by_rule_not_proximity(tmp_path: Path, answer
     assert attempt["outcome"]["code"] == ("declined" if answer == "denied" else "approved")
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(event_type=[]),
+        dict(event_type="guardrail", decision="session", until=1e20),
+        dict(event_type="guardrail", decision="session", until=float("inf")),
+        dict(event_type="guardrail", decision="session", until=float("nan")),
+    ],
+)
+@pytest.mark.parametrize("search", [None, "guardrail"])
+def test_bad_record_is_skipped_without_losing_good_rows(
+    tmp_path: Path, bad: dict[str, Any], search: str | None
+) -> None:
+    path = tmp_path / "events"
+    page = _read(
+        path,
+        [dict(event_type="guardrail", decision="held", scan_id="good"), dict(bad, scan_id="bad")],
+        text=search,
+    )
+    assert [row["scan_id"] for row in page["events"]] == ["good"]
+    assert page["skipped_lines"] == 1
+    with pytest.raises(ApiError) as caught:
+        read_event(path, path.with_suffix(".rot"), "bad", key=None, verification="")
+    assert caught.value.code == "not_found"
+
+
+def test_deep_record_is_skipped(tmp_path: Path) -> None:
+    path = tmp_path / "events"
+    path.write_text(
+        '{"event_type":"guardrail","reason":'
+        + "[" * 600
+        + "0"
+        + "]" * 600
+        + "}\n"
+        + '{"event_type":"guardrail","decision":"held"}\n'
+    )
+    page = read_page(
+        path, path.with_suffix(".rot"), key=None, verification="", query=ActivityQuery()
+    )
+    assert len(page["events"]) == 1
+    assert page["skipped_lines"] == 1
+
+
 def test_legacy_target_mismatch_cannot_borrow_a_block(tmp_path: Path) -> None:
     page = _read(
         tmp_path / "events",

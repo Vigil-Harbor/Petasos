@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import stat
 from collections.abc import Callable, Mapping
@@ -188,6 +189,7 @@ def read_page(
             "The activity record changed while it was read. Refresh it.",
         ) from exc
 
+    located = _guard_rows(located, key, redactor)
     followers = _followers(located)
     # Include the preceding page's last line only as context for an attempt
     # whose outcome is in that immediately newer event.
@@ -249,6 +251,7 @@ def read_event(
     if not scan_id or "/" in scan_id or len(scan_id) > 80:
         raise ApiError("not_found", "That event was not found.", status=404)
     located, complete = _collect(spool, rotated, max_bytes, None)
+    located = _guard_rows(located, key, redactor)
     followers = _followers(located)
     for item in located:
         if item.corrupt:
@@ -503,6 +506,41 @@ def _window(
         rows.append(_Located(parsed, source, line_at, False, offset, fingerprint))
     rows.reverse()
     return rows, start == 0 and closed, take
+
+
+def _guard_rows(
+    located: list[_Located], key: bytes | None, redactor: _Redactor | None
+) -> list[_Located]:
+    """Isolate damaged rows before matching, rendering, or counting them."""
+    guarded = []
+    for item in located:
+        try:
+            if not item.corrupt:
+                record = item.record
+                for name in ("event_type", "tool", "session_id", "rule_id", "decision", "scope"):
+                    if (
+                        name in record
+                        and (name == "event_type" or record[name] is not None)
+                        and not isinstance(record[name], str)
+                    ):
+                        raise ValueError("record text is not a string")
+                pending: list[tuple[object, int]] = [(record, 0)]
+                while pending:
+                    value, depth = pending.pop()
+                    if depth > 64:
+                        raise ValueError("record is too deeply nested")
+                    if isinstance(value, float) and not math.isfinite(value):
+                        raise ValueError("record number is not finite")
+                    if isinstance(value, dict):
+                        pending.extend((child, depth + 1) for child in value.values())
+                    elif isinstance(value, list):
+                        pending.extend((child, depth + 1) for child in value)
+                # Covers timestamp conversion, redaction and signature checking too.
+                json.dumps(_event(record, key, redactor), allow_nan=False)
+        except Exception:
+            item = replace(item, corrupt=True)
+        guarded.append(item)
+    return guarded
 
 
 def _rule(record: Mapping[str, Any]) -> str:
