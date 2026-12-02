@@ -137,11 +137,15 @@
     var raw = (window.location.hash || "").replace(/^#/, "");
     var parts = raw.split("?");
     var view = VIEWS.indexOf(parts[0]) >= 0 ? parts[0] : "overview";
-    var params = {};
+    var params = Object.create(null);
     if (parts[1]) {
       parts[1].split("&").forEach(function (pair) {
         var kv = pair.split("=");
-        if (kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || "");
+        try {
+          if (kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || "");
+        } catch (_e) {
+          // Ignore this pair; valid parameters still choose the view and its filters.
+        }
       });
     }
     return { view: view, params: params };
@@ -222,7 +226,7 @@
   }
 
   function rowsByPath(rows) {
-    var found = {};
+    var found = Object.create(null);
     (rows || []).forEach(function (row) {
       found[row.path] = row;
     });
@@ -230,7 +234,7 @@
   }
 
   function sectionsByPath(catalog) {
-    var found = {};
+    var found = Object.create(null);
     ((catalog && catalog.sections) || []).forEach(function (item) {
       found[item.path] = item;
     });
@@ -585,6 +589,7 @@
 
   function CopyButton(props) {
     var doneState = useState(false);
+    var failedState = useState(false);
     return h(
       "button",
       {
@@ -593,8 +598,12 @@
         "aria-label": props.label || "Copy",
         title: props.label || "Copy",
         onClick: function () {
+          doneState[1](false);
+          failedState[1](false);
           var text = String(props.value || "");
-          var write = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+          var write = Promise.resolve().then(function () {
+            return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+          });
           write
             .then(function () {
               doneState[1](true);
@@ -602,11 +611,11 @@
                 doneState[1](false);
               }, 1500);
             })
-            .catch(function () {});
+            .catch(function () { failedState[1](true); });
         },
       },
       h(Icon, { name: "copy", size: 14 }),
-      h("span", { className: "petasos-copy-text" }, doneState[0] ? "Copied" : "Copy")
+      h("span", { className: "petasos-copy-text", role: "status" }, failedState[0] ? "Copy failed. Select and copy the displayed text." : doneState[0] ? "Copied" : "Copy")
     );
   }
 
@@ -651,6 +660,7 @@
     var values = props.options.map(function (option) {
       return option.value;
     });
+    var anyActive = values.indexOf(props.value) >= 0;
     var prefix = (props.id || "petasos-seg") + "-";
     return h(
       "div",
@@ -671,7 +681,7 @@
             type: "button",
             role: "radio",
             "aria-checked": active,
-            tabIndex: active || (props.value === undefined && option === props.options[0]) ? 0 : -1,
+            tabIndex: active || (!anyActive && option === props.options[0]) ? 0 : -1,
             disabled: props.disabled,
             className: cn("petasos-segment", active && "petasos-segment-on"),
             onClick: function () {
@@ -833,7 +843,7 @@
   // the rules itself.
   // ---------------------------------------------------------------------------
 
-  var STYLE = "/* See docs/architecture/rationale.md, \"Dashboard visual constraints\". */\n\n.petasos {\n  --petasos-ink: var(--midground);\n  --petasos-secondary: var(\n    --color-text-secondary,\n    color-mix(in srgb, var(--midground-base, var(--midground)) 80%, transparent)\n  );\n  --petasos-tertiary: var(\n    --text-tertiary,\n    color-mix(in srgb, var(--midground-base, var(--midground)) 65%, transparent)\n  );\n  --petasos-line: color-mix(in srgb, var(--midground-base, var(--midground)) 15%, transparent);\n  --petasos-control-line: color-mix(in srgb, var(--midground-base, var(--midground)) 30%, transparent);\n  display: flex;\n  flex-direction: column;\n  gap: 1rem;\n  width: 100%;\n  min-width: 0;\n  color: var(--petasos-ink);\n  font-size: 0.9375rem;\n  line-height: 1.5;\n}\n\n.petasos code,\n.petasos pre {\n  background: transparent !important;\n  color: inherit;\n}\n\n.petasos p {\n  margin: 0;\n}\n\n.petasos .sr-only {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  padding: 0;\n  margin: -1px;\n  overflow: hidden;\n  clip: rect(0, 0, 0, 0);\n  white-space: nowrap;\n  border: 0;\n}\n\n/* Keyboard focus must remain visible in every theme. */\n.petasos button:focus-visible,\n.petasos a:focus-visible,\n.petasos input:focus-visible,\n.petasos textarea:focus-visible,\n.petasos summary:focus-visible,\n.petasos [tabindex]:focus-visible {\n  outline: 2px solid var(--midground);\n  outline-offset: 2px;\n}\n\n.petasos-detail:focus,\n.petasos-subhead:focus {\n  outline: none;\n}\n\n\n.petasos input,\n.petasos textarea,\n.petasos [aria-haspopup=\"listbox\"] {\n  color: var(--petasos-ink);\n  border-color: var(--petasos-control-line);\n  font-family: var(--theme-font-mono);\n}\n\n.petasos input::placeholder,\n.petasos textarea::placeholder {\n  color: var(--petasos-tertiary);\n}\n\n.petasos [aria-haspopup=\"listbox\"] svg {\n  opacity: 1;\n  color: var(--petasos-ink);\n}\n\n.petasos input:disabled,\n.petasos textarea:disabled,\n.petasos [aria-haspopup=\"listbox\"]:disabled {\n  color: var(--petasos-tertiary);\n}\n\n.petasos-stack {\n  display: flex;\n  flex-direction: column;\n  gap: 1rem;\n  min-width: 0;\n}\n\n.petasos-grid-2 {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 1rem;\n  align-items: start;\n}\n\n.petasos-grid-3 {\n  display: grid;\n  grid-template-columns: repeat(3, minmax(0, 1fr));\n  gap: 1rem;\n  align-items: start;\n}\n\n.petasos-help,\n.petasos-secondary {\n  font-size: 0.875rem;\n  line-height: 1.5;\n  color: var(--petasos-secondary);\n}\n\n.petasos-tertiary,\n.petasos-faint {\n  font-size: 0.8125rem;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-dot {\n  color: var(--petasos-tertiary);\n}\n\n.petasos .petasos-faint {\n  color: var(--petasos-tertiary);\n}\n\n\n.petasos .petasos-btn-caps {\n  text-transform: uppercase;\n}\n\n\n.petasos .petasos-btn-compact {\n  height: auto;\n  min-height: 0;\n  padding: 0.1rem 0.35rem;\n  vertical-align: baseline;\n}\n\n.petasos-strong,\n.petasos strong {\n  font-weight: 700;\n}\n\n.petasos-block {\n  display: block;\n}\n\n.petasos-gap-above {\n  margin-top: 0.4rem;\n}\n\n.petasos-end {\n  padding: 0.9rem 0 0.4rem;\n  text-align: center;\n}\n\n/* Underlining denotes navigation; state-changing actions use buttons. */\n.petasos-link,\n.petasos a.petasos-link {\n  background: none;\n  border: 0;\n  padding: 0;\n  font: inherit;\n  font-size: inherit;\n  color: inherit;\n  text-decoration: underline;\n  text-decoration-thickness: 1px;\n  text-underline-offset: 3px;\n  cursor: pointer;\n  text-align: left;\n}\n\n.petasos-link:hover {\n  text-decoration-thickness: 2px;\n}\n\n.petasos-link:disabled {\n  cursor: not-allowed;\n  opacity: 0.6;\n}\n\n.petasos-row-actions {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.6rem 0.9rem;\n}\n\n.petasos-check-note {\n  flex: 1 1 16rem;\n  margin: 0;\n}\n\n.petasos-count {\n  font-size: 0.875rem;\n  font-weight: 600;\n  color: var(--petasos-ink);\n}\n\n.petasos-mono {\n  font-family: var(--theme-font-mono);\n  font-size: 0.85rem;\n}\n\n/* Technical ids wrap only at explicit separator break opportunities. */\n.petasos-ident {\n  overflow-wrap: normal;\n  word-break: normal;\n  white-space: normal;\n  font-size: 0.82rem;\n}\n\n.petasos-idrow {\n  display: inline-flex;\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 0.25rem 0.6rem;\n}\n\n.petasos-copy {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.25rem;\n  padding: 0.1rem 0.35rem;\n  border: 1px solid transparent;\n  background: none;\n  color: var(--petasos-secondary);\n  font-size: 0.8rem;\n  cursor: pointer;\n}\n\n.petasos-copy:hover {\n  border-color: var(--petasos-line);\n  color: var(--petasos-ink);\n}\n\n.petasos-icon {\n  display: inline-block;\n  flex-shrink: 0;\n  vertical-align: middle;\n}\n\n\n\n.petasos-disclosure {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.6rem;\n  min-width: 0;\n  width: 100%;\n}\n\n.petasos-disclosure-toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.3rem;\n  padding: 0;\n  border: 0;\n  background: none;\n  color: var(--petasos-secondary);\n  font: inherit;\n  font-size: 0.875rem;\n  font-weight: 500;\n  cursor: pointer;\n}\n\n.petasos-disclosure-toggle:hover {\n  color: var(--petasos-ink);\n}\n\n.petasos-disclosure-chevron {\n  transition: transform 120ms;\n}\n\n.petasos-disclosure-open > .petasos-disclosure-toggle .petasos-disclosure-chevron,\n.petasos-chevron-open {\n  transform: rotate(90deg);\n}\n\n.petasos-disclosure-body {\n  display: flex;\n  flex-direction: column;\n  gap: 0.6rem;\n  width: 100%;\n  min-width: 0;\n  padding-left: 1.1rem;\n}\n\n\n.petasos-command {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 0.75rem;\n  max-width: 40rem;\n  padding: 0.45rem 0.6rem 0.45rem 0.8rem;\n  border: 1px solid var(--petasos-control-line);\n  background: color-mix(in srgb, var(--background) 40%, transparent);\n}\n\n.petasos-command-text {\n  font-family: var(--theme-font-mono);\n  font-size: 0.875rem;\n  overflow-wrap: anywhere;\n}\n\n\n\n.petasos-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 1rem;\n  flex-wrap: wrap;\n}\n\n.petasos-topbar-main {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n  flex-wrap: wrap;\n}\n\n.petasos-topbar-side {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n}\n\n.petasos-topbar-side .petasos-help {\n  color: var(--petasos-tertiary);\n}\n\n.petasos-unsaved {\n  background: none;\n  border: 0;\n  padding: 0;\n  font-size: 0.875rem;\n  color: inherit;\n  text-decoration: underline;\n  text-underline-offset: 3px;\n  cursor: pointer;\n}\n\n\n.petasos-segmented {\n  display: inline-flex;\n  flex-wrap: wrap;\n  border: 1px solid var(--petasos-line);\n  background: color-mix(in srgb, var(--background) 30%, transparent);\n  max-width: 100%;\n}\n\n.petasos-segment {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.35rem;\n  height: 1.875rem;\n  padding: 0 0.75rem;\n  border: 0;\n  border-right: 1px solid var(--petasos-line);\n  background: transparent;\n  color: var(--petasos-secondary);\n  font-family: var(--font-mondwest);\n  font-size: 0.875rem;\n  font-weight: 400;\n  letter-spacing: 0.03em;\n  white-space: nowrap;\n  cursor: pointer;\n  transition: background-color 120ms, color 120ms;\n}\n\n.petasos-segment:last-child {\n  border-right: 0;\n}\n\n.petasos-segment:hover {\n  background: color-mix(in srgb, var(--midground) 10%, transparent);\n  color: var(--midground);\n}\n\n.petasos-segment-on,\n.petasos-segment-on:hover {\n  background: var(--midground);\n  color: var(--background);\n}\n\n.petasos-segment:disabled {\n  cursor: not-allowed;\n  opacity: 0.55;\n}\n\n.petasos-viewtabs .petasos-segment {\n  height: 1.875rem;\n  padding: 0 0.85rem;\n}\n\n\n\n.petasos-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  flex-shrink: 0;\n  width: 2.25rem;\n  height: 1.25rem;\n  padding: 0;\n  border: 1px solid color-mix(in srgb, var(--midground) 22%, transparent);\n  background: var(--background);\n  cursor: pointer;\n  transition: background-color 120ms, border-color 120ms;\n}\n\n.petasos-switch-thumb {\n  display: block;\n  width: 0.875rem;\n  height: 0.875rem;\n  margin-left: 0.125rem;\n  background: color-mix(in srgb, var(--midground) 40%, transparent);\n  transition: transform 120ms;\n}\n\n.petasos-switch-on {\n  background: color-mix(in srgb, var(--midground) 15%, transparent);\n  border-color: color-mix(in srgb, var(--midground) 35%, transparent);\n}\n\n.petasos-switch-on .petasos-switch-thumb {\n  transform: translateX(1rem);\n  background: var(--midground);\n}\n\n.petasos-switch:disabled {\n  cursor: not-allowed;\n  opacity: 0.5;\n}\n\n.petasos-inline-switch {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.6rem;\n  font-size: 0.875rem;\n}\n\n\n\n.petasos-panel {\n  min-width: 0;\n}\n\n.petasos-panel-head {\n  padding: 0.85rem 1.1rem 0.6rem;\n}\n\n.petasos-panel-headrow {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 1rem;\n}\n\n.petasos-panel-titles {\n  display: flex;\n  flex-direction: column;\n  gap: 0.25rem;\n  min-width: 0;\n}\n\n\n.petasos-panel-titlerow {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.6rem;\n}\n\n.petasos-panel-desc {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-panel-actions {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n  flex-shrink: 0;\n}\n\n.petasos-panel-body {\n  display: flex;\n  flex-direction: column;\n  gap: 0.85rem;\n  padding: 0.9rem 1.1rem 1.1rem;\n}\n\n\n.petasos-label,\n.petasos-filter-label,\n.petasos-sections-title {\n  font-family: var(--font-mondwest);\n  font-size: 0.78rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  line-height: 1.3;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n.petasos-subhead {\n  margin: 0.3rem 0 0;\n  font-family: var(--font-mondwest);\n  font-size: 0.8rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n\n\n\n.petasos .petasos-status {\n  font-family: var(--theme-font-sans);\n  font-size: 0.875rem;\n  font-weight: 500;\n  letter-spacing: 0.01em;\n  text-transform: none;\n  padding: 0.22rem 0.55rem;\n  line-height: 1.2;\n  white-space: nowrap;\n  vertical-align: middle;\n}\n\n.petasos .petasos-status-large {\n  font-size: 0.9375rem;\n  padding: 0.28rem 0.65rem;\n}\n\n.petasos .petasos-status-success {\n  color: color-mix(in srgb, var(--color-success) 70%, white);\n}\n\n.petasos .petasos-status-warning {\n  color: color-mix(in srgb, var(--color-warning) 75%, white);\n}\n\n.petasos .petasos-status-destructive {\n  color: color-mix(in srgb, var(--color-destructive) 55%, white);\n  border-color: color-mix(in srgb, var(--color-destructive) 55%, transparent);\n}\n\n.petasos-light .petasos-status-success {\n  color: color-mix(in srgb, var(--color-success) 45%, black);\n  border-color: color-mix(in srgb, var(--color-success) 60%, black);\n}\n\n.petasos-light .petasos-status-warning {\n  color: color-mix(in srgb, var(--color-warning) 45%, black);\n  border-color: color-mix(in srgb, var(--color-warning) 60%, black);\n}\n\n.petasos-light .petasos-status-destructive {\n  color: color-mix(in srgb, var(--color-destructive) 70%, black);\n  border-color: color-mix(in srgb, var(--color-destructive) 70%, black);\n}\n\n.petasos-light .petasos-status-neutral {\n  color: var(--midground);\n}\n\n.petasos-tag {\n  white-space: nowrap;\n}\n\n.petasos .petasos-tag {\n  font-size: 0.85rem;\n}\n\n.petasos-none {\n  color: var(--petasos-tertiary);\n}\n\n\n.petasos-sev {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n  white-space: nowrap;\n}\n\n.petasos-sev-high {\n  color: var(--petasos-ink);\n  font-weight: 500;\n}\n\n.petasos-sev-critical {\n  color: var(--petasos-ink);\n  font-weight: 700;\n}\n\n\n\n.petasos-notice {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 1rem;\n  padding: 0.8rem 1rem;\n  border: 1px solid var(--color-border);\n  background: var(--color-card);\n}\n\n.petasos-notice-strong {\n  border-left: 3px solid var(--color-destructive);\n}\n\n.petasos-notice-text {\n  display: flex;\n  flex-direction: column;\n  gap: 0.3rem;\n  min-width: 0;\n}\n\n.petasos-notice-title {\n  display: flex;\n  align-items: center;\n  gap: 0.5rem;\n  font-weight: 700;\n  font-size: 0.9375rem;\n}\n\n.petasos-notice-dot {\n  width: 0.5rem;\n  height: 0.5rem;\n  border-radius: 50%;\n  flex-shrink: 0;\n  background: var(--midground);\n}\n\n.petasos-notice-warning .petasos-notice-dot {\n  background: var(--color-warning);\n}\n\n.petasos-notice-destructive .petasos-notice-dot {\n  background: var(--color-destructive);\n}\n\n.petasos-notice-check {\n  color: var(--color-success);\n}\n\n.petasos-light .petasos-notice-check {\n  color: color-mix(in srgb, var(--color-success) 50%, black);\n}\n\n.petasos-notice-success {\n  border-color: color-mix(in srgb, var(--color-success) 45%, transparent);\n}\n\n.petasos-notice-body {\n  font-size: 0.875rem;\n  line-height: 1.55;\n  padding-left: 1.1rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-notice-body p + p {\n  margin-top: 0.3rem;\n}\n\n.petasos-notice-action {\n  flex-shrink: 0;\n}\n\n.petasos-steps {\n  margin: 0.4rem 0 0;\n  padding-left: 1.2rem;\n  display: flex;\n  flex-direction: column;\n  gap: 0.25rem;\n}\n\n\n.petasos-saved {\n  display: flex;\n  flex-direction: column;\n  gap: 0.4rem;\n}\n\n.petasos-restart-note {\n  padding: 0 0 0 1.1rem;\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n\n\n.petasos-empty {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 0.3rem;\n  padding: 3rem 1rem;\n  text-align: center;\n}\n\n.petasos-empty-icon {\n  width: 1.75rem;\n  height: 1.75rem;\n  margin-bottom: 0.35rem;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-empty-title {\n  font-size: 0.9375rem;\n  font-weight: 400;\n  color: var(--petasos-secondary);\n}\n\n.petasos-empty-body {\n  max-width: 30rem;\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-empty-action {\n  margin-top: 0.6rem;\n}\n\n\n\n.petasos-kv {\n  display: grid;\n  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);\n  gap: 0.45rem 1.25rem;\n  margin: 0;\n  font-size: 0.9rem;\n}\n\n.petasos-kv dt {\n  font-family: var(--font-mondwest);\n  font-size: 0.8rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n  padding-top: 0.12rem;\n}\n\n.petasos-kv dd {\n  margin: 0;\n  min-width: 0;\n}\n\n.petasos-kv-stacked {\n  grid-template-columns: minmax(0, 1fr);\n  gap: 0.15rem;\n}\n\n.petasos-kv-stacked dd {\n  margin-bottom: 0.6rem;\n}\n\n\n\n\n.petasos-verdict-title {\n  margin: 0;\n  font-size: 1rem;\n  font-weight: 600;\n  line-height: 1.4;\n}\n\n.petasos-verdict-reason {\n  max-width: 56rem;\n  font-size: 0.9375rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-coverage {\n  margin-top: 0.15rem;\n}\n\n.petasos-fixbox {\n  display: flex;\n  flex-direction: column;\n  gap: 0.5rem;\n  padding: 0.75rem 0.9rem;\n  border: 1px solid var(--petasos-line);\n  background: color-mix(in srgb, var(--midground) 4%, transparent);\n  font-size: 0.9rem;\n}\n\n.petasos-setup-grid {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 1rem 2rem;\n  align-items: start;\n}\n\n.petasos-choose {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.45rem;\n  min-width: 0;\n}\n\n.petasos-choose-desc {\n  font-size: 0.9rem;\n  max-width: 34rem;\n}\n\n.petasos-optlist {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n}\n\n.petasos-opt {\n  display: grid;\n  grid-template-columns: 8.5rem minmax(0, 1fr);\n  gap: 0.75rem;\n  font-size: 0.875rem;\n  line-height: 1.45;\n  color: var(--petasos-secondary);\n}\n\n.petasos-opt-name {\n  font-weight: 600;\n}\n\n.petasos-opt-on {\n  color: var(--petasos-ink);\n}\n\n.petasos-opt-on .petasos-opt-name {\n  font-weight: 700;\n}\n\n.petasos-opt-note {\n  color: var(--petasos-tertiary);\n}\n\n\n.petasos-preview {\n  display: flex;\n  flex-direction: column;\n  gap: 0.6rem;\n  padding: 0.9rem 1rem 1rem;\n  border: 1px solid var(--petasos-control-line);\n  background: color-mix(in srgb, var(--midground) 7%, var(--color-card));\n}\n\n.petasos-preview-title {\n  margin: 0;\n  font-size: 1rem;\n  font-weight: 700;\n}\n\n.petasos-preview-text {\n  font-size: 0.9rem;\n  max-width: 56rem;\n}\n\n.petasos-when {\n  font-size: 0.9rem;\n  font-weight: 600;\n}\n\n\n.petasos-changes {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  width: 100%;\n}\n\n.petasos-change {\n  display: flex;\n  flex-direction: column;\n  gap: 0.2rem;\n  padding: 0.6rem 0;\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-change:first-child {\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-change-name {\n  font-weight: 700;\n  font-size: 0.9rem;\n}\n\n.petasos-change .petasos-help {\n  font-size: 0.85rem;\n}\n\n.petasos-change-values {\n  font-size: 0.9rem;\n}\n\n.petasos-before {\n  text-decoration: line-through;\n  color: var(--petasos-secondary);\n}\n\n.petasos-arrow {\n  color: var(--petasos-tertiary);\n}\n\n.petasos-diff {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.15rem;\n  font-size: 0.875rem;\n}\n\n.petasos-diff-sign {\n  display: inline-block;\n  width: 1rem;\n  font-weight: 700;\n}\n\n\n.petasos-provenance {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  column-gap: 0.3rem;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos .petasos-provenance .petasos-btn-compact {\n  font-size: 0.75rem;\n}\n\n.petasos-key {\n  font-family: var(--theme-font-mono);\n  font-size: 0.78rem;\n}\n\n\n\n/* See docs/architecture/rationale.md, \"Dashboard visual constraints\". */\n.petasos-figures {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 0.5rem;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n\n.petasos-figure {\n  display: inline-flex;\n  align-items: baseline;\n  gap: 0.5rem;\n  padding: 0.35rem 0.7rem;\n  border: 1px solid var(--petasos-control-line);\n  background: none;\n  color: inherit;\n  font: inherit;\n  cursor: pointer;\n}\n\n.petasos-figure:hover:not(:disabled) {\n  border-color: var(--petasos-ink);\n}\n\n.petasos-figure-n {\n  font-size: 1.125rem;\n  font-weight: 600;\n  line-height: 1.2;\n  font-variant-numeric: tabular-nums;\n}\n\n.petasos-figure-label {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-figure-zero {\n  border-color: var(--petasos-line);\n  cursor: default;\n}\n\n.petasos-figure-zero .petasos-figure-n,\n.petasos-figure-zero .petasos-figure-label {\n  font-weight: 400;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-statechip {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.5rem;\n  padding: 0;\n  border: 0;\n  background: none;\n  color: var(--petasos-secondary);\n  font: inherit;\n  font-size: 0.875rem;\n  cursor: pointer;\n}\n\n.petasos-steps-list {\n  display: flex;\n  flex-direction: column;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n\n.petasos-step {\n  display: grid;\n  grid-template-columns: 1.75rem minmax(0, 1fr) auto;\n  gap: 0.25rem 0.9rem;\n  align-items: center;\n  padding: 0.8rem 0;\n  border-top: 1px solid var(--petasos-line);\n}\n\n.petasos-step:first-child {\n  padding-top: 0;\n  border-top: 0;\n}\n\n.petasos-step:last-child {\n  padding-bottom: 0;\n}\n\n.petasos-step-mark {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 1.75rem;\n  height: 1.75rem;\n  border: 1px solid var(--petasos-control-line);\n  font-family: var(--theme-font-mono);\n  font-size: 0.8rem;\n  font-variant-numeric: tabular-nums;\n}\n\n.petasos-step-done .petasos-step-mark {\n  border-color: var(--color-success);\n  color: var(--color-success);\n}\n\n.petasos-step-title {\n  font-weight: 600;\n}\n\n.petasos-step-text {\n  min-width: 0;\n  max-width: 44rem;\n}\n\n.petasos-step-action {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 0.5rem;\n  justify-content: flex-end;\n}\n\n@media (max-width: 700px) {\n  .petasos-step {\n    grid-template-columns: 1.75rem minmax(0, 1fr);\n  }\n\n  .petasos-step-action {\n    grid-column: 2;\n    justify-content: flex-start;\n  }\n}\n\n\n.petasos-alarm-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 0.6rem 1rem;\n  padding: 0.65rem 0 0.1rem;\n  border-top: 1px solid var(--color-border);\n  font-size: 0.9rem;\n}\n\n.petasos-mini-list {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-mini-row {\n  display: grid;\n  grid-template-columns: 5rem minmax(0, 1fr) auto 1rem;\n  align-items: center;\n  gap: 0.9rem;\n  width: 100%;\n  padding: 0.55rem 0.15rem;\n  border: 0;\n  border-bottom: 1px solid var(--color-border);\n  background: none;\n  color: inherit;\n  font: inherit;\n  font-size: 0.9rem;\n  text-align: left;\n  cursor: pointer;\n}\n\n.petasos-mini-row:hover {\n  background: color-mix(in srgb, var(--midground) 6%, transparent);\n}\n\n.petasos-mini-when {\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n/* Safety disclosures must wrap without clipping. */\n.petasos-mini-text {\n  min-width: 0;\n  overflow-wrap: anywhere;\n}\n\n.petasos-repeat {\n  font-size: 0.8125rem;\n  font-weight: 700;\n}\n\n.petasos-chevron {\n  color: var(--petasos-tertiary);\n}\n\n\n\n.petasos-scanners {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n}\n\n.petasos-scanner {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.35rem;\n  padding: 0.7rem 0;\n  border-bottom: 1px solid var(--color-border);\n  font-size: 0.9rem;\n}\n\n.petasos-scanner:first-child {\n  padding-top: 0;\n}\n\n.petasos-scanner:last-child {\n  border-bottom: 0;\n  padding-bottom: 0;\n}\n\n.petasos-scanner-head {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n  width: 100%;\n}\n\n.petasos-scanner-name {\n  display: flex;\n  flex-direction: column;\n  gap: 0.1rem;\n  font-weight: 600;\n  margin-right: auto;\n}\n\n.petasos-scanner-product {\n  font-weight: 400;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n\n\n.petasos-filters {\n  display: flex;\n  flex-direction: column;\n  gap: 0.75rem;\n}\n\n.petasos-filter-row {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: flex-end;\n  gap: 0.75rem 1.25rem;\n}\n\n.petasos-filter-row > .petasos-filter-group,\n.petasos-filter-row > .petasos-search {\n  align-self: center;\n}\n\n.petasos-filter-group {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n}\n\n.petasos-filter-label {\n  color: var(--petasos-secondary);\n}\n\n.petasos-search {\n  position: relative;\n  flex: 1 1 18rem;\n  max-width: 28rem;\n}\n\n.petasos-search input {\n  padding-left: 2rem;\n}\n\n.petasos-search-icon {\n  position: absolute;\n  left: 0.6rem;\n  top: 50%;\n  transform: translateY(-50%);\n  color: var(--petasos-tertiary);\n  pointer-events: none;\n}\n\n.petasos-range-row {\n  align-items: flex-start;\n}\n\n.petasos-tz {\n  align-self: center;\n}\n\n.petasos-datetime {\n  width: 15rem;\n}\n\n.petasos-datetime-box {\n  position: relative;\n}\n\n.petasos-datetime-box input {\n  padding-right: 2.2rem;\n}\n\n.petasos-datetime-pick {\n  position: absolute;\n  right: 0.25rem;\n  top: 50%;\n  transform: translateY(-50%);\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 1.75rem;\n  height: 1.75rem;\n  border: 0;\n  background: none;\n  color: var(--petasos-ink);\n  cursor: pointer;\n}\n\n.petasos-datetime-pick:hover {\n  background: color-mix(in srgb, var(--midground) 10%, transparent);\n}\n\n\n.petasos-datetime-native {\n  position: absolute;\n  right: 0;\n  bottom: 0;\n  width: 1px;\n  height: 1px;\n  opacity: 0;\n  pointer-events: none;\n  border: 0;\n  padding: 0;\n  color-scheme: dark;\n}\n\n.petasos-light .petasos-datetime-native {\n  color-scheme: light;\n}\n\n.petasos-filter-selects {\n  display: grid;\n  grid-template-columns: repeat(5, minmax(0, 1fr));\n  gap: 0.75rem;\n}\n\n.petasos-choice {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  min-width: 0;\n}\n\n.petasos-listbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 1rem;\n  flex-wrap: wrap;\n  padding-top: 0.25rem;\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-listbar-count {\n  padding-top: 0.6rem;\n}\n\n.petasos-listbar > .petasos-status,\n.petasos-listbar > .petasos-integrity {\n  margin-top: 0.6rem;\n}\n\n.petasos-integrity {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 0.35rem 0.8rem;\n}\n\n.petasos-split {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  gap: 1rem;\n  align-items: start;\n}\n\n.petasos-split-open {\n  grid-template-columns: minmax(0, 1.3fr) minmax(24rem, 1fr);\n}\n\n\n.petasos-split-open .petasos-event-header {\n  display: none;\n}\n\n.petasos-split-open .petasos-event {\n  grid-template-columns: minmax(0, 1fr) auto 1rem;\n  row-gap: 0.3rem;\n}\n\n.petasos-split-open .petasos-event-what {\n  grid-column: 1;\n  grid-row: 1;\n}\n\n.petasos-split-open .petasos-event-outcome {\n  grid-column: 2;\n  grid-row: 1;\n  justify-self: end;\n}\n\n.petasos-split-open .petasos-event-when {\n  grid-column: 1;\n  grid-row: 2;\n}\n\n.petasos-split-open .petasos-event-when .petasos-block {\n  display: inline;\n  margin-right: 0.6rem;\n}\n\n.petasos-split-open .petasos-event-severity {\n  grid-column: 2;\n  grid-row: 2;\n  justify-self: end;\n}\n\n.petasos-split-open .petasos-chevron {\n  grid-column: 3;\n  grid-row: 1 / span 2;\n}\n\n.petasos-split-open .petasos-group-bar {\n  padding-left: 0.75rem;\n}\n\n.petasos-split-even {\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n}\n\n\n.petasos-split-try {\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);\n}\n\n.petasos-try-preview {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n}\n\n.petasos-try-preview .petasos-marked {\n  max-height: 16rem;\n  overflow: auto;\n}\n\n.petasos-try-using {\n  flex-wrap: wrap;\n}\n\n.petasos-trial-grid {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 1rem;\n}\n\n.petasos-split-main {\n  min-width: 0;\n}\n\n.petasos-list-card {\n  padding: 0.4rem 1rem 0.6rem;\n}\n\n.petasos-event-header,\n.petasos-event {\n  display: grid;\n  grid-template-columns: 8.5rem minmax(0, 1fr) 7rem 11rem 1rem;\n  align-items: center;\n  gap: 1rem;\n}\n\n.petasos-event-header {\n  padding: 0.6rem 0.75rem;\n  border-bottom: 1px solid var(--color-border);\n  font-family: var(--font-mondwest);\n  font-size: 0.78rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n.petasos-events {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n}\n\n.petasos-event-item {\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-events-nested {\n  border-top: 1px dashed var(--color-border);\n  margin-left: 1.5rem;\n}\n\n.petasos-events-nested .petasos-event-item:last-child {\n  border-bottom: 0;\n}\n\n.petasos-event {\n  position: relative;\n  width: 100%;\n  padding: 0.5rem 0.75rem;\n  border: 0;\n  background: none;\n  color: inherit;\n  font: inherit;\n  text-align: left;\n  cursor: pointer;\n}\n\n.petasos-event:hover {\n  background: color-mix(in srgb, var(--midground) 6%, transparent);\n}\n\n.petasos-event:hover .petasos-chevron {\n  color: var(--midground);\n}\n\n\n.petasos-event-selected,\n.petasos-event-selected:hover {\n  background: color-mix(in srgb, var(--midground) 13%, transparent);\n  box-shadow: inset 3px 0 0 var(--midground);\n}\n\n.petasos-event-selected .petasos-chevron {\n  color: var(--midground);\n}\n\n.petasos-event-when {\n  font-size: 0.8125rem;\n  line-height: 1.45;\n  color: var(--petasos-secondary);\n}\n\n.petasos-event-what {\n  display: flex;\n  flex-direction: column;\n  gap: 0.15rem;\n  min-width: 0;\n}\n\n.petasos-event-summary {\n  font-size: 0.9375rem;\n}\n\n.petasos-event-meta {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.4rem;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-event-meta .petasos-mono {\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-group-bar {\n  display: flex;\n  align-items: center;\n  gap: 1rem;\n  padding: 0 0.75rem 0.5rem 10.25rem;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-more {\n  display: flex;\n  justify-content: center;\n  padding-top: 0.75rem;\n}\n\n.petasos-detail {\n  position: sticky;\n  top: 0.5rem;\n  display: flex;\n  flex-direction: column;\n  gap: 0.75rem;\n  padding: 1rem 1.1rem;\n  border: 1px solid var(--color-border);\n  box-shadow: inset 3px 0 0 var(--midground);\n  background: var(--color-card);\n  min-width: 0;\n}\n\n.petasos-detail-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 1rem;\n}\n\n.petasos-detail-which {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-detail-status {\n  display: flex;\n  align-items: center;\n  gap: 0.9rem;\n}\n\n.petasos-detail-title {\n  margin: 0;\n  font-size: 1.0625rem;\n  font-weight: 700;\n  line-height: 1.4;\n}\n\n.petasos-detail-note {\n  font-size: 0.9rem;\n  font-weight: 600;\n}\n\n\n\n.petasos-try-desc {\n  font-size: 0.9375rem;\n}\n\n.petasos-trial-line {\n  font-size: 0.875rem;\n}\n\n.petasos-textarea {\n  width: 100%;\n  padding: 0.6rem 0.75rem;\n  border: 1px solid var(--petasos-control-line);\n  background: color-mix(in srgb, var(--background) 40%, transparent);\n  color: inherit;\n  font: inherit;\n  font-size: 0.9rem;\n  line-height: 1.5;\n  resize: vertical;\n}\n\n.petasos-mono-area {\n  font-family: var(--theme-font-mono);\n  font-size: 0.85rem;\n}\n\n.petasos-textarea:disabled {\n  opacity: 0.55;\n  cursor: not-allowed;\n}\n\n.petasos-field-error {\n  font-size: 0.875rem;\n  font-weight: 700;\n  color: color-mix(in srgb, var(--color-destructive) 45%, white);\n}\n\n.petasos-light .petasos-field-error {\n  color: color-mix(in srgb, var(--color-destructive) 70%, black);\n}\n\n.petasos-decision {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.5rem;\n}\n\n.petasos-decision-text {\n  font-size: 0.9375rem;\n}\n\n.petasos-compare {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);\n  grid-template-rows: auto auto auto;\n  column-gap: 1.25rem;\n}\n\n.petasos-compare-cell {\n  display: grid;\n  grid-template-rows: subgrid;\n  grid-row: 1 / -1;\n  align-content: start;\n  row-gap: 0.45rem;\n  min-width: 0;\n}\n\n.petasos-compare-cell + .petasos-compare-cell {\n  padding-left: 1.25rem;\n  border-left: 1px solid var(--color-border);\n}\n\n.petasos-message,\n.petasos-marked {\n  margin: 0;\n  padding: 0.65rem 0.8rem;\n  border: 1px solid var(--color-border);\n  font-family: var(--theme-font-mono);\n  font-size: 0.85rem;\n  line-height: 1.55;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n/* Matched content is not a navigation link, so it is not underlined. */\n.petasos-mark {\n  background: color-mix(in srgb, var(--color-destructive) 24%, transparent);\n  color: inherit;\n  outline: 1px solid color-mix(in srgb, var(--color-destructive) 65%, transparent);\n  outline-offset: 0;\n}\n\n.petasos-mark-n {\n  font-weight: 700;\n  margin-right: 0.1rem;\n}\n\n.petasos-findings,\n.petasos-tech-findings {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n}\n\n.petasos-tech-findings li {\n  display: grid;\n  grid-template-columns: 1.6rem minmax(0, 1fr);\n  gap: 0.6rem;\n  padding: 0.25rem 0;\n  font-size: 0.875rem;\n}\n\n.petasos-finding {\n  display: grid;\n  grid-template-columns: 1.6rem minmax(0, 1fr);\n  gap: 0.6rem;\n  padding: 0.6rem 0;\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-finding-n {\n  font-size: 0.85rem;\n  font-weight: 700;\n  text-align: center;\n  padding-top: 0.05rem;\n}\n\n.petasos-finding-body {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  min-width: 0;\n}\n\n.petasos-finding-head {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 0.75rem;\n}\n\n.petasos-finding-sentence {\n  font-size: 0.9375rem;\n}\n\n.petasos-took-part {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.5rem;\n}\n\n.petasos-took-part li {\n  display: grid;\n  grid-template-columns: 5.5rem minmax(0, 1fr);\n  gap: 0.1rem 0.85rem;\n  align-items: baseline;\n}\n\n.petasos-took-part li > .petasos-secondary {\n  grid-column: 2;\n  font-size: 0.875rem;\n}\n\n.petasos-took-part .petasos-status {\n  justify-self: start;\n}\n\n.petasos-took-name {\n  font-weight: 600;\n  font-size: 0.9rem;\n}\n\n.petasos-quieted {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  font-size: 0.875rem;\n}\n\n\n.petasos-quieted li {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) auto;\n  gap: 0.25rem 1rem;\n  align-items: center;\n  padding: 0.45rem 0;\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-quieted li:first-child {\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-quieted-name {\n  display: flex;\n  flex-direction: column;\n  gap: 0.1rem;\n  min-width: 0;\n}\n\n\n\n.petasos-settings-toolbar {\n  position: relative;\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.75rem 1.5rem;\n}\n\n.petasos-settings-toolbar .petasos-search {\n  max-width: 26rem;\n}\n\n.petasos-savebox {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n  margin-left: auto;\n}\n\n\n.petasos-changecount {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.3rem;\n  padding: 0.2rem 0.1rem;\n  border: 0;\n  background: none;\n  color: var(--petasos-ink);\n  font: inherit;\n  font-size: 0.875rem;\n  font-weight: 600;\n  cursor: pointer;\n}\n\n.petasos-changecount-chevron {\n  transform: rotate(90deg);\n  transition: transform 120ms;\n}\n\n.petasos-changecount[aria-expanded=\"true\"] .petasos-changecount-chevron {\n  transform: rotate(-90deg);\n}\n\n.petasos-settings-body {\n  display: grid;\n  grid-template-columns: 13.5rem minmax(0, 1fr);\n  gap: 1rem;\n  align-items: start;\n}\n\n\n.petasos-sections {\n  display: flex;\n  flex-direction: column;\n  gap: 1px;\n  padding: 0.5rem;\n  border: 1px solid var(--color-border);\n  background: color-mix(in srgb, var(--color-muted, var(--color-card)) 20%, transparent);\n  position: sticky;\n  top: 0.5rem;\n}\n\n.petasos-sections-title {\n  padding: 0.2rem 0.5rem 0.35rem;\n  font-size: 0.75rem;\n  letter-spacing: 0.12em;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-section {\n  display: flex;\n  align-items: center;\n  gap: 0.4rem;\n  padding: 0.25rem 0.5rem;\n  border: 0;\n  background: none;\n  color: var(--petasos-secondary);\n  font-family: var(--theme-font-mono);\n  font-size: 0.8rem;\n  text-align: left;\n  cursor: pointer;\n}\n\n.petasos-section:hover {\n  background: color-mix(in srgb, var(--midground) 7%, transparent);\n  color: var(--midground);\n}\n\n.petasos-section-on,\n.petasos-section-on:hover {\n  background: color-mix(in srgb, var(--midground) 12%, transparent);\n  color: var(--midground);\n}\n\n.petasos-section-name {\n  margin-right: auto;\n}\n\n.petasos-section-changed {\n  font-size: 0.55rem;\n}\n\n.petasos-section-count {\n  font-size: 0.75rem;\n  color: var(--petasos-tertiary);\n  font-variant-numeric: tabular-nums;\n}\n\n.petasos-section-on .petasos-section-count {\n  color: var(--petasos-secondary);\n}\n\n.petasos-settings-main {\n  min-width: 0;\n}\n\n.petasos-group {\n  display: flex;\n  flex-direction: column;\n}\n\n.petasos-group-head {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n  padding-top: 0.9rem;\n}\n\n.petasos-group-name {\n  font-family: var(--font-mondwest);\n  font-size: 0.75rem;\n  font-weight: 400;\n  letter-spacing: 0.1em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n.petasos-group-rule {\n  flex: 1;\n  border-top: 1px solid var(--color-border);\n}\n\n\n.petasos-field {\n  display: flex;\n  flex-direction: column;\n  gap: 0.4rem;\n  padding: 0.85rem 0 0.95rem;\n  scroll-margin: 1rem;\n}\n\n\n.petasos-field-head {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 1.5rem;\n}\n\n.petasos-field-text {\n  display: flex;\n  flex-direction: column;\n  gap: 0.2rem;\n  min-width: 0;\n}\n\n.petasos .petasos-field-label {\n  font-family: var(--font-mondwest);\n  font-size: 0.875rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  line-height: 1.3;\n  text-transform: uppercase;\n  color: var(--petasos-ink);\n}\n\n.petasos-field-key {\n  font-family: var(--theme-font-mono);\n  font-size: 0.75rem;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-field-help {\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n  max-width: 60rem;\n}\n\n.petasos-field-switch {\n  padding-top: 0.1rem;\n}\n\n.petasos-field-control {\n  min-width: 0;\n}\n\n.petasos-field-staged .petasos-field-label::after {\n  content: \" \u2022\";\n}\n\n.petasos-staged-word {\n  color: var(--petasos-ink);\n}\n\n.petasos-field-invalid input,\n.petasos-field-invalid textarea {\n  border-width: 2px;\n  border-style: solid;\n  border-color: var(--color-destructive) !important;\n}\n\n.petasos-field-invalid input:focus-visible,\n.petasos-field-invalid textarea:focus-visible {\n  outline: 2px solid var(--midground);\n  outline-offset: 2px;\n}\n\n\n.petasos-field-staged,\n.petasos-field-invalid {\n  background: color-mix(in srgb, var(--midground) 5%, transparent);\n  margin: 0 -0.6rem;\n  padding-left: 0.6rem;\n  padding-right: 0.6rem;\n}\n\n\n.petasos-consequence {\n  font-size: 0.875rem;\n  padding-left: 0.6rem;\n  border-left: 2px solid var(--color-warning);\n}\n\n.petasos-maprows {\n  display: flex;\n  flex-direction: column;\n  gap: 0.4rem;\n}\n\n.petasos-maprow {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5.5rem;\n  gap: 0.5rem;\n  align-items: center;\n}\n\n.petasos-rule-helper .petasos-kv {\n  font-size: 0.875rem;\n}\n\n\n\n@media (max-width: 1100px) {\n  .petasos-split-open,\n  .petasos-split-even,\n  .petasos-split-try,\n  .petasos-grid-3 {\n    grid-template-columns: minmax(0, 1fr);\n  }\n  .petasos-detail {\n    position: static;\n  }\n  .petasos-filter-selects {\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-filter-selects {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n@media (max-width: 1000px) {\n  .petasos-grid-2,\n  .petasos-settings-body,\n  .petasos-compare {\n    grid-template-columns: minmax(0, 1fr);\n    grid-template-rows: none;\n  }\n  .petasos-compare-cell {\n    display: flex;\n    flex-direction: column;\n    grid-row: auto;\n  }\n  .petasos-compare-cell + .petasos-compare-cell {\n    padding-left: 0;\n    border-left: 0;\n    padding-top: 0.8rem;\n    border-top: 1px solid var(--color-border);\n  }\n  .petasos-sections {\n    position: static;\n    flex-direction: row;\n    flex-wrap: wrap;\n  }\n  .petasos-event-header {\n    display: none;\n  }\n  .petasos-event {\n    grid-template-columns: minmax(0, 1fr) auto 1rem;\n  }\n  .petasos-event-when {\n    grid-column: 1 / -1;\n  }\n  .petasos-event-severity {\n    display: none;\n  }\n  .petasos-group-bar {\n    padding-left: 0.75rem;\n  }\n  .petasos-opt {\n    grid-template-columns: 7rem minmax(0, 1fr);\n  }\n  .petasos-mini-row {\n    grid-template-columns: 3.5rem minmax(0, 1fr) auto 1rem;\n    gap: 0.7rem;\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-kv {\n    grid-template-columns: minmax(0, 1fr);\n    gap: 0.1rem;\n  }\n\n  .petasos-kv dd {\n    margin-bottom: 0.5rem;\n  }\n\n  .petasos-panel-headrow {\n    flex-wrap: wrap;\n  }\n}\n\n.petasos-integrity-note {\n  max-width: 60rem;\n  font-size: 0.9rem;\n  color: var(--petasos-secondary);\n}\n\n@media (max-width: 1100px) {\n  /* One column: the open event's details come first, above the list. */\n  .petasos-split-open .petasos-detail {\n    order: -1;\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-list-card {\n    padding: 0.2rem 0.5rem 0.4rem;\n  }\n\n  .petasos-event,\n  .petasos-split-open .petasos-event {\n    grid-template-columns: minmax(0, 1fr) 1rem;\n    gap: 0.3rem 0.5rem;\n    padding: 0.6rem 0.4rem;\n  }\n\n  .petasos-event .petasos-event-what,\n  .petasos-split-open .petasos-event-what {\n    grid-column: 1;\n    grid-row: 1;\n  }\n\n  .petasos-event .petasos-event-outcome,\n  .petasos-split-open .petasos-event-outcome {\n    grid-column: 1;\n    grid-row: 2;\n    justify-self: start;\n  }\n\n  .petasos-event .petasos-event-when,\n  .petasos-split-open .petasos-event-when {\n    grid-column: 1;\n    grid-row: 3;\n  }\n\n  .petasos-event .petasos-event-severity,\n  .petasos-split-open .petasos-event-severity {\n    display: none;\n  }\n\n  .petasos-event .petasos-chevron,\n  .petasos-split-open .petasos-chevron {\n    grid-column: 2;\n    grid-row: 1 / span 3;\n    align-self: center;\n  }\n\n  .petasos-event-when .petasos-block {\n    display: inline;\n    margin-right: 0.5rem;\n  }\n}\n\n.petasos-busy {\n  opacity: 0.7;\n  cursor: progress;\n}\n\n.petasos-compare-note {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-section-pick {\n  display: none;\n}\n\n@media (max-width: 700px) {\n  .petasos-section-pick {\n    display: flex;\n  }\n\n  .petasos-settings-body > .petasos-sections {\n    display: none;\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-version {\n    display: none;\n  }\n\n  /* Choices wrap into even cells instead of a ragged second row. */\n  .petasos-choose .petasos-segmented {\n    display: grid;\n    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));\n    width: 100%;\n  }\n\n  .petasos-event,\n  .petasos-split-open .petasos-event {\n    grid-template-columns: auto minmax(0, 1fr) 1rem;\n  }\n\n  .petasos-event .petasos-event-what,\n  .petasos-split-open .petasos-event-what,\n  .petasos-event .petasos-event-when,\n  .petasos-split-open .petasos-event-when {\n    grid-column: 1 / span 2;\n  }\n\n  .petasos-event .petasos-event-severity,\n  .petasos-split-open .petasos-event-severity {\n    display: block;\n    grid-column: 2;\n    grid-row: 2;\n    justify-self: start;\n    align-self: center;\n  }\n\n  .petasos-event .petasos-chevron,\n  .petasos-split-open .petasos-chevron {\n    grid-column: 3;\n  }\n}\n\n.petasos-event-explain {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-field-help {\n  max-width: 46rem;\n}\n\n@media (max-width: 560px) {\n  .petasos-trial-grid {\n    grid-template-columns: minmax(0, 1fr);\n  }\n\n  /* Tabs first, then one row for the protection state, freshness and Refresh. */\n  .petasos-topbar-main,\n  .petasos-topbar-side {\n    display: contents;\n  }\n\n  .petasos-viewtabs {\n    flex-basis: 100%;\n  }\n\n  .petasos-topbar {\n    justify-content: flex-start;\n    gap: 0.4rem 0.9rem;\n  }\n\n  .petasos-choose .petasos-segmented {\n    gap: 1px;\n    border: 0;\n    background: none;\n  }\n\n  .petasos-choose .petasos-segment {\n    border: 1px solid var(--petasos-control-line);\n    min-height: 2.5rem;\n  }\n}\n\n@media (max-width: 760px) {\n  .petasos-setup-grid {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n@media (max-width: 560px) {\n  /* The four view tabs share the row; the outline ends where they do. */\n  .petasos-viewtabs {\n    display: grid;\n    grid-template-columns: repeat(4, minmax(0, 1fr));\n  }\n\n  .petasos-viewtabs .petasos-segment {\n    display: flex;\n    justify-content: center;\n    padding-left: 0.25rem;\n    padding-right: 0.25rem;\n    text-align: center;\n  }\n\n  .petasos-listbar {\n    gap: 0.4rem 1rem;\n  }\n\n  .petasos-listbar > .petasos-status,\n  .petasos-listbar > .petasos-integrity {\n    margin-top: 0;\n  }\n}\n";
+  var STYLE = "/* See docs/architecture/rationale.md, \"Dashboard visual constraints\". */\n\n.petasos {\n  --petasos-ink: var(--midground);\n  --petasos-secondary: var(\n    --color-text-secondary,\n    color-mix(in srgb, var(--midground-base, var(--midground)) 80%, transparent)\n  );\n  --petasos-tertiary: var(\n    --text-tertiary,\n    color-mix(in srgb, var(--midground-base, var(--midground)) 65%, transparent)\n  );\n  --petasos-line: color-mix(in srgb, var(--midground-base, var(--midground)) 15%, transparent);\n  --petasos-control-line: color-mix(in srgb, var(--midground-base, var(--midground)) 30%, transparent);\n  display: flex;\n  flex-direction: column;\n  gap: 1rem;\n  width: 100%;\n  min-width: 0;\n  color: var(--petasos-ink);\n  font-size: 0.9375rem;\n  line-height: 1.5;\n}\n\n.petasos code,\n.petasos pre {\n  background: transparent !important;\n  color: inherit;\n}\n\n.petasos p {\n  margin: 0;\n}\n\n.petasos .sr-only {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  padding: 0;\n  margin: -1px;\n  overflow: hidden;\n  clip: rect(0, 0, 0, 0);\n  white-space: nowrap;\n  border: 0;\n}\n\n/* Keyboard focus must remain visible in every theme. */\n.petasos button:focus-visible,\n.petasos a:focus-visible,\n.petasos input:focus-visible,\n.petasos textarea:focus-visible,\n.petasos summary:focus-visible,\n.petasos [tabindex]:focus-visible {\n  outline: 2px solid var(--midground);\n  outline-offset: 2px;\n}\n\n.petasos-detail:focus,\n.petasos-subhead:focus {\n  outline: none;\n}\n\n\n.petasos input,\n.petasos textarea,\n.petasos [aria-haspopup=\"listbox\"] {\n  color: var(--petasos-ink);\n  border-color: var(--petasos-control-line);\n  font-family: var(--theme-font-mono);\n}\n\n.petasos input::placeholder,\n.petasos textarea::placeholder {\n  color: var(--petasos-tertiary);\n}\n\n.petasos [aria-haspopup=\"listbox\"] svg {\n  opacity: 1;\n  color: var(--petasos-ink);\n}\n\n.petasos input:disabled,\n.petasos textarea:disabled,\n.petasos [aria-haspopup=\"listbox\"]:disabled {\n  color: var(--petasos-tertiary);\n}\n\n.petasos-stack {\n  display: flex;\n  flex-direction: column;\n  gap: 1rem;\n  min-width: 0;\n}\n\n.petasos-grid-2 {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 1rem;\n  align-items: start;\n}\n\n.petasos-grid-3 {\n  display: grid;\n  grid-template-columns: repeat(3, minmax(0, 1fr));\n  gap: 1rem;\n  align-items: start;\n}\n\n.petasos-help,\n.petasos-secondary {\n  font-size: 0.875rem;\n  line-height: 1.5;\n  color: var(--petasos-secondary);\n}\n\n.petasos-tertiary,\n.petasos-faint {\n  font-size: 0.8125rem;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-dot {\n  color: var(--petasos-tertiary);\n}\n\n.petasos .petasos-faint {\n  color: var(--petasos-tertiary);\n}\n\n\n.petasos .petasos-btn-caps {\n  text-transform: uppercase;\n}\n\n\n.petasos .petasos-btn-compact {\n  height: auto;\n  min-height: 0;\n  padding: 0.1rem 0.35rem;\n  vertical-align: baseline;\n}\n\n.petasos-strong,\n.petasos strong {\n  font-weight: 700;\n}\n\n.petasos-block {\n  display: block;\n}\n\n.petasos-gap-above {\n  margin-top: 0.4rem;\n}\n\n.petasos-end {\n  padding: 0.9rem 0 0.4rem;\n  text-align: center;\n}\n\n/* Underlining denotes navigation; state-changing actions use buttons. */\n.petasos-link,\n.petasos a.petasos-link {\n  background: none;\n  border: 0;\n  padding: 0;\n  font: inherit;\n  font-size: inherit;\n  color: inherit;\n  text-decoration: underline;\n  text-decoration-thickness: 1px;\n  text-underline-offset: 3px;\n  cursor: pointer;\n  text-align: left;\n}\n\n.petasos-link:hover {\n  text-decoration-thickness: 2px;\n}\n\n.petasos-link:disabled {\n  cursor: not-allowed;\n  opacity: 0.6;\n}\n\n.petasos-row-actions {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.6rem 0.9rem;\n}\n\n.petasos-check-note {\n  flex: 1 1 16rem;\n  margin: 0;\n}\n\n.petasos-count {\n  font-size: 0.875rem;\n  font-weight: 600;\n  color: var(--petasos-ink);\n}\n\n.petasos-mono {\n  font-family: var(--theme-font-mono);\n  font-size: 0.85rem;\n}\n\n/* Technical ids wrap only at explicit separator break opportunities. */\n.petasos-ident {\n  overflow-wrap: normal;\n  word-break: normal;\n  white-space: normal;\n  font-size: 0.82rem;\n}\n\n.petasos-idrow {\n  display: inline-flex;\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 0.25rem 0.6rem;\n}\n\n.petasos-copy {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.25rem;\n  padding: 0.1rem 0.35rem;\n  border: 1px solid transparent;\n  background: none;\n  color: var(--petasos-secondary);\n  font-size: 0.8rem;\n  cursor: pointer;\n}\n\n.petasos-copy:hover {\n  border-color: var(--petasos-line);\n  color: var(--petasos-ink);\n}\n\n.petasos-icon {\n  display: inline-block;\n  flex-shrink: 0;\n  vertical-align: middle;\n}\n\n\n\n.petasos-disclosure {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.6rem;\n  min-width: 0;\n  width: 100%;\n}\n\n.petasos-disclosure-toggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.3rem;\n  padding: 0;\n  border: 0;\n  background: none;\n  color: var(--petasos-secondary);\n  font: inherit;\n  font-size: 0.875rem;\n  font-weight: 500;\n  cursor: pointer;\n}\n\n.petasos-disclosure-toggle:hover {\n  color: var(--petasos-ink);\n}\n\n.petasos-disclosure-chevron {\n  transition: transform 120ms;\n}\n\n.petasos-disclosure-open > .petasos-disclosure-toggle .petasos-disclosure-chevron,\n.petasos-chevron-open {\n  transform: rotate(90deg);\n}\n\n.petasos-disclosure-body {\n  display: flex;\n  flex-direction: column;\n  gap: 0.6rem;\n  width: 100%;\n  min-width: 0;\n  padding-left: 1.1rem;\n}\n\n\n.petasos-command {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 0.75rem;\n  max-width: 40rem;\n  padding: 0.45rem 0.6rem 0.45rem 0.8rem;\n  border: 1px solid var(--petasos-control-line);\n  background: color-mix(in srgb, var(--background) 40%, transparent);\n}\n\n.petasos-command-text {\n  font-family: var(--theme-font-mono);\n  font-size: 0.875rem;\n  overflow-wrap: anywhere;\n}\n\n\n\n.petasos-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 1rem;\n  flex-wrap: wrap;\n}\n\n.petasos-topbar-main {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n  flex-wrap: wrap;\n}\n\n.petasos-topbar-side {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n}\n\n.petasos-topbar-side .petasos-help {\n  color: var(--petasos-tertiary);\n}\n\n.petasos-unsaved {\n  background: none;\n  border: 0;\n  padding: 0;\n  font-size: 0.875rem;\n  color: inherit;\n  text-decoration: underline;\n  text-underline-offset: 3px;\n  cursor: pointer;\n}\n\n\n.petasos-segmented {\n  display: inline-flex;\n  flex-wrap: wrap;\n  border: 1px solid var(--petasos-line);\n  background: color-mix(in srgb, var(--background) 30%, transparent);\n  max-width: 100%;\n}\n\n.petasos-segment {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.35rem;\n  height: 1.875rem;\n  padding: 0 0.75rem;\n  border: 0;\n  border-right: 1px solid var(--petasos-line);\n  background: transparent;\n  color: var(--petasos-secondary);\n  font-family: var(--font-mondwest);\n  font-size: 0.875rem;\n  font-weight: 400;\n  letter-spacing: 0.03em;\n  white-space: nowrap;\n  cursor: pointer;\n  transition: background-color 120ms, color 120ms;\n}\n\n.petasos-segment:last-child {\n  border-right: 0;\n}\n\n.petasos-segment:hover {\n  background: color-mix(in srgb, var(--midground) 10%, transparent);\n  color: var(--midground);\n}\n\n.petasos-segment-on,\n.petasos-segment-on:hover {\n  background: var(--midground);\n  color: var(--background);\n}\n\n.petasos-segment:disabled {\n  cursor: not-allowed;\n  opacity: 0.55;\n}\n\n.petasos-viewtabs .petasos-segment {\n  height: 1.875rem;\n  padding: 0 0.85rem;\n}\n\n\n\n.petasos-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  flex-shrink: 0;\n  width: 2.25rem;\n  height: 1.25rem;\n  padding: 0;\n  border: 1px solid color-mix(in srgb, var(--midground) 22%, transparent);\n  background: var(--background);\n  cursor: pointer;\n  transition: background-color 120ms, border-color 120ms;\n}\n\n.petasos-switch-thumb {\n  display: block;\n  width: 0.875rem;\n  height: 0.875rem;\n  margin-left: 0.125rem;\n  background: color-mix(in srgb, var(--midground) 40%, transparent);\n  transition: transform 120ms;\n}\n\n.petasos-switch-on {\n  background: color-mix(in srgb, var(--midground) 15%, transparent);\n  border-color: color-mix(in srgb, var(--midground) 35%, transparent);\n}\n\n.petasos-switch-on .petasos-switch-thumb {\n  transform: translateX(1rem);\n  background: var(--midground);\n}\n\n.petasos-switch:disabled {\n  cursor: not-allowed;\n  opacity: 0.5;\n}\n\n.petasos-inline-switch {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.6rem;\n  font-size: 0.875rem;\n}\n\n\n\n.petasos-panel {\n  min-width: 0;\n}\n\n.petasos-panel-head {\n  padding: 0.85rem 1.1rem 0.6rem;\n}\n\n.petasos-panel-headrow {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 1rem;\n}\n\n.petasos-panel-titles {\n  display: flex;\n  flex-direction: column;\n  gap: 0.25rem;\n  min-width: 0;\n}\n\n\n.petasos-panel-titlerow {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.6rem;\n}\n\n.petasos-panel-desc {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-panel-actions {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n  flex-shrink: 0;\n}\n\n.petasos-panel-body {\n  display: flex;\n  flex-direction: column;\n  gap: 0.85rem;\n  padding: 0.9rem 1.1rem 1.1rem;\n}\n\n\n.petasos-label,\n.petasos-filter-label,\n.petasos-sections-title {\n  font-family: var(--font-mondwest);\n  font-size: 0.78rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  line-height: 1.3;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n.petasos-subhead {\n  margin: 0.3rem 0 0;\n  font-family: var(--font-mondwest);\n  font-size: 0.8rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n\n\n\n.petasos .petasos-status {\n  font-family: var(--theme-font-sans);\n  font-size: 0.875rem;\n  font-weight: 500;\n  letter-spacing: 0.01em;\n  text-transform: none;\n  padding: 0.22rem 0.55rem;\n  line-height: 1.2;\n  white-space: nowrap;\n  vertical-align: middle;\n}\n\n.petasos .petasos-status-large {\n  font-size: 0.9375rem;\n  padding: 0.28rem 0.65rem;\n}\n\n.petasos .petasos-status-success {\n  color: color-mix(in srgb, var(--color-success) 70%, white);\n}\n\n.petasos .petasos-status-warning {\n  color: color-mix(in srgb, var(--color-warning) 75%, white);\n}\n\n.petasos .petasos-status-destructive {\n  color: color-mix(in srgb, var(--color-destructive) 55%, white);\n  border-color: color-mix(in srgb, var(--color-destructive) 55%, transparent);\n}\n\n.petasos-light .petasos-status-success {\n  color: color-mix(in srgb, var(--color-success) 45%, black);\n  border-color: color-mix(in srgb, var(--color-success) 60%, black);\n}\n\n.petasos-light .petasos-status-warning {\n  color: color-mix(in srgb, var(--color-warning) 45%, black);\n  border-color: color-mix(in srgb, var(--color-warning) 60%, black);\n}\n\n.petasos-light .petasos-status-destructive {\n  color: color-mix(in srgb, var(--color-destructive) 70%, black);\n  border-color: color-mix(in srgb, var(--color-destructive) 70%, black);\n}\n\n.petasos-light .petasos-status-neutral {\n  color: var(--midground);\n}\n\n.petasos-tag {\n  white-space: nowrap;\n}\n\n.petasos .petasos-tag {\n  font-size: 0.85rem;\n}\n\n.petasos-none {\n  color: var(--petasos-tertiary);\n}\n\n\n.petasos-sev {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n  white-space: nowrap;\n}\n\n.petasos-sev-high {\n  color: var(--petasos-ink);\n  font-weight: 500;\n}\n\n.petasos-sev-critical {\n  color: var(--petasos-ink);\n  font-weight: 700;\n}\n\n\n\n.petasos-notice {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 1rem;\n  padding: 0.8rem 1rem;\n  border: 1px solid var(--color-border);\n  background: var(--color-card);\n}\n\n.petasos-notice-strong {\n  border-left: 3px solid var(--color-destructive);\n}\n\n.petasos-notice-text {\n  display: flex;\n  flex-direction: column;\n  gap: 0.3rem;\n  min-width: 0;\n}\n\n.petasos-notice-title {\n  display: flex;\n  align-items: center;\n  gap: 0.5rem;\n  font-weight: 700;\n  font-size: 0.9375rem;\n}\n\n.petasos-notice-dot {\n  width: 0.5rem;\n  height: 0.5rem;\n  border-radius: 50%;\n  flex-shrink: 0;\n  background: var(--midground);\n}\n\n.petasos-notice-warning .petasos-notice-dot {\n  background: var(--color-warning);\n}\n\n.petasos-notice-destructive .petasos-notice-dot {\n  background: var(--color-destructive);\n}\n\n.petasos-notice-check {\n  color: var(--color-success);\n}\n\n.petasos-light .petasos-notice-check {\n  color: color-mix(in srgb, var(--color-success) 50%, black);\n}\n\n.petasos-notice-success {\n  border-color: color-mix(in srgb, var(--color-success) 45%, transparent);\n}\n\n.petasos-notice-body {\n  font-size: 0.875rem;\n  line-height: 1.55;\n  padding-left: 1.1rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-notice-body p + p {\n  margin-top: 0.3rem;\n}\n\n.petasos-notice-action {\n  flex-shrink: 0;\n}\n\n.petasos-steps {\n  margin: 0.4rem 0 0;\n  padding-left: 1.2rem;\n  display: flex;\n  flex-direction: column;\n  gap: 0.25rem;\n}\n\n\n.petasos-saved {\n  display: flex;\n  flex-direction: column;\n  gap: 0.4rem;\n}\n\n.petasos-restart-note {\n  padding: 0 0 0 1.1rem;\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n\n\n.petasos-empty {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 0.3rem;\n  padding: 3rem 1rem;\n  text-align: center;\n}\n\n.petasos-empty-icon {\n  width: 1.75rem;\n  height: 1.75rem;\n  margin-bottom: 0.35rem;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-empty-title {\n  font-size: 0.9375rem;\n  font-weight: 400;\n  color: var(--petasos-secondary);\n}\n\n.petasos-empty-body {\n  max-width: 30rem;\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-empty-action {\n  margin-top: 0.6rem;\n}\n\n\n\n.petasos-kv {\n  display: grid;\n  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);\n  gap: 0.45rem 1.25rem;\n  margin: 0;\n  font-size: 0.9rem;\n}\n\n.petasos-kv dt {\n  font-family: var(--font-mondwest);\n  font-size: 0.8rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n  padding-top: 0.12rem;\n}\n\n.petasos-kv dd {\n  margin: 0;\n  min-width: 0;\n}\n\n.petasos-kv-stacked {\n  grid-template-columns: minmax(0, 1fr);\n  gap: 0.15rem;\n}\n\n.petasos-kv-stacked dd {\n  margin-bottom: 0.6rem;\n}\n\n\n\n\n.petasos-verdict-title {\n  margin: 0;\n  font-size: 1rem;\n  font-weight: 600;\n  line-height: 1.4;\n}\n\n.petasos-verdict-reason {\n  max-width: 56rem;\n  font-size: 0.9375rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-coverage {\n  margin-top: 0.15rem;\n}\n\n.petasos-fixbox {\n  display: flex;\n  flex-direction: column;\n  gap: 0.5rem;\n  padding: 0.75rem 0.9rem;\n  border: 1px solid var(--petasos-line);\n  background: color-mix(in srgb, var(--midground) 4%, transparent);\n  font-size: 0.9rem;\n}\n\n.petasos-setup-grid {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 1rem 2rem;\n  align-items: start;\n}\n\n.petasos-choose {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.45rem;\n  min-width: 0;\n}\n\n.petasos-choose-desc {\n  font-size: 0.9rem;\n  max-width: 34rem;\n}\n\n.petasos-optlist {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n}\n\n.petasos-opt {\n  display: grid;\n  grid-template-columns: 8.5rem minmax(0, 1fr);\n  gap: 0.75rem;\n  font-size: 0.875rem;\n  line-height: 1.45;\n  color: var(--petasos-secondary);\n}\n\n.petasos-opt-name {\n  font-weight: 600;\n}\n\n.petasos-opt-on {\n  color: var(--petasos-ink);\n}\n\n.petasos-opt-on .petasos-opt-name {\n  font-weight: 700;\n}\n\n.petasos-opt-note {\n  color: var(--petasos-tertiary);\n}\n\n\n.petasos-preview {\n  display: flex;\n  flex-direction: column;\n  gap: 0.6rem;\n  padding: 0.9rem 1rem 1rem;\n  border: 1px solid var(--petasos-control-line);\n  background: color-mix(in srgb, var(--midground) 7%, var(--color-card));\n}\n\n.petasos-preview-title {\n  margin: 0;\n  font-size: 1rem;\n  font-weight: 700;\n}\n\n.petasos-preview-text {\n  font-size: 0.9rem;\n  max-width: 56rem;\n}\n\n.petasos-when {\n  font-size: 0.9rem;\n  font-weight: 600;\n}\n\n\n.petasos-changes {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  width: 100%;\n}\n\n.petasos-change {\n  display: flex;\n  flex-direction: column;\n  gap: 0.2rem;\n  padding: 0.6rem 0;\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-change:first-child {\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-change-name {\n  font-weight: 700;\n  font-size: 0.9rem;\n}\n\n.petasos-change .petasos-help {\n  font-size: 0.85rem;\n}\n\n.petasos-change-values {\n  font-size: 0.9rem;\n}\n\n.petasos-before {\n  text-decoration: line-through;\n  color: var(--petasos-secondary);\n}\n\n.petasos-arrow {\n  color: var(--petasos-tertiary);\n}\n\n.petasos-diff {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.15rem;\n  font-size: 0.875rem;\n}\n\n.petasos-diff-sign {\n  display: inline-block;\n  width: 1rem;\n  font-weight: 700;\n}\n\n\n.petasos-provenance {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  column-gap: 0.3rem;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos .petasos-provenance .petasos-btn-compact {\n  font-size: 0.75rem;\n}\n\n.petasos-key {\n  font-family: var(--theme-font-mono);\n  font-size: 0.78rem;\n}\n\n\n\n/* See docs/architecture/rationale.md, \"Dashboard visual constraints\". */\n.petasos-figures {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 0.5rem;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n\n.petasos-figure {\n  display: inline-flex;\n  align-items: baseline;\n  gap: 0.5rem;\n  padding: 0.35rem 0.7rem;\n  border: 1px solid var(--petasos-control-line);\n  background: none;\n  color: inherit;\n  font: inherit;\n  cursor: pointer;\n}\n\n.petasos-figure:hover:not(:disabled) {\n  border-color: var(--petasos-ink);\n}\n\n.petasos-figure-n {\n  font-size: 1.125rem;\n  font-weight: 600;\n  line-height: 1.2;\n  font-variant-numeric: tabular-nums;\n}\n\n.petasos-figure-label {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-figure-zero {\n  border-color: var(--petasos-line);\n  cursor: default;\n}\n\n.petasos-figure-zero .petasos-figure-n,\n.petasos-figure-zero .petasos-figure-label {\n  font-weight: 400;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-statechip {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.5rem;\n  padding: 0;\n  border: 0;\n  background: none;\n  color: var(--petasos-secondary);\n  font: inherit;\n  font-size: 0.875rem;\n  cursor: pointer;\n}\n\n.petasos-steps-list {\n  display: flex;\n  flex-direction: column;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n\n.petasos-step {\n  display: grid;\n  grid-template-columns: 1.75rem minmax(0, 1fr) auto;\n  gap: 0.25rem 0.9rem;\n  align-items: center;\n  padding: 0.8rem 0;\n  border-top: 1px solid var(--petasos-line);\n}\n\n.petasos-step:first-child {\n  padding-top: 0;\n  border-top: 0;\n}\n\n.petasos-step:last-child {\n  padding-bottom: 0;\n}\n\n.petasos-step-mark {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 1.75rem;\n  height: 1.75rem;\n  border: 1px solid var(--petasos-control-line);\n  font-family: var(--theme-font-mono);\n  font-size: 0.8rem;\n  font-variant-numeric: tabular-nums;\n}\n\n.petasos-step-done .petasos-step-mark {\n  border-color: var(--color-success);\n  color: var(--color-success);\n}\n\n.petasos-step-title {\n  font-weight: 600;\n}\n\n.petasos-step-text {\n  min-width: 0;\n  max-width: 44rem;\n}\n\n.petasos-step-action {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 0.5rem;\n  justify-content: flex-end;\n}\n\n@media (max-width: 700px) {\n  .petasos-step {\n    grid-template-columns: 1.75rem minmax(0, 1fr);\n  }\n\n  .petasos-step-action {\n    grid-column: 2;\n    justify-content: flex-start;\n  }\n}\n\n\n.petasos-alarm-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 0.6rem 1rem;\n  padding: 0.65rem 0 0.1rem;\n  border-top: 1px solid var(--color-border);\n  font-size: 0.9rem;\n}\n\n.petasos-mini-list {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-mini-row {\n  display: grid;\n  grid-template-columns: 5rem minmax(0, 1fr) auto 1rem;\n  align-items: center;\n  gap: 0.9rem;\n  width: 100%;\n  padding: 0.55rem 0.15rem;\n  border: 0;\n  border-bottom: 1px solid var(--color-border);\n  background: none;\n  color: inherit;\n  font: inherit;\n  font-size: 0.9rem;\n  text-align: left;\n  cursor: pointer;\n}\n\n.petasos-mini-row:hover {\n  background: color-mix(in srgb, var(--midground) 6%, transparent);\n}\n\n.petasos-mini-when {\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n/* Safety disclosures must wrap without clipping. */\n.petasos-mini-text {\n  min-width: 0;\n  overflow-wrap: anywhere;\n}\n\n.petasos-repeat {\n  font-size: 0.8125rem;\n  font-weight: 700;\n}\n\n.petasos-chevron {\n  color: var(--petasos-tertiary);\n}\n\n\n\n.petasos-scanners {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n}\n\n.petasos-scanner {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.35rem;\n  padding: 0.7rem 0;\n  border-bottom: 1px solid var(--color-border);\n  font-size: 0.9rem;\n}\n\n.petasos-scanner:first-child {\n  padding-top: 0;\n}\n\n.petasos-scanner:last-child {\n  border-bottom: 0;\n  padding-bottom: 0;\n}\n\n.petasos-scanner-head {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n  width: 100%;\n}\n\n.petasos-scanner-name {\n  display: flex;\n  flex-direction: column;\n  gap: 0.1rem;\n  font-weight: 600;\n  margin-right: auto;\n}\n\n.petasos-scanner-product {\n  font-weight: 400;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n\n\n.petasos-filters {\n  display: flex;\n  flex-direction: column;\n  gap: 0.75rem;\n}\n\n.petasos-filter-row {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: flex-end;\n  gap: 0.75rem 1.25rem;\n}\n\n.petasos-filter-row > .petasos-filter-group,\n.petasos-filter-row > .petasos-search {\n  align-self: center;\n}\n\n.petasos-filter-group {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n}\n\n.petasos-filter-label {\n  color: var(--petasos-secondary);\n}\n\n.petasos-search {\n  position: relative;\n  flex: 1 1 18rem;\n  max-width: 28rem;\n}\n\n.petasos-search input {\n  padding-left: 2rem;\n}\n\n.petasos-search-icon {\n  position: absolute;\n  left: 0.6rem;\n  top: 50%;\n  transform: translateY(-50%);\n  color: var(--petasos-tertiary);\n  pointer-events: none;\n}\n\n.petasos-range-row {\n  align-items: flex-start;\n}\n\n.petasos-tz {\n  align-self: center;\n}\n\n.petasos-datetime {\n  width: 15rem;\n}\n\n.petasos-datetime-box {\n  position: relative;\n}\n\n.petasos-datetime-box input {\n  padding-right: 2.2rem;\n}\n\n.petasos-datetime-pick {\n  position: absolute;\n  right: 0.25rem;\n  top: 50%;\n  transform: translateY(-50%);\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 1.75rem;\n  height: 1.75rem;\n  border: 0;\n  background: none;\n  color: var(--petasos-ink);\n  cursor: pointer;\n}\n\n.petasos-datetime-pick:hover {\n  background: color-mix(in srgb, var(--midground) 10%, transparent);\n}\n\n\n.petasos-datetime-native {\n  position: absolute;\n  right: 0;\n  bottom: 0;\n  width: 1px;\n  height: 1px;\n  opacity: 0;\n  pointer-events: none;\n  border: 0;\n  padding: 0;\n  color-scheme: dark;\n}\n\n.petasos-light .petasos-datetime-native {\n  color-scheme: light;\n}\n\n.petasos-filter-selects {\n  display: grid;\n  grid-template-columns: repeat(5, minmax(0, 1fr));\n  gap: 0.75rem;\n}\n\n.petasos-choice {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  min-width: 0;\n}\n\n.petasos-listbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 1rem;\n  flex-wrap: wrap;\n  padding-top: 0.25rem;\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-listbar-count {\n  padding-top: 0.6rem;\n}\n\n.petasos-listbar > .petasos-status,\n.petasos-listbar > .petasos-integrity {\n  margin-top: 0.6rem;\n}\n\n.petasos-integrity {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 0.35rem 0.8rem;\n}\n\n.petasos-split {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  gap: 1rem;\n  align-items: start;\n}\n\n.petasos-split-open {\n  grid-template-columns: minmax(0, 1.3fr) minmax(24rem, 1fr);\n}\n\n\n.petasos-split-open .petasos-event-header {\n  display: none;\n}\n\n.petasos-split-open .petasos-event {\n  grid-template-columns: minmax(0, 1fr) auto 1rem;\n  row-gap: 0.3rem;\n}\n\n.petasos-split-open .petasos-event-what {\n  grid-column: 1;\n  grid-row: 1;\n}\n\n.petasos-split-open .petasos-event-outcome {\n  grid-column: 2;\n  grid-row: 1;\n  justify-self: end;\n}\n\n.petasos-split-open .petasos-event-when {\n  grid-column: 1;\n  grid-row: 2;\n}\n\n.petasos-split-open .petasos-event-when .petasos-block {\n  display: inline;\n  margin-right: 0.6rem;\n}\n\n.petasos-split-open .petasos-event-severity {\n  grid-column: 2;\n  grid-row: 2;\n  justify-self: end;\n}\n\n.petasos-split-open .petasos-chevron {\n  grid-column: 3;\n  grid-row: 1 / span 2;\n}\n\n.petasos-split-open .petasos-group-bar {\n  padding-left: 0.75rem;\n}\n\n.petasos-split-even {\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n}\n\n\n.petasos-split-try {\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);\n}\n\n.petasos-try-preview {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n}\n\n.petasos-try-preview .petasos-marked {\n  max-height: 16rem;\n  overflow: auto;\n}\n\n.petasos-try-using {\n  flex-wrap: wrap;\n}\n\n.petasos-trial-grid {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 1rem;\n}\n\n.petasos-split-main {\n  min-width: 0;\n}\n\n.petasos-list-card {\n  padding: 0.4rem 1rem 0.6rem;\n}\n\n.petasos-event-header,\n.petasos-event {\n  display: grid;\n  grid-template-columns: 8.5rem minmax(0, 1fr) 7rem 11rem 1rem;\n  align-items: center;\n  gap: 1rem;\n}\n\n.petasos-event-header {\n  padding: 0.6rem 0.75rem;\n  border-bottom: 1px solid var(--color-border);\n  font-family: var(--font-mondwest);\n  font-size: 0.78rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n.petasos-events {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n}\n\n.petasos-event-item {\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-events-nested {\n  border-top: 1px dashed var(--color-border);\n  margin-left: 1.5rem;\n}\n\n.petasos-events-nested .petasos-event-item:last-child {\n  border-bottom: 0;\n}\n\n.petasos-event {\n  position: relative;\n  width: 100%;\n  padding: 0.5rem 0.75rem;\n  border: 0;\n  background: none;\n  color: inherit;\n  font: inherit;\n  text-align: left;\n  cursor: pointer;\n}\n\n.petasos-event:hover {\n  background: color-mix(in srgb, var(--midground) 6%, transparent);\n}\n\n.petasos-event:hover .petasos-chevron {\n  color: var(--midground);\n}\n\n\n.petasos-event-selected,\n.petasos-event-selected:hover {\n  background: color-mix(in srgb, var(--midground) 13%, transparent);\n  box-shadow: inset 3px 0 0 var(--midground);\n}\n\n.petasos-event-selected .petasos-chevron {\n  color: var(--midground);\n}\n\n.petasos-event-when {\n  font-size: 0.8125rem;\n  line-height: 1.45;\n  color: var(--petasos-secondary);\n}\n\n.petasos-event-what {\n  display: flex;\n  flex-direction: column;\n  gap: 0.15rem;\n  min-width: 0;\n}\n\n.petasos-event-summary {\n  font-size: 0.9375rem;\n}\n\n.petasos-event-meta {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.4rem;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-event-meta .petasos-mono {\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-group-bar {\n  display: flex;\n  align-items: center;\n  gap: 1rem;\n  padding: 0 0.75rem 0.5rem 10.25rem;\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-more {\n  display: flex;\n  justify-content: center;\n  padding-top: 0.75rem;\n}\n\n.petasos-detail {\n  position: sticky;\n  top: 0.5rem;\n  display: flex;\n  flex-direction: column;\n  gap: 0.75rem;\n  padding: 1rem 1.1rem;\n  border: 1px solid var(--color-border);\n  box-shadow: inset 3px 0 0 var(--midground);\n  background: var(--color-card);\n  min-width: 0;\n}\n\n.petasos-detail-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 1rem;\n}\n\n.petasos-detail-which {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-detail-status {\n  display: flex;\n  align-items: center;\n  gap: 0.9rem;\n}\n\n.petasos-detail-title {\n  margin: 0;\n  font-size: 1.0625rem;\n  font-weight: 700;\n  line-height: 1.4;\n}\n\n.petasos-detail-note {\n  font-size: 0.9rem;\n  font-weight: 600;\n}\n\n\n\n.petasos-try-desc {\n  font-size: 0.9375rem;\n}\n\n.petasos-trial-line {\n  font-size: 0.875rem;\n}\n\n.petasos-textarea {\n  width: 100%;\n  padding: 0.6rem 0.75rem;\n  border: 1px solid var(--petasos-control-line);\n  background: color-mix(in srgb, var(--background) 40%, transparent);\n  color: inherit;\n  font: inherit;\n  font-size: 0.9rem;\n  line-height: 1.5;\n  resize: vertical;\n}\n\n.petasos-mono-area {\n  font-family: var(--theme-font-mono);\n  font-size: 0.85rem;\n}\n\n.petasos-textarea:disabled {\n  opacity: 0.55;\n  cursor: not-allowed;\n}\n\n.petasos-field-error {\n  font-size: 0.875rem;\n  font-weight: 700;\n  color: color-mix(in srgb, var(--color-destructive) 45%, white);\n}\n\n.petasos-light .petasos-field-error {\n  color: color-mix(in srgb, var(--color-destructive) 70%, black);\n}\n\n.petasos-decision {\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  gap: 0.5rem;\n}\n\n.petasos-decision-text {\n  font-size: 0.9375rem;\n}\n\n.petasos-compare {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);\n  grid-template-rows: repeat(5, auto);\n  column-gap: 1.25rem;\n}\n\n.petasos-compare-cell {\n  display: grid;\n  grid-template-rows: subgrid;\n  grid-row: 1 / -1;\n  align-content: start;\n  row-gap: 0.45rem;\n  min-width: 0;\n}\n\n.petasos-compare-cell + .petasos-compare-cell {\n  padding-left: 1.25rem;\n  border-left: 1px solid var(--color-border);\n}\n\n.petasos-message,\n.petasos-marked {\n  margin: 0;\n  padding: 0.65rem 0.8rem;\n  border: 1px solid var(--color-border);\n  font-family: var(--theme-font-mono);\n  font-size: 0.85rem;\n  line-height: 1.55;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n/* Matched content is not a navigation link, so it is not underlined. */\n.petasos-mark {\n  background: color-mix(in srgb, var(--color-destructive) 24%, transparent);\n  color: inherit;\n  outline: 1px solid color-mix(in srgb, var(--color-destructive) 65%, transparent);\n  outline-offset: 0;\n}\n\n.petasos-mark-n {\n  font-weight: 700;\n  margin-right: 0.1rem;\n}\n\n.petasos-findings,\n.petasos-tech-findings {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n}\n\n.petasos-tech-findings li {\n  display: grid;\n  grid-template-columns: 1.6rem minmax(0, 1fr);\n  gap: 0.6rem;\n  padding: 0.25rem 0;\n  font-size: 0.875rem;\n}\n\n.petasos-finding {\n  display: grid;\n  grid-template-columns: 1.6rem minmax(0, 1fr);\n  gap: 0.6rem;\n  padding: 0.6rem 0;\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-finding-n {\n  font-size: 0.85rem;\n  font-weight: 700;\n  text-align: center;\n  padding-top: 0.05rem;\n}\n\n.petasos-finding-body {\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  min-width: 0;\n}\n\n.petasos-finding-head {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 0.75rem;\n}\n\n.petasos-finding-sentence {\n  font-size: 0.9375rem;\n}\n\n.petasos-took-part {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.5rem;\n}\n\n.petasos-took-part li {\n  display: grid;\n  grid-template-columns: 5.5rem minmax(0, 1fr);\n  gap: 0.1rem 0.85rem;\n  align-items: baseline;\n}\n\n.petasos-took-part li > .petasos-secondary {\n  grid-column: 2;\n  font-size: 0.875rem;\n}\n\n.petasos-took-part .petasos-status {\n  justify-self: start;\n}\n\n.petasos-took-name {\n  font-weight: 600;\n  font-size: 0.9rem;\n}\n\n.petasos-quieted {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 0.35rem;\n  font-size: 0.875rem;\n}\n\n\n.petasos-quieted li {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) auto;\n  gap: 0.25rem 1rem;\n  align-items: center;\n  padding: 0.45rem 0;\n  border-bottom: 1px solid var(--color-border);\n}\n\n.petasos-quieted li:first-child {\n  border-top: 1px solid var(--color-border);\n}\n\n.petasos-quieted-name {\n  display: flex;\n  flex-direction: column;\n  gap: 0.1rem;\n  min-width: 0;\n}\n\n\n\n.petasos-settings-toolbar {\n  position: relative;\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 0.75rem 1.5rem;\n}\n\n.petasos-settings-toolbar .petasos-search {\n  max-width: 26rem;\n}\n\n.petasos-savebox {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n  margin-left: auto;\n}\n\n\n.petasos-changecount {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.3rem;\n  padding: 0.2rem 0.1rem;\n  border: 0;\n  background: none;\n  color: var(--petasos-ink);\n  font: inherit;\n  font-size: 0.875rem;\n  font-weight: 600;\n  cursor: pointer;\n}\n\n.petasos-changecount-chevron {\n  transform: rotate(90deg);\n  transition: transform 120ms;\n}\n\n.petasos-changecount[aria-expanded=\"true\"] .petasos-changecount-chevron {\n  transform: rotate(-90deg);\n}\n\n.petasos-settings-body {\n  display: grid;\n  grid-template-columns: 13.5rem minmax(0, 1fr);\n  gap: 1rem;\n  align-items: start;\n}\n\n\n.petasos-sections {\n  display: flex;\n  flex-direction: column;\n  gap: 1px;\n  padding: 0.5rem;\n  border: 1px solid var(--color-border);\n  background: color-mix(in srgb, var(--color-muted, var(--color-card)) 20%, transparent);\n  position: sticky;\n  top: 0.5rem;\n}\n\n.petasos-sections-title {\n  padding: 0.2rem 0.5rem 0.35rem;\n  font-size: 0.75rem;\n  letter-spacing: 0.12em;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-section {\n  display: flex;\n  align-items: center;\n  gap: 0.4rem;\n  padding: 0.25rem 0.5rem;\n  border: 0;\n  background: none;\n  color: var(--petasos-secondary);\n  font-family: var(--theme-font-mono);\n  font-size: 0.8rem;\n  text-align: left;\n  cursor: pointer;\n}\n\n.petasos-section:hover {\n  background: color-mix(in srgb, var(--midground) 7%, transparent);\n  color: var(--midground);\n}\n\n.petasos-section-on,\n.petasos-section-on:hover {\n  background: color-mix(in srgb, var(--midground) 12%, transparent);\n  color: var(--midground);\n}\n\n.petasos-section-name {\n  margin-right: auto;\n}\n\n.petasos-section-changed {\n  font-size: 0.55rem;\n}\n\n.petasos-section-count {\n  font-size: 0.75rem;\n  color: var(--petasos-tertiary);\n  font-variant-numeric: tabular-nums;\n}\n\n.petasos-section-on .petasos-section-count {\n  color: var(--petasos-secondary);\n}\n\n.petasos-settings-main {\n  min-width: 0;\n}\n\n.petasos-group {\n  display: flex;\n  flex-direction: column;\n}\n\n.petasos-group-head {\n  display: flex;\n  align-items: center;\n  gap: 0.6rem;\n  padding-top: 0.9rem;\n}\n\n.petasos-group-name {\n  font-family: var(--font-mondwest);\n  font-size: 0.75rem;\n  font-weight: 400;\n  letter-spacing: 0.1em;\n  text-transform: uppercase;\n  color: var(--petasos-secondary);\n}\n\n.petasos-group-rule {\n  flex: 1;\n  border-top: 1px solid var(--color-border);\n}\n\n\n.petasos-field {\n  display: flex;\n  flex-direction: column;\n  gap: 0.4rem;\n  padding: 0.85rem 0 0.95rem;\n  scroll-margin: 1rem;\n}\n\n\n.petasos-field-head {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  gap: 1.5rem;\n}\n\n.petasos-field-text {\n  display: flex;\n  flex-direction: column;\n  gap: 0.2rem;\n  min-width: 0;\n}\n\n.petasos .petasos-field-label {\n  font-family: var(--font-mondwest);\n  font-size: 0.875rem;\n  font-weight: 400;\n  letter-spacing: 0.08em;\n  line-height: 1.3;\n  text-transform: uppercase;\n  color: var(--petasos-ink);\n}\n\n.petasos-field-key {\n  font-family: var(--theme-font-mono);\n  font-size: 0.75rem;\n  color: var(--petasos-tertiary);\n}\n\n.petasos-field-help {\n  font-size: 0.8125rem;\n  color: var(--petasos-secondary);\n  max-width: 60rem;\n}\n\n.petasos-field-switch {\n  padding-top: 0.1rem;\n}\n\n.petasos-field-control {\n  min-width: 0;\n}\n\n.petasos-field-staged .petasos-field-label::after {\n  content: \" \u2022\";\n}\n\n.petasos-staged-word {\n  color: var(--petasos-ink);\n}\n\n.petasos-field-invalid input,\n.petasos-field-invalid textarea {\n  border-width: 2px;\n  border-style: solid;\n  border-color: var(--color-destructive) !important;\n}\n\n.petasos-field-invalid input:focus-visible,\n.petasos-field-invalid textarea:focus-visible {\n  outline: 2px solid var(--midground);\n  outline-offset: 2px;\n}\n\n\n.petasos-field-staged,\n.petasos-field-invalid {\n  background: color-mix(in srgb, var(--midground) 5%, transparent);\n  margin: 0 -0.6rem;\n  padding-left: 0.6rem;\n  padding-right: 0.6rem;\n}\n\n\n.petasos-consequence {\n  font-size: 0.875rem;\n  padding-left: 0.6rem;\n  border-left: 2px solid var(--color-warning);\n}\n\n.petasos-maprows {\n  display: flex;\n  flex-direction: column;\n  gap: 0.4rem;\n}\n\n.petasos-maprow {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5.5rem;\n  gap: 0.5rem;\n  align-items: center;\n}\n\n.petasos-rule-helper .petasos-kv {\n  font-size: 0.875rem;\n}\n\n\n\n@media (max-width: 1100px) {\n  .petasos-split-open,\n  .petasos-split-even,\n  .petasos-split-try,\n  .petasos-grid-3 {\n    grid-template-columns: minmax(0, 1fr);\n  }\n  .petasos-detail {\n    position: static;\n  }\n  .petasos-filter-selects {\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-filter-selects {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n@media (max-width: 1000px) {\n  .petasos-grid-2,\n  .petasos-settings-body,\n  .petasos-compare {\n    grid-template-columns: minmax(0, 1fr);\n    grid-template-rows: none;\n  }\n  .petasos-compare-cell {\n    display: flex;\n    flex-direction: column;\n    grid-row: auto;\n  }\n  .petasos-compare-cell + .petasos-compare-cell {\n    padding-left: 0;\n    border-left: 0;\n    padding-top: 0.8rem;\n    border-top: 1px solid var(--color-border);\n  }\n  .petasos-sections {\n    position: static;\n    flex-direction: row;\n    flex-wrap: wrap;\n  }\n  .petasos-event-header {\n    display: none;\n  }\n  .petasos-event {\n    grid-template-columns: minmax(0, 1fr) auto 1rem;\n  }\n  .petasos-event-when {\n    grid-column: 1 / -1;\n  }\n  .petasos-event-severity {\n    display: none;\n  }\n  .petasos-group-bar {\n    padding-left: 0.75rem;\n  }\n  .petasos-opt {\n    grid-template-columns: 7rem minmax(0, 1fr);\n  }\n  .petasos-mini-row {\n    grid-template-columns: 3.5rem minmax(0, 1fr) auto 1rem;\n    gap: 0.7rem;\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-kv {\n    grid-template-columns: minmax(0, 1fr);\n    gap: 0.1rem;\n  }\n\n  .petasos-kv dd {\n    margin-bottom: 0.5rem;\n  }\n\n  .petasos-panel-headrow {\n    flex-wrap: wrap;\n  }\n}\n\n.petasos-integrity-note {\n  max-width: 60rem;\n  font-size: 0.9rem;\n  color: var(--petasos-secondary);\n}\n\n@media (max-width: 1100px) {\n  /* One column: the open event's details come first, above the list. */\n  .petasos-split-open .petasos-detail {\n    order: -1;\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-list-card {\n    padding: 0.2rem 0.5rem 0.4rem;\n  }\n\n  .petasos-event,\n  .petasos-split-open .petasos-event {\n    grid-template-columns: minmax(0, 1fr) 1rem;\n    gap: 0.3rem 0.5rem;\n    padding: 0.6rem 0.4rem;\n  }\n\n  .petasos-event .petasos-event-what,\n  .petasos-split-open .petasos-event-what {\n    grid-column: 1;\n    grid-row: 1;\n  }\n\n  .petasos-event .petasos-event-outcome,\n  .petasos-split-open .petasos-event-outcome {\n    grid-column: 1;\n    grid-row: 2;\n    justify-self: start;\n  }\n\n  .petasos-event .petasos-event-when,\n  .petasos-split-open .petasos-event-when {\n    grid-column: 1;\n    grid-row: 3;\n  }\n\n  .petasos-event .petasos-event-severity,\n  .petasos-split-open .petasos-event-severity {\n    display: none;\n  }\n\n  .petasos-event .petasos-chevron,\n  .petasos-split-open .petasos-chevron {\n    grid-column: 2;\n    grid-row: 1 / span 3;\n    align-self: center;\n  }\n\n  .petasos-event-when .petasos-block {\n    display: inline;\n    margin-right: 0.5rem;\n  }\n}\n\n.petasos-busy {\n  opacity: 0.7;\n  cursor: progress;\n}\n\n.petasos-compare-note {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-section-pick {\n  display: none;\n}\n\n@media (max-width: 700px) {\n  .petasos-section-pick {\n    display: flex;\n  }\n\n  .petasos-settings-body > .petasos-sections {\n    display: none;\n  }\n}\n\n@media (max-width: 560px) {\n  .petasos-version {\n    display: none;\n  }\n\n  /* Choices wrap into even cells instead of a ragged second row. */\n  .petasos-choose .petasos-segmented {\n    display: grid;\n    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));\n    width: 100%;\n  }\n\n  .petasos-event,\n  .petasos-split-open .petasos-event {\n    grid-template-columns: auto minmax(0, 1fr) 1rem;\n  }\n\n  .petasos-event .petasos-event-what,\n  .petasos-split-open .petasos-event-what,\n  .petasos-event .petasos-event-when,\n  .petasos-split-open .petasos-event-when {\n    grid-column: 1 / span 2;\n  }\n\n  .petasos-event .petasos-event-severity,\n  .petasos-split-open .petasos-event-severity {\n    display: block;\n    grid-column: 2;\n    grid-row: 2;\n    justify-self: start;\n    align-self: center;\n  }\n\n  .petasos-event .petasos-chevron,\n  .petasos-split-open .petasos-chevron {\n    grid-column: 3;\n  }\n}\n\n.petasos-event-explain {\n  font-size: 0.875rem;\n  color: var(--petasos-secondary);\n}\n\n.petasos-field-help {\n  max-width: 46rem;\n}\n\n@media (max-width: 560px) {\n  .petasos-trial-grid {\n    grid-template-columns: minmax(0, 1fr);\n  }\n\n  /* Tabs first, then one row for the protection state, freshness and Refresh. */\n  .petasos-topbar-main,\n  .petasos-topbar-side {\n    display: contents;\n  }\n\n  .petasos-viewtabs {\n    flex-basis: 100%;\n  }\n\n  .petasos-topbar {\n    justify-content: flex-start;\n    gap: 0.4rem 0.9rem;\n  }\n\n  .petasos-choose .petasos-segmented {\n    gap: 1px;\n    border: 0;\n    background: none;\n  }\n\n  .petasos-choose .petasos-segment {\n    border: 1px solid var(--petasos-control-line);\n    min-height: 2.5rem;\n  }\n}\n\n@media (max-width: 760px) {\n  .petasos-setup-grid {\n    grid-template-columns: minmax(0, 1fr);\n  }\n}\n\n@media (max-width: 560px) {\n  /* The four view tabs share the row; the outline ends where they do. */\n  .petasos-viewtabs {\n    display: grid;\n    grid-template-columns: repeat(4, minmax(0, 1fr));\n  }\n\n  .petasos-viewtabs .petasos-segment {\n    display: flex;\n    justify-content: center;\n    padding-left: 0.25rem;\n    padding-right: 0.25rem;\n    text-align: center;\n  }\n\n  .petasos-listbar {\n    gap: 0.4rem 1rem;\n  }\n\n  .petasos-listbar > .petasos-status,\n  .petasos-listbar > .petasos-integrity {\n    margin-top: 0;\n  }\n}\n";
 
   (function addStyle() {
     if (document.getElementById("petasos-tab-style")) return;
@@ -848,43 +858,59 @@
     return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
   }
 
-  function setIn(tree, path, value) {
+  function reservedKey(key) {
+    return key === "__proto__" || key === "constructor" || key === "prototype";
+  }
+
+  function pathParts(path) {
     var parts = path.split(".");
+    return parts.some(reservedKey) ? null : parts;
+  }
+
+  function own(node, key) {
+    return Object.prototype.hasOwnProperty.call(node, key);
+  }
+
+  function putOwn(node, key, value) {
+    Object.defineProperty(node, key, { value: value, enumerable: true, configurable: true, writable: true });
+  }
+
+  function setIn(tree, path, value) {
+    var parts = pathParts(path);
+    if (!parts) return;
     var node = tree;
     for (var i = 0; i < parts.length - 1; i += 1) {
-      if (!node[parts[i]] || typeof node[parts[i]] !== "object" || Array.isArray(node[parts[i]])) {
-        node[parts[i]] = {};
-      }
+      if (!own(node, parts[i]) || !isPlain(node[parts[i]])) putOwn(node, parts[i], Object.create(null));
       node = node[parts[i]];
     }
-    node[parts[parts.length - 1]] = value;
+    putOwn(node, parts[parts.length - 1], value);
   }
 
   function removeIn(tree, path) {
-    var parts = path.split(".");
+    var parts = pathParts(path);
+    if (!parts) return;
     var trail = [];
     var node = tree;
     for (var i = 0; i < parts.length - 1; i += 1) {
-      if (!node || typeof node !== "object") return;
+      if (!node || typeof node !== "object" || !own(node, parts[i])) return;
       trail.push([node, parts[i]]);
       node = node[parts[i]];
     }
-    if (!node || typeof node !== "object") return;
+    if (!node || typeof node !== "object" || !own(node, parts[parts.length - 1])) return;
     delete node[parts[parts.length - 1]];
     for (var j = trail.length - 1; j >= 0; j -= 1) {
       var parent = trail[j][0];
       var key = trail[j][1];
-      if (parent[key] && typeof parent[key] === "object" && !Object.keys(parent[key]).length) {
-        delete parent[key];
-      }
+      if (parent[key] && typeof parent[key] === "object" && !Object.keys(parent[key]).length) delete parent[key];
     }
   }
 
   function hasIn(tree, path) {
     var node = tree;
-    var parts = path.split(".");
+    var parts = pathParts(path);
+    if (!parts) return false;
     for (var i = 0; i < parts.length; i += 1) {
-      if (!node || typeof node !== "object" || !(parts[i] in node)) return false;
+      if (!node || typeof node !== "object" || !own(node, parts[i])) return false;
       node = node[parts[i]];
     }
     return true;
@@ -892,9 +918,10 @@
 
   function getIn(tree, path) {
     var node = tree;
-    var parts = path.split(".");
+    var parts = pathParts(path);
+    if (!parts) return undefined;
     for (var i = 0; i < parts.length; i += 1) {
-      if (!node || typeof node !== "object") return undefined;
+      if (!node || typeof node !== "object" || !own(node, parts[i])) return undefined;
       node = node[parts[i]];
     }
     return node;
@@ -1021,6 +1048,7 @@
         event.tool || "",
         (event.outcome && event.outcome.code) || "",
         String(event.severity || "").toLowerCase(),
+        (event.integrity && event.integrity.status) || "",
       ].join("|");
       if (last && last.key === key) {
         last.events.push(event);
@@ -1103,7 +1131,7 @@
   // The schema's setting paths, as a lookup. `rows` is a settings body's `settings`.
   function knownPaths(rows) {
     if (!rows) return null;
-    var known = {};
+    var known = Object.create(null);
     rows.forEach(function (row) {
       known[row.path] = true;
     });
@@ -1150,7 +1178,7 @@
   // A write whose answer is lost says nothing about whether it happened, so the
   // settings are read back and the result is reported as what that reading shows.
   function settleWrite(failure, held) {
-    if (!unknownOutcome(failure)) {
+    if (!unknownOutcome(failure) || failure.code === "restore_failed" || failure.code === "unreadable") {
       failure.outcome = "refused";
       throw failure;
     }
@@ -1646,7 +1674,8 @@
     var pending = pendingState[0];
     var setPending = pendingState[1];
     var previewState = useState(null);
-    var previewed = previewState[0];
+    var previewKey = JSON.stringify([pending, catalog.stored]);
+    var previewed = previewState[0] && previewState[0].key === previewKey ? previewState[0].body : null;
     var busyState = useState(false);
     var retryState = useState(0);
     var locked = catalog.locked || {};
@@ -1667,16 +1696,16 @@
         previewState[1](null);
         call("/settings/preview", { method: "POST", body: pending })
           .then(function (body) {
-            if (live) previewState[1](body);
+            if (live) previewState[1]({ key: previewKey, body: body });
           })
           .catch(function (failure) {
-            if (live) previewState[1]({ failure: failure });
+            if (live) previewState[1]({ key: previewKey, body: { failure: failure } });
           });
         return function () {
           live = false;
         };
       },
-      [JSON.stringify(pending), retryState[0]]
+      [previewKey, retryState[0]]
     );
 
     function choose(kind, name) {
@@ -1688,6 +1717,7 @@
     }
 
     function apply(extra) {
+      if (!pending || !previewed || previewed.failure || !previewed.valid || busyState[0] || props.saving) return;
       busyState[1](true);
       props
         .onSave(Object.assign({}, pending, extra || {}), "Change the " + (pending.role ? "job" : "strictness"), previewed && previewed.applies)
@@ -1975,7 +2005,7 @@
     var status = props.status;
     var checks = (status.doctor && status.doctor.checks) || [];
     var coverage = status.coverage || { running: [], missing: [] };
-    var byId = {};
+    var byId = Object.create(null);
     coverage.running.concat(coverage.missing).forEach(function (row) {
       byId[row.id] = row;
     });
@@ -2018,7 +2048,7 @@
             fixable
               ? h(
                   Disclosure,
-                  { label: "How to add it", openLabel: "Hide how to add it" },
+                  { id: "petasos-scanner-add-" + row.id, label: "How to add it", openLabel: "Hide how to add it" },
                   info.command
                     ? h(
                         Fragment,
@@ -2534,7 +2564,14 @@
     var signing = props.signing || {};
     var openState = useState(false);
     if (!integrity) return null;
-    if (integrity.mode === "off" && props.secretSet) {
+    if (integrity.mode === "off" && props.secretState === "unknown") {
+      return h(
+        Notice,
+        { tone: "warning", title: "Signing state is not known" },
+        "The profile's secrets could not be read, so this page cannot confirm whether new records are signed."
+      );
+    }
+    if (integrity.mode === "off" && props.secretState === "set") {
       return h(
         Notice,
         { tone: "warning", title: "Signatures cannot be checked" },
@@ -2752,7 +2789,7 @@
                 return { value: figure.code, label: figure.label + " (" + figure.count + ")" };
               })
             )
-            .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: props.word || filters.outcome }] : []),
+            .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: "Your filter: " + filters.outcome }] : []),
           onChange: function (value) {
             if (value === "__current") return;
             var figure = figures.filter(function (item) {
@@ -3056,7 +3093,6 @@
                 onClick: function () {
                   go("tryit", {
                     rule: rule,
-                    sentence: event.rule_sentence || "",
                     direction: event.event_type === "ingest_flagged" ? "inbound" : "outbound",
                   });
                 },
@@ -3101,7 +3137,7 @@
 
   function filtersFromRoute(params) {
     return {
-      range: params.range || "24h",
+      range: RANGES.some(function (range) { return range.value === params.range; }) ? params.range : "24h",
       from: params.from || "",
       to: params.to || "",
       q: params.q || "",
@@ -3131,13 +3167,21 @@
     var filterKey = JSON.stringify(filters);
     var dataState = useState(null);
     var failureState = useState(null);
-    var olderState = useState({ key: filterKey, chunks: [] });
+    var olderState = useState({ reading: null, chunks: [] });
     var loadingMore = useState(false);
     var extraEvent = useState(null);
     var limitState = useState(false);
     var retryState = useState(0);
     var returnTo = useRef("");
     var anchored = useRef(false);
+    var readingRef = useRef(null);
+    var readingFilter = useRef(filterKey);
+    // Invalidate a reading immediately, before any old page can publish after navigation.
+    if (readingFilter.current !== filterKey) {
+      readingFilter.current = filterKey;
+      readingRef.current = null;
+      anchored.current = false;
+    }
     var noteState = useState("");
     var lookupState = useState(0);
     var olderFailureState = useState(null);
@@ -3176,11 +3220,14 @@
         // page under them could drop or repeat events at the seam.
         if (anchored.current || backwards) return null;
         var latest = begin();
+        var reading = {};
+        readingRef.current = reading;
+        loadingMore[1](false);
         var live = requestNow();
         return call("/activity" + query(live)).then(
           function (body) {
             if (!latest()) return;
-            dataState[1]({ key: filterKey, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
+            dataState[1]({ key: filterKey, reading: reading, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
             failureState[1](null);
           },
           function (failure) {
@@ -3195,14 +3242,14 @@
     var data = dataState[0] && dataState[0].key === filterKey ? dataState[0] : null;
     var failure = failureState[0] && failureState[0].key === filterKey ? failureState[0].failure : null;
     var page = data && data.page;
-    var older = olderState[0].key === filterKey ? olderState[0].chunks : [];
-    var olderFailure = olderFailureState[0] && olderFailureState[0].key === filterKey ? olderFailureState[0].failure : null;
+    var older = data && data.reading === readingRef.current && olderState[0].reading === data.reading ? olderState[0].chunks : [];
+    var olderFailure = data && olderFailureState[0] && olderFailureState[0].reading === data.reading ? olderFailureState[0].failure : null;
     if (!older.length && !loadingMore[0] && !olderFailure) anchored.current = false;
 
     function loadOlder() {
       var last = older.length ? older[older.length - 1] : page;
-      if (!last || !last.next_cursor) return;
-      var key = filterKey;
+      if (!last || !last.next_cursor || data.reading !== readingRef.current) return;
+      var reading = data.reading;
       // From here the list is one reading: a refresh already under way must not
       // replace the first page; the cursor keeps older pages within its record boundary.
       anchored.current = true;
@@ -3212,25 +3259,27 @@
       call("/activity" + query(Object.assign({}, data.request, { cursor: last.next_cursor })))
         .then(
           function (body) {
+            if (readingRef.current !== reading) return;
             if (body.cursor_reset) {
               // The record was rotated under the cursor: rows, counts and signatures are all read again.
               reload("The record was rotated while you were reading, so the list was reloaded from the newest event.");
               return;
             }
             olderState[1](function (held) {
-              return { key: key, chunks: (held.key === key ? held.chunks : []).concat([body]) };
+              return { reading: reading, chunks: (held.reading === reading ? held.chunks : []).concat([body]) };
             });
           },
           function (problem) {
+            if (readingRef.current !== reading) return;
             if (problem.code === "record_changed") {
               reload("The record changed while you were reading, so the list was reloaded from the newest event.");
               return;
             }
-            olderFailureState[1]({ key: key, failure: problem });
+            olderFailureState[1]({ reading: reading, failure: problem });
           }
         )
         .finally(function () {
-          loadingMore[1](false);
+          if (readingRef.current === reading) loadingMore[1](false);
         });
     }
 
@@ -3309,7 +3358,10 @@
       go("activity", route);
     }
     function reload(note) {
-      olderState[1]({ key: filterKey, chunks: [] });
+      readingRef.current = null;
+      begin();
+      loadingMore[1](false);
+      olderState[1]({ reading: null, chunks: [] });
       olderFailureState[1](null);
       anchored.current = false;
       noteState[1](note || "");
@@ -3414,7 +3466,6 @@
       h(ActivityFilters, {
         filters: filters,
         options: options,
-        word: params.word,
         onChange: setFilters,
         onRangeInvalid: function (which, bad) {
           badDateState[1](function (held) {
@@ -3499,7 +3550,7 @@
         ? h(IntegrityNotice, {
             integrity: listIntegrity,
             signing: props.status.record_signing,
-            secretSet: Boolean(props.status.secrets && props.status.secrets.session_secret === "set"),
+            secretState: props.detailsCurrent === false ? "unknown" : (props.status.secrets && props.status.secrets.session_secret) || "unknown",
           })
         : null,
       !list
@@ -3636,7 +3687,7 @@
                         },
                         "Try without this rule"
                       ),
-                  h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule, sentence: finding.sentence || "" }); } }, "Rule settings")
+                  h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule }); } }, "Rule settings")
                 )
               : null
           )
@@ -3720,9 +3771,43 @@
     return Array.isArray(value) ? value : [];
   }
 
+  // Trial settings are data; object internals are never setting names.
+  function trialKeyProblem(value) {
+    var pending = [value];
+    while (pending.length) {
+      var node = pending.pop();
+      if (!node || typeof node !== "object") continue;
+      var keys = Object.keys(node);
+      for (var i = 0; i < keys.length; i += 1) {
+        if (reservedKey(keys[i])) return "The key “" + keys[i] + "” cannot be used in trial settings.";
+        if (node[keys[i]] && typeof node[keys[i]] === "object") pending.push(node[keys[i]]);
+      }
+    }
+    return "";
+  }
+
   // What is wrong with trial settings typed as JSON, or "" when they can be used.
-  function trialProblem(parsed) {
+  function trialProblem(parsed, known) {
+    var unsafe = trialKeyProblem(parsed);
+    if (unsafe) return unsafe;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "This needs to be a JSON object, in curly braces.";
+    // Only section keys are paths; dotted entries inside mapping-valued settings stay literal.
+    var maxDepth = known ? Object.keys(known).reduce(function (depth, path) {
+      return Math.max(depth, path.split(".").length);
+    }, 0) : 2;
+    var pending = [{ node: parsed, path: "", depth: 0 }];
+    while (pending.length) {
+      var item = pending.pop();
+      var keys = Object.keys(item.node);
+      for (var i = 0; i < keys.length; i += 1) {
+        var key = keys[i];
+        if (key.indexOf(".") >= 0) return "Write nested settings as nested maps; “" + key + "” is a flat key.";
+        var path = item.path ? item.path + "." + key : key;
+        if (isPlain(item.node[key]) && !(known && known[path]) && item.depth + 1 < maxDepth) {
+          pending.push({ node: item.node[key], path: path, depth: item.depth + 1 });
+        }
+      }
+    }
     var rules = parsed.rules;
     if (rules !== undefined && (!rules || typeof rules !== "object" || Array.isArray(rules))) return "\"rules\" needs to be an object, in curly braces.";
     if (rules && rules.suppress !== undefined) {
@@ -3750,6 +3835,7 @@
     if (!candidate) return [];
     var byPath = rowsByPath(catalog && catalog.settings);
     var names = [];
+    if (typeof candidate.enabled === "boolean") names.push(candidate.enabled ? "protection on" : "protection paused");
     if (candidate.role) names.push(roleLabel(catalog, candidate.role) + " job");
     if (candidate.level) names.push(levelLabel(catalog, candidate.level) + " strictness");
     var overrides = candidate.overrides || {};
@@ -3786,7 +3872,6 @@
     return h(
       Notice,
       { tone: "info", title: "Testing one rule", action: h(Btn, { ghost: true, onClick: props.onClose }, "Close") },
-      props.sentence ? h("p", null, props.sentence) : null,
       h("p", null, h(Ident, { className: "petasos-faint" }, props.rule)),
       h("p", null, "The original text is not kept. Paste it below, then press Check.")
     );
@@ -3822,15 +3907,17 @@
     var advancedState = useState(
       initialCandidate && initialCandidate.overrides ? JSON.stringify(initialCandidate.overrides, null, 2) : ""
     );
-    var advancedErrorState = useState("");
+    var advancedErrorState = useState(initialCandidate ? trialKeyProblem(initialCandidate) || trialProblem(initialCandidate.overrides || {}, knownPaths(catalog && catalog.settings)) : "");
+    var candidateError = candidate ? trialKeyProblem(candidate) || trialProblem(candidate.overrides || {}, knownPaths(catalog && catalog.settings)) : "";
+    var advancedError = advancedErrorState[0] || candidateError;
     var resultState = useState(null);
     var baselineState = useState(null);
     var runningState = useState(false);
     var failureState = useState(null);
     var inputErrorState = useState("");
     var ranState = useState(null); // what was checked, for marking and staleness
-    var sentencesState = useState({});
-    var focusState = useState(params.rule ? { rule: params.rule, sentence: params.sentence || "" } : null);
+    var sentencesState = useState(Object.create(null));
+    var focusState = useState(params.rule ? { rule: params.rule } : null);
     var focus = focusState[0];
     var beginRun = useLatest();
     var examplesFailureState = useState(null);
@@ -3838,6 +3925,7 @@
     var copyState = useState(null);
     var announceState = useState("");
     var showResult = useRef(false);
+    var interacted = useRef(false);
     var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
 
     function current() {
@@ -3865,6 +3953,7 @@
           var list = body.examples || [];
           examplesState[1](list);
           noteState[1](body.check_note || "");
+          if (interacted.current) return;
           if (params.rule) {
             modeState[1]("text");
             textState[1]("");
@@ -3923,10 +4012,11 @@
     }
 
     function run(nextCandidate, given) {
+      interacted.current = true;
       var using = nextCandidate === undefined ? (trialOpenState[0] ? candidate : null) : nextCandidate;
       var input = given || current();
       // With Trial settings chosen and its editor unreadable, nothing runs: not the last trial that parsed, and not a live check passed off as the trial.
-      if (trialOpenState[0] && advancedErrorState[0] && nextCandidate === undefined) {
+      if ((using && (trialKeyProblem(using) || trialProblem(using.overrides || {}, knownPaths(catalog && catalog.settings)))) || (trialOpenState[0] && advancedError && nextCandidate === undefined)) {
         beginRun();
         runningState[1](false);
         resultState[1](null);
@@ -3995,9 +4085,9 @@
 
     function quiet(rule, sentence) {
       // Nothing is built on trial settings that cannot be read; the editor keeps what was typed.
-      if (trialOpenState[0] && advancedErrorState[0]) return;
+      if (trialOpenState[0] && advancedError) return;
       if (sentence) {
-        var known = Object.assign({}, sentencesState[0]);
+        var known = Object.assign(Object.create(null), sentencesState[0]);
         known[rule] = sentence;
         sentencesState[1](known);
       }
@@ -4016,6 +4106,7 @@
     }
 
     function unquiet(rule) {
+      if (trialInvalid) return;
       var next = clone(candidate || {});
       var list = listOf(next.overrides && next.overrides.rules && next.overrides.rules.suppress).filter(function (item) {
         return item !== rule;
@@ -4029,6 +4120,7 @@
     }
 
     function updateCandidate(patch) {
+      interacted.current = true;
       var next = Object.assign({}, candidate || {}, patch);
       Object.keys(next).forEach(function (key) {
         if (next[key] === "" || next[key] === undefined) delete next[key];
@@ -4043,7 +4135,7 @@
     // The trial is kept while Live settings is chosen; it only takes part when Trial settings is.
     var trialOn = trialOpenState[0];
     var active = trialOn ? candidate : null;
-    var trialInvalid = trialOn && Boolean(advancedErrorState[0]);
+    var trialInvalid = trialOn && Boolean(advancedError);
     var stale = Boolean(result && ran && (trialInvalid || ran.signature !== signature(current(), active)));
 
     var trial = trialNames(active, catalog);
@@ -4087,7 +4179,6 @@
       focus
         ? h(RuleFocus, {
             rule: focus.rule,
-            sentence: focus.sentence,
             onClose: function () {
               focusState[1](null);
               go("tryit");
@@ -4105,6 +4196,7 @@
               return { value: example.id, label: example.label };
             }),
             onChange: function (value) {
+              interacted.current = true;
               var example = exampleIn(examples, value);
               if (!example) return;
               load(example);
@@ -4163,6 +4255,7 @@
               { value: "tool", label: "Tool call" },
             ],
             onChange: function (value) {
+              interacted.current = true;
               modeState[1](value);
               exampleState[1]("");
             },
@@ -4180,6 +4273,7 @@
                 value: textState[0],
                 placeholder: focus ? "Paste the text here" : undefined,
                 onChange: function (e) {
+                  interacted.current = true;
                   textState[1](e.target.value);
                   exampleState[1]("");
                 },
@@ -4192,7 +4286,7 @@
                   { value: "inbound", label: "Coming in: a tool result, page or file the agent reads" },
                   { value: "outbound", label: "Going out: text the agent writes into a tool call" },
                 ],
-                onChange: directionState[1],
+                onChange: function (value) { interacted.current = true; directionState[1](value); },
               })
             )
           : h(
@@ -4204,6 +4298,7 @@
                 value: toolState[0],
                 "aria-describedby": "petasos-try-tool-help",
                 onChange: function (e) {
+                  interacted.current = true;
                   toolState[1](e.target.value);
                   exampleState[1]("");
                 },
@@ -4217,6 +4312,7 @@
                 value: argsState[0],
                 "aria-describedby": "petasos-try-args-help",
                 onChange: function (e) {
+                  interacted.current = true;
                   argsState[1](e.target.value);
                   exampleState[1]("");
                 },
@@ -4527,7 +4623,7 @@
                         h("span", { className: "petasos-block" }, sentences[rule] || lastPart(rule)),
                         h(Ident, { className: "petasos-faint" }, rule)
                       ),
-                      h(Btn, { outlined: true, onClick: function () { unquiet(rule); }, "aria-label": "Turn " + rule + " back on" }, "Turn back on")
+                      h(Btn, { outlined: true, disabled: trialInvalid, onClick: function () { unquiet(rule); }, "aria-label": "Turn " + rule + " back on" }, "Turn back on")
                     );
                   })
                 )
@@ -4544,17 +4640,18 @@
             h(
               "p",
               { className: "petasos-help", id: "petasos-try-overrides-help" },
-              'Keys are setting paths, as shown in Settings. For example {"rules": {"confidence_floor": 0.8}}.'
+              'Write nested settings as nested maps. For example {"rules": {"confidence_floor": 0.8}}.'
             ),
             h("textarea", {
               id: "petasos-try-overrides",
               className: "petasos-textarea petasos-mono-area",
               rows: 7,
-              "aria-invalid": advancedErrorState[0] ? "true" : undefined,
-              "aria-describedby": "petasos-try-overrides-help" + (advancedErrorState[0] ? " petasos-try-overrides-error" : ""),
+              "aria-invalid": advancedError ? "true" : undefined,
+              "aria-describedby": "petasos-try-overrides-help" + (advancedError ? " petasos-try-overrides-error" : ""),
               placeholder: '{"rules": {"confidence_floor": 0.8}}',
               value: advancedState[0],
               onChange: function (e) {
+                interacted.current = true;
                 var text = e.target.value;
                 advancedState[1](text);
                 if (!text.trim()) {
@@ -4568,7 +4665,7 @@
                 } catch (_e) {
                   parsed = undefined;
                 }
-                var wrong = parsed === undefined ? "This is not valid JSON yet." : trialProblem(parsed);
+                var wrong = parsed === undefined ? "This is not valid JSON yet." : trialProblem(parsed, knownPaths(catalog && catalog.settings));
                 if (wrong) {
                   advancedErrorState[1](wrong + " Until it is fixed, nothing is checked or copied with these trial settings.");
                   return;
@@ -4577,7 +4674,7 @@
                 advancedErrorState[1]("");
               },
             }),
-            advancedErrorState[0] ? h("p", { className: "petasos-field-error", id: "petasos-try-overrides-error", role: "alert" }, advancedErrorState[0]) : null
+            advancedError ? h("p", { className: "petasos-field-error", id: "petasos-try-overrides-error", role: "alert" }, advancedError) : null
           ),
           checkRow,
           candidate
@@ -4749,6 +4846,12 @@
     var rowsState = useState(function () {
       return fromValue(props.value);
     });
+    // Uncommitted rows leave with this editor; their validation must leave too.
+    useEffect(function () {
+      return function () {
+        if (props.onProblem) props.onProblem(null);
+      };
+    }, []);
     var entries = rowsState[0];
     var hasSaved = entries.some(function (entry) {
       return entry.saved;
@@ -4760,7 +4863,7 @@
       return name && names.indexOf(name) !== index;
     });
     function toValue(list) {
-      var out = {};
+      var out = Object.create(null);
       list.forEach(function (entry) {
         var key = entry.key.trim();
         if (!key) return;
@@ -4793,7 +4896,7 @@
     );
     function update(list) {
       rowsState[1](list);
-      var seen = {};
+      var seen = Object.create(null);
       var clash = list.some(function (entry) {
         var name = entry.key.trim();
         if (!name) return false;
@@ -5142,7 +5245,7 @@
       {
         className: "petasos-rule-helper",
         title: "Rule",
-        description: props.sentence || "The settings below decide what this rule does.",
+        description: "The settings below decide what this rule does.",
         actions: h(Btn, { ghost: true, onClick: props.onClose }, "Close"),
       },
       h(KeyValues, {
@@ -5165,7 +5268,7 @@
           LinkButton,
           {
             onClick: function () {
-              var route = { rule: rule, sentence: props.sentence || "" };
+              var route = { rule: rule };
               if (props.dirty && props.testable) route.settings = JSON.stringify(draftBody(props.draft));
               go("tryit", route);
             },
@@ -5334,7 +5437,7 @@
     useEffect(
       function () {
         setTexts(function (held) {
-          var kept = {};
+          var kept = Object.create(null);
           Object.keys(held).forEach(function (path) {
             if (hasIn(draft.overrides, path) || localErrorsState[0][path]) kept[path] = held[path];
           });
@@ -5408,11 +5511,11 @@
             return Object.assign({}, row, { value: getIn(draft.overrides, row.path), origin: "override" });
           });
     var savedBy = rowsByPath(savedRows);
-    var changeBy = {};
+    var changeBy = Object.create(null);
     ((previewCurrent && preview.changes) || []).forEach(function (change) {
       changeBy[change.path] = change;
     });
-    var problems = {};
+    var problems = Object.create(null);
     ((previewCurrent && preview.problems) || []).forEach(function (problem) {
       problems[String(problem.path).replace(/^overrides\./, "")] = problem.message;
     });
@@ -5568,9 +5671,9 @@
       if (!search) return true;
       return (row.path + " " + row.help + " " + rowLabel(row)).toLowerCase().indexOf(search) >= 0;
     }
-    var counts = {};
-    var changed = {};
-    var hidden = {};
+    var counts = Object.create(null);
+    var changed = Object.create(null);
+    var hidden = Object.create(null);
     rows.forEach(function (row) {
       var top = topOf(row);
       if (visible(row)) counts[top] = (counts[top] || 0) + 1;
@@ -5668,6 +5771,9 @@
       return row.origin === "override";
     }).length;
     var secrets = catalog.secrets || {};
+    var statusSecrets = props.status.secrets || {};
+    var sessionSecret = statusSecrets.session_secret === "unknown" ? "unknown" : secrets.session_secret;
+    var hashKey = statusSecrets.hash_key === "unknown" ? "unknown" : secrets.hash_key;
     var sessionCheck = props.detailsCurrent && ((props.status.doctor && props.status.doctor.checks) || []).filter(function (check) {
       return check.id === "session_secret";
     })[0];
@@ -5756,15 +5862,17 @@
             "Session secret",
             !props.detailsCurrent
               ? "The current signing state could not be confirmed. Check the protection state again."
-              : secrets.session_secret !== "set"
-                ? "Not set. Activity records are not signed."
-                : props.status.record_signing && props.status.record_signing.signed
+              : sessionSecret !== "set" && sessionSecret !== "unset"
+                ? "Not known. The profile's secrets could not be read."
+                : sessionSecret === "unset"
+                  ? "Not set. Activity records are not signed."
+                  : props.status.record_signing && props.status.record_signing.signed
                   ? "Set and usable. New activity records are signed; Activity shows whether each one still matches."
                   : sessionCheck && (sessionCheck.status === "warn" || sessionCheck.status === "fail")
                     ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
                     : "Set. Petasos has not confirmed whether it can sign new activity records.",
           ],
-          ["Hash key", secrets.hash_key === "set" ? "Set." : "Not set. Only needed to hide personal details as fingerprints."],
+          ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The profile’s secrets could not be read."],
         ],
       }),
       h("p", { className: "petasos-help" }, "The session secret and hash key live in the profile's .env file and are never shown here."),
@@ -5991,7 +6099,6 @@
             draftInvalid: invalid,
             testable: previewCurrent && !invalid,
             stored: stored,
-            sentence: params.sentence,
             disabled: lockedAll,
             onQuiet: quietRule,
             onLower: lowerRule,
@@ -6194,8 +6301,8 @@
       code: "unconfirmed",
       tone: "warning",
       word: "Unconfirmed",
-      title: "Petasos did not confirm the last change",
-      reason:
+      title: pending.reason ? "The saved protection state is not known" : "Petasos did not confirm the last change",
+      reason: pending.reason ||
         "This page cannot tell whether “" +
         pending.what +
         "” took effect. The last state it read was “" +
@@ -6329,11 +6436,17 @@
     var beginStatus = useLatest();
     var beginCatalog = useLatest();
 
+    function markSettingsUnknown(failure, what) {
+      if (failure.code !== "unreadable" && failure.code !== "restore_failed") return;
+      pendingRef.current = { what: what || "Read the saved settings", reason: failure.message };
+      pendingState[1](pendingRef.current);
+    }
+
     function readStatus() {
       var latest = beginStatus();
       return call("/status").then(
         function (body) {
-          if (!latest()) return false;
+          if (!latest()) return null;
           statusState[1](body);
           failureState[1](null);
           checkedState[1](Date.now());
@@ -6341,7 +6454,8 @@
           return true;
         },
         function (failure) {
-          if (latest()) failureState[1](failure);
+          if (!latest()) return null;
+          failureState[1](failure);
           return false;
         }
       );
@@ -6357,20 +6471,24 @@
           return true;
         },
         function (failure) {
-          if (latest()) catalogFailureState[1](failure);
+          if (latest()) {
+            catalogFailureState[1](failure);
+            markSettingsUnknown(failure);
+          }
           return false;
         }
       );
     }
     // Both reads, started now. Only this clears an unconfirmed change.
     function reconcile() {
+      var pendingAtStart = pendingRef.current;
       checkingState[1](true);
       refreshState[1](function (n) {
         return n + 1;
       });
       return Promise.all([readStatus(), readCatalog()]).then(function (read) {
         checkingState[1](false);
-        if (!read[0] || !read[1]) return false;
+        if (!read[0] || !read[1] || pendingRef.current !== pendingAtStart) return false;
         pendingRef.current = null;
         pendingState[1](null);
         problemState[1](function (problem) {
@@ -6447,15 +6565,13 @@
         staleState[1](null);
         return Promise.resolve(true);
       }
-      var readAt = checkedState[0];
-      return readStatus().then(function (read) {
-        if (!read) staleState[1]({ readAt: readAt });
-        return read;
-      });
+      // A superseding read may still be pending. Only an accepted answer clears this.
+      staleState[1]({ readAt: checkedState[0] });
+      return readStatus();
     }
 
     // Every write goes through here, one at a time. `run` performs it; `what`
-    // names it for the person. A refusal tied to one field is left to the caller.
+    // names it for the person. Refusals stay visible here, even when a field also marks them.
     // `sent`, when given, is the draft body this write carries: once saved, those
     // values leave the draft, and anything staged since stays.
     function write(run, what, notes, sent, payload) {
@@ -6485,8 +6601,9 @@
             pendingRef.current = { what: what };
             pendingState[1](pendingRef.current);
           }
+          markSettingsUnknown(failure, what);
           // The reason stays on the page until dismissed; a toast would vanish with it.
-          if (!failure.path) problemState[1](failure);
+          problemState[1](failure);
           if (failure.settings) onSaved(failure.settings);
           throw failure;
         })

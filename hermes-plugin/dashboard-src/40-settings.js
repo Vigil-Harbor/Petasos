@@ -93,6 +93,12 @@ function MappingRows(props) {
   var rowsState = useState(function () {
     return fromValue(props.value);
   });
+  // Uncommitted rows leave with this editor; their validation must leave too.
+  useEffect(function () {
+    return function () {
+      if (props.onProblem) props.onProblem(null);
+    };
+  }, []);
   var entries = rowsState[0];
   var hasSaved = entries.some(function (entry) {
     return entry.saved;
@@ -104,7 +110,7 @@ function MappingRows(props) {
     return name && names.indexOf(name) !== index;
   });
   function toValue(list) {
-    var out = {};
+    var out = Object.create(null);
     list.forEach(function (entry) {
       var key = entry.key.trim();
       if (!key) return;
@@ -137,7 +143,7 @@ function MappingRows(props) {
   );
   function update(list) {
     rowsState[1](list);
-    var seen = {};
+    var seen = Object.create(null);
     var clash = list.some(function (entry) {
       var name = entry.key.trim();
       if (!name) return false;
@@ -486,7 +492,7 @@ function RuleHelper(props) {
     {
       className: "petasos-rule-helper",
       title: "Rule",
-      description: props.sentence || "The settings below decide what this rule does.",
+      description: "The settings below decide what this rule does.",
       actions: h(Btn, { ghost: true, onClick: props.onClose }, "Close"),
     },
     h(KeyValues, {
@@ -509,7 +515,7 @@ function RuleHelper(props) {
         LinkButton,
         {
           onClick: function () {
-            var route = { rule: rule, sentence: props.sentence || "" };
+            var route = { rule: rule };
             if (props.dirty && props.testable) route.settings = JSON.stringify(draftBody(props.draft));
             go("tryit", route);
           },
@@ -678,7 +684,7 @@ function Settings(props) {
   useEffect(
     function () {
       setTexts(function (held) {
-        var kept = {};
+        var kept = Object.create(null);
         Object.keys(held).forEach(function (path) {
           if (hasIn(draft.overrides, path) || localErrorsState[0][path]) kept[path] = held[path];
         });
@@ -752,11 +758,11 @@ function Settings(props) {
           return Object.assign({}, row, { value: getIn(draft.overrides, row.path), origin: "override" });
         });
   var savedBy = rowsByPath(savedRows);
-  var changeBy = {};
+  var changeBy = Object.create(null);
   ((previewCurrent && preview.changes) || []).forEach(function (change) {
     changeBy[change.path] = change;
   });
-  var problems = {};
+  var problems = Object.create(null);
   ((previewCurrent && preview.problems) || []).forEach(function (problem) {
     problems[String(problem.path).replace(/^overrides\./, "")] = problem.message;
   });
@@ -912,9 +918,9 @@ function Settings(props) {
     if (!search) return true;
     return (row.path + " " + row.help + " " + rowLabel(row)).toLowerCase().indexOf(search) >= 0;
   }
-  var counts = {};
-  var changed = {};
-  var hidden = {};
+  var counts = Object.create(null);
+  var changed = Object.create(null);
+  var hidden = Object.create(null);
   rows.forEach(function (row) {
     var top = topOf(row);
     if (visible(row)) counts[top] = (counts[top] || 0) + 1;
@@ -1012,6 +1018,9 @@ function Settings(props) {
     return row.origin === "override";
   }).length;
   var secrets = catalog.secrets || {};
+  var statusSecrets = props.status.secrets || {};
+  var sessionSecret = statusSecrets.session_secret === "unknown" ? "unknown" : secrets.session_secret;
+  var hashKey = statusSecrets.hash_key === "unknown" ? "unknown" : secrets.hash_key;
   var sessionCheck = props.detailsCurrent && ((props.status.doctor && props.status.doctor.checks) || []).filter(function (check) {
     return check.id === "session_secret";
   })[0];
@@ -1100,15 +1109,17 @@ function Settings(props) {
           "Session secret",
           !props.detailsCurrent
             ? "The current signing state could not be confirmed. Check the protection state again."
-            : secrets.session_secret !== "set"
-              ? "Not set. Activity records are not signed."
-              : props.status.record_signing && props.status.record_signing.signed
+            : sessionSecret !== "set" && sessionSecret !== "unset"
+              ? "Not known. The profile's secrets could not be read."
+              : sessionSecret === "unset"
+                ? "Not set. Activity records are not signed."
+                : props.status.record_signing && props.status.record_signing.signed
                 ? "Set and usable. New activity records are signed; Activity shows whether each one still matches."
                 : sessionCheck && (sessionCheck.status === "warn" || sessionCheck.status === "fail")
                   ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
                   : "Set. Petasos has not confirmed whether it can sign new activity records.",
         ],
-        ["Hash key", secrets.hash_key === "set" ? "Set." : "Not set. Only needed to hide personal details as fingerprints."],
+        ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The profile’s secrets could not be read."],
       ],
     }),
     h("p", { className: "petasos-help" }, "The session secret and hash key live in the profile's .env file and are never shown here."),
@@ -1335,7 +1346,6 @@ function Settings(props) {
           draftInvalid: invalid,
           testable: previewCurrent && !invalid,
           stored: stored,
-          sentence: params.sentence,
           disabled: lockedAll,
           onQuiet: quietRule,
           onLower: lowerRule,

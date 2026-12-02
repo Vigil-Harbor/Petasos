@@ -123,11 +123,15 @@ function readRoute() {
   var raw = (window.location.hash || "").replace(/^#/, "");
   var parts = raw.split("?");
   var view = VIEWS.indexOf(parts[0]) >= 0 ? parts[0] : "overview";
-  var params = {};
+  var params = Object.create(null);
   if (parts[1]) {
     parts[1].split("&").forEach(function (pair) {
       var kv = pair.split("=");
-      if (kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || "");
+      try {
+        if (kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || "");
+      } catch (_e) {
+        // Ignore this pair; valid parameters still choose the view and its filters.
+      }
     });
   }
   return { view: view, params: params };
@@ -208,7 +212,7 @@ function levelLabel(catalog, name) {
 }
 
 function rowsByPath(rows) {
-  var found = {};
+  var found = Object.create(null);
   (rows || []).forEach(function (row) {
     found[row.path] = row;
   });
@@ -216,7 +220,7 @@ function rowsByPath(rows) {
 }
 
 function sectionsByPath(catalog) {
-  var found = {};
+  var found = Object.create(null);
   ((catalog && catalog.sections) || []).forEach(function (item) {
     found[item.path] = item;
   });
@@ -571,6 +575,7 @@ function Ident(props) {
 
 function CopyButton(props) {
   var doneState = useState(false);
+  var failedState = useState(false);
   return h(
     "button",
     {
@@ -579,8 +584,12 @@ function CopyButton(props) {
       "aria-label": props.label || "Copy",
       title: props.label || "Copy",
       onClick: function () {
+        doneState[1](false);
+        failedState[1](false);
         var text = String(props.value || "");
-        var write = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+        var write = Promise.resolve().then(function () {
+          return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+        });
         write
           .then(function () {
             doneState[1](true);
@@ -588,11 +597,11 @@ function CopyButton(props) {
               doneState[1](false);
             }, 1500);
           })
-          .catch(function () {});
+          .catch(function () { failedState[1](true); });
       },
     },
     h(Icon, { name: "copy", size: 14 }),
-    h("span", { className: "petasos-copy-text" }, doneState[0] ? "Copied" : "Copy")
+    h("span", { className: "petasos-copy-text", role: "status" }, failedState[0] ? "Copy failed. Select and copy the displayed text." : doneState[0] ? "Copied" : "Copy")
   );
 }
 
@@ -637,6 +646,7 @@ function Segmented(props) {
   var values = props.options.map(function (option) {
     return option.value;
   });
+  var anyActive = values.indexOf(props.value) >= 0;
   var prefix = (props.id || "petasos-seg") + "-";
   return h(
     "div",
@@ -657,7 +667,7 @@ function Segmented(props) {
           type: "button",
           role: "radio",
           "aria-checked": active,
-          tabIndex: active || (props.value === undefined && option === props.options[0]) ? 0 : -1,
+          tabIndex: active || (!anyActive && option === props.options[0]) ? 0 : -1,
           disabled: props.disabled,
           className: cn("petasos-segment", active && "petasos-segment-on"),
           onClick: function () {

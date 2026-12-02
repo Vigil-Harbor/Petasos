@@ -168,7 +168,14 @@ function IntegrityNotice(props) {
   var signing = props.signing || {};
   var openState = useState(false);
   if (!integrity) return null;
-  if (integrity.mode === "off" && props.secretSet) {
+  if (integrity.mode === "off" && props.secretState === "unknown") {
+    return h(
+      Notice,
+      { tone: "warning", title: "Signing state is not known" },
+      "The profile's secrets could not be read, so this page cannot confirm whether new records are signed."
+    );
+  }
+  if (integrity.mode === "off" && props.secretState === "set") {
     return h(
       Notice,
       { tone: "warning", title: "Signatures cannot be checked" },
@@ -386,7 +393,7 @@ function ActivityFilters(props) {
               return { value: figure.code, label: figure.label + " (" + figure.count + ")" };
             })
           )
-          .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: props.word || filters.outcome }] : []),
+          .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: "Your filter: " + filters.outcome }] : []),
         onChange: function (value) {
           if (value === "__current") return;
           var figure = figures.filter(function (item) {
@@ -690,7 +697,6 @@ function EventDetail(props) {
               onClick: function () {
                 go("tryit", {
                   rule: rule,
-                  sentence: event.rule_sentence || "",
                   direction: event.event_type === "ingest_flagged" ? "inbound" : "outbound",
                 });
               },
@@ -735,7 +741,7 @@ function EventDetail(props) {
 
 function filtersFromRoute(params) {
   return {
-    range: params.range || "24h",
+    range: RANGES.some(function (range) { return range.value === params.range; }) ? params.range : "24h",
     from: params.from || "",
     to: params.to || "",
     q: params.q || "",
@@ -765,13 +771,21 @@ function Activity(props) {
   var filterKey = JSON.stringify(filters);
   var dataState = useState(null);
   var failureState = useState(null);
-  var olderState = useState({ key: filterKey, chunks: [] });
+  var olderState = useState({ reading: null, chunks: [] });
   var loadingMore = useState(false);
   var extraEvent = useState(null);
   var limitState = useState(false);
   var retryState = useState(0);
   var returnTo = useRef("");
   var anchored = useRef(false);
+  var readingRef = useRef(null);
+  var readingFilter = useRef(filterKey);
+  // Invalidate a reading immediately, before any old page can publish after navigation.
+  if (readingFilter.current !== filterKey) {
+    readingFilter.current = filterKey;
+    readingRef.current = null;
+    anchored.current = false;
+  }
   var noteState = useState("");
   var lookupState = useState(0);
   var olderFailureState = useState(null);
@@ -810,11 +824,14 @@ function Activity(props) {
       // page under them could drop or repeat events at the seam.
       if (anchored.current || backwards) return null;
       var latest = begin();
+      var reading = {};
+      readingRef.current = reading;
+      loadingMore[1](false);
       var live = requestNow();
       return call("/activity" + query(live)).then(
         function (body) {
           if (!latest()) return;
-          dataState[1]({ key: filterKey, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
+          dataState[1]({ key: filterKey, reading: reading, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
           failureState[1](null);
         },
         function (failure) {
@@ -829,14 +846,14 @@ function Activity(props) {
   var data = dataState[0] && dataState[0].key === filterKey ? dataState[0] : null;
   var failure = failureState[0] && failureState[0].key === filterKey ? failureState[0].failure : null;
   var page = data && data.page;
-  var older = olderState[0].key === filterKey ? olderState[0].chunks : [];
-  var olderFailure = olderFailureState[0] && olderFailureState[0].key === filterKey ? olderFailureState[0].failure : null;
+  var older = data && data.reading === readingRef.current && olderState[0].reading === data.reading ? olderState[0].chunks : [];
+  var olderFailure = data && olderFailureState[0] && olderFailureState[0].reading === data.reading ? olderFailureState[0].failure : null;
   if (!older.length && !loadingMore[0] && !olderFailure) anchored.current = false;
 
   function loadOlder() {
     var last = older.length ? older[older.length - 1] : page;
-    if (!last || !last.next_cursor) return;
-    var key = filterKey;
+    if (!last || !last.next_cursor || data.reading !== readingRef.current) return;
+    var reading = data.reading;
     // From here the list is one reading: a refresh already under way must not
     // replace the first page; the cursor keeps older pages within its record boundary.
     anchored.current = true;
@@ -846,25 +863,27 @@ function Activity(props) {
     call("/activity" + query(Object.assign({}, data.request, { cursor: last.next_cursor })))
       .then(
         function (body) {
+          if (readingRef.current !== reading) return;
           if (body.cursor_reset) {
             // The record was rotated under the cursor: rows, counts and signatures are all read again.
             reload("The record was rotated while you were reading, so the list was reloaded from the newest event.");
             return;
           }
           olderState[1](function (held) {
-            return { key: key, chunks: (held.key === key ? held.chunks : []).concat([body]) };
+            return { reading: reading, chunks: (held.reading === reading ? held.chunks : []).concat([body]) };
           });
         },
         function (problem) {
+          if (readingRef.current !== reading) return;
           if (problem.code === "record_changed") {
             reload("The record changed while you were reading, so the list was reloaded from the newest event.");
             return;
           }
-          olderFailureState[1]({ key: key, failure: problem });
+          olderFailureState[1]({ reading: reading, failure: problem });
         }
       )
       .finally(function () {
-        loadingMore[1](false);
+        if (readingRef.current === reading) loadingMore[1](false);
       });
   }
 
@@ -943,7 +962,10 @@ function Activity(props) {
     go("activity", route);
   }
   function reload(note) {
-    olderState[1]({ key: filterKey, chunks: [] });
+    readingRef.current = null;
+    begin();
+    loadingMore[1](false);
+    olderState[1]({ reading: null, chunks: [] });
     olderFailureState[1](null);
     anchored.current = false;
     noteState[1](note || "");
@@ -1048,7 +1070,6 @@ function Activity(props) {
     h(ActivityFilters, {
       filters: filters,
       options: options,
-      word: params.word,
       onChange: setFilters,
       onRangeInvalid: function (which, bad) {
         badDateState[1](function (held) {
@@ -1133,7 +1154,7 @@ function Activity(props) {
       ? h(IntegrityNotice, {
           integrity: listIntegrity,
           signing: props.status.record_signing,
-          secretSet: Boolean(props.status.secrets && props.status.secrets.session_secret === "set"),
+          secretState: props.detailsCurrent === false ? "unknown" : (props.status.secrets && props.status.secrets.session_secret) || "unknown",
         })
       : null,
     !list

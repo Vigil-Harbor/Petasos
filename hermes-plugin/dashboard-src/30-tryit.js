@@ -90,7 +90,7 @@ function FindingList(props) {
                       },
                       "Try without this rule"
                     ),
-                h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule, sentence: finding.sentence || "" }); } }, "Rule settings")
+                h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule }); } }, "Rule settings")
               )
             : null
         )
@@ -174,9 +174,43 @@ function listOf(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// Trial settings are data; object internals are never setting names.
+function trialKeyProblem(value) {
+  var pending = [value];
+  while (pending.length) {
+    var node = pending.pop();
+    if (!node || typeof node !== "object") continue;
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i += 1) {
+      if (reservedKey(keys[i])) return "The key “" + keys[i] + "” cannot be used in trial settings.";
+      if (node[keys[i]] && typeof node[keys[i]] === "object") pending.push(node[keys[i]]);
+    }
+  }
+  return "";
+}
+
 // What is wrong with trial settings typed as JSON, or "" when they can be used.
-function trialProblem(parsed) {
+function trialProblem(parsed, known) {
+  var unsafe = trialKeyProblem(parsed);
+  if (unsafe) return unsafe;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "This needs to be a JSON object, in curly braces.";
+  // Only section keys are paths; dotted entries inside mapping-valued settings stay literal.
+  var maxDepth = known ? Object.keys(known).reduce(function (depth, path) {
+    return Math.max(depth, path.split(".").length);
+  }, 0) : 2;
+  var pending = [{ node: parsed, path: "", depth: 0 }];
+  while (pending.length) {
+    var item = pending.pop();
+    var keys = Object.keys(item.node);
+    for (var i = 0; i < keys.length; i += 1) {
+      var key = keys[i];
+      if (key.indexOf(".") >= 0) return "Write nested settings as nested maps; “" + key + "” is a flat key.";
+      var path = item.path ? item.path + "." + key : key;
+      if (isPlain(item.node[key]) && !(known && known[path]) && item.depth + 1 < maxDepth) {
+        pending.push({ node: item.node[key], path: path, depth: item.depth + 1 });
+      }
+    }
+  }
   var rules = parsed.rules;
   if (rules !== undefined && (!rules || typeof rules !== "object" || Array.isArray(rules))) return "\"rules\" needs to be an object, in curly braces.";
   if (rules && rules.suppress !== undefined) {
@@ -204,6 +238,7 @@ function trialNames(candidate, catalog) {
   if (!candidate) return [];
   var byPath = rowsByPath(catalog && catalog.settings);
   var names = [];
+  if (typeof candidate.enabled === "boolean") names.push(candidate.enabled ? "protection on" : "protection paused");
   if (candidate.role) names.push(roleLabel(catalog, candidate.role) + " job");
   if (candidate.level) names.push(levelLabel(catalog, candidate.level) + " strictness");
   var overrides = candidate.overrides || {};
@@ -240,7 +275,6 @@ function RuleFocus(props) {
   return h(
     Notice,
     { tone: "info", title: "Testing one rule", action: h(Btn, { ghost: true, onClick: props.onClose }, "Close") },
-    props.sentence ? h("p", null, props.sentence) : null,
     h("p", null, h(Ident, { className: "petasos-faint" }, props.rule)),
     h("p", null, "The original text is not kept. Paste it below, then press Check.")
   );
@@ -276,15 +310,17 @@ function TryIt(props) {
   var advancedState = useState(
     initialCandidate && initialCandidate.overrides ? JSON.stringify(initialCandidate.overrides, null, 2) : ""
   );
-  var advancedErrorState = useState("");
+  var advancedErrorState = useState(initialCandidate ? trialKeyProblem(initialCandidate) || trialProblem(initialCandidate.overrides || {}, knownPaths(catalog && catalog.settings)) : "");
+  var candidateError = candidate ? trialKeyProblem(candidate) || trialProblem(candidate.overrides || {}, knownPaths(catalog && catalog.settings)) : "";
+  var advancedError = advancedErrorState[0] || candidateError;
   var resultState = useState(null);
   var baselineState = useState(null);
   var runningState = useState(false);
   var failureState = useState(null);
   var inputErrorState = useState("");
   var ranState = useState(null); // what was checked, for marking and staleness
-  var sentencesState = useState({});
-  var focusState = useState(params.rule ? { rule: params.rule, sentence: params.sentence || "" } : null);
+  var sentencesState = useState(Object.create(null));
+  var focusState = useState(params.rule ? { rule: params.rule } : null);
   var focus = focusState[0];
   var beginRun = useLatest();
   var examplesFailureState = useState(null);
@@ -292,6 +328,7 @@ function TryIt(props) {
   var copyState = useState(null);
   var announceState = useState("");
   var showResult = useRef(false);
+  var interacted = useRef(false);
   var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
 
   function current() {
@@ -319,6 +356,7 @@ function TryIt(props) {
         var list = body.examples || [];
         examplesState[1](list);
         noteState[1](body.check_note || "");
+        if (interacted.current) return;
         if (params.rule) {
           modeState[1]("text");
           textState[1]("");
@@ -377,10 +415,11 @@ function TryIt(props) {
   }
 
   function run(nextCandidate, given) {
+    interacted.current = true;
     var using = nextCandidate === undefined ? (trialOpenState[0] ? candidate : null) : nextCandidate;
     var input = given || current();
     // With Trial settings chosen and its editor unreadable, nothing runs: not the last trial that parsed, and not a live check passed off as the trial.
-    if (trialOpenState[0] && advancedErrorState[0] && nextCandidate === undefined) {
+    if ((using && (trialKeyProblem(using) || trialProblem(using.overrides || {}, knownPaths(catalog && catalog.settings)))) || (trialOpenState[0] && advancedError && nextCandidate === undefined)) {
       beginRun();
       runningState[1](false);
       resultState[1](null);
@@ -449,9 +488,9 @@ function TryIt(props) {
 
   function quiet(rule, sentence) {
     // Nothing is built on trial settings that cannot be read; the editor keeps what was typed.
-    if (trialOpenState[0] && advancedErrorState[0]) return;
+    if (trialOpenState[0] && advancedError) return;
     if (sentence) {
-      var known = Object.assign({}, sentencesState[0]);
+      var known = Object.assign(Object.create(null), sentencesState[0]);
       known[rule] = sentence;
       sentencesState[1](known);
     }
@@ -470,6 +509,7 @@ function TryIt(props) {
   }
 
   function unquiet(rule) {
+    if (trialInvalid) return;
     var next = clone(candidate || {});
     var list = listOf(next.overrides && next.overrides.rules && next.overrides.rules.suppress).filter(function (item) {
       return item !== rule;
@@ -483,6 +523,7 @@ function TryIt(props) {
   }
 
   function updateCandidate(patch) {
+    interacted.current = true;
     var next = Object.assign({}, candidate || {}, patch);
     Object.keys(next).forEach(function (key) {
       if (next[key] === "" || next[key] === undefined) delete next[key];
@@ -497,7 +538,7 @@ function TryIt(props) {
   // The trial is kept while Live settings is chosen; it only takes part when Trial settings is.
   var trialOn = trialOpenState[0];
   var active = trialOn ? candidate : null;
-  var trialInvalid = trialOn && Boolean(advancedErrorState[0]);
+  var trialInvalid = trialOn && Boolean(advancedError);
   var stale = Boolean(result && ran && (trialInvalid || ran.signature !== signature(current(), active)));
 
   var trial = trialNames(active, catalog);
@@ -541,7 +582,6 @@ function TryIt(props) {
     focus
       ? h(RuleFocus, {
           rule: focus.rule,
-          sentence: focus.sentence,
           onClose: function () {
             focusState[1](null);
             go("tryit");
@@ -559,6 +599,7 @@ function TryIt(props) {
             return { value: example.id, label: example.label };
           }),
           onChange: function (value) {
+            interacted.current = true;
             var example = exampleIn(examples, value);
             if (!example) return;
             load(example);
@@ -617,6 +658,7 @@ function TryIt(props) {
             { value: "tool", label: "Tool call" },
           ],
           onChange: function (value) {
+            interacted.current = true;
             modeState[1](value);
             exampleState[1]("");
           },
@@ -634,6 +676,7 @@ function TryIt(props) {
               value: textState[0],
               placeholder: focus ? "Paste the text here" : undefined,
               onChange: function (e) {
+                interacted.current = true;
                 textState[1](e.target.value);
                 exampleState[1]("");
               },
@@ -646,7 +689,7 @@ function TryIt(props) {
                 { value: "inbound", label: "Coming in: a tool result, page or file the agent reads" },
                 { value: "outbound", label: "Going out: text the agent writes into a tool call" },
               ],
-              onChange: directionState[1],
+              onChange: function (value) { interacted.current = true; directionState[1](value); },
             })
           )
         : h(
@@ -658,6 +701,7 @@ function TryIt(props) {
               value: toolState[0],
               "aria-describedby": "petasos-try-tool-help",
               onChange: function (e) {
+                interacted.current = true;
                 toolState[1](e.target.value);
                 exampleState[1]("");
               },
@@ -671,6 +715,7 @@ function TryIt(props) {
               value: argsState[0],
               "aria-describedby": "petasos-try-args-help",
               onChange: function (e) {
+                interacted.current = true;
                 argsState[1](e.target.value);
                 exampleState[1]("");
               },
@@ -981,7 +1026,7 @@ function TryIt(props) {
                       h("span", { className: "petasos-block" }, sentences[rule] || lastPart(rule)),
                       h(Ident, { className: "petasos-faint" }, rule)
                     ),
-                    h(Btn, { outlined: true, onClick: function () { unquiet(rule); }, "aria-label": "Turn " + rule + " back on" }, "Turn back on")
+                    h(Btn, { outlined: true, disabled: trialInvalid, onClick: function () { unquiet(rule); }, "aria-label": "Turn " + rule + " back on" }, "Turn back on")
                   );
                 })
               )
@@ -998,17 +1043,18 @@ function TryIt(props) {
           h(
             "p",
             { className: "petasos-help", id: "petasos-try-overrides-help" },
-            'Keys are setting paths, as shown in Settings. For example {"rules": {"confidence_floor": 0.8}}.'
+            'Write nested settings as nested maps. For example {"rules": {"confidence_floor": 0.8}}.'
           ),
           h("textarea", {
             id: "petasos-try-overrides",
             className: "petasos-textarea petasos-mono-area",
             rows: 7,
-            "aria-invalid": advancedErrorState[0] ? "true" : undefined,
-            "aria-describedby": "petasos-try-overrides-help" + (advancedErrorState[0] ? " petasos-try-overrides-error" : ""),
+            "aria-invalid": advancedError ? "true" : undefined,
+            "aria-describedby": "petasos-try-overrides-help" + (advancedError ? " petasos-try-overrides-error" : ""),
             placeholder: '{"rules": {"confidence_floor": 0.8}}',
             value: advancedState[0],
             onChange: function (e) {
+              interacted.current = true;
               var text = e.target.value;
               advancedState[1](text);
               if (!text.trim()) {
@@ -1022,7 +1068,7 @@ function TryIt(props) {
               } catch (_e) {
                 parsed = undefined;
               }
-              var wrong = parsed === undefined ? "This is not valid JSON yet." : trialProblem(parsed);
+              var wrong = parsed === undefined ? "This is not valid JSON yet." : trialProblem(parsed, knownPaths(catalog && catalog.settings));
               if (wrong) {
                 advancedErrorState[1](wrong + " Until it is fixed, nothing is checked or copied with these trial settings.");
                 return;
@@ -1031,7 +1077,7 @@ function TryIt(props) {
               advancedErrorState[1]("");
             },
           }),
-          advancedErrorState[0] ? h("p", { className: "petasos-field-error", id: "petasos-try-overrides-error", role: "alert" }, advancedErrorState[0]) : null
+          advancedError ? h("p", { className: "petasos-field-error", id: "petasos-try-overrides-error", role: "alert" }, advancedError) : null
         ),
         checkRow,
         candidate

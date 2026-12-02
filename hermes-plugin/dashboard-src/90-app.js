@@ -67,8 +67,8 @@ function unconfirmed(verdict, pending) {
     code: "unconfirmed",
     tone: "warning",
     word: "Unconfirmed",
-    title: "Petasos did not confirm the last change",
-    reason:
+    title: pending.reason ? "The saved protection state is not known" : "Petasos did not confirm the last change",
+    reason: pending.reason ||
       "This page cannot tell whether “" +
       pending.what +
       "” took effect. The last state it read was “" +
@@ -202,11 +202,17 @@ function PetasosTab() {
   var beginStatus = useLatest();
   var beginCatalog = useLatest();
 
+  function markSettingsUnknown(failure, what) {
+    if (failure.code !== "unreadable" && failure.code !== "restore_failed") return;
+    pendingRef.current = { what: what || "Read the saved settings", reason: failure.message };
+    pendingState[1](pendingRef.current);
+  }
+
   function readStatus() {
     var latest = beginStatus();
     return call("/status").then(
       function (body) {
-        if (!latest()) return false;
+        if (!latest()) return null;
         statusState[1](body);
         failureState[1](null);
         checkedState[1](Date.now());
@@ -214,7 +220,8 @@ function PetasosTab() {
         return true;
       },
       function (failure) {
-        if (latest()) failureState[1](failure);
+        if (!latest()) return null;
+        failureState[1](failure);
         return false;
       }
     );
@@ -230,20 +237,24 @@ function PetasosTab() {
         return true;
       },
       function (failure) {
-        if (latest()) catalogFailureState[1](failure);
+        if (latest()) {
+          catalogFailureState[1](failure);
+          markSettingsUnknown(failure);
+        }
         return false;
       }
     );
   }
   // Both reads, started now. Only this clears an unconfirmed change.
   function reconcile() {
+    var pendingAtStart = pendingRef.current;
     checkingState[1](true);
     refreshState[1](function (n) {
       return n + 1;
     });
     return Promise.all([readStatus(), readCatalog()]).then(function (read) {
       checkingState[1](false);
-      if (!read[0] || !read[1]) return false;
+      if (!read[0] || !read[1] || pendingRef.current !== pendingAtStart) return false;
       pendingRef.current = null;
       pendingState[1](null);
       problemState[1](function (problem) {
@@ -320,15 +331,13 @@ function PetasosTab() {
       staleState[1](null);
       return Promise.resolve(true);
     }
-    var readAt = checkedState[0];
-    return readStatus().then(function (read) {
-      if (!read) staleState[1]({ readAt: readAt });
-      return read;
-    });
+    // A superseding read may still be pending. Only an accepted answer clears this.
+    staleState[1]({ readAt: checkedState[0] });
+    return readStatus();
   }
 
   // Every write goes through here, one at a time. `run` performs it; `what`
-  // names it for the person. A refusal tied to one field is left to the caller.
+  // names it for the person. Refusals stay visible here, even when a field also marks them.
   // `sent`, when given, is the draft body this write carries: once saved, those
   // values leave the draft, and anything staged since stays.
   function write(run, what, notes, sent, payload) {
@@ -358,8 +367,9 @@ function PetasosTab() {
           pendingRef.current = { what: what };
           pendingState[1](pendingRef.current);
         }
+        markSettingsUnknown(failure, what);
         // The reason stays on the page until dismissed; a toast would vanish with it.
-        if (!failure.path) problemState[1](failure);
+        problemState[1](failure);
         if (failure.settings) onSaved(failure.settings);
         throw failure;
       })

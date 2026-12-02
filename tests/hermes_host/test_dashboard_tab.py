@@ -296,3 +296,349 @@ def test_activity_uses_one_reading_and_adds_each_pages_unreadable_lines(
     assert report["shown_skipped"] == report["expected_skipped"] > report["initial_skipped"], (
         report
     )
+
+
+@pytest.mark.parametrize("key", ["__proto__", "constructor", "prototype"])
+def test_trial_settings_refuse_object_internals(
+    petasos_wheel: Path, current_dashboard: str, key: str
+) -> None:
+    """Linked and typed settings cannot write outside the staged settings tree."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "trial_keys", "key": key},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["polluted"] is False, report
+    assert report["linked_disabled"] is True, report
+    assert report["typed_disabled"] is True, report
+    assert report["problem"], report
+
+
+@pytest.mark.parametrize("control", ["pause", "resume", "keep"])
+def test_refused_controls_show_the_reason(
+    petasos_wheel: Path, current_dashboard: str, control: str
+) -> None:
+    """A field-specific refusal remains visible for controls without a field error."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "refused_" + control},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["shown"] is True, report
+
+
+@pytest.fixture(scope="module")
+def activity_dashboard(petasos_wheel: Path) -> Iterator[str]:
+    """A populated, disposable reading for pagination regressions."""
+    home = Path(prepare(petasos_wheel, "page-reading")["home"])
+    board = start(petasos_wheel, home)
+    try:
+        yield board.url
+    finally:
+        assert stop(board.pid)
+
+
+@pytest.mark.parametrize("case", ["page_reload", "page_reload_before_newest", "page_roundtrip"])
+def test_older_pages_continue_only_their_original_reading(
+    petasos_wheel: Path, activity_dashboard: str, case: str
+) -> None:
+    """Reloads and filter round trips cannot join older pages to a new first page."""
+    report = run_browser(
+        petasos_wheel, {"action": "current", "url": activity_dashboard, "case": case}, timeout=120
+    )
+    assert report["errors"] == [], report
+    assert report["events"] == report["first_page"], report
+
+
+def test_refresh_preserves_a_write_that_became_pending_during_its_reads(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An earlier On reading cannot confirm a pause whose answer was lost later."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "pending_refresh"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["state"] == "unconfirmed", report
+    assert report["recovered"] == "paused", report
+
+
+@pytest.mark.parametrize("input_kind", ["text", "tool", "rule", "check", "retry"])
+def test_delayed_examples_preserve_the_persons_input_and_check(
+    petasos_wheel: Path, current_dashboard: str, input_kind: str
+) -> None:
+    """Example choices may arrive late without resetting or running over edited input."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "examples", "input": input_kind},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["retained"] is True, report
+    assert report["checks_after"] == report["checks_before"], report
+
+
+def test_malformed_fragment_parameters_are_ignored_individually(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Initial routing and later hash changes retain the valid route pieces."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "fragment"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["mounted"] is True, report
+    assert report["search"] == "notes", report
+    assert report["all_selected"] is True, report
+
+
+def test_wide_trial_comparison_has_no_overlapping_content(
+    petasos_wheel: Path, current_dashboard: str, tmp_path: Path
+) -> None:
+    """Different live and trial outcomes each have enough rows for their text."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "comparison",
+            "out": str(tmp_path),
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["different"] is True, report
+    assert report["overlaps"] == [], report
+
+
+def test_failed_signatures_are_visible_without_expanding_repeats(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """An adjacent failed signature cannot disappear behind a verified repeat."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "signatures"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["failed_visible"] is True, report
+    assert report["rows"] == 3, report
+
+
+def test_discarded_mapping_rows_clear_their_validation_error(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Mapping error preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "mapping_error"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_turn_back_on_preserves_unreadable_trial_text(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Invalid unquiet preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "invalid_unquiet"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_flat_trial_keys_cannot_be_copied_as_nested_settings(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Dotted key preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "dotted_key"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_setup_previews_follow_the_saved_settings(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Setup preview preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "setup_preview"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_superseded_followup_does_not_downgrade_a_newer_status(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Superseded status preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "superseded_status"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_pause_trial_names_the_pause_before_copying(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """A linked pause is named alongside the trial that Copy to Settings stages."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "pause_trial"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["named"] is True, report
+    assert report["staged_pause"] is True, report
+
+
+@pytest.mark.parametrize("view", ["tryit", "settings", "activity"])
+def test_link_text_is_not_presented_as_product_guidance(
+    petasos_wheel: Path, current_dashboard: str, view: str
+) -> None:
+    """Link annotations never impersonate rule descriptions or outcome labels."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "link_text", "view": view},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["unattributed"] == [], report
+
+
+def test_unknown_time_ranges_keep_a_keyboard_stop(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Unknown range preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unknown_range"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_scanner_disclosures_have_distinct_accessible_targets(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Disclosure targets preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "disclosure_targets"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_clipboard_failures_offer_manual_copying(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Clipboard failure preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "clipboard_failure"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+@pytest.mark.parametrize("code", ["managed", "unreadable", "restore_failed", "new_refusal"])
+def test_new_api_refusals_remain_visible_and_preserve_only_confirmed_readings(
+    petasos_wheel: Path, current_dashboard: str, code: str
+) -> None:
+    """An unfamiliar refusal still carries its message and uncertainty to the page."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "api_refusal", "code": code},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["shown"] is True, report
+    assert report["saved"] is False, report
+    assert report["state"] == (
+        "unconfirmed" if code in {"unreadable", "restore_failed"} else "protected"
+    ), report
+
+
+@pytest.mark.parametrize("case", ["unknown_secrets", "unknown_status_secrets"])
+def test_unknown_secret_readings_do_not_repeat_old_claims(
+    petasos_wheel: Path, current_dashboard: str, case: str
+) -> None:
+    """Unread secrets and settings stay unknown until fresh reads succeed."""
+    report = run_browser(
+        petasos_wheel, {"action": "current", "url": current_dashboard, "case": case}, timeout=120
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_unknown_activity_outcomes_keep_the_api_label_and_neutral_style(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """New API outcome codes render and filter without borrowing a known verdict."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "unknown_outcome"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_unknown_signing_secrets_are_not_presented_as_absent(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Unread secrets cannot turn an unavailable signature check into a setup claim."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unknown_signing"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
+def test_superseded_followup_waits_for_the_newer_pending_read(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Supersession alone cannot publish the status from before a saved write."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "superseded_pending_status"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["pending_state"] == "saved", report
+    assert report["correct"] is True, report
+
+
+def test_unreadable_settings_make_protection_unconfirmed(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An unreadable settings response invalidates the earlier protection reading."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unreadable_settings"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
