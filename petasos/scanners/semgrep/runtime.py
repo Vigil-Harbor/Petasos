@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -290,6 +290,8 @@ class Runtime:
             return lease
 
     def _enqueue_probe(self) -> None:
+        if self.probe is not None:
+            return
         job = Job(None, self, None, time.monotonic() + 6, 6)
         self.probe = job
         self._enqueue(job)
@@ -584,7 +586,8 @@ class Runtime:
             code = str(exc)
             if code == "semgrep.engine_integrity":
                 with self.lock:
-                    self.availability_error = code
+                    if job.lease is not None or job is self.probe:
+                        self.availability_error = code
             outcome = error_result(
                 code
                 if code
@@ -600,12 +603,19 @@ class Runtime:
         finally:
             CHILD_OBSERVER.reset(observer_token)
             if job.root is not None and not retain:
+                cleanup_outcome = replace(
+                    outcome,
+                    error="semgrep.cleanup_failed",
+                    coverage=replace(outcome.coverage, status="error")
+                    if outcome.coverage
+                    else None,
+                )
                 try:
                     await remove_root(
                         job.root,
                         self.executor,
                         self._removal_deadline(job, time.monotonic()),
-                        result_for(job.selection or Selection(), error="semgrep.cleanup_failed"),
+                        cleanup_outcome,
                     )
                     job.root = None
                 except CpuCleanupFailure as exc:
@@ -617,7 +627,7 @@ class Runtime:
                     )
                 except OSError as exc:
                     retain = True
-                    outcome = error_result("semgrep.cleanup_failed")
+                    outcome = cleanup_outcome
                     diagnostic = _oserror_line(exc.__cause__)
             # Read the per-process cap before taking runtime.lock: its own lock is
             # never held together with runtime.lock. Only this loop thread changes
@@ -637,7 +647,7 @@ class Runtime:
                         self.recovery = self.loop.create_task(self._recover(time.monotonic()))
                 else:
                     self.active.discard(job)
-                if job.selection is None:
+                if job is self.probe:
                     self.probe = None
                     self.availability_error = outcome.error
                     permanent = outcome.error in (
@@ -935,17 +945,25 @@ async def close_leases(leases: set[Lease], deadline: float) -> SemgrepCloseResul
         }
         if not any(residual.values()):
             return SemgrepCloseResult("closed", cleanup_seconds=time.monotonic() - start)
-        if any(r.failed for r in runtimes):
+        failed_runtimes = set()
+        for runtime in runtimes:
+            with runtime.lock:
+                owned_retained = any(
+                    job.lease in leases or (job.lease is None and not runtime.leases)
+                    for job in runtime.retained
+                )
+                remaining = runtime.residuals(leases)
+                manager_only = remaining["manager_threads"] and not remaining["jobs"]
+                if runtime.failed and (owned_retained or manager_only):
+                    failed_runtimes.add(runtime)
+        if failed_runtimes:
             return SemgrepCloseResult(
                 "failed",
                 cleanup_seconds=time.monotonic() - start,
                 **residual,
                 reasons=("cleanup_failed",),
                 diagnostics=tuple(
-                    line
-                    for runtime in runtimes
-                    if runtime.failed
-                    for line in runtime._diagnostic_snapshot()
+                    line for runtime in failed_runtimes for line in runtime._diagnostic_snapshot()
                 ),
             )
         if time.monotonic() >= deadline:

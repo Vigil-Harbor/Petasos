@@ -434,8 +434,10 @@ class _WindowsChild:
     def poll(self) -> int | None:
         from ctypes import wintypes as w
 
-        if self.k.WaitForSingleObject(self._process, 0) == 258:
+        waited = self.k.WaitForSingleObject(self._process, 0)
+        if waited == 258:
             return None
+        self._check(waited == 0)
         code = w.DWORD()
         self._check(self.k.GetExitCodeProcess(self._process, ctypes.byref(code)))
         return int(code.value)

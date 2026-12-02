@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 import stat
@@ -135,7 +136,7 @@ def recover_roots() -> int:
     Never signal a PID. A live reused PID is also left alone. Unknown, malformed,
     inaccessible, reparse-point and other users' roots are left for operator
     inspection, and a marker that is not a regular file is never read.
-    The walk and metadata reads are bounded and never inspect submitted source.
+    Retained candidates and metadata reads are bounded; submitted source is never read.
     """
     import psutil
 
@@ -143,12 +144,20 @@ def recover_roots() -> int:
     checked = 0
     parent = Path(tempfile.gettempdir()).resolve()
     with os.scandir(parent) as entries:
+        candidates: list[os.DirEntry[str]] = []
         for entry in entries:
             if not _NAME.fullmatch(entry.name):
                 continue
             checked += 1
-            if checked > 64:
-                break
+            # Reservoir sampling reaches beyond live-owner prefixes while keeping
+            # only 64 entries and never reading unsampled roots' metadata.
+            if len(candidates) < 64:
+                candidates.append(entry)
+            else:
+                index = random.randrange(checked)
+                if index < 64:
+                    candidates[index] = entry
+        for entry in candidates:
             try:
                 metadata = entry.stat(follow_symlinks=False)
                 if not stat.S_ISDIR(metadata.st_mode) or entry.is_symlink():
@@ -195,6 +204,6 @@ def recover_roots() -> int:
                     remove_owned_root(root)
                     removed += 1
             # OverflowError: a recorded PID too large for the OS process APIs.
-            except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
                 continue
     return removed

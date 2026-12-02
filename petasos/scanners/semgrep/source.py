@@ -45,7 +45,7 @@ _DEF_PREFIX = re.compile(r"(?:async +)?def +[A-Za-z_]\w*+\s*+\(")
 _CLASS_PREFIX = re.compile(r"class +[A-Za-z_]\w*+")
 _RETURN_ANNOTATION = re.compile(r"\)\s*+->")
 _LINE = re.compile(r"[^\n]*\n|[^\n]+$")
-_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?")
+_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|[\"\\/bfnrt])")
 
 
@@ -745,7 +745,7 @@ async def select_sources(
         if total > selection.examined:
             selection.error = "semgrep.incomplete"
             selection.reasons.add("upstream_truncated")
-            selection.tail = selection.examined
+            selection.tail = min(selection.tail or selection.examined, selection.examined)
     except UnicodeError:
         selection.error = "semgrep.invalid_encoding"
         selection.reasons.add("invalid_encoding")

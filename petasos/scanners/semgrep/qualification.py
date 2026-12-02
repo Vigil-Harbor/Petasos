@@ -59,11 +59,11 @@ def qualification_warning(timeout: float, engine_digest: str | None) -> str | No
             if (
                 isinstance(value, (int, float))
                 and not isinstance(value, bool)
-                and math.isfinite(value)
                 and 0 < value <= 8
+                and math.isfinite(value)
             ):
                 measured.append(float(value))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         measured = []
     reference = max(measured) if measured else 8.0
     if timeout >= reference:
