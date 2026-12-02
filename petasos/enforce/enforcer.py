@@ -22,9 +22,10 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
-from petasos.enforce.calls import decide
-from petasos.enforce.core import Core
+from petasos.enforce.calls import _terminated, decide
+from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
+from petasos.enforce.fallback import tier3_unavailable_block
 from petasos.enforce.messages import format_content_block
 from petasos.enforce.observe import (
     approval_answered,
@@ -124,6 +125,7 @@ class Enforcer:
         """Decide a tool call that is about to run. Never raises."""
         if self._core._closed:
             return _CLOSED_CALL
+        decision: Decision | None = None
         try:
             with self._core.replays.lock:
                 key = self._core.replays.key(
@@ -132,14 +134,15 @@ class Enforcer:
                 reused = self._core.replays.allowed(key)
                 reservation = None if reused else self._core.replays.reserve(key)
             if reused:
-                decision: Decision = Allow()
+                decision = Allow()
             else:
                 decision = decide(self._core, call)
                 with self._core.replays.lock:
                     self._core.replays.finish(key, reservation, decision)
         except Exception as exc:
             logger.error("Petasos tool_call failed: %s", exc, exc_info=True)
-            decision = self._failed_call(call)
+            if decision is None:
+                decision = self._failed_call(call)
         return _CLOSED_CALL if self._core._closed else decision
 
     def tool_result(self, call: ToolCall, result: object) -> str | None:
@@ -244,7 +247,16 @@ class Enforcer:
 
     def _failed_call(self, call: ToolCall) -> Decision:
         if self._core.fail_mode == "open":
-            return Allow()
+            try:
+                if self._core.phase is Phase.READY and self._core.engine is not None:
+                    session_id = self._core.book.session_id(call.session, call.agent)
+                    if _terminated(self._core, session_id):
+                        return tier3_unavailable_block(
+                            call.tool, session_id, logger=logger, emit=self._core.emit
+                        )
+                return Allow()
+            except Exception:
+                logger.exception("Petasos could not check the terminated-session floor")
         with contextlib.suppress(Exception):
             self._core.emit(
                 session_id=call.session,
