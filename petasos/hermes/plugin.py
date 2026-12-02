@@ -91,8 +91,9 @@ def _result_timeout() -> float | None:
         timeout = hook_timeout()
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("invalid hook timeout")
-    except ValueError:
-        # Hermes uses this default when its configured value cannot be read.
+    except Exception:
+        # Whatever stops the read, the scan still runs: Hermes uses this
+        # default when its configured value cannot be read.
         timeout = 30.0
     return timeout * 0.8 if timeout > 0 else None
 
