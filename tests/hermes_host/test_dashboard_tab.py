@@ -394,3 +394,22 @@ def test_malformed_fragment_parameters_are_ignored_individually(
     assert report["mounted"] is True, report
     assert report["search"] == "notes", report
     assert report["all_selected"] is True, report
+
+
+def test_wide_trial_comparison_has_no_overlapping_content(
+    petasos_wheel: Path, current_dashboard: str, tmp_path: Path
+) -> None:
+    """Different live and trial outcomes each have enough rows for their text."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "comparison",
+            "out": str(tmp_path),
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["different"] is True, report
+    assert report["overlaps"] == [], report

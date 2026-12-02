@@ -14,6 +14,7 @@ from tests.hermes_host.dashboard_server import TOKEN
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
+        "comparison",
         "examples",
         "fragment",
         "page_reload",
@@ -260,6 +261,39 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 if report["mounted"]
                 else False
             )
+        elif case == "comparison":
+            params = "?example=notes&settings=" + quote(
+                json.dumps(
+                    {
+                        "enabled": False,
+                        "overrides": {
+                            "rules": {
+                                "injection_floor_scope": "inbound",
+                                "suppress": ["petasos.syntactic.injection.ignore-previous"],
+                            }
+                        },
+                    }
+                )
+            )
+            _open(page, base, "tryit", params)
+            page.locator(".petasos-compare").wait_for()
+            _settle(page, 50)
+            page.locator(".petasos-compare").screenshot(
+                path=str(request["out"]) + "/comparison.png"
+            )
+            report["capture"] = str(request["out"]) + "/comparison.png"
+            report["different"] = (
+                page.locator(".petasos-compare .petasos-decision-text").count() == 2
+            )
+            report["overlaps"] = page.locator(
+                ".petasos-compare-cell"
+            ).evaluate_all("""cells => cells.flatMap(cell => {
+              const children = [...cell.children].map(n => ({
+                text:n.textContent, box:n.getBoundingClientRect()}));
+              return children.flatMap((a, i) => children.slice(i + 1).filter(b =>
+                Math.min(a.box.bottom,b.box.bottom) - Math.max(a.box.top,b.box.top) > 1
+              ).map(b => [a.text,b.text]));
+            })""")
         elif case == "pending_refresh":
             _hold(page, "write", "/settings", "PUT", '503: {"detail":"Lost answer"}', before=True)
             _hold(page, "catalog", "/settings")
