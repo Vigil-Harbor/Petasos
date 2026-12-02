@@ -174,8 +174,25 @@ function listOf(value) {
   return Array.isArray(value) ? value : [];
 }
 
+// Trial settings are data; object internals are never setting names.
+function trialKeyProblem(value) {
+  var pending = [value];
+  while (pending.length) {
+    var node = pending.pop();
+    if (!node || typeof node !== "object") continue;
+    var keys = Object.keys(node);
+    for (var i = 0; i < keys.length; i += 1) {
+      if (reservedKey(keys[i])) return "The key “" + keys[i] + "” cannot be used in trial settings.";
+      if (node[keys[i]] && typeof node[keys[i]] === "object") pending.push(node[keys[i]]);
+    }
+  }
+  return "";
+}
+
 // What is wrong with trial settings typed as JSON, or "" when they can be used.
 function trialProblem(parsed) {
+  var unsafe = trialKeyProblem(parsed);
+  if (unsafe) return unsafe;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "This needs to be a JSON object, in curly braces.";
   var rules = parsed.rules;
   if (rules !== undefined && (!rules || typeof rules !== "object" || Array.isArray(rules))) return "\"rules\" needs to be an object, in curly braces.";
@@ -276,14 +293,14 @@ function TryIt(props) {
   var advancedState = useState(
     initialCandidate && initialCandidate.overrides ? JSON.stringify(initialCandidate.overrides, null, 2) : ""
   );
-  var advancedErrorState = useState("");
+  var advancedErrorState = useState(initialCandidate ? trialKeyProblem(initialCandidate) || trialProblem(initialCandidate.overrides || {}) : "");
   var resultState = useState(null);
   var baselineState = useState(null);
   var runningState = useState(false);
   var failureState = useState(null);
   var inputErrorState = useState("");
   var ranState = useState(null); // what was checked, for marking and staleness
-  var sentencesState = useState({});
+  var sentencesState = useState(Object.create(null));
   var focusState = useState(params.rule ? { rule: params.rule, sentence: params.sentence || "" } : null);
   var focus = focusState[0];
   var beginRun = useLatest();
@@ -380,7 +397,7 @@ function TryIt(props) {
     var using = nextCandidate === undefined ? (trialOpenState[0] ? candidate : null) : nextCandidate;
     var input = given || current();
     // With Trial settings chosen and its editor unreadable, nothing runs: not the last trial that parsed, and not a live check passed off as the trial.
-    if (trialOpenState[0] && advancedErrorState[0] && nextCandidate === undefined) {
+    if ((using && trialKeyProblem(using)) || (trialOpenState[0] && advancedErrorState[0] && nextCandidate === undefined)) {
       beginRun();
       runningState[1](false);
       resultState[1](null);
@@ -451,7 +468,7 @@ function TryIt(props) {
     // Nothing is built on trial settings that cannot be read; the editor keeps what was typed.
     if (trialOpenState[0] && advancedErrorState[0]) return;
     if (sentence) {
-      var known = Object.assign({}, sentencesState[0]);
+      var known = Object.assign(Object.create(null), sentencesState[0]);
       known[rule] = sentence;
       sentencesState[1](known);
     }

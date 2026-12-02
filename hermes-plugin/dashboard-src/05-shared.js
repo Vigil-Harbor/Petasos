@@ -3,43 +3,59 @@ function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
-function setIn(tree, path, value) {
+function reservedKey(key) {
+  return key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
+function pathParts(path) {
   var parts = path.split(".");
+  return parts.some(reservedKey) ? null : parts;
+}
+
+function own(node, key) {
+  return Object.prototype.hasOwnProperty.call(node, key);
+}
+
+function putOwn(node, key, value) {
+  Object.defineProperty(node, key, { value: value, enumerable: true, configurable: true, writable: true });
+}
+
+function setIn(tree, path, value) {
+  var parts = pathParts(path);
+  if (!parts) return;
   var node = tree;
   for (var i = 0; i < parts.length - 1; i += 1) {
-    if (!node[parts[i]] || typeof node[parts[i]] !== "object" || Array.isArray(node[parts[i]])) {
-      node[parts[i]] = {};
-    }
+    if (!own(node, parts[i]) || !isPlain(node[parts[i]])) putOwn(node, parts[i], Object.create(null));
     node = node[parts[i]];
   }
-  node[parts[parts.length - 1]] = value;
+  putOwn(node, parts[parts.length - 1], value);
 }
 
 function removeIn(tree, path) {
-  var parts = path.split(".");
+  var parts = pathParts(path);
+  if (!parts) return;
   var trail = [];
   var node = tree;
   for (var i = 0; i < parts.length - 1; i += 1) {
-    if (!node || typeof node !== "object") return;
+    if (!node || typeof node !== "object" || !own(node, parts[i])) return;
     trail.push([node, parts[i]]);
     node = node[parts[i]];
   }
-  if (!node || typeof node !== "object") return;
+  if (!node || typeof node !== "object" || !own(node, parts[parts.length - 1])) return;
   delete node[parts[parts.length - 1]];
   for (var j = trail.length - 1; j >= 0; j -= 1) {
     var parent = trail[j][0];
     var key = trail[j][1];
-    if (parent[key] && typeof parent[key] === "object" && !Object.keys(parent[key]).length) {
-      delete parent[key];
-    }
+    if (parent[key] && typeof parent[key] === "object" && !Object.keys(parent[key]).length) delete parent[key];
   }
 }
 
 function hasIn(tree, path) {
   var node = tree;
-  var parts = path.split(".");
+  var parts = pathParts(path);
+  if (!parts) return false;
   for (var i = 0; i < parts.length; i += 1) {
-    if (!node || typeof node !== "object" || !(parts[i] in node)) return false;
+    if (!node || typeof node !== "object" || !own(node, parts[i])) return false;
     node = node[parts[i]];
   }
   return true;
@@ -47,9 +63,10 @@ function hasIn(tree, path) {
 
 function getIn(tree, path) {
   var node = tree;
-  var parts = path.split(".");
+  var parts = pathParts(path);
+  if (!parts) return undefined;
   for (var i = 0; i < parts.length; i += 1) {
-    if (!node || typeof node !== "object") return undefined;
+    if (!node || typeof node !== "object" || !own(node, parts[i])) return undefined;
     node = node[parts[i]];
   }
   return node;
@@ -258,7 +275,7 @@ function holdsValue(stored, sent) {
 // The schema's setting paths, as a lookup. `rows` is a settings body's `settings`.
 function knownPaths(rows) {
   if (!rows) return null;
-  var known = {};
+  var known = Object.create(null);
   rows.forEach(function (row) {
     known[row.path] = true;
   });

@@ -700,7 +700,7 @@ function ChecksPanel(props) {
   var status = props.status;
   var checks = (status.doctor && status.doctor.checks) || [];
   var coverage = status.coverage || { running: [], missing: [] };
-  var byId = {};
+  var byId = Object.create(null);
   coverage.running.concat(coverage.missing).forEach(function (row) {
     byId[row.id] = row;
   });

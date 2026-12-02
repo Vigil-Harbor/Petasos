@@ -137,7 +137,7 @@
     var raw = (window.location.hash || "").replace(/^#/, "");
     var parts = raw.split("?");
     var view = VIEWS.indexOf(parts[0]) >= 0 ? parts[0] : "overview";
-    var params = {};
+    var params = Object.create(null);
     if (parts[1]) {
       parts[1].split("&").forEach(function (pair) {
         var kv = pair.split("=");
@@ -222,7 +222,7 @@
   }
 
   function rowsByPath(rows) {
-    var found = {};
+    var found = Object.create(null);
     (rows || []).forEach(function (row) {
       found[row.path] = row;
     });
@@ -230,7 +230,7 @@
   }
 
   function sectionsByPath(catalog) {
-    var found = {};
+    var found = Object.create(null);
     ((catalog && catalog.sections) || []).forEach(function (item) {
       found[item.path] = item;
     });
@@ -848,43 +848,59 @@
     return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
   }
 
-  function setIn(tree, path, value) {
+  function reservedKey(key) {
+    return key === "__proto__" || key === "constructor" || key === "prototype";
+  }
+
+  function pathParts(path) {
     var parts = path.split(".");
+    return parts.some(reservedKey) ? null : parts;
+  }
+
+  function own(node, key) {
+    return Object.prototype.hasOwnProperty.call(node, key);
+  }
+
+  function putOwn(node, key, value) {
+    Object.defineProperty(node, key, { value: value, enumerable: true, configurable: true, writable: true });
+  }
+
+  function setIn(tree, path, value) {
+    var parts = pathParts(path);
+    if (!parts) return;
     var node = tree;
     for (var i = 0; i < parts.length - 1; i += 1) {
-      if (!node[parts[i]] || typeof node[parts[i]] !== "object" || Array.isArray(node[parts[i]])) {
-        node[parts[i]] = {};
-      }
+      if (!own(node, parts[i]) || !isPlain(node[parts[i]])) putOwn(node, parts[i], Object.create(null));
       node = node[parts[i]];
     }
-    node[parts[parts.length - 1]] = value;
+    putOwn(node, parts[parts.length - 1], value);
   }
 
   function removeIn(tree, path) {
-    var parts = path.split(".");
+    var parts = pathParts(path);
+    if (!parts) return;
     var trail = [];
     var node = tree;
     for (var i = 0; i < parts.length - 1; i += 1) {
-      if (!node || typeof node !== "object") return;
+      if (!node || typeof node !== "object" || !own(node, parts[i])) return;
       trail.push([node, parts[i]]);
       node = node[parts[i]];
     }
-    if (!node || typeof node !== "object") return;
+    if (!node || typeof node !== "object" || !own(node, parts[parts.length - 1])) return;
     delete node[parts[parts.length - 1]];
     for (var j = trail.length - 1; j >= 0; j -= 1) {
       var parent = trail[j][0];
       var key = trail[j][1];
-      if (parent[key] && typeof parent[key] === "object" && !Object.keys(parent[key]).length) {
-        delete parent[key];
-      }
+      if (parent[key] && typeof parent[key] === "object" && !Object.keys(parent[key]).length) delete parent[key];
     }
   }
 
   function hasIn(tree, path) {
     var node = tree;
-    var parts = path.split(".");
+    var parts = pathParts(path);
+    if (!parts) return false;
     for (var i = 0; i < parts.length; i += 1) {
-      if (!node || typeof node !== "object" || !(parts[i] in node)) return false;
+      if (!node || typeof node !== "object" || !own(node, parts[i])) return false;
       node = node[parts[i]];
     }
     return true;
@@ -892,9 +908,10 @@
 
   function getIn(tree, path) {
     var node = tree;
-    var parts = path.split(".");
+    var parts = pathParts(path);
+    if (!parts) return undefined;
     for (var i = 0; i < parts.length; i += 1) {
-      if (!node || typeof node !== "object") return undefined;
+      if (!node || typeof node !== "object" || !own(node, parts[i])) return undefined;
       node = node[parts[i]];
     }
     return node;
@@ -1103,7 +1120,7 @@
   // The schema's setting paths, as a lookup. `rows` is a settings body's `settings`.
   function knownPaths(rows) {
     if (!rows) return null;
-    var known = {};
+    var known = Object.create(null);
     rows.forEach(function (row) {
       known[row.path] = true;
     });
@@ -1975,7 +1992,7 @@
     var status = props.status;
     var checks = (status.doctor && status.doctor.checks) || [];
     var coverage = status.coverage || { running: [], missing: [] };
-    var byId = {};
+    var byId = Object.create(null);
     coverage.running.concat(coverage.missing).forEach(function (row) {
       byId[row.id] = row;
     });
@@ -3720,8 +3737,25 @@
     return Array.isArray(value) ? value : [];
   }
 
+  // Trial settings are data; object internals are never setting names.
+  function trialKeyProblem(value) {
+    var pending = [value];
+    while (pending.length) {
+      var node = pending.pop();
+      if (!node || typeof node !== "object") continue;
+      var keys = Object.keys(node);
+      for (var i = 0; i < keys.length; i += 1) {
+        if (reservedKey(keys[i])) return "The key “" + keys[i] + "” cannot be used in trial settings.";
+        if (node[keys[i]] && typeof node[keys[i]] === "object") pending.push(node[keys[i]]);
+      }
+    }
+    return "";
+  }
+
   // What is wrong with trial settings typed as JSON, or "" when they can be used.
   function trialProblem(parsed) {
+    var unsafe = trialKeyProblem(parsed);
+    if (unsafe) return unsafe;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "This needs to be a JSON object, in curly braces.";
     var rules = parsed.rules;
     if (rules !== undefined && (!rules || typeof rules !== "object" || Array.isArray(rules))) return "\"rules\" needs to be an object, in curly braces.";
@@ -3822,14 +3856,14 @@
     var advancedState = useState(
       initialCandidate && initialCandidate.overrides ? JSON.stringify(initialCandidate.overrides, null, 2) : ""
     );
-    var advancedErrorState = useState("");
+    var advancedErrorState = useState(initialCandidate ? trialKeyProblem(initialCandidate) || trialProblem(initialCandidate.overrides || {}) : "");
     var resultState = useState(null);
     var baselineState = useState(null);
     var runningState = useState(false);
     var failureState = useState(null);
     var inputErrorState = useState("");
     var ranState = useState(null); // what was checked, for marking and staleness
-    var sentencesState = useState({});
+    var sentencesState = useState(Object.create(null));
     var focusState = useState(params.rule ? { rule: params.rule, sentence: params.sentence || "" } : null);
     var focus = focusState[0];
     var beginRun = useLatest();
@@ -3926,7 +3960,7 @@
       var using = nextCandidate === undefined ? (trialOpenState[0] ? candidate : null) : nextCandidate;
       var input = given || current();
       // With Trial settings chosen and its editor unreadable, nothing runs: not the last trial that parsed, and not a live check passed off as the trial.
-      if (trialOpenState[0] && advancedErrorState[0] && nextCandidate === undefined) {
+      if ((using && trialKeyProblem(using)) || (trialOpenState[0] && advancedErrorState[0] && nextCandidate === undefined)) {
         beginRun();
         runningState[1](false);
         resultState[1](null);
@@ -3997,7 +4031,7 @@
       // Nothing is built on trial settings that cannot be read; the editor keeps what was typed.
       if (trialOpenState[0] && advancedErrorState[0]) return;
       if (sentence) {
-        var known = Object.assign({}, sentencesState[0]);
+        var known = Object.assign(Object.create(null), sentencesState[0]);
         known[rule] = sentence;
         sentencesState[1](known);
       }
@@ -4760,7 +4794,7 @@
       return name && names.indexOf(name) !== index;
     });
     function toValue(list) {
-      var out = {};
+      var out = Object.create(null);
       list.forEach(function (entry) {
         var key = entry.key.trim();
         if (!key) return;
@@ -4793,7 +4827,7 @@
     );
     function update(list) {
       rowsState[1](list);
-      var seen = {};
+      var seen = Object.create(null);
       var clash = list.some(function (entry) {
         var name = entry.key.trim();
         if (!name) return false;
@@ -5334,7 +5368,7 @@
     useEffect(
       function () {
         setTexts(function (held) {
-          var kept = {};
+          var kept = Object.create(null);
           Object.keys(held).forEach(function (path) {
             if (hasIn(draft.overrides, path) || localErrorsState[0][path]) kept[path] = held[path];
           });
@@ -5408,11 +5442,11 @@
             return Object.assign({}, row, { value: getIn(draft.overrides, row.path), origin: "override" });
           });
     var savedBy = rowsByPath(savedRows);
-    var changeBy = {};
+    var changeBy = Object.create(null);
     ((previewCurrent && preview.changes) || []).forEach(function (change) {
       changeBy[change.path] = change;
     });
-    var problems = {};
+    var problems = Object.create(null);
     ((previewCurrent && preview.problems) || []).forEach(function (problem) {
       problems[String(problem.path).replace(/^overrides\./, "")] = problem.message;
     });
@@ -5568,9 +5602,9 @@
       if (!search) return true;
       return (row.path + " " + row.help + " " + rowLabel(row)).toLowerCase().indexOf(search) >= 0;
     }
-    var counts = {};
-    var changed = {};
-    var hidden = {};
+    var counts = Object.create(null);
+    var changed = Object.create(null);
+    var hidden = Object.create(null);
     rows.forEach(function (row) {
       var top = topOf(row);
       if (visible(row)) counts[top] = (counts[top] || 0) + 1;

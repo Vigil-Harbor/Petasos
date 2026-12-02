@@ -296,3 +296,20 @@ def test_activity_uses_one_reading_and_adds_each_pages_unreadable_lines(
     assert report["shown_skipped"] == report["expected_skipped"] > report["initial_skipped"], (
         report
     )
+
+
+@pytest.mark.parametrize("key", ["__proto__", "constructor", "prototype"])
+def test_trial_settings_refuse_object_internals(
+    petasos_wheel: Path, current_dashboard: str, key: str
+) -> None:
+    """Linked and typed settings cannot write outside the staged settings tree."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "trial_keys", "key": key},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["polluted"] is False, report
+    assert report["linked_disabled"] is True, report
+    assert report["typed_disabled"] is True, report
+    assert report["problem"], report

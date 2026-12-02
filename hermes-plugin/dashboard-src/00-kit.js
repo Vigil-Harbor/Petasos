@@ -123,7 +123,7 @@ function readRoute() {
   var raw = (window.location.hash || "").replace(/^#/, "");
   var parts = raw.split("?");
   var view = VIEWS.indexOf(parts[0]) >= 0 ? parts[0] : "overview";
-  var params = {};
+  var params = Object.create(null);
   if (parts[1]) {
     parts[1].split("&").forEach(function (pair) {
       var kv = pair.split("=");
@@ -208,7 +208,7 @@ function levelLabel(catalog, name) {
 }
 
 function rowsByPath(rows) {
-  var found = {};
+  var found = Object.create(null);
   (rows || []).forEach(function (row) {
     found[row.path] = row;
   });
@@ -216,7 +216,7 @@ function rowsByPath(rows) {
 }
 
 function sectionsByPath(catalog) {
-  var found = {};
+  var found = Object.create(null);
   ((catalog && catalog.sections) || []).forEach(function (item) {
     found[item.path] = item;
   });

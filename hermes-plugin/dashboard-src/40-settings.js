@@ -104,7 +104,7 @@ function MappingRows(props) {
     return name && names.indexOf(name) !== index;
   });
   function toValue(list) {
-    var out = {};
+    var out = Object.create(null);
     list.forEach(function (entry) {
       var key = entry.key.trim();
       if (!key) return;
@@ -137,7 +137,7 @@ function MappingRows(props) {
   );
   function update(list) {
     rowsState[1](list);
-    var seen = {};
+    var seen = Object.create(null);
     var clash = list.some(function (entry) {
       var name = entry.key.trim();
       if (!name) return false;
@@ -678,7 +678,7 @@ function Settings(props) {
   useEffect(
     function () {
       setTexts(function (held) {
-        var kept = {};
+        var kept = Object.create(null);
         Object.keys(held).forEach(function (path) {
           if (hasIn(draft.overrides, path) || localErrorsState[0][path]) kept[path] = held[path];
         });
@@ -752,11 +752,11 @@ function Settings(props) {
           return Object.assign({}, row, { value: getIn(draft.overrides, row.path), origin: "override" });
         });
   var savedBy = rowsByPath(savedRows);
-  var changeBy = {};
+  var changeBy = Object.create(null);
   ((previewCurrent && preview.changes) || []).forEach(function (change) {
     changeBy[change.path] = change;
   });
-  var problems = {};
+  var problems = Object.create(null);
   ((previewCurrent && preview.problems) || []).forEach(function (problem) {
     problems[String(problem.path).replace(/^overrides\./, "")] = problem.message;
   });
@@ -912,9 +912,9 @@ function Settings(props) {
     if (!search) return true;
     return (row.path + " " + row.help + " " + rowLabel(row)).toLowerCase().indexOf(search) >= 0;
   }
-  var counts = {};
-  var changed = {};
-  var hidden = {};
+  var counts = Object.create(null);
+  var changed = Object.create(null);
+  var hidden = Object.create(null);
   rows.forEach(function (row) {
     var top = topOf(row);
     if (visible(row)) counts[top] = (counts[top] || 0) + 1;

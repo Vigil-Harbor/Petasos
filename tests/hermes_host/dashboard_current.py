@@ -13,6 +13,8 @@ from tests.hermes_host.dashboard_server import TOKEN
 
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
+    if request["case"] in {"trial_keys"}:
+        return check_regression(request)
     base = str(request["url"])
     case = request["case"]
     report: dict[str, Any] = {"errors": [], "failed_reads": 0, "status_reads": 0}
@@ -195,5 +197,46 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             state["fail"] = False
             refresh("protected")
             report["recovered_setup_notes"] = note.all_text_contents()
+        browser.close()
+    return report
+
+
+def check_regression(request: dict[str, Any]) -> dict[str, Any]:
+    """Drive regressions through the real mounted tab and its browser controls."""
+    base = str(request["url"])
+    case = request["case"]
+    report: dict[str, Any] = {"errors": []}
+    overrides: dict[str, Any]
+    sync = _playwright()
+    with sync.sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+        page.on("pageerror", lambda error: report["errors"].append(str(error)))
+        _open(page, base, "overview")
+        page.locator(".petasos-verdict").wait_for()
+        if case == "trial_keys":
+            key = request["key"]
+            overrides = {"rules": {key: {"trialMarker": "changed", "enabled": False}}}
+            params = "?settings=" + quote(json.dumps({"overrides": overrides}))
+            _open(page, base, "tryit", params)
+            _settle(page, 50)
+            copy = page.get_by_role("button", name=_named("Copy to Settings"))
+            report["linked_disabled"] = copy.is_disabled()
+            if not report["linked_disabled"]:
+                copy.click()
+                _settle(page, 50)
+            report["polluted"] = page.evaluate("() => ({}).trialMarker === 'changed'")
+            page.evaluate("() => window.sessionStorage.clear()")
+            page.reload(wait_until="domcontentloaded")
+            _open(page, base, "overview")
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps({"role": "coding"})))
+            editor = page.locator("#petasos-try-overrides")
+            if not editor.is_visible():
+                page.locator("#petasos-trial").get_by_role(
+                    "button", name="Technical detail", exact=True
+                ).click()
+            editor.fill(json.dumps(overrides))
+            report["typed_disabled"] = copy.is_disabled()
+            report["problem"] = page.locator("#petasos-try-overrides-error").all_text_contents()
         browser.close()
     return report
