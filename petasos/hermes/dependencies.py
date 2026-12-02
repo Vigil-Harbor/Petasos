@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from petasos.hermes.file_write import atomic_write
 from petasos.hermes.invocation import command
 
 if TYPE_CHECKING:
@@ -81,7 +82,13 @@ def set_extra(
     replacement = "dependencies = [" + ", ".join(json.dumps(item) for item in specs) + "]"
     updated = text[: matches[0].start()] + replacement + text[matches[0].end() :]
     if updated != text:
-        project.write_text(updated, encoding="utf-8")
+        try:
+            atomic_write(project, updated.encode("utf-8"))
+        except OSError as exc:
+            detail = " ".join(str(exc).splitlines())
+            raise ValueError(
+                f"The plugin's dependency list could not be saved ({detail})."
+            ) from exc
     return DependencyEdit(
         changed=updated != text,
         extras=tuple(wanted),

@@ -24,6 +24,7 @@ from petasos.hermes.doctor_support import (
     use_home,
 )
 from petasos.hermes.environment import probe_petasos, republish, runtime_python
+from petasos.hermes.file_write import atomic_write
 from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
 from petasos.hermes.manifest import render_manifest
 from petasos.hermes.settings import PLUGIN_ID
@@ -64,13 +65,22 @@ def install_plugin(
     """Install or refresh Petasos for ``home`` and return the text to print."""
     if released:
         return _released(home, home_reason=home_reason, dry_run=dry_run, run=run, color=color)
-    return _development(
-        home,
-        home_reason=home_reason,
-        dry_run=dry_run,
-        force=force,
-        color=color,
-    )
+    try:
+        return _development(
+            home,
+            home_reason=home_reason,
+            dry_run=dry_run,
+            force=force,
+            color=color,
+        )
+    except OSError as exc:
+        detail = " ".join(str(exc).splitlines())
+        return InstallResult(
+            f"The plugin files could not be saved ({detail}). "
+            "The plugin was not turned on or rebuilt. "
+            f"Retry: {command('hermes install', home=home)}\n",
+            2,
+        )
 
 
 def render_project(wheel_name: str, *, extras: tuple[str, ...] = ()) -> str:
@@ -296,7 +306,8 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
     if not target.is_dir() or wheel is None:
         return InstallResult(
             "Nothing was changed. Refresh is for a development plugin directory that "
-            f"declares a local Petasos wheel. Put it in place with {command('hermes install', home=home)}.\n",
+            "declares a local Petasos wheel. "
+            f"Put it in place with {command('hermes install', home=home)}.\n",
             2,
         )
     document, problem = read_config(home / "config.yaml")
@@ -462,7 +473,7 @@ def _write_if_changed(path: Path, text: str) -> bool:
                 return False
         except OSError:
             pass
-    path.write_text(text, encoding="utf-8")
+    atomic_write(path, text.encode("utf-8"))
     return True
 
 

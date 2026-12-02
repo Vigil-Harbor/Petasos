@@ -20,6 +20,7 @@ from pathlib import Path
 
 import petasos
 from petasos.hermes.environment import file_url_path
+from petasos.hermes.file_write import atomic_write
 
 _WHEEL_NAME = f"petasos-{petasos.__version__}-py3-none-any.whl"
 
@@ -67,7 +68,7 @@ def _copy(source: Path, directory: Path) -> Path:
         except OSError:
             pass
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+    atomic_write(target, data)
     return target
 
 
