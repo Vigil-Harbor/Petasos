@@ -1178,7 +1178,7 @@
   // A write whose answer is lost says nothing about whether it happened, so the
   // settings are read back and the result is reported as what that reading shows.
   function settleWrite(failure, held) {
-    if (!unknownOutcome(failure)) {
+    if (!unknownOutcome(failure) || failure.code === "restore_failed" || failure.code === "unreadable") {
       failure.outcome = "refused";
       throw failure;
     }
@@ -6289,8 +6289,8 @@
       code: "unconfirmed",
       tone: "warning",
       word: "Unconfirmed",
-      title: "Petasos did not confirm the last change",
-      reason:
+      title: pending.reason ? "The saved protection state is not known" : "Petasos did not confirm the last change",
+      reason: pending.reason ||
         "This page cannot tell whether “" +
         pending.what +
         "” took effect. The last state it read was “" +
@@ -6424,6 +6424,12 @@
     var beginStatus = useLatest();
     var beginCatalog = useLatest();
 
+    function markSettingsUnknown(failure, what) {
+      if (failure.code !== "unreadable" && failure.code !== "restore_failed") return;
+      pendingRef.current = { what: what || "Read the saved settings", reason: failure.message };
+      pendingState[1](pendingRef.current);
+    }
+
     function readStatus() {
       var latest = beginStatus();
       return call("/status").then(
@@ -6453,7 +6459,10 @@
           return true;
         },
         function (failure) {
-          if (latest()) catalogFailureState[1](failure);
+          if (latest()) {
+            catalogFailureState[1](failure);
+            markSettingsUnknown(failure);
+          }
           return false;
         }
       );
@@ -6580,6 +6589,7 @@
             pendingRef.current = { what: what };
             pendingState[1](pendingRef.current);
           }
+          markSettingsUnknown(failure, what);
           // The reason stays on the page until dismissed; a toast would vanish with it.
           problemState[1](failure);
           if (failure.settings) onSaved(failure.settings);

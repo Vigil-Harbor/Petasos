@@ -323,7 +323,7 @@ function holdsChange(settings, body) {
 // A write whose answer is lost says nothing about whether it happened, so the
 // settings are read back and the result is reported as what that reading shows.
 function settleWrite(failure, held) {
-  if (!unknownOutcome(failure)) {
+  if (!unknownOutcome(failure) || failure.code === "restore_failed" || failure.code === "unreadable") {
     failure.outcome = "refused";
     throw failure;
   }

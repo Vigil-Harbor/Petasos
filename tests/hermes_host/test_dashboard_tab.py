@@ -561,6 +561,24 @@ def test_clipboard_failures_offer_manual_copying(
     assert report["correct"] is True, report
 
 
+@pytest.mark.parametrize("code", ["managed", "unreadable", "restore_failed", "new_refusal"])
+def test_new_api_refusals_remain_visible_and_preserve_only_confirmed_readings(
+    petasos_wheel: Path, current_dashboard: str, code: str
+) -> None:
+    """An unfamiliar refusal still carries its message and uncertainty to the page."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "api_refusal", "code": code},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["shown"] is True, report
+    assert report["saved"] is False, report
+    assert report["state"] == (
+        "unconfirmed" if code in {"unreadable", "restore_failed"} else "protected"
+    ), report
+
+
 def test_unknown_activity_outcomes_keep_the_api_label_and_neutral_style(
     petasos_wheel: Path, activity_dashboard: str
 ) -> None:
@@ -585,4 +603,17 @@ def test_superseded_followup_waits_for_the_newer_pending_read(
     )
     assert report["errors"] == [], report
     assert report["pending_state"] == "saved", report
+    assert report["correct"] is True, report
+
+
+def test_unreadable_settings_make_protection_unconfirmed(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An unreadable settings response invalidates the earlier protection reading."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "unreadable_settings"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
     assert report["correct"] is True, report

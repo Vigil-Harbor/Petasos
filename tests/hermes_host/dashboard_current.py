@@ -14,6 +14,7 @@ from tests.hermes_host.dashboard_server import TOKEN
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
+        "api_refusal",
         "clipboard_failure",
         "comparison",
         "disclosure_targets",
@@ -38,6 +39,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "trial_keys",
         "unknown_outcome",
         "unknown_range",
+        "unreadable_settings",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -257,7 +259,97 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "unknown_outcome":
+        if case == "api_refusal":
+            reset = page.request.put(
+                base + "/api/plugins/petasos/settings",
+                headers={"X-Hermes-Session-Token": TOKEN},
+                data={"enabled": True},
+            )
+            assert reset.ok, reset.text()
+            page.get_by_role("button", name="Refresh now").click()
+            page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
+            message = "The server refused this change; check the saved settings."
+
+            def api_refusal(route: Any) -> None:
+                if route.request.method == "PUT":
+                    route.fulfill(
+                        status=409
+                        if request["code"] == "unreadable"
+                        else (500 if request["code"] == "restore_failed" else 400),
+                        json={
+                            "error": {
+                                "code": request["code"],
+                                "message": message,
+                                "path": "enabled",
+                            }
+                        },
+                    )
+                else:
+                    route.continue_()
+
+            page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), api_refusal)
+            page.get_by_role("button", name=_named("Pause protection")).click()
+            page.get_by_role("alertdialog").get_by_role("button", name=_named("Pause")).click()
+            page.wait_for_timeout(300)
+            report["shown"] = any(
+                message in text
+                for text in page.locator(".petasos > .petasos-notice").all_text_contents()
+            )
+            report["saved"] = page.locator('[data-petasos-state="saved"]').count() > 0
+            report["state"] = page.locator(
+                ".petasos-verdict [data-petasos-state]"
+            ).first.get_attribute("data-petasos-state")
+        elif case in {"unknown_secrets", "unknown_status_secrets", "unreadable_settings"}:
+
+            def unread_settings(route: Any) -> None:
+                if case == "unreadable_settings":
+                    route.fulfill(
+                        status=409,
+                        json={
+                            "error": {
+                                "code": "unreadable",
+                                "message": "The saved settings cannot be read.",
+                                "path": None,
+                            }
+                        },
+                    )
+                    return
+                response = route.fetch()
+                body = response.json()
+                body["secrets"] = {"session_secret": "unknown", "hash_key": "unknown"}
+                route.fulfill(response=response, json=body)
+
+            endpoint = "status" if case == "unknown_status_secrets" else "settings"
+            page.route(
+                re.compile(r"/api/plugins/petasos/" + endpoint + r"(?:\?|$)"), unread_settings
+            )
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            if case == "unreadable_settings":
+                report["correct"] = (
+                    page.locator(".petasos-verdict [data-petasos-state=unconfirmed]").count() > 0
+                )
+                page.unroute(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), unread_settings)
+                page.get_by_role("button", name="Refresh now").click()
+                page.wait_for_timeout(300)
+                report["recovered"] = (
+                    page.locator(".petasos-verdict [data-petasos-state=protected]").count() > 0
+                )
+                report["correct"] = report["correct"] and report["recovered"]
+            else:
+                _open(page, base, "settings")
+                lines = [
+                    page.locator("dt")
+                    .filter(has_text=_named(label))
+                    .locator("xpath=following-sibling::dd[1]")
+                    .inner_text()
+                    for label in ["Session secret", "Hash key"]
+                ]
+                report["lines"] = lines
+                report["correct"] = all(
+                    "not known" in line.lower() and "not set" not in line.lower() for line in lines
+                )
+        elif case == "unknown_outcome":
 
             def new_outcome(route: Any) -> None:
                 response = route.fetch(
