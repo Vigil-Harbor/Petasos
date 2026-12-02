@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -106,10 +107,15 @@ def write_document(
     doctor = command("doctor", registered_available=registered_available)
     target = directory / "config.yaml"
     if writable(directory):
+        try:
+            mode = stat.S_IMODE(target.stat().st_mode)
+        except FileNotFoundError:
+            mode = 0o644
         fd, name = tempfile.mkstemp(prefix=".petasos-pin-", dir=directory)
         temporary = Path(name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                os.fchmod(stream.fileno(), mode)
                 stream.write(body)
                 stream.flush()
                 os.fsync(stream.fileno())
