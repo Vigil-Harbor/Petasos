@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.doctor_model import Check
 from petasos.hermes.doctor_support import at_path, plugin_lists
@@ -24,7 +24,13 @@ from petasos.hermes.pinning import (
 )
 
 
-def pin_report(profile: object) -> tuple[tuple[Check, ...], dict[str, Any], object]:
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def pin_report(
+    profile: object, *, home: Path | None = None
+) -> tuple[tuple[Check, ...], dict[str, Any], object]:
     """Checks, API facts, and the effective document. Unknown never means pinned."""
     try:
         scope = read_managed()
@@ -53,7 +59,7 @@ def pin_report(profile: object) -> tuple[tuple[Check, ...], dict[str, Any], obje
                 "The machine-level file has Petasos settings, but Hermes is not using it. "
                 "Changing the managed-directory environment variable bypasses that pin. " + LIMITS
             ),
-            next_step=f"Remove the managed-directory override and run {command('doctor')} again.",
+            next_step=f"Remove the managed-directory override and run {command('doctor', home=home)} again.",
         )
         try:
             redirected: object = effective_config()
@@ -145,7 +151,7 @@ def pin_report(profile: object) -> tuple[tuple[Check, ...], dict[str, Any], obje
                 ),
                 next_step=(
                     "Have the administrator correct the managed file, "
-                    f"then run {command('doctor')}."
+                    f"then run {command('doctor', home=home)}."
                 ),
             )
         )
