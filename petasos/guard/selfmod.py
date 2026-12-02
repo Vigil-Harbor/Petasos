@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import time
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -71,17 +70,17 @@ def _surface(self: ToolCallGuard) -> GuardrailSurface:
 
 
 def selfmod_target_paths(self: ToolCallGuard) -> frozenset[str]:
-    """The paths a tool call must not modify, cached for one second.
+    """The current resolved paths, retaining the last good set on discovery failure.
 
     A caller that supplied ``protected_paths`` is the source. Otherwise the
     set is discovered from the host layout, which is what existing callers
     still get.
     """
-    now = time.monotonic()
-    ts, cached = self._selfmod_owned_cache
-    if now - ts < 1.0 and cached:
-        return cached
+    cached = self._selfmod_owned_cache
     try:
+        # Suppliers may change profiles without a settings reload; unchanged
+        # spellings may also resolve through a retargeted symlink. Read and
+        # resolve before reusing the set, so its key is the full resolved set.
         owned = _owned_paths(self._raw_protected_entries())
     except Exception:
         # The last good set still names the same files. Keep protecting them
@@ -95,7 +94,9 @@ def selfmod_target_paths(self: ToolCallGuard) -> frozenset[str]:
         self._selfmod_empty_warned = True
     if owned:
         self._selfmod_empty_warned = False
-    self._selfmod_owned_cache = (now, owned)
+    if owned == cached:
+        return cached
+    self._selfmod_owned_cache = owned
     return owned
 
 

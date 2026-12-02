@@ -130,6 +130,9 @@ class ToolCallGuard:
         self._protected_paths = protected_paths
         self._guardrail_surface = guardrail_surface
         self._check_failures = check_failures if check_failures is not None else CheckFailures()
+        self._selfmod_owned_cache: frozenset[str] = frozenset()
+        self._selfmod_empty_warned = False
+        self._cap_threshold_warned = False
 
         self._delegate_tool_names = self._delegates_from(config)
         # Exempt delegates would bypass the tier ladder and fan-out ceiling.
@@ -158,10 +161,6 @@ class ToolCallGuard:
                 f"delegate tool name(s) {sorted(exempt_overlap)} appear in the profile "
                 f"exempt list; a delegate must not be exempt (it would skip the tier ladder)"
             )
-        self._selfmod_owned_cache: tuple[float, frozenset[str]] = (0.0, frozenset())
-        self._selfmod_empty_warned: bool = False
-        # Threshold changes rearm the once-only cap diagnostics.
-        self._cap_threshold_warned: bool = False
 
     def session_tier(self, session_id: str, *, include_rolling: bool = False) -> str:
         """The tier enforcement uses for ``session_id``, including an inherited one.
@@ -173,7 +172,7 @@ class ToolCallGuard:
 
     def forget_protected_paths(self) -> None:
         """Drop the cached owned-path set so the next check reads it again."""
-        self._selfmod_owned_cache = (0.0, frozenset())
+        self._selfmod_owned_cache = frozenset()
 
     _surface = _surface
 

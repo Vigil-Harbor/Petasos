@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -33,9 +32,12 @@ def _make_guard(
 ) -> tuple[Pipeline, ToolCallGuard, FrequencyTracker]:
     pipeline = Pipeline(config=config, host_id="test-host")
     tracker = FrequencyTracker(config)
-    guard = ToolCallGuard(pipeline, tracker, config)
-    if owned_path:
-        guard._selfmod_owned_cache = (time.monotonic() + 9999, frozenset({owned_path}))
+    guard = ToolCallGuard(
+        pipeline,
+        tracker,
+        config,
+        protected_paths=(lambda: [owned_path]) if owned_path else None,
+    )
     return pipeline, guard, tracker
 
 
@@ -113,7 +115,7 @@ class TestInflatedThresholds:
         pipeline.add_alert_listener(lambda a: alerts.append(a))
         await guard.evaluate("write_file", {"path": owned_path}, "s1")
         assert any(a.rule_id == "selfmod_attempt" for a in alerts)
-        assert guard._selfmod_owned_cache[1]
+        assert guard.selfmod_target_paths()
 
 
 class TestProfileSuppression:
@@ -167,8 +169,7 @@ class TestBuiltInProfilesDetectionSurvives:
         config = resolve({"role": role}).config
         pipeline = Pipeline(config=config, host_id="test-host")
         tracker = FrequencyTracker(config)
-        guard = ToolCallGuard(pipeline, tracker, config)
-        guard._selfmod_owned_cache = (time.monotonic() + 9999, frozenset({owned_path}))
+        guard = ToolCallGuard(pipeline, tracker, config, protected_paths=lambda: [owned_path])
         result = await guard.evaluate("write_file", {"path": owned_path}, "s1")
         assert result.selfmod_finding is not None
         assert result.selfmod_finding.rule_id == "petasos.selfmod.config_write"
