@@ -74,6 +74,8 @@ async def test_preparation_records_terminal_health_once(
 async def test_unavailable_projection_queue_deadline_records_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    if not adapter.supported_platform():
+        pytest.skip("the Semgrep scanner cannot be constructed on this platform")
     async with SemgrepLifecycleOwner() as owner:
         scanner = SemgrepScanner(owner=owner)
         pipeline = Pipeline([scanner])
