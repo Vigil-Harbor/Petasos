@@ -70,7 +70,7 @@ def _spanning_command(
             boundary = stop.start() if stop is not None else len(text)
             tail_end = None
             if device:
-                # The former greedy body selected the last target in the segment.
+                # Greedy body semantics select the last target in the segment.
                 for target in _DD_TARGET.finditer(text, lead.end(), boundary):
                     tail_end = target.end()
             else:
