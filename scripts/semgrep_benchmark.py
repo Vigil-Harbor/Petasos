@@ -268,7 +268,7 @@ async def replacements(
     burst: int,
     warmup: bool,
 ) -> None:
-    """Measure scanner replacement and account for every close result."""
+    """Cancel two active scans, then measure a burst on the same scanners."""
     scanner = scanners[0]
     lease = scanner._lease
     assert lease is not None
