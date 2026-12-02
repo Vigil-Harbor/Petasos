@@ -7,7 +7,7 @@ import shlex
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -74,9 +74,9 @@ def released_command(home: Path | None = None) -> str:
     return f"HERMES_HOME={quote_path(home)} {RELEASED_COMMAND}"
 
 
-def quote_path(path: Path | str) -> str:
+def quote_path(path: Path | str, *, shell: Literal["posix", "powershell"] | None = None) -> str:
     """One literal path argument for POSIX shells, or PowerShell on Windows."""
     text = str(path)
-    if os.name == "nt":
+    if shell == "powershell" or (shell is None and os.name == "nt"):
         return "'" + text.replace("'", "''") + "'"
     return shlex.quote(text)

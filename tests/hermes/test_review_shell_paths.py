@@ -9,6 +9,7 @@ from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor_support import enable_command, install_command
 from petasos.hermes.invocation import command
 from petasos.hermes.scanners_cmd import change_scanner
+from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
 @pytest.mark.parametrize(
@@ -28,3 +29,16 @@ def test_advice_round_trips_shell_characters(tmp_path: Path, suffix: str) -> Non
         assert list(lexer)[-2:] == ["--home", str(home)]
     assert shlex.split(enable_command(home))[0] == f"HERMES_HOME={home}"
     assert shlex.split(command("hermes install", home=home))[-2:] == ["--home", str(home)]
+
+
+def test_posix_system_advice_quotes_for_its_shell_on_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from petasos.hermes import invocation
+    from petasos.hermes.invocation import quote_path
+
+    home = tmp_path / "Hermes's"
+    monkeypatch.setattr(invocation, "os", SimpleNamespace(name="nt"))
+    assert shlex.split("install -- " + quote_path(home, shell="posix"))[-1] == str(home)

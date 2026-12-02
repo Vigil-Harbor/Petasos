@@ -124,16 +124,17 @@ def write_document(
     target = directory / "config.yaml"
     if expected is False:
         expected = _read_target(target)
+    try:
+        mode = stat.S_IMODE(target.stat().st_mode)
+    except FileNotFoundError:
+        mode = 0o644
     if writable(directory):
-        try:
-            mode = stat.S_IMODE(target.stat().st_mode)
-        except FileNotFoundError:
-            mode = 0o644
         fd, name = tempfile.mkstemp(prefix=".petasos-pin-", dir=directory)
         temporary = Path(name)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                os.fchmod(stream.fileno(), mode)
+                if os.name != "nt":
+                    os.fchmod(stream.fileno(), mode)
                 stream.write(body)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -151,19 +152,20 @@ def write_document(
     source = staging / "config.yaml"
     source.write_text(body, encoding="utf-8")
     source.chmod(0o600)
+    quoted_target = quote_path(target, shell="posix")
     if expected is None:
-        guard = f"[ ! -e {quote_path(target)} ] && [ ! -L {quote_path(target)} ]"
+        guard = f"[ ! -e {quoted_target} ] && [ ! -L {quoted_target} ]"
     else:
         original = staging / "original.yaml"
         original.write_bytes(expected)
         original.chmod(0o600)
-        guard = f"cmp -s {quote_path(target)} {quote_path(original)}"
+        guard = f"cmp -s {quoted_target} {quote_path(original, shell='posix')}"
     return (
         f"Prepared the complete managed document at {source}.\n"
         "Run these system commands with administrator rights:\n"
-        f"mkdir -p -- {quote_path(directory)}\n"
+        f"mkdir -p -- {quote_path(directory, shell='posix')}\n"
         f"if {guard}; then\n"
-        f"install -m 0644 -- {quote_path(source)} {quote_path(target)}\n"
+        f"install -m {mode:04o} -- {quote_path(source, shell='posix')} {quoted_target}\n"
         "else\n"
         "  printf '%s\\n' 'The managed file changed. Prepare this change again.' >&2\n"
         "  (exit 2)\n"
