@@ -36,6 +36,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "superseded_pending_status",
         "superseded_status",
         "trial_keys",
+        "unknown_outcome",
         "unknown_range",
     }:
         return check_regression(request)
@@ -256,7 +257,35 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "unknown_range":
+        if case == "unknown_outcome":
+
+            def new_outcome(route: Any) -> None:
+                response = route.fetch(
+                    url=re.sub(r"([?&])outcome=[^&]*&?", r"\1", route.request.url)
+                )
+                body = response.json()
+                event = dict(
+                    body["events"][0],
+                    outcome={
+                        "code": "outcome_unknown",
+                        "label": "Outcome not known",
+                        "sentence": "The action's outcome is not known.",
+                    },
+                )
+                body["events"] = [event]
+                body["next_cursor"] = None
+                route.fulfill(response=response, json=body)
+
+            page.route(re.compile(r"/api/plugins/petasos/activity\?"), new_outcome)
+            _open(page, base, "activity", "?range=all&outcome=outcome_unknown")
+            badge = page.locator('.petasos-event [data-petasos-state="outcome_unknown"]')
+            badge.wait_for()
+            report["correct"] = (
+                badge.inner_text() == "Outcome not known"
+                and "petasos-status-neutral" in str(badge.get_attribute("class"))
+            )
+            report["filter"] = page.locator("#petasos-filter-outcome").inner_text()
+        elif case == "unknown_range":
             _open(page, base, "activity", "?range=unlisted")
             group = page.get_by_role("radiogroup", name="Time", exact=True)
             report["correct"] = (

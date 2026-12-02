@@ -561,6 +561,19 @@ def test_clipboard_failures_offer_manual_copying(
     assert report["correct"] is True, report
 
 
+def test_unknown_activity_outcomes_keep_the_api_label_and_neutral_style(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """New API outcome codes render and filter without borrowing a known verdict."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "unknown_outcome"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report
+
+
 def test_superseded_followup_waits_for_the_newer_pending_read(
     petasos_wheel: Path, current_dashboard: str
 ) -> None:
