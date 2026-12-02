@@ -141,10 +141,9 @@ def outcome(
 ) -> dict[str, str]:
     """What Petasos did about an event: a stable ``code`` and a short ``label``.
 
-    ``follower`` is the event Petasos wrote for the same tool call right after
-    this one, when there is one. It decides what happened to a call that tried
-    to change Petasos's or Hermes's own settings: recording that attempt does
-    not stop the call by itself.
+    ``follower`` is a correlated event for the same call, or the answer linked
+    to its held guardrail decision. Recording an attempt alone does not prove
+    whether the call was stopped or the settings changed.
     """
     kind = _text(event.get("event_type"))
     if kind == "selfmod_attempt":
@@ -155,11 +154,9 @@ def outcome(
             return {"code": "attempt_blocked", "label": "Blocked"}
         if then == "approval" or _guardrail_name(follower) == "held":
             return {"code": "attempt_asked", "label": "Asked a person"}
-        if _guardrail_name(follower) in {"covered", "session", "once"}:
-            return {"code": "approved", "label": "Allowed for this session"}
-        if _guardrail_name(follower) == "denied":
-            return {"code": "declined", "label": "Person said no"}
-        return {"code": "not_stopped", "label": "Not stopped"}
+        if _guardrail_name(follower) in {"covered", "session", "once", "denied"}:
+            return _guardrail_outcome(follower or {})
+        return {"code": "outcome_unknown", "label": "Outcome not known"}
     if kind == "guardrail":
         return _guardrail_outcome(event)
     if kind in {"quarantine", "block"}:
@@ -282,8 +279,7 @@ def describe_event(
         if verdict == "attempt_asked":
             return "Asked a person about an attempt to change Petasos or Hermes settings."
         return (
-            "Did not stop an attempt to change Petasos or Hermes settings. "
-            "The change may have gone through."
+            "Recorded an attempt to change Petasos or Hermes settings. Its outcome is not known."
         )
     if kind == "guardrail":
         return _guardrail_sentence(event)
@@ -331,7 +327,7 @@ def describe_event(
     return "Recorded a Petasos event."
 
 
-_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended"})
+_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "blocked"})
 
 
 def _guardrail_name(event: Mapping[str, object] | None) -> str:
@@ -343,7 +339,8 @@ def _guardrail_name(event: Mapping[str, object] | None) -> str:
 def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
     name = _guardrail_name(event)
     if name == "denied":
-        return {"code": "declined", "label": "Person said no"}
+        label = "Approval timed out" if event.get("scope") == "timeout" else "Person said no"
+        return {"code": "declined", "label": label}
     if name in _GUARDRAIL_BLOCKED:
         return {"code": "blocked", "label": "Blocked"}
     if name == "deferred":
@@ -359,6 +356,11 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
+    if name == "blocked":
+        return (
+            "Blocked an attempt to change Petasos or Hermes settings "
+            "because another rule stopped it."
+        )
     if name == "refused":
         return (
             "Blocked an attempt to change Petasos or Hermes settings. "
@@ -420,9 +422,9 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
 
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
-    if outcome(event, follower)["code"] == "not_stopped":
-        return "The record cannot show whether the change took effect."
-    return "The attempt did not go through."
+    if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
+        return "The attempt did not go through."
+    return "The record cannot show whether the change took effect."
 
 
 def selfmod_target(event: Mapping[str, object]) -> str:

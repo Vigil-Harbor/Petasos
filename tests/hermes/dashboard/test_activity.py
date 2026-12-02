@@ -294,7 +294,7 @@ def test_each_event_says_what_was_done_in_words(tmp_path: Path) -> None:
 
 def _assert_figures_sum(summary: dict[str, Any]) -> None:
     assert sum(figure["count"] for figure in summary["figures"]) == summary["total"]
-    assert all(figure["code"] != "not_stopped" for figure in summary["figures"])
+    assert all(figure["code"] != "outcome_unknown" for figure in summary["figures"])
 
 
 def test_outcome_figures_add_up_for_a_mix_and_name_a_missing_severity(tmp_path: Path) -> None:
@@ -338,7 +338,7 @@ def test_outcome_figures_add_up_for_a_mix_and_name_a_missing_severity(tmp_path: 
     assert finding["action"] == "Review current settings"
     assert "cannot show whether a change took effect" in finding["sentence"]
     other = next(figure for figure in summary["figures"] if figure["code"] == "other")
-    assert other["outcomes"] == ["not_stopped"]
+    assert other["outcomes"] == ["outcome_unknown"]
     page = _page(live)
     labels = {event["event_type"]: event["severity_label"] for event in page["events"]}
     assert labels["block"] == "Conversation risk"
@@ -448,6 +448,7 @@ def _selfmod(session: str) -> dict[str, Any]:
         "event_type": "selfmod_attempt",
         "tool": "write_file",
         "session_id": session,
+        "tool_call_id": session,
         "severity": "critical",
         "rule_id": "petasos.selfmod.config-write",
         "reason": "selfmod target: ~/.hermes/config.yaml",
@@ -468,6 +469,7 @@ def test_a_guardrail_change_says_whether_the_call_was_stopped(tmp_path: Path) ->
                 "tier": "tier2",
                 "tool": "write_file",
                 "session_id": "hot",
+                "tool_call_id": "hot",
             },
         ],
     )
@@ -481,20 +483,20 @@ def test_a_guardrail_change_says_whether_the_call_was_stopped(tmp_path: Path) ->
     assert hot["target"] == "~/.hermes/config.yaml"
     assert hot["risk_block"] is True
     calm = by_session["calm"]
-    assert calm["outcome"] == {"code": "not_stopped", "label": "Not stopped"}
-    assert calm["summary"].startswith("Did not stop an attempt to change")
+    assert calm["outcome"] == {"code": "outcome_unknown", "label": "Outcome not known"}
+    assert calm["summary"].startswith("Recorded an attempt to change")
     assert calm["risk_block"] is False
     assert "cannot show whether the change took effect" in calm["outcome_note"]
     counts = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
         "summary"
     ]["by_outcome"]
-    assert counts["not_stopped"] == 1
+    assert counts["outcome_unknown"] == 1
     assert counts["blocked"] == 2
     assert counts["attempt_blocked"] == 1
 
 
 def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
-    """New decisions say what happened. An old attempt with no follower stays unstopped."""
+    """New decisions say what happened. An old attempt with no follower has an unknown outcome."""
     live = tmp_path / "petasos-enforcement.jsonl"
     _emit(
         live,
@@ -505,6 +507,7 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
                 "decision": "refused",
                 "tool": "write_file",
                 "session_id": "refused",
+                "tool_call_id": "refused",
                 "kind": "settings",
             },
             _selfmod("asked"),
@@ -513,6 +516,7 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
                 "decision": "held",
                 "tool": "write_file",
                 "session_id": "asked",
+                "tool_call_id": "asked",
             },
             {
                 "event_type": "settings_changed",
@@ -590,7 +594,13 @@ def test_the_blocked_count_agrees_with_the_rows_it_sits_above(tmp_path: Path) ->
             _selfmod("calm"),
             {"event_type": "quarantine", "tool": "read_file", "session_id": "calm"},
             _selfmod("hot"),
-            {"event_type": "block", "tier": "tier2", "tool": "write_file", "session_id": "hot"},
+            {
+                "event_type": "block",
+                "tier": "tier2",
+                "tool": "write_file",
+                "session_id": "hot",
+                "tool_call_id": "hot",
+            },
         ],
     )
 
@@ -620,13 +630,19 @@ def test_an_outcome_filter_applies_to_the_page_and_the_counts(tmp_path: Path) ->
             _selfmod("calm"),
             {"event_type": "quarantine", "tool": "read_file", "session_id": "calm"},
             _selfmod("hot"),
-            {"event_type": "block", "tier": "tier2", "tool": "write_file", "session_id": "hot"},
+            {
+                "event_type": "block",
+                "tier": "tier2",
+                "tool": "write_file",
+                "session_id": "hot",
+                "tool_call_id": "hot",
+            },
             {"event_type": "bypassed_disarmed", "tool": "terminal", "session_id": "calm"},
         ],
     )
-    query = ActivityQuery(outcomes=("not_stopped",))
+    query = ActivityQuery(outcomes=("outcome_unknown",))
     page = _page(live, query=query)
-    assert [event["outcome"]["code"] for event in page["events"]] == ["not_stopped"]
+    assert [event["outcome"]["code"] for event in page["events"]] == ["outcome_unknown"]
     summary = read_page(live, _rot(live), key=None, verification=_OFF, query=query)["summary"]
     assert (summary["total"], summary["blocked"]) == (1, 0)
     blocked = ActivityQuery(outcomes=("blocked", "stopped", "attempt_blocked"))
@@ -823,7 +839,15 @@ def test_a_pair_split_between_pages_keeps_its_outcome(tmp_path: Path) -> None:
     live = tmp_path / "events.jsonl"
     _emit(
         live,
-        [_selfmod("same"), {"event_type": "block", "session_id": "same", "tool": "write_file"}],
+        [
+            _selfmod("same"),
+            {
+                "event_type": "block",
+                "session_id": "same",
+                "tool": "write_file",
+                "tool_call_id": "same",
+            },
+        ],
     )
     first = _page(live, query=ActivityQuery(limit=1))
     second = _page(live, query=ActivityQuery(limit=1), cursor=first["next_cursor"])
