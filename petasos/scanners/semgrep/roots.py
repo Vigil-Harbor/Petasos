@@ -195,6 +195,6 @@ def recover_roots() -> int:
                     remove_owned_root(root)
                     removed += 1
             # OverflowError: a recorded PID too large for the OS process APIs.
-            except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
                 continue
     return removed
