@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -140,6 +141,32 @@ def test_undecodable_profile_is_reported_without_internal_errors(
     assert client.get("/activity").status_code == 200
     if name == ".env":
         assert client.get("/settings").status_code == 200
+
+
+@pytest.mark.parametrize("after_write", [False, True])
+async def test_status_assembly_does_not_block_the_loop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, after_write: bool
+) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        entered.set()
+        release.wait(2)
+        return {"protection": "off"}
+
+    monkeypatch.setattr(router, "active_home", lambda: tmp_path)
+    monkeypatch.setattr(router, "status", slow)
+    if after_write:
+        job = asyncio.create_task(router._after_write({}, tmp_path))
+    else:
+        job = asyncio.create_task(router._status(None))
+    try:
+        await asyncio.wait_for(asyncio.to_thread(entered.wait), timeout=1)
+        assert not job.done()
+    finally:
+        release.set()
+        await job
 
 
 async def test_save_does_not_undo_a_pause_while_the_request_body_arrives(

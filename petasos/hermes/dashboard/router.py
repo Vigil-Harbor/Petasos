@@ -7,6 +7,7 @@ the plain functions in this package.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from typing import TYPE_CHECKING, Any
@@ -97,7 +98,12 @@ def _managed() -> frozenset[str] | None:
 
 
 async def _status(_request: Any) -> dict[str, Any]:
-    state = load_home(active_home())
+    home = active_home()
+    return await asyncio.to_thread(_home_status, home)
+
+
+def _home_status(home: Path) -> dict[str, Any]:
+    state = load_home(home)
     return status(state, home_label=display_path(state.home))
 
 
@@ -133,7 +139,7 @@ async def _save(request: Any) -> dict[str, Any]:
         managed=_managed(),
     )
 
-    return _after_write(result, state.home)
+    return await _after_write(result, state.home)
 
 
 async def _clear_all(_request: Any) -> dict[str, Any]:
@@ -162,20 +168,22 @@ async def _clear(path: str | None) -> dict[str, Any]:
         managed=_managed(),
     )
 
-    return _after_write(result, state.home)
+    return await _after_write(result, state.home)
 
 
-def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
+async def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
     """A settled write stays successful even when its fresh status is unavailable."""
     result["version"] = 2
     result["status"] = None
     result["status_reason"] = None
     try:
-        fresh = load_home(home)
+        fresh = await asyncio.to_thread(load_home, home)
         if not fresh.readable:
             result["status_reason"] = "status_unreadable"
         else:
-            result["status"] = status(fresh, home_label=display_path(home))
+            result["status"] = await asyncio.to_thread(
+                status, fresh, home_label=display_path(home)
+            )
     except Exception:
         logger.exception("could not read dashboard status after a settings write")
         result["status_reason"] = "status_unavailable"
