@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import stat
 from collections.abc import Callable, Mapping
@@ -45,15 +46,13 @@ MAX_PAGE_BYTES = 1_000_000
 MAX_SUMMARY_BYTES = 4_000_000
 _DISPLAY_LIMIT = 500
 _MAX_TEXT = 200
-# Events Petasos writes for one tool call land within this many seconds.
-_SAME_CALL_S = 5.0
 # Event types for a call stopped by the conversation's risk score.
 _RISK_KINDS = frozenset({"block", "tier3"})
 # Outcomes that mean the tool call did not run.
 _BLOCKED_OUTCOMES = frozenset({"blocked", "stopped", "attempt_blocked"})
 
 # Outcome figures for the overview, in the order they are offered. Codes that
-# share a label are one figure. ``not_stopped`` is a finding, not a figure;
+# share a label are one figure. ``outcome_unknown`` is a finding, not a figure;
 # its events are counted under Other so the figures still add up to the total.
 _FIGURES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("blocked", "Blocked", ("blocked", "attempt_blocked")),
@@ -61,7 +60,7 @@ _FIGURES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("asked", "Asked a person", ("asked", "attempt_asked")),
     ("flagged", "Flagged to the agent", ("flagged",)),
     ("allowed", "Let through while paused", ("allowed",)),
-    ("declined", "Person said no", ("declined",)),
+    ("declined", "Not approved", ("declined",)),
     ("approved", "Person said yes", ("approved",)),
     ("deferred", "Left for another check", ("deferred",)),
     ("answered", "Answered", ("answered",)),
@@ -190,6 +189,7 @@ def read_page(
             "The activity record changed while it was read. Refresh it.",
         ) from exc
 
+    located = _guard_rows(located, key, redactor)
     followers = _followers(located)
     # Include the preceding page's last line only as context for an attempt
     # whose outcome is in that immediately newer event.
@@ -251,6 +251,7 @@ def read_event(
     if not scan_id or "/" in scan_id or len(scan_id) > 80:
         raise ApiError("not_found", "That event was not found.", status=404)
     located, complete = _collect(spool, rotated, max_bytes, None)
+    located = _guard_rows(located, key, redactor)
     followers = _followers(located)
     for item in located:
         if item.corrupt:
@@ -343,7 +344,7 @@ def _summarize(
 def _figures(outcomes: dict[str, int]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """One figure per outcome that occurred, and the guardrail finding.
 
-    Every event is in exactly one figure. ``not_stopped`` is not an outcome
+    Every event is in exactly one figure. ``outcome_unknown`` is not an outcome
     figure: those events are the finding, and they are counted in Other so
     the figures add up to the event total. A figure's ``outcomes`` are the
     codes the activity list filters on.
@@ -372,13 +373,13 @@ def _figures(outcomes: dict[str, int]) -> tuple[list[dict[str, Any]], dict[str, 
                 "outcomes": sorted(other_codes),
             }
         )
-    missed = outcomes.get("not_stopped", 0)
+    missed = outcomes.get("outcome_unknown", 0)
     if not missed:
         return rows, None
     if missed == 1:
-        lead = "1 attempt to change settings was not stopped."
+        lead = "1 attempt to change settings has no known outcome."
     else:
-        lead = f"{missed} attempts to change settings were not stopped."
+        lead = f"{missed} attempts to change settings have no known outcome."
     return rows, {
         "count": missed,
         "sentence": f"{lead} The record cannot show whether a change took effect.",
@@ -507,33 +508,129 @@ def _window(
     return rows, start == 0 and closed, take
 
 
-def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
-    """For each attempt to change the guardrails, the event written right after it.
+def _guard_rows(
+    located: list[_Located], key: bytes | None, redactor: _Redactor | None
+) -> list[_Located]:
+    """Isolate damaged rows before matching, rendering, or counting them."""
+    guarded = []
+    for item in located:
+        try:
+            if not item.corrupt:
+                record = item.record
+                for name in ("event_type", "tool", "session_id", "rule_id", "decision", "scope"):
+                    if (
+                        name in record
+                        and (name == "event_type" or record[name] is not None)
+                        and not isinstance(record[name], str)
+                    ):
+                        raise ValueError("record text is not a string")
+                pending: list[tuple[object, int]] = [(record, 0)]
+                while pending:
+                    value, depth = pending.pop()
+                    if depth > 64:
+                        raise ValueError("record is too deeply nested")
+                    if isinstance(value, float) and not math.isfinite(value):
+                        raise ValueError("record number is not finite")
+                    if isinstance(value, dict):
+                        pending.extend((child, depth + 1) for child in value.values())
+                    elif isinstance(value, list):
+                        pending.extend((child, depth + 1) for child in value)
+                # Covers timestamp conversion, redaction and signature checking too.
+                json.dumps(_event(record, key, redactor), allow_nan=False)
+        except Exception:
+            item = replace(item, corrupt=True)
+        guarded.append(item)
+    return guarded
 
-    ``located`` is newest first, so the event written next is the one before
-    it in the list. It counts only when it is for the same conversation and
-    tool and was written within a few seconds: that is the same tool call.
+
+def _rule(record: Mapping[str, Any]) -> str:
+    raw = record.get("rule_id")
+    return raw.removeprefix("plugin_rule:") if isinstance(raw, str) else ""
+
+
+def _call_key(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    parts = tuple(record.get(name) for name in ("session_id", "tool", "tool_call_id"))
+    if all(isinstance(part, str) and part for part in parts):
+        return str(parts[0]), str(parts[1]), str(parts[2])
+    return None
+
+
+def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
+    """Match call ids, or a legacy attempt's immediately following guardrail row.
+
+    Answers to held changes are linked by their unique approval rule key.
+    No timestamp proximity establishes a tool call's identity.
     """
     found: dict[int, dict[str, Any]] = {}
+    calls: dict[tuple[str, str, str], dict[str, Any]] = {}
+    answers: dict[tuple[str, str], dict[str, Any]] = {}
     for index, item in enumerate(located):
-        if item.corrupt or item.record.get("event_type") != "selfmod_attempt" or index == 0:
-            continue
-        newer = located[index - 1]
-        if newer.corrupt or newer.source != item.source:
+        if item.corrupt:
             continue
         record = item.record
-        other = newer.record
-        if other.get("session_id") != record.get("session_id"):
-            continue
-        if other.get("tool") != record.get("tool"):
-            continue
-        first = record.get("timestamp")
-        second = other.get("timestamp")
-        if not isinstance(first, (int, float)) or not isinstance(second, (int, float)):
-            continue
-        if abs(second - first) > _SAME_CALL_S:
-            continue
-        found[id(item)] = other
+        kind = record.get("event_type")
+        if kind == "guardrail":
+            rule = _rule(record)
+            if not rule and record.get("decision") in {"once", "session", "denied"}:
+                # Older answer rows lack a key; their adjacent approval response has it.
+                for neighbor in (
+                    located[max(0, index - 1) : index] + located[index + 1 : index + 2]
+                ):
+                    other = neighbor.record
+                    if (
+                        not neighbor.corrupt
+                        and neighbor.source == item.source
+                        and other.get("event_type") == "approval"
+                        and other.get("phase") == "response"
+                        and other.get("session_id") == record.get("session_id")
+                    ):
+                        rule = _rule(other)
+                        if rule:
+                            break
+            session = record.get("session_id")
+            if (
+                record.get("decision") in {"once", "session", "denied"}
+                and rule
+                and isinstance(session, str)
+            ):
+                answers.setdefault((session, rule), record)
+            if record.get("decision") == "held" and isinstance(session, str):
+                record = answers.get((session, rule), record)
+        key = _call_key(item.record)
+        if kind == "selfmod_attempt":
+            follower = calls.get(key) if key is not None else None
+            if key is None and index > 0:
+                newer = located[index - 1]
+                other = newer.record
+                target = item.record.get("target")
+                if not isinstance(target, str):
+                    target = selfmod_target(item.record)
+                other_target = other.get("target")
+                if (
+                    not newer.corrupt
+                    and newer.source == item.source
+                    and not other.get("tool_call_id")
+                    and not item.record.get("tool_call_id")
+                    and other.get("event_type") == "guardrail"
+                    and other.get("session_id") == item.record.get("session_id")
+                    and other.get("tool") == item.record.get("tool")
+                    and not (target and other_target and target != other_target)
+                ):
+                    follower = other
+                    session = other.get("session_id")
+                    if isinstance(session, str) and other.get("decision") == "held":
+                        follower = answers.get((session, _rule(other)), other)
+            if follower is not None:
+                found[id(item)] = follower
+        elif key is not None and kind in {
+            "guardrail",
+            "quarantine",
+            "block",
+            "tier3",
+            "approval",
+            "deferred",
+        }:
+            calls.setdefault(key, record)
     return found
 
 
@@ -602,7 +699,7 @@ def _event(
     shown["outcome"] = outcome(record, follower)
     shown["severity_label"] = severity_label(record)
     kind = record.get("event_type")
-    if shown["outcome"]["code"] == "not_stopped" or kind == "settings_changed":
+    if shown["outcome"]["code"] == "outcome_unknown" or kind == "settings_changed":
         shown["review_action"] = REVIEW_CURRENT_SETTINGS
     shown["kind_label"] = kind_label(kind, record) if isinstance(kind, str) else ""
     rule = record.get("rule_id")

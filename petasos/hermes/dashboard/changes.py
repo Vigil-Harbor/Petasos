@@ -56,9 +56,11 @@ def save_settings(
     after = _require_resolved(proposed)
     _refuse_pinned()
     _refuse_semgrep(before, after)
-    current = _overrides(stored_document(stored))
-    desired = _overrides(proposed)
-    _write_document(proposed, current, desired, plugin_dir, write)
+    # Hermes merges mappings. Sending the patch also preserves concurrent edits
+    # to settings this request did not name. Only the validated four can be written.
+    payload = {key: copy_tree(candidate[key]) for key in proposed if key in candidate}
+    _refuse_managed(stored_document(stored), payload, managed)
+    _call(write, payload, plugin_dir)
     restart, also_live = _effect(before, after)
     body = read_settings(proposed, secrets=secrets, managed=managed)
     body["saved"] = True
@@ -93,7 +95,7 @@ def clear_overrides(
     current = _overrides(document)
     if path is None:
         desired: dict[str, Any] = {}
-        removed = bool(current)
+        removed = bool(current) or not isinstance(document.get("overrides", {}), Mapping)
     else:
         try:
             if not has_path(current, path):
@@ -120,6 +122,12 @@ def clear_overrides(
         )
     _refuse_pinned()
     _refuse_semgrep(before, after)
+    _refuse_managed(
+        {"overrides": document.get("overrides", {})},
+        {"overrides": desired},
+        managed,
+        replacing=True,
+    )
     _write_overrides(current, desired, plugin_dir, write)
     restart, also_live = _effect(before, after)
     return envelope(
@@ -155,6 +163,7 @@ def _view(
 def _effect(before: Any, after: Any) -> tuple[list[str], bool]:
     """Restart-bound paths that changed, and whether another change is live."""
     changed = setting_changes(before, after)
+    changed = [row for row in changed if row["before"] != row["after"]]
     restart = [row["path"] for row in changed if row["restart"] is True]
     return restart, any(row["restart"] is not True for row in changed)
 
@@ -225,25 +234,41 @@ def _require_resolved(document: Mapping[str, Any]) -> Any:
         ) from exc
 
 
-def _write_document(
-    proposed: Mapping[str, Any],
+def _refuse_managed(
     current: Mapping[str, Any],
-    desired: Mapping[str, Any],
-    plugin_dir: Path,
-    write: Writer,
+    candidate: Mapping[str, Any],
+    managed: frozenset[str] | None,
+    *,
+    replacing: bool = False,
 ) -> None:
-    scalars = {
-        "enabled": proposed["enabled"],
-        "role": proposed["role"],
-        "level": proposed["level"],
-    }
-    if hermes_merge(current, desired) == desired:
-        payload = dict(scalars)
-        payload["overrides"] = desired
-        _call(write, payload, plugin_dir)
+    if not managed:
         return
-    _call(write, scalars, plugin_dir)
-    _write_overrides(current, desired, plugin_dir, write)
+    prefix = "plugins.entries.petasos.settings"
+    missing = object()
+
+    def check(before: object, after: object, path: str) -> None:
+        if before == after:
+            return
+        if isinstance(before, Mapping) or isinstance(after, Mapping):
+            old = before if isinstance(before, Mapping) else {}
+            new = after if isinstance(after, Mapping) else {}
+            keys = set(new) | (set(old) if replacing else set())
+            for key in sorted(keys):
+                check(
+                    old.get(key, missing), new.get(key, missing), f"{path}.{key}" if path else key
+                )
+            return
+        full = f"{prefix}.{path}"
+        if any(full == key or full.startswith(key + ".") for key in managed):
+            raise ApiError(
+                "managed",
+                "Not saved: an administrator has locked this setting in Hermes's "
+                "managed configuration.",
+                path=path,
+                status=403,
+            )
+
+    check(current, candidate, "")
 
 
 def _write_overrides(
@@ -257,11 +282,8 @@ def _write_overrides(
         return
     try:
         _call(write, {"overrides": []}, plugin_dir)
-    except ApiError:
-        raise
-    try:
         _call(write, {"overrides": desired}, plugin_dir)
-    except ApiError:
+    except Exception:
         _restore(current, plugin_dir, write)
         raise
 
@@ -269,8 +291,15 @@ def _write_overrides(
 def _restore(current: Mapping[str, Any], plugin_dir: Path, write: Writer) -> None:
     try:
         write({"overrides": copy_tree(current)}, plugin_dir)
-    except Exception:
+    except Exception as exc:
         logger.exception("could not restore overrides after a refused save")
+        raise ApiError(
+            "restore_failed",
+            "The reset failed and the previous overrides could not be restored. "
+            "Some or all overrides may have been removed. The settings need repair; "
+            "use Reset all to return to the job and strictness settings.",
+            status=500,
+        ) from exc
 
 
 def _call(write: Writer, values: Mapping[str, object], plugin_dir: Path) -> None:

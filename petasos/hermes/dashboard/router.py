@@ -7,7 +7,9 @@ the plain functions in this package.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.dashboard.activity import (
@@ -96,29 +98,38 @@ def _managed() -> frozenset[str] | None:
 
 
 async def _status(_request: Any) -> dict[str, Any]:
-    state = load_home(active_home())
+    home = active_home()
+    return await asyncio.to_thread(_home_status, home)
+
+
+def _home_status(home: Path) -> dict[str, Any]:
+    state = load_home(home)
     return status(state, home_label=display_path(state.home))
 
 
 async def _read_settings(_request: Any) -> dict[str, Any]:
     state = load_home(active_home())
     if not state.readable:
-        raise ApiError("unreadable", "The settings file could not be read.", status=500)
+        raise ApiError("unreadable", "The settings file could not be read.", status=409)
     return read_settings(state.stored, secrets=state.secrets, managed=_managed())
 
 
 async def _preview(request: Any) -> dict[str, Any]:
     state = load_home(active_home())
     body = await _object(request)
+    if not state.readable:
+        raise ApiError(
+            "unreadable", "The settings file could not be read, so no preview was made."
+        )
     return preview(state.stored, body)
 
 
 async def _save(request: Any) -> dict[str, Any]:
+    body = await _object(request)
     state = load_home(active_home())
     if not state.readable:
         raise ApiError("unreadable", "The settings file could not be read, so nothing was saved.")
     plugin_dir = require_plugin_dir(state)
-    body = await _object(request)
     result = save_settings(
         state.stored,
         body,
@@ -128,7 +139,7 @@ async def _save(request: Any) -> dict[str, Any]:
         managed=_managed(),
     )
 
-    return _after_write(result, state.home)
+    return await _after_write(result, state.home)
 
 
 async def _clear_all(_request: Any) -> dict[str, Any]:
@@ -157,20 +168,22 @@ async def _clear(path: str | None) -> dict[str, Any]:
         managed=_managed(),
     )
 
-    return _after_write(result, state.home)
+    return await _after_write(result, state.home)
 
 
-def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
+async def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
     """A settled write stays successful even when its fresh status is unavailable."""
     result["version"] = 2
     result["status"] = None
     result["status_reason"] = None
     try:
-        fresh = load_home(home)
+        fresh = await asyncio.to_thread(load_home, home)
         if not fresh.readable:
             result["status_reason"] = "status_unreadable"
         else:
-            result["status"] = status(fresh, home_label=display_path(home))
+            result["status"] = await asyncio.to_thread(
+                status, fresh, home_label=display_path(home)
+            )
     except Exception:
         logger.exception("could not read dashboard status after a settings write")
         result["status_reason"] = "status_unavailable"
@@ -179,6 +192,8 @@ def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
 
 async def _playground(request: Any) -> dict[str, Any]:
     state = load_home(active_home())
+    if not state.readable:
+        raise ApiError("unreadable", "The settings file could not be read, so no check was run.")
     body = await _object(request)
     text = body.get("text")
     tool = body.get("tool")
@@ -193,10 +208,10 @@ async def _playground(request: Any) -> dict[str, Any]:
         raise ApiError("invalid_input", "The request has fields this preview does not use.")
     return await try_input(
         state.stored,
-        text=text if isinstance(text, str) or text is None else text,
-        direction=direction if isinstance(direction, str) or direction is None else None,
-        tool=tool if isinstance(tool, str) or tool is None else None,
-        arguments=arguments if isinstance(arguments, dict) or arguments is None else arguments,
+        text=text,
+        direction=direction,
+        tool=tool,
+        arguments=arguments,
         candidate=candidate,
         redactor=_redactor(),
         protected_paths=lambda: _protected(state.home),
@@ -261,9 +276,12 @@ def _when(value: object, name: str) -> float | None:
     if value in (None, ""):
         return None
     try:
-        return float(str(value))
+        parsed = float(str(value))
     except (TypeError, ValueError) as exc:
         raise ApiError("invalid_query", f"{name} must be a time in seconds.") from exc
+    if math.isnan(parsed):
+        raise ApiError("invalid_query", f"{name} must be a time in seconds.")
+    return parsed
 
 
 def _codes(value: object) -> tuple[str, ...]:
@@ -293,8 +311,8 @@ async def _object(request: Any) -> dict[str, Any]:
 
 
 def _protected(home: Path) -> tuple[str, ...]:
-    return (
-        str(home / "config.yaml"),
-        str(home / "plugins" / "petasos"),
-        str(home / "active_profile"),
-    )
+    from petasos.hermes.doctor_support import use_home
+    from petasos.hermes.plugin import protected_paths
+
+    with use_home(home):
+        return tuple(protected_paths())

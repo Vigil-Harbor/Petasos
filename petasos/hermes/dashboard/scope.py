@@ -59,13 +59,24 @@ def load_home(home: Path) -> HomeState:
     reported and not guessed.
     """
     config_path = home / "config.yaml"
-    kind, settings = profile_binding(config_path)
+    try:
+        kind, settings = profile_binding(config_path)
+    except UnicodeError:
+        kind, settings = "broken", None
     readable = kind != "broken"
     stored = settings if isinstance(settings, dict) else {}
     document = _document(config_path)
     enabled, detail = _hermes_switch(document, readable)
-    session_state, spool_key, verification = _session(home)
-    hash_state = "set" if read_profile_env(home, HASH_ENV) else "unset"
+    if _env_unreadable(home):
+        session_state, spool_key, verification = (
+            "unknown",
+            None,
+            "The profile's .env file cannot be read, so events cannot be checked.",
+        )
+        hash_state = "unknown"
+    else:
+        session_state, spool_key, verification = _session(home)
+        hash_state = "set" if read_profile_env(home, HASH_ENV) else "unset"
     spool = home / "petasos-enforcement.jsonl"
     return HomeState(
         home=home,
@@ -98,7 +109,7 @@ def _document(path: Path) -> object:
 
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     return load_mapping(text)
 
@@ -126,6 +137,16 @@ def _names(value: object) -> set[str]:
     if not isinstance(value, (list, tuple)):
         return set()
     return {item for item in value if isinstance(item, str)}
+
+
+def _env_unreadable(home: Path) -> bool:
+    try:
+        (home / ".env").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeError):
+        return True
+    return False
 
 
 def _session(home: Path) -> tuple[str, bytes | None, str]:

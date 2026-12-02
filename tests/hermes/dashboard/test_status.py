@@ -18,6 +18,12 @@ if TYPE_CHECKING:
 def _home(tmp_path: Path, text: str) -> Path:
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+    from petasos.hermes.manifest import render_manifest
+
+    plugin = tmp_path / "plugins" / "petasos"
+    plugin.mkdir(parents=True, exist_ok=True)
+    (plugin / "__init__.py").write_text("from petasos.hermes.plugin import register\n")
+    (plugin / "plugin.yaml").write_text(render_manifest())
     return tmp_path
 
 
@@ -142,7 +148,11 @@ def test_coverage_says_which_checks_run_and_which_do_not(tmp_path: Path) -> None
             "reason": "Off.",
         },
     ]
-    found = coverage(rows, ["Add petasos[prompt-guard] to the plugin's dependency list."])
+    from petasos.config.layers import resolve
+    from petasos.hermes.doctor_advice import scanner_report
+
+    _checks, suggestions, _rows = scanner_report(resolve({}), registry=_missing_prompt_guard())  # type: ignore[arg-type]
+    found = coverage(rows, list(suggestions))
     assert found["complete"] is False
     assert [row["label"] for row in found["running"]] == ["Basic checks"]
     missing = {row["id"]: row for row in found["missing"]}

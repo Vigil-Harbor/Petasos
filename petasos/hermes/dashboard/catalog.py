@@ -362,7 +362,9 @@ def _changes(before: Resolved | None, after: Resolved) -> list[dict[str, Any]]:
                 "origin_before": old.get("origin"),
                 "origin_after": row["origin"],
                 "restart": row["restart"],
-                "applies": change_applies(row["restart"] is True),
+                "applies": change_applies(
+                    row["restart"] is True and old.get("value") != row["value"]
+                ),
             }
         )
     return found
@@ -375,13 +377,19 @@ def setting_changes(before: Resolved | None, after: Resolved) -> list[dict[str, 
 
 def restart_paths(before: Resolved | None, after: Resolved) -> list[str]:
     """Leaf paths whose value changed and whose spec needs a process restart."""
-    return [row["path"] for row in setting_changes(before, after) if row["restart"] is True]
+    return [
+        row["path"]
+        for row in setting_changes(before, after)
+        if row["restart"] is True and row["before"] != row["after"]
+    ]
 
 
 def _restart_names(changes: list[dict[str, Any]]) -> list[str]:
     labels = {row.path: row.label for row in leaves(PetasosConfig)}
     return [
-        labels.get(str(row["path"]), str(row["path"])) for row in changes if row["restart"] is True
+        labels.get(str(row["path"]), str(row["path"]))
+        for row in changes
+        if row["restart"] is True and row["before"] != row["after"]
     ]
 
 
