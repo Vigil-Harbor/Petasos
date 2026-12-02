@@ -41,6 +41,7 @@ from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
     from petasos.enforce.types import ToolCall
@@ -167,9 +168,10 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
         await asyncio.Event().wait()
     acquired = False
     try:
-        acquired = core.runtime.inspect.acquire(blocking=False)
-        if not acquired:
-            raise TimeoutError("pipeline is busy")
+        # Wait for a scan that is running; the caller's deadline bounds the wait.
+        # Only applying new settings is skipped when the pipeline is busy.
+        await _acquire_inspect_lock(core.runtime.inspect)
+        acquired = True
         engine = core.engine
         if engine is None:
             raise RuntimeError("pipeline is not ready")
