@@ -53,6 +53,8 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
     default output keeps ``paths_summary``.
     """
     lines = [headline(report), f"Home: {report.home} ({report.home_reason})", ""]
+    if not any(report.paths_summary in check.meaning for check in report.checks):
+        lines.extend((report.paths_summary, ""))
     for check in report.checks:
         lines.append(f"{_paint(_MARK[check.status], check.status, color=color)}  {check.summary}")
         if check.meaning:

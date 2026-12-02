@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
 
+from petasos.enforce import Allow, Enforcer, ToolCall
 from petasos.hermes.doctor import examine
 from petasos.hermes.settings import HermesSettings
 from tests.hermes.conftest import healthy_home, write_config
@@ -27,11 +29,22 @@ def test_legacy_pause_matches_runtime(
     report = examine(home, home_reason="test")
     assert report.exit_code == 2
     assert report.detail["petasos_enabled"] is False
-    runtime = HermesSettings(
+    source = HermesSettings(
         _Store({"enabled": False, "role": "coding" if settings.endswith("}") else "research"})
-    )()
+    )
+    runtime = source()
     assert runtime.error is None
     assert runtime.armed is False
+    with closing(Enforcer(source, registry=(), spool_path=str(home / "events.jsonl"))) as enforcer:
+        enforcer.start()
+        assert enforcer.settle(20)
+        assert not enforcer.status().armed
+        assert isinstance(
+            enforcer.tool_call(
+                ToolCall(tool="terminal", args={"command": "rm -rf /"}, session="s")
+            ),
+            Allow,
+        )
 
 
 class _Store:

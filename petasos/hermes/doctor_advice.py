@@ -116,7 +116,11 @@ def scanner_report(
             )
         )
         rows.append(_scanner_row(status, consequence, paused=paused))
-    return tuple(checks), hermes_suggestions(composition, resolved.settings.role), tuple(rows)
+    return (
+        tuple(checks),
+        hermes_suggestions(composition, resolved.settings.role, paused=paused),
+        tuple(rows),
+    )
 
 
 def held_consequence(fail_mode: object, posture: object) -> dict[str, object]:
@@ -164,6 +168,12 @@ def approval_check(resolved: Resolved | None, *, hermes_available: bool) -> Chec
             id="approval",
             status="info",
             summary="Dangerous tool calls were not checked. The settings could not be used.",
+        )
+    if not resolved.settings.enabled:
+        return Check(
+            id="approval",
+            status="info",
+            summary="Petasos's tool checks are paused. Petasos allows tool calls through.",
         )
     posture = resolved.config.tools.dangerous_posture
     if posture != "approve":
@@ -274,7 +284,9 @@ def current_paths() -> tuple[str, ...]:
         return ()
 
 
-def hermes_suggestions(composition: Composition, role: str | None) -> tuple[str, ...]:
+def hermes_suggestions(
+    composition: Composition, role: str | None, *, paused: bool = False
+) -> tuple[str, ...]:
     """What is missing, in the same plain register as the rest of the report.
 
     The built-in checks already look for hidden instructions. The prompt-guard
@@ -315,6 +327,11 @@ def hermes_suggestions(composition: Composition, role: str | None) -> tuple[str,
             "The built-in checks do not look for it. "
             "Add it: " + _add_command("presidio")
         )
+    if paused:
+        lines = [
+            line.replace("The built-in checks still run.", "The built-in checks are paused.")
+            for line in lines
+        ]
     return tuple(lines)
 
 
@@ -363,7 +380,8 @@ def _scanner_line(
         return (
             "ok",
             f"{status.label} is not installed, so it is not part of the checks.",
-            f"It would check for {job}. The built-in checks still run.",
+            f"It would check for {job}. "
+            + ("The built-in checks are paused." if paused else "The built-in checks still run."),
             "",
         )
     if _package_missing(status):

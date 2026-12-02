@@ -392,7 +392,7 @@ def dashboard_check(
         return Check(
             id="dashboard",
             status="info",
-            summary="The Petasos tab's visibility could not be checked: the config cannot be read.",
+            summary="The Petasos tab could not be checked: the config cannot be read.",
             meaning="See the settings check for the config read problem.",
         )
     if not running:

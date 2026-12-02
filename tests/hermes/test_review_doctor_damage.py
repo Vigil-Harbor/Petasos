@@ -42,12 +42,13 @@ def test_damaged_utf8_is_a_failed_check(
     assert any(c.id == "hermes" for c in report.checks)
 
 
+@pytest.mark.parametrize("damage", [b"\xff", b"[project\n"])
 def test_damaged_dependency_file_with_committed_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: bytes
 ) -> None:
     home = healthy_home(tmp_path, monkeypatch)
     _facts(home, '{"ok": true, "version": "0.5.0"}')
-    (home / "plugins/petasos/pyproject.toml").write_bytes(b"\xff")
+    (home / "plugins/petasos/pyproject.toml").write_bytes(damage)
     report = examine(home, home_reason="test")
     assert report.exit_code == 2
     check = next(c for c in report.checks if c.id == "hermes_environment")
