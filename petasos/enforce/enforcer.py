@@ -216,7 +216,7 @@ class Enforcer:
         try:
             with self._core._settings_lock:
                 self._core.observe(announce=False)
-                self._core.apply_pending(announce=False)
+                self._core.apply_pending(announce=False, wait=self._core.limits.eval_timeout_s)
         except Exception as exc:
             self._core.book.log_reload_failure(f"apply failed: {exc}")
 

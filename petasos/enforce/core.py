@@ -347,7 +347,7 @@ class Core:
         if announce:
             self.apply_pending(announce=True)
 
-    def apply_pending(self, *, announce: bool) -> None:
+    def apply_pending(self, *, announce: bool, wait: float = 0.0) -> None:
         """Apply the observed tree at the existing live-call or refresh boundary."""
         snap = self._pending
         engine = self.engine
@@ -360,7 +360,7 @@ class Core:
             or snap.token == self._token
         ):
             return
-        if not self.runtime.inspect.acquire(timeout=self.limits.eval_timeout_s):
+        if not self.runtime.inspect.acquire(timeout=wait):
             # A scan was still running. The settings are valid and stay pending,
             # so the next call applies them. Only a failed apply is a rejection.
             self.book.log_reload_failure("apply delayed: a scan was still running")
