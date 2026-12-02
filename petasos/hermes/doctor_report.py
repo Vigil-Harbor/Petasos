@@ -110,12 +110,28 @@ def _build(
         checks.append(manifest_check(plugin_dir, home))
     else:
         checks.append(absent_manifest())
+    resolved, settings_line, legacy, setting_facts = settings_check(document, read_problem, home)
     files_in_place = (plugin_dir / "__init__.py").is_file()
-    checks.append(enabled_check(document, home, files_in_place=files_in_place))
+    if read_problem is None:
+        checks.append(enabled_check(document, home, files_in_place=files_in_place))
+    else:
+        checks.append(
+            Check(
+                id="plugin_enabled",
+                status="fail",
+                summary="Hermes's Petasos switch could not be checked: the config cannot be read.",
+                meaning="See the settings check for the config read problem.",
+                next_step=settings_line.next_step,
+            )
+        )
     enabled_names, disabled_names = plugin_lists(document)
     plugin_on = PLUGIN_ID in enabled_names and PLUGIN_ID not in disabled_names
-    checks.append(environment_check(home, plugin_enabled=plugin_on))
-    checks.append(dashboard_check(plugin_dir, document, home))
+    checks.append(
+        environment_check(home, plugin_enabled=plugin_on if read_problem is None else None)
+    )
+    checks.append(
+        dashboard_check(plugin_dir, document, home, config_readable=read_problem is None)
+    )
     if plugin_dir.is_dir() and (plugin_dir / "__init__.py").is_file():
         if plugin_load_fn is None:
             checks.append(skipped_plugin_load())
@@ -129,7 +145,6 @@ def _build(
                 summary="The plugin was not loaded, because its files are not in place.",
             )
         )
-    resolved, settings_line, legacy, setting_facts = settings_check(document, read_problem, home)
     checks.append(settings_line)
     session, hashed, secrets = secret_checks(home, resolved)
     checks.extend((session, hashed))
@@ -158,18 +173,32 @@ def _build(
             )
         )
     paths = current_paths()
-    if resolved is None:
-        mode, minutes = "approve", 30
-    else:
-        mode = resolved.config.tools.self_change
-        minutes = resolved.config.tools.self_change_minutes
     if pin_checks and pin_detail.get("state") not in {"unknown", "unpinned"}:
         first = pin_checks[0]
         checks.append(
             Check(id="guardrail", status="info", summary=first.summary, meaning=first.meaning)
         )
+    elif resolved is None:
+        checks.append(
+            Check(
+                id="guardrail",
+                status="info",
+                summary="Unknown. The guardrail change policy could not be read.",
+                meaning=(
+                    "A running Petasos may keep its last accepted policy. "
+                    "Repair the settings to check the mode and approval duration. "
+                    + paths_summary(paths)
+                ),
+            )
+        )
     else:
-        checks.append(guardrail_check(paths, mode=mode, minutes=minutes))
+        checks.append(
+            guardrail_check(
+                paths,
+                mode=resolved.config.tools.self_change,
+                minutes=resolved.config.tools.self_change_minutes,
+            )
+        )
     checks.extend(pin_checks)
     detail = _detail(
         home,

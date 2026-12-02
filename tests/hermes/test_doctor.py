@@ -71,7 +71,7 @@ def test_fresh_home_is_not_protected(
     code, out = _run(monkeypatch, ["doctor", "--home", str(tmp_path)], capsys)
 
     assert code == 2
-    assert "Not protected. Petasos is not checking tool calls" in out
+    assert "Not protected." in out
     assert "Hermes is not installed in this Python" in out
     assert "hermes petasos doctor" in out
     assert "plugin is not installed" in out
@@ -637,7 +637,7 @@ def test_a_real_override_is_explained_in_verbose_output(
 def test_two_result_rewriters_are_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """When security-guidance is also on, the report says Petasos's note is dropped."""
+    """The overlap warns without asking the operator to remove a check."""
     home = healthy_home(tmp_path, monkeypatch)
     text = enabled_config().replace(
         "    - petasos\n",
@@ -645,13 +645,17 @@ def test_two_result_rewriters_are_named(
         1,
     )
     write_config(home, text)
+    report = examine(home, home_reason="test")
+    overlap = next(check for check in report.checks if check.id == "result_notes")
     code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
 
     assert code == 1
-    assert "security-guidance" in out
-    assert "first" in out
-    assert "Tool calls are still checked" in out
-    assert "hermes plugins disable security-guidance" in out
+    assert overlap.status == "warn"
+    assert not overlap.next_step
+    assert "hermes plugins disable" not in out
+    write_config(home, text.replace("    - security-guidance\n", ""))
+    without = examine(home, home_reason="test")
+    assert next(check for check in without.checks if check.id == "result_notes").status == "ok"
 
 
 def test_missing_dashboard_files_mean_no_tab(

@@ -106,15 +106,17 @@ def plugin_settings(document: object, plugin_id: str) -> dict[str, object] | Non
 
 
 def settings_mapping(document: object, plugin_id: str) -> dict[str, object]:
-    """The four settings keys that are actually stored."""
+    """The four effective settings keys, including Hermes's legacy fallback."""
+    from petasos.hermes.settings import PLUGIN_ID, effective_plugin_settings
+
+    if plugin_id == PLUGIN_ID:
+        return effective_plugin_settings(document)
     settings = plugin_settings(document, plugin_id)
-    if settings is None:
-        return {}
-    chosen: dict[str, object] = {}
-    for key in ("enabled", "role", "level", "overrides"):
-        if key in settings:
-            chosen[key] = settings[key]
-    return chosen
+    return {
+        key: settings[key]
+        for key in ("enabled", "role", "level", "overrides")
+        if settings is not None and key in settings
+    }
 
 
 def plugin_lists(document: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -149,16 +151,29 @@ def expansions(settings: Mapping[str, object]) -> tuple[str, ...]:
 
 
 def _walk_expansions(value: object, found: list[str]) -> None:
-    if isinstance(value, str):
-        found.extend(_ENV_PATTERN.findall(value))
-        return
-    if isinstance(value, Mapping):
-        for item in value.values():
-            _walk_expansions(item, found)
-        return
-    if isinstance(value, list):
-        for item in value:
-            _walk_expansions(item, found)
+    active: set[int] = set()
+    visited: set[int] = set()
+    pending = [(value, False)]
+    while pending:
+        node, leaving = pending.pop()
+        if isinstance(node, str):
+            found.extend(_ENV_PATTERN.findall(node))
+            continue
+        if not isinstance(node, (Mapping, list)):
+            continue
+        identity = id(node)
+        if leaving:
+            active.remove(identity)
+            visited.add(identity)
+            continue
+        if identity in active:
+            raise ValueError("The config contains a recursive YAML alias.")
+        if identity in visited:
+            continue
+        active.add(identity)
+        pending.append((node, True))
+        items = node.values() if isinstance(node, Mapping) else node
+        pending.extend((item, False) for item in reversed(list(items)))
 
 
 def read_config(path: Path) -> tuple[object, str | None]:
@@ -171,12 +186,16 @@ def read_config(path: Path) -> tuple[object, str | None]:
         return None, None
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None, "broken"
     from petasos.hermes.host import load_mapping
 
     document = load_mapping(text)
     if isinstance(document, dict) or document is None:
+        try:
+            _walk_expansions(document, [])
+        except ValueError:
+            return None, "broken"
         return document, None
     if reader_available():
         return None, "broken"

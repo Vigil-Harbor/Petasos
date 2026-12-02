@@ -62,7 +62,7 @@ def scanner_report(
             "label": "Optional scanners",
             "state": "unavailable",
             "reason": "The scanners could not be checked.",
-            "fix": "Try again. If it keeps happening, the detail is in the log.",
+            "fix": "Try again. If it keeps happening, the error detail is in the scanners check.",
             "extra": None,
         }
         none: tuple[str, ...] = ()
@@ -83,6 +83,12 @@ def scanner_report(
     consequence = held_consequence(
         resolved.config.fail_mode, resolved.config.tools.dangerous_posture
     )
+    if paused:
+        consequence = {
+            "holds": False,
+            "title": "Protection is paused",
+            "sentence": "Protection is paused, so tool calls are not held for this check.",
+        }
     checks = [
         Check(
             id="scanner_builtin",
@@ -109,8 +115,12 @@ def scanner_report(
                 next_step=step,
             )
         )
-        rows.append(_scanner_row(status, consequence))
-    return tuple(checks), hermes_suggestions(composition, resolved.settings.role), tuple(rows)
+        rows.append(_scanner_row(status, consequence, paused=paused))
+    return (
+        tuple(checks),
+        hermes_suggestions(composition, resolved.settings.role, paused=paused),
+        tuple(rows),
+    )
 
 
 def held_consequence(fail_mode: object, posture: object) -> dict[str, object]:
@@ -159,6 +169,12 @@ def approval_check(resolved: Resolved | None, *, hermes_available: bool) -> Chec
             status="info",
             summary="Dangerous tool calls were not checked. The settings could not be used.",
         )
+    if not resolved.settings.enabled:
+        return Check(
+            id="approval",
+            status="info",
+            summary="Petasos's tool checks are paused. Petasos allows tool calls through.",
+        )
     posture = resolved.config.tools.dangerous_posture
     if posture != "approve":
         return Check(
@@ -194,9 +210,9 @@ def approval_check(resolved: Resolved | None, *, hermes_available: bool) -> Chec
             status="warn",
             summary=(
                 "You asked for a person to confirm dangerous tool calls. "
-                f"Hermes would allow them without asking, because {because}."
+                f"Petasos blocks them because {because}; Hermes would proceed without asking."
             ),
-            meaning="A person who expects to be asked will not be asked.",
+            meaning="These calls are blocked instead of being sent for approval without a person.",
             next_step=(
                 "Turn Hermes approvals back on, and turn off unattended approval, "
                 "or change the job so dangerous tool calls are blocked."
@@ -268,7 +284,9 @@ def current_paths() -> tuple[str, ...]:
         return ()
 
 
-def hermes_suggestions(composition: Composition, role: str | None) -> tuple[str, ...]:
+def hermes_suggestions(
+    composition: Composition, role: str | None, *, paused: bool = False
+) -> tuple[str, ...]:
     """What is missing, in the same plain register as the rest of the report.
 
     The built-in checks already look for hidden instructions. The prompt-guard
@@ -276,17 +294,44 @@ def hermes_suggestions(composition: Composition, role: str | None) -> tuple[str,
     """
     lines: list[str] = []
     if not _capability_active(composition, "injection"):
+        off = next(
+            (
+                row
+                for row in composition.statuses
+                if row.id == "prompt_guard" and row.state == "off"
+            ),
+            None,
+        )
         lines.append(
-            "The extra model that looks for hidden instructions is not installed. "
+            (
+                "The extra model that looks for hidden instructions is turned off. "
+                f"Turn it on: {command('config set scanners.prompt_guard.enabled auto')}"
+            )
+            if off is not None
+            else "The extra model that looks for hidden instructions is not installed. "
             "The built-in checks still run. "
             "Add it: " + _add_command("prompt_guard")
         )
     if role in _PII_ROLES and not _capability_active(composition, "pii"):
+        off = next(
+            (row for row in composition.statuses if row.id == "presidio" and row.state == "off"),
+            None,
+        )
         lines.append(
-            f"The {role} job has no extra check for personal information. "
+            (
+                "The extra check for personal information is turned off. "
+                f"Turn it on: {command('config set scanners.presidio.enabled auto')}"
+            )
+            if off is not None
+            else f"The {role} job has no extra check for personal information. "
             "The built-in checks do not look for it. "
             "Add it: " + _add_command("presidio")
         )
+    if paused:
+        lines = [
+            line.replace("The built-in checks still run.", "The built-in checks are paused.")
+            for line in lines
+        ]
     return tuple(lines)
 
 
@@ -335,7 +380,8 @@ def _scanner_line(
         return (
             "ok",
             f"{status.label} is not installed, so it is not part of the checks.",
-            f"It would check for {job}. The built-in checks still run.",
+            f"It would check for {job}. "
+            + ("The built-in checks are paused." if paused else "The built-in checks still run."),
             "",
         )
     if _package_missing(status):
@@ -366,10 +412,12 @@ def _syntactic_row() -> dict[str, object]:
     }
 
 
-def _scanner_row(status: ScannerStatus, consequence: dict[str, object]) -> dict[str, object]:
+def _scanner_row(
+    status: ScannerStatus, consequence: dict[str, object], *, paused: bool = False
+) -> dict[str, object]:
     # Unavailable means the check errors on every scan. That holds tool calls
     # under the usual fail mode, including Semgrep, which Hermes cannot run.
-    held = status.state == "unavailable"
+    held = status.state == "unavailable" and not paused
     return {
         "id": status.id,
         "label": status.label,

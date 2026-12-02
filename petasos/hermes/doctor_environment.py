@@ -7,6 +7,7 @@ that happens to be running the doctor.
 from __future__ import annotations
 
 import re
+import tomllib
 from typing import TYPE_CHECKING
 
 from petasos.hermes.dependencies import petasos_requirement
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 _OPS = ("==", "!=", ">=", "<=", ">", "<")
 
 
-def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
+def environment_check(home: Path, *, plugin_enabled: bool | None) -> Check:
     """Whether a new Hermes process for ``home`` can import a usable Petasos.
 
     No committed environment is reported and does not change the verdict: Hermes
@@ -30,6 +31,13 @@ def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
     import a compatible Petasos is a failure, and the next step is one install
     command.
     """
+    if plugin_enabled is None:
+        return Check(
+            id="hermes_environment",
+            status="info",
+            summary="The environment could not be checked because the config cannot be read.",
+            meaning="See the settings check for the config read problem.",
+        )
     if not plugin_enabled:
         return Check(
             id="hermes_environment",
@@ -62,7 +70,19 @@ def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
             meaning=_meaning(probe.error, runtime.note),
             next_step=install_command(home, registered_available=False),
         )
-    if not _compatible(probe.version, project):
+    try:
+        if project.is_file():
+            tomllib.loads(project.read_text(encoding="utf-8"))
+        compatible = _compatible(probe.version, project)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return Check(
+            id="hermes_environment",
+            status="fail",
+            summary="The plugin's dependency file could not be read.",
+            meaning="Compatibility with the environment Hermes runs could not be checked.",
+            next_step=install_command(home, registered_available=False),
+        )
+    if not compatible:
         return Check(
             id="hermes_environment",
             status="fail",

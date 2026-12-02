@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from typing import TYPE_CHECKING
 
 import petasos
@@ -175,7 +176,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
         )
     try:
         text = init.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Check(
             id="plugin_files",
             status="fail",
@@ -213,6 +214,15 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             ),
             next_step=install_command(home),
         )
+    try:
+        tomllib.loads(project.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return Check(
+            id="plugin_files",
+            status="fail",
+            summary="The plugin's dependency file could not be read.",
+            next_step=install_command(home, registered_available=False),
+        )
     return Check(
         id="plugin_files",
         status="ok",
@@ -233,7 +243,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
         )
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Check(
             id="plugin_manifest",
             status="fail",
@@ -292,7 +302,7 @@ def enabled_check(document: object, home: Path, *, files_in_place: bool) -> Chec
             meaning=(
                 "A plugin on that list does not run, even when it is also on the switched-on list."
             ),
-            next_step=enable_command(home),
+            next_step=enable_command(home) if files_in_place else install_command(home),
         )
     if not on:
         return Check(
@@ -309,7 +319,9 @@ def enabled_check(document: object, home: Path, *, files_in_place: bool) -> Chec
     )
 
 
-def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
+def dashboard_check(
+    plugin_dir: Path, document: object, home: Path, *, config_readable: bool = True
+) -> Check:
     """Whether the Petasos tab should appear in Hermes's dashboard.
 
     Hermes lists a tab when the dashboard manifest is present, the plugin is
@@ -350,10 +362,10 @@ def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
         manifest_text = manifest.read_text(encoding="utf-8")
         api_text = api.read_text(encoding="utf-8")
         script_text = script.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Check(
             id="dashboard",
-            status="warn",
+            status="fail",
             summary="The Petasos tab will not appear. The dashboard files could not be read.",
             meaning=str(exc),
             next_step=install_command(home),
@@ -376,6 +388,13 @@ def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
             meaning="Install this version again so the tab and the plugin agree.",
             next_step=install_command(home),
         )
+    if not config_readable:
+        return Check(
+            id="dashboard",
+            status="info",
+            summary="The Petasos tab could not be checked: the config cannot be read.",
+            meaning="See the settings check for the config read problem.",
+        )
     if not running:
         return Check(
             id="dashboard",
@@ -391,11 +410,11 @@ def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
 
 
 def rewriter_check(document: object) -> Check:
-    """Warn when security-guidance would keep Petasos's tool-result notes out.
+    """Warn when Petasos would keep security-guidance's tool-result notes out.
 
     Hermes keeps the first string returned from ``transform_tool_result``.
     Plugins with no dependency between them load in alphabetical order, so
-    ``security-guidance`` runs before ``petasos``.
+    ``petasos`` runs before ``security-guidance``.
     """
     enabled, disabled = plugin_lists(document)
     both = PLUGIN_ID in enabled and _GUIDANCE in enabled
@@ -411,14 +430,10 @@ def rewriter_check(document: object) -> Check:
         status="warn",
         summary=(
             "Hermes's security-guidance plugin and Petasos both add a note to tool results. "
-            "Hermes keeps only the first note, and security-guidance runs first, "
-            "so Petasos's note is left out."
+            "Hermes keeps only the first note, and Petasos runs first, "
+            "so security-guidance's note is left out."
         ),
         meaning="Tool calls are still checked. Only the note added to a tool result is affected.",
-        next_step=(
-            "Run hermes plugins disable security-guidance if you want Petasos's notes. "
-            "Leave security-guidance on if you want its notes instead."
-        ),
     )
 
 
