@@ -319,7 +319,9 @@ def enabled_check(document: object, home: Path, *, files_in_place: bool) -> Chec
     )
 
 
-def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
+def dashboard_check(
+    plugin_dir: Path, document: object, home: Path, *, config_readable: bool = True
+) -> Check:
     """Whether the Petasos tab should appear in Hermes's dashboard.
 
     Hermes lists a tab when the dashboard manifest is present, the plugin is
@@ -385,6 +387,13 @@ def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
             summary="The Petasos tab may appear, but its description does not match this version.",
             meaning="Install this version again so the tab and the plugin agree.",
             next_step=install_command(home),
+        )
+    if not config_readable:
+        return Check(
+            id="dashboard",
+            status="info",
+            summary="The Petasos tab's visibility could not be checked: the config cannot be read.",
+            meaning="See the settings check for the config read problem.",
         )
     if not running:
         return Check(

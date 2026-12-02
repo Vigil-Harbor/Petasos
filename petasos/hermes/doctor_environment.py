@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _OPS = ("==", "!=", ">=", "<=", ">", "<")
 
 
-def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
+def environment_check(home: Path, *, plugin_enabled: bool | None) -> Check:
     """Whether a new Hermes process for ``home`` can import a usable Petasos.
 
     No committed environment is reported and does not change the verdict: Hermes
@@ -31,6 +31,13 @@ def environment_check(home: Path, *, plugin_enabled: bool) -> Check:
     import a compatible Petasos is a failure, and the next step is one install
     command.
     """
+    if plugin_enabled is None:
+        return Check(
+            id="hermes_environment",
+            status="info",
+            summary="The environment could not be checked because the config cannot be read.",
+            meaning="See the settings check for the config read problem.",
+        )
     if not plugin_enabled:
         return Check(
             id="hermes_environment",
