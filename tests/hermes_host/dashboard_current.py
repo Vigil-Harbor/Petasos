@@ -23,6 +23,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "page_reload",
         "page_reload_before_newest",
         "page_roundtrip",
+        "pause_trial",
         "pending_refresh",
         "refused_keep",
         "refused_pause",
@@ -307,6 +308,15 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.wait_for_timeout(300)
             report["correct"] = (
                 page.locator(".petasos-verdict [data-petasos-state=protected]").count() > 0
+            )
+        elif case == "pause_trial":
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps({"enabled": False})))
+            report["named"] = (
+                "paus" in " ".join(page.locator(".petasos-trial-line").all_text_contents()).lower()
+            )
+            page.get_by_role("button", name=_named("Copy to Settings")).click()
+            report["staged_pause"] = (
+                page.locator("#petasos-basic-enabled").get_attribute("aria-checked") == "false"
             )
         elif case == "invalid_unquiet":
             overrides = {"rules": {"suppress": ["petasos.syntactic.injection.ignore-previous"]}}

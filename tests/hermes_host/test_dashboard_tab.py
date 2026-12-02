@@ -494,6 +494,20 @@ def test_superseded_followup_does_not_downgrade_a_newer_status(
     assert report["correct"] is True, report
 
 
+def test_pause_trial_names_the_pause_before_copying(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """A linked pause is named alongside the trial that Copy to Settings stages."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "pause_trial"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["named"] is True, report
+    assert report["staged_pause"] is True, report
+
+
 def test_superseded_followup_waits_for_the_newer_pending_read(
     petasos_wheel: Path, current_dashboard: str
 ) -> None:

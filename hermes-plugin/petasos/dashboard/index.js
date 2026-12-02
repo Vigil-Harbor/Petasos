@@ -3824,6 +3824,7 @@
     if (!candidate) return [];
     var byPath = rowsByPath(catalog && catalog.settings);
     var names = [];
+    if (typeof candidate.enabled === "boolean") names.push(candidate.enabled ? "protection on" : "protection paused");
     if (candidate.role) names.push(roleLabel(catalog, candidate.role) + " job");
     if (candidate.level) names.push(levelLabel(catalog, candidate.level) + " strictness");
     var overrides = candidate.overrides || {};
