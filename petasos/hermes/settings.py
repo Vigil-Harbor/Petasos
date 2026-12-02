@@ -112,7 +112,7 @@ def read_profile_env(home: Path, name: str) -> str | None:
     path = home / ".env"
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     prefix = name + "="
     for line in text.splitlines():
@@ -182,7 +182,7 @@ def profile_binding(path: Path) -> tuple[str, dict[str, object] | None]:
         return "empty", None
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return "broken", None
     document = load_mapping(text)
     if document is None:
