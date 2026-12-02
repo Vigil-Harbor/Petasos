@@ -425,7 +425,7 @@ def _shown(core: Core, target: str) -> str:
     if not isinstance(text, str):
         text = target
     shown, _status = redact_display_text(text, 160, redact=core.host.redactor)
-    return shown or text[:160]
+    return shown
 
 
 def refused_message(tool: str) -> str:
