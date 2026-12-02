@@ -327,8 +327,22 @@ class SemgrepScanner:
         """Prepare a bounded scan bound to the supplied pipeline identity."""
         start = time.monotonic()
 
+        reported = False
+        completion_lock = threading.Lock()
+
+        def report(result: ScanResult) -> None:
+            nonlocal reported
+            with completion_lock:
+                if reported:
+                    return
+                reported = True
+            if _on_complete is not None:
+                _on_complete(result)
+
         def refused(code: str) -> PreparedSemgrepScan:
-            return PreparedSemgrepScan(self, binding, None, outcome=error_result(code))
+            result = error_result(code)
+            report(result)
+            return PreparedSemgrepScan(self, binding, None, outcome=result)
 
         if self._is_closed():
             return refused("semgrep.lease_closed")
@@ -360,8 +374,7 @@ class SemgrepScanner:
 
                 def completed(future: Any) -> None:
                     token._set_result(future.result())
-                    if _on_complete is not None:
-                        _on_complete(future.result())
+                    report(future.result())
 
                 job.future.add_done_callback(completed)
                 await await_job(job)
@@ -373,6 +386,7 @@ class SemgrepScanner:
                     while not _UNAVAILABLE_PROJECTION_SLOTS.acquire(blocking=False):
                         if self._is_closed() or time.monotonic() >= start + self.settings.timeout:
                             token._set_result(error_result("semgrep.queue_deadline"))
+                            report(token.outcome)
                             return token
                         await asyncio.sleep(0.005)
                     acquired = True
@@ -394,14 +408,15 @@ class SemgrepScanner:
                     token._set_result(result_for(selected, error=self._error or _refusal))
             if lease is None:
                 token._text = None
-            if token._job is None and _on_complete is not None:
-                _on_complete(token.outcome)
+            if token._job is None:
+                report(token.outcome)
             return token
         except asyncio.CancelledError:
             token._retire()
             raise
         except Exception:
             token._set_result(error_result("semgrep.engine_error"))
+            report(token.outcome)
             return token
 
     async def scan(
