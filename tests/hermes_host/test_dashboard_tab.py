@@ -427,3 +427,16 @@ def test_failed_signatures_are_visible_without_expanding_repeats(
     assert report["errors"] == [], report
     assert report["failed_visible"] is True, report
     assert report["rows"] == 3, report
+
+
+def test_discarded_mapping_rows_clear_their_validation_error(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Mapping error preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "mapping_error"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report

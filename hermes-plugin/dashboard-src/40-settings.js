@@ -93,6 +93,12 @@ function MappingRows(props) {
   var rowsState = useState(function () {
     return fromValue(props.value);
   });
+  // Uncommitted rows leave with this editor; their validation must leave too.
+  useEffect(function () {
+    return function () {
+      if (props.onProblem) props.onProblem(null);
+    };
+  }, []);
   var entries = rowsState[0];
   var hasSaved = entries.some(function (entry) {
     return entry.saved;

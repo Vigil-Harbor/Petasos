@@ -17,6 +17,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "comparison",
         "examples",
         "fragment",
+        "mapping_error",
         "page_reload",
         "page_reload_before_newest",
         "page_roundtrip",
@@ -243,7 +244,24 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.get_by_role("button", name="Refresh now").click()
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             page.evaluate(_FETCH_GATES)
-        if case == "fragment":
+        if case == "mapping_error":
+            _open(page, base, "settings", "?path=tools.aliases")
+            page.locator("#petasos-expert").click()
+            group = page.locator('[aria-labelledby="petasos-field-tools-aliases-label"]')
+            group.get_by_role("button", name="Add", exact=True).click()
+            group.locator("input").nth(0).fill("review_tool")
+            group.locator("input").nth(1).fill("terminal")
+            group.get_by_role("button", name="Add", exact=True).click()
+            group.locator("input").nth(2).fill("review_tool")
+            page.locator(".petasos-sections").get_by_role(
+                "button", name=re.compile("^Basics")
+            ).click()
+            page.locator(".petasos-sections").get_by_role(
+                "button", name=re.compile("^Tool calls")
+            ).click()
+            page.wait_for_timeout(400)
+            report["correct"] = not page.get_by_role("button", name=_named("Save")).is_disabled()
+        elif case == "fragment":
             page.evaluate(
                 "() => { window.location.hash = 'activity?q=%&range=all&%ZZ=ignored&q=notes'; }"
             )
