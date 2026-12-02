@@ -439,6 +439,45 @@ it got in.
   `ai.hermes.exe --version config.yaml` asks, as it did before the alias
   was known.
 
+## Corrections after outside review, 2026-12-02
+
+An automated review of the library found forms the recogniser read wrongly.
+Each is now read as described here; the limits listed above still stand.
+
+- **Option values.** An empty quoted value is still a value, so the words after
+  it are read (`hermes --model '' plugins disable petasos`).
+- **Interpreter options.** Python's options are read up to the first operand,
+  with attached and separate values (`-Xname`, `-W name`). `-c` and `-m` count
+  only there; a script's own `-c` argument is not code. An option the reader
+  does not know leaves the command unread, which is reported, not allowed.
+- **Here-documents.** A document ends where the shell ends it: a line equal to
+  the delimiter, with leading tabs removed only for `<<-`. The program text of a
+  document handed to an interpreter is checked in every directory an earlier
+  `cd` may have left the shell in.
+- **Working directory.** A `cd` in a subshell, a pipeline or a background job
+  does not move the directory for later commands, and one that may fail leaves
+  both directories as candidates; a relative path is checked against each.
+  `pwsh -WorkingDirectory`, `env -C` and `git -C` set the directory their
+  command runs in.
+- **Target directories.** `-tDIR` and `-vt DIR` are read as GNU target
+  directories for the programs that have them. `rsync -t` is not one.
+- **Brace groups and expansion.** A word with more brace groups than the reader
+  expands is reported as not fully read. `cmd` variable expansion is charged to
+  the inspection budget before the text is built.
+- **Paths built in program text.** `os.path.join(...)` and `Path(...) / ...`
+  with literal parts and known home expressions are checked as the path they
+  build. When a part cannot be read, the expression is a change only if its
+  known prefix reaches a protected path or the names after it spell the end of
+  one. A path built from ordinary variables is not a change.
+- **Argument lists.** A command given as a list keeps each element as one word.
+- **Distribution names.** `pip uninstall petasos-2fa` names another
+  distribution. A version after the name still names Petasos in a file or a
+  directory (`petasos-1.2.tar.gz`, `./petasos-1.2`).
+- **Tier three inside a call.** A call whose own argument scan takes the
+  conversation to tier three is stopped; the tier is read again after the scan.
+- **Session approvals.** Only a person's answer opens one. An answer from any
+  other decider leaves the ask open.
+
 ## Behaviour change
 
 This is a deliberate change from 0.5, where a guardrail write is allowed

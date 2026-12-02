@@ -242,6 +242,9 @@ A load_failed cause uses the probe reason, even if empty, rather than a stale sc
 Timeouts have a separate error prefix because only consecutive timeouts open the
 breaker. Other outcomes reset the streak. asyncio.TimeoutError also supports hosts
 where it differs from the builtin; cancellation is a BaseException and propagates.
+A cancel that comes from the caller says nothing about the scanner, so it leaves
+the timeout streak and the health record as they were. Health state is kept per
+registered scanner, not per name: two scanners with one name do not share a breaker.
 The default timeout bounds callers that omit an explicit scan timeout.
 
 ## Shared tracker token binding
@@ -249,6 +252,8 @@ The default timeout bounds callers that omit an explicit scan timeout.
 An injected tracker and its pipeline must share the session secret. Otherwise the
 pipeline chooses bare ids or tokens under one binding while the tracker enforces
 another, causing every update to fail and potentially leaving a safe-looking result.
+The pipeline refuses a tracker bound to a different secret at construction, not
+only one where a secret is set on one side; the error names neither secret.
 
 ## Spawn budget atomicity
 
@@ -256,6 +261,9 @@ Prune, count, compare and append occur under one lock so two concurrent children
 cannot both consume the last available slot. Expired session deques are removed
 by an amortized global sweep at most once per window, including sessions never
 consumed again; memory follows active windows rather than all historical ids.
+Timestamps are sampled before the lock and can arrive out of order, so the sweep
+and each consume keep every timestamp inside the window instead of trusting the
+newest or oldest end of the deque.
 Changing the window retains timestamps and the sweep clock; a shorter window
 expires retained events on the next consume under the same reader lock.
 
@@ -468,12 +476,20 @@ model rather than allocating a model per scanner instance.
 
 Suppressed non-floor findings are dropped before overlap resolution. They must
 not evict legitimate overlapping findings, trigger standalone termination or
-contribute risk. Standalone termination checks precede severity overrides; a
-non-floor upgrade to CRITICAL therefore cannot manufacture that standalone exit.
+contribute risk. The confidence floor and severity overrides also apply before
+overlaps are resolved, so the comparison uses the severities in force: a finding
+that a setting lowers cannot first evict a stronger one and then leave a safe
+result. A floor finding (structural, or injection inside the floor scope) is
+kept even when a stronger ordinary finding overlaps it. Standalone termination
+is checked on the findings as scanned, before severity overrides; a non-floor
+upgrade to CRITICAL therefore cannot manufacture that standalone exit.
 Structural findings cannot be retargeted and injection floors only permit promotion.
-An anonymization entity filter narrows replacement targets without changing
-detection or the merged findings. Empty entity selection means all personal
-information; nonempty selection is case-insensitive.
+Replacement targets are chosen from the eligible personal-information findings
+before the general merge, and their own overlaps are resolved separately, so an
+overlapping finding of another kind cannot leave a value in the replaced text.
+An anonymization entity filter narrows those targets without changing detection
+or the merged findings. Empty entity selection means all personal information;
+nonempty selection is case-insensitive.
 
 Frequency caps are validated before update so malformed caps receive an explicit
 operator diagnostic and remain visible in result errors. Catching ValueError

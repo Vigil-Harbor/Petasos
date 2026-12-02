@@ -4,7 +4,55 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Security
+
+Found by an outside review of the redesign before release.
+
+- The guard reads more command forms as guardrail changes: an empty quoted
+  option value no longer hides the words after it; Python interpreter options
+  (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike
+  here-document end line no longer hides the rest of a script; a `cd` in a
+  subshell, pipeline or background job, or one that may fail, no longer moves
+  the directory later paths are checked against; `pwsh -WorkingDirectory`,
+  `env -C` and `git -C` are followed; attached GNU target directories
+  (`cp -tDIR`) are read; brace groups past the expansion limit are reported as
+  unread; paths built with `os.path.join` or `Path(...) /` are checked.
+- The built-in scanner normalises text decoded from base64 or hex before the
+  injection rules run, so look-alike letters inside an encoded payload are found.
+- A lone surrogate character no longer makes the built-in scan return an error
+  with no findings.
+- A floor finding survives an overlapping stronger finding, and overlaps are
+  resolved on the severities the settings leave in force, so a lowered finding
+  cannot hide a stronger one.
+- Replace and mask modes sanitise every eligible personal-information span even
+  when another finding overlaps one of them.
+- A session approval for guardrail changes opens only on a person's answer.
+- A tier-three block holds when an internal fault follows the decision under
+  the `open` failure policy, and a call whose own scan reaches tier three stops.
+- A newline inside a nested tool argument is read as a line break, so a command
+  on its own line there is matched.
+
 ### Fixed
+
+- A hook that arrives before start-up no longer leaves the enforcer stuck in
+  its starting phase.
+- A live tool call waits once for a running scan. It no longer waits a second
+  time to apply new settings, which stay pending until the next call.
+- Settings migration reports bad old values instead of crashing, never emits an
+  emptied weights map, keeps protection on for a non-boolean `enabled`, and
+  never changes the caller's input.
+- `resolve` reports a setting named `self` as unknown instead of raising.
+- The command pattern scan is linear in the text's length.
+- A tool-result notice counts one finding once when the head and the sweep
+  both match it.
+- Scanners with the same name keep separate health and breaker state, and a
+  caller's cancel is not counted as a scanner timeout.
+- The Semgrep scanner keeps a scan's findings when cleanup fails, reports every
+  completion to health once, ignores a stale availability probe, and reaches
+  abandoned temp roots among many live ones.
+- An approved call that failed after approval no longer asks again.
+- `pip uninstall` of another distribution whose name starts with `petasos-` is
+  not reported as removing Petasos.
 
 - Command advice and help use `hermes petasos` in Hermes and the dashboard, and `petasos` for standalone callers (PET-321).
 
@@ -50,6 +98,16 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Try it shows the pipeline's text with selected personal information hidden, a redacted preview, and this input's conversation risk with the tried thresholds; each trial stays private and disposable. The Petasos tab shows its version beside Checked and Refresh.
 
 ### Changed
+
+- The PII-to-egress log line names the rule and severity instead of the
+  scanner's own message.
+- `Secrets` refuses an empty `session_secret`, `PromptGuardScanner` refuses a
+  cutoff that is not a number from 0 to 1, and `Pipeline` refuses a shared
+  tracker bound to a different session secret.
+- `Limits.init_wait_s` defaults to `None`, meaning the configured
+  `startup.wait_seconds` applies; a number still overrides it.
+- A setting declared with `Literal[..., None]`, with bounds that leave no valid
+  number, or with an integer bound a float cannot hold is refused at definition.
 
 - The guardrail recogniser treats Hermes's accepted abbreviations of
   `--safe-mode` and `--ignore-user-config`, including equals-joined values,
