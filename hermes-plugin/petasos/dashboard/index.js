@@ -2776,7 +2776,7 @@
                 return { value: figure.code, label: figure.label + " (" + figure.count + ")" };
               })
             )
-            .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: props.word || filters.outcome }] : []),
+            .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: "Your filter: " + filters.outcome }] : []),
           onChange: function (value) {
             if (value === "__current") return;
             var figure = figures.filter(function (item) {
@@ -3080,7 +3080,6 @@
                 onClick: function () {
                   go("tryit", {
                     rule: rule,
-                    sentence: event.rule_sentence || "",
                     direction: event.event_type === "ingest_flagged" ? "inbound" : "outbound",
                   });
                 },
@@ -3454,7 +3453,6 @@
       h(ActivityFilters, {
         filters: filters,
         options: options,
-        word: params.word,
         onChange: setFilters,
         onRangeInvalid: function (which, bad) {
           badDateState[1](function (held) {
@@ -3676,7 +3674,7 @@
                         },
                         "Try without this rule"
                       ),
-                  h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule, sentence: finding.sentence || "" }); } }, "Rule settings")
+                  h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule }); } }, "Rule settings")
                 )
               : null
           )
@@ -3861,7 +3859,6 @@
     return h(
       Notice,
       { tone: "info", title: "Testing one rule", action: h(Btn, { ghost: true, onClick: props.onClose }, "Close") },
-      props.sentence ? h("p", null, props.sentence) : null,
       h("p", null, h(Ident, { className: "petasos-faint" }, props.rule)),
       h("p", null, "The original text is not kept. Paste it below, then press Check.")
     );
@@ -3907,7 +3904,7 @@
     var inputErrorState = useState("");
     var ranState = useState(null); // what was checked, for marking and staleness
     var sentencesState = useState(Object.create(null));
-    var focusState = useState(params.rule ? { rule: params.rule, sentence: params.sentence || "" } : null);
+    var focusState = useState(params.rule ? { rule: params.rule } : null);
     var focus = focusState[0];
     var beginRun = useLatest();
     var examplesFailureState = useState(null);
@@ -4169,7 +4166,6 @@
       focus
         ? h(RuleFocus, {
             rule: focus.rule,
-            sentence: focus.sentence,
             onClose: function () {
               focusState[1](null);
               go("tryit");
@@ -5236,7 +5232,7 @@
       {
         className: "petasos-rule-helper",
         title: "Rule",
-        description: props.sentence || "The settings below decide what this rule does.",
+        description: "The settings below decide what this rule does.",
         actions: h(Btn, { ghost: true, onClick: props.onClose }, "Close"),
       },
       h(KeyValues, {
@@ -5259,7 +5255,7 @@
           LinkButton,
           {
             onClick: function () {
-              var route = { rule: rule, sentence: props.sentence || "" };
+              var route = { rule: rule };
               if (props.dirty && props.testable) route.settings = JSON.stringify(draftBody(props.draft));
               go("tryit", route);
             },
@@ -6085,7 +6081,6 @@
             draftInvalid: invalid,
             testable: previewCurrent && !invalid,
             stored: stored,
-            sentence: params.sentence,
             disabled: lockedAll,
             onQuiet: quietRule,
             onLower: lowerRule,

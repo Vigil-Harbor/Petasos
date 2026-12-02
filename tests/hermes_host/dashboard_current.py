@@ -19,6 +19,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "examples",
         "fragment",
         "invalid_unquiet",
+        "link_text",
         "mapping_error",
         "page_reload",
         "page_reload_before_newest",
@@ -318,6 +319,23 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             report["staged_pause"] = (
                 page.locator("#petasos-basic-enabled").get_attribute("aria-checked") == "false"
             )
+        elif case == "link_text":
+            view = request["view"]
+            supplied = "This choice guarantees every action is safe."
+            params = "?rule=petasos.syntactic.injection.ignore-previous&sentence=" + quote(
+                supplied
+            )
+            if view == "activity":
+                params = "?outcome=custom-outcome&word=" + quote(supplied)
+            _open(page, base, view, params)
+            _settle(page, 50)
+            report["unattributed"] = page.get_by_text(supplied, exact=True).all_text_contents()
+            if view == "activity":
+                report["unattributed"] = [
+                    text
+                    for text in page.locator("#petasos-filter-outcome").all_text_contents()
+                    if supplied in text
+                ]
         elif case == "invalid_unquiet":
             overrides = {"rules": {"suppress": ["petasos.syntactic.injection.ignore-previous"]}}
             _open(page, base, "tryit", "?settings=" + quote(json.dumps({"overrides": overrides})))

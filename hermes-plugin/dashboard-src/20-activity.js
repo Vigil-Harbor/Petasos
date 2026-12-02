@@ -386,7 +386,7 @@ function ActivityFilters(props) {
               return { value: figure.code, label: figure.label + " (" + figure.count + ")" };
             })
           )
-          .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: props.word || filters.outcome }] : []),
+          .concat(filters.outcome && !shownFigure ? [{ value: "__current", label: "Your filter: " + filters.outcome }] : []),
         onChange: function (value) {
           if (value === "__current") return;
           var figure = figures.filter(function (item) {
@@ -690,7 +690,6 @@ function EventDetail(props) {
               onClick: function () {
                 go("tryit", {
                   rule: rule,
-                  sentence: event.rule_sentence || "",
                   direction: event.event_type === "ingest_flagged" ? "inbound" : "outbound",
                 });
               },
@@ -1064,7 +1063,6 @@ function Activity(props) {
     h(ActivityFilters, {
       filters: filters,
       options: options,
-      word: params.word,
       onChange: setFilters,
       onRangeInvalid: function (which, bad) {
         badDateState[1](function (held) {

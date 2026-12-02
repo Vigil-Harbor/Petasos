@@ -492,7 +492,7 @@ function RuleHelper(props) {
     {
       className: "petasos-rule-helper",
       title: "Rule",
-      description: props.sentence || "The settings below decide what this rule does.",
+      description: "The settings below decide what this rule does.",
       actions: h(Btn, { ghost: true, onClick: props.onClose }, "Close"),
     },
     h(KeyValues, {
@@ -515,7 +515,7 @@ function RuleHelper(props) {
         LinkButton,
         {
           onClick: function () {
-            var route = { rule: rule, sentence: props.sentence || "" };
+            var route = { rule: rule };
             if (props.dirty && props.testable) route.settings = JSON.stringify(draftBody(props.draft));
             go("tryit", route);
           },
@@ -1341,7 +1341,6 @@ function Settings(props) {
           draftInvalid: invalid,
           testable: previewCurrent && !invalid,
           stored: stored,
-          sentence: params.sentence,
           disabled: lockedAll,
           onQuiet: quietRule,
           onLower: lowerRule,

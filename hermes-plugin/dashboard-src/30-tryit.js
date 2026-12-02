@@ -90,7 +90,7 @@ function FindingList(props) {
                       },
                       "Try without this rule"
                     ),
-                h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule, sentence: finding.sentence || "" }); } }, "Rule settings")
+                h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule }); } }, "Rule settings")
               )
             : null
         )
@@ -275,7 +275,6 @@ function RuleFocus(props) {
   return h(
     Notice,
     { tone: "info", title: "Testing one rule", action: h(Btn, { ghost: true, onClick: props.onClose }, "Close") },
-    props.sentence ? h("p", null, props.sentence) : null,
     h("p", null, h(Ident, { className: "petasos-faint" }, props.rule)),
     h("p", null, "The original text is not kept. Paste it below, then press Check.")
   );
@@ -321,7 +320,7 @@ function TryIt(props) {
   var inputErrorState = useState("");
   var ranState = useState(null); // what was checked, for marking and staleness
   var sentencesState = useState(Object.create(null));
-  var focusState = useState(params.rule ? { rule: params.rule, sentence: params.sentence || "" } : null);
+  var focusState = useState(params.rule ? { rule: params.rule } : null);
   var focus = focusState[0];
   var beginRun = useLatest();
   var examplesFailureState = useState(null);
@@ -583,7 +582,6 @@ function TryIt(props) {
     focus
       ? h(RuleFocus, {
           rule: focus.rule,
-          sentence: focus.sentence,
           onClose: function () {
             focusState[1](null);
             go("tryit");

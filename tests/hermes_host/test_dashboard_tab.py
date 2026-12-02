@@ -508,6 +508,20 @@ def test_pause_trial_names_the_pause_before_copying(
     assert report["staged_pause"] is True, report
 
 
+@pytest.mark.parametrize("view", ["tryit", "settings", "activity"])
+def test_link_text_is_not_presented_as_product_guidance(
+    petasos_wheel: Path, current_dashboard: str, view: str
+) -> None:
+    """Link annotations never impersonate rule descriptions or outcome labels."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "link_text", "view": view},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["unattributed"] == [], report
+
+
 def test_superseded_followup_waits_for_the_newer_pending_read(
     petasos_wheel: Path, current_dashboard: str
 ) -> None:
