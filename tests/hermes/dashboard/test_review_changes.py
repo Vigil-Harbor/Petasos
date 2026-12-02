@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from petasos.hermes.dashboard.changes import clear_overrides
+from petasos.hermes.dashboard.changes import clear_overrides, save_settings
 from petasos.hermes.dashboard.errors import ApiError
 from petasos.hermes.dashboard.values import hermes_merge
 
@@ -63,6 +63,80 @@ def test_reset_restores_after_any_second_write_exception(
         assert store.settings == before
 
 
+def test_save_writes_only_requested_scalars_and_override_patch(tmp_path: Path) -> None:
+    stale = {
+        "enabled": True,
+        "role": "general",
+        "level": "balanced",
+        "overrides": {"fail_mode": "open"},
+    }
+    store = Store(
+        enabled=False, role="support", level="balanced", overrides={"fail_mode": "degraded"}
+    )
+    save_settings(
+        stale,
+        {"level": "strict", "overrides": {"rules": {"confidence_floor": 0.8}}},
+        plugin_dir=tmp_path,
+        write=store.write,
+        secrets={},
+    )
+    assert store.settings["enabled"] is False
+    assert store.settings["role"] == "support"
+    assert store.settings["level"] == "strict"
+    assert store.settings["overrides"]["fail_mode"] == "degraded"
+
+
+@pytest.mark.parametrize(
+    "candidate,lock,path",
+    [
+        ({"level": "strict"}, "level", "level"),
+        (
+            {"overrides": {"rules": {"confidence_floor": 0.8}}},
+            "overrides.rules.confidence_floor",
+            "overrides.rules.confidence_floor",
+        ),
+        (
+            {"overrides": {"rules": {"confidence_floor": 0.8}}},
+            "overrides.rules",
+            "overrides.rules.confidence_floor",
+        ),
+    ],
+)
+def test_managed_change_is_refused_before_any_write(
+    tmp_path: Path, candidate: dict[str, Any], lock: str, path: str
+) -> None:
+    store = Store(enabled=True, level="balanced", overrides={})
+    before = deepcopy(store.settings)
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            store.settings,
+            candidate,
+            plugin_dir=tmp_path,
+            write=store.write,
+            secrets={},
+            managed=frozenset({"plugins.entries.petasos.settings." + lock}),
+        )
+    assert caught.value.code == "managed"
+    assert caught.value.path == path
+    assert store.settings == before
+
+
+def test_managed_value_can_be_left_unchanged_while_saving_an_unlocked_sibling(
+    tmp_path: Path,
+) -> None:
+    store = Store(overrides={"rules": {"confidence_floor": 0.8}})
+    result = save_settings(
+        store.settings,
+        {"enabled": False, "overrides": {"rules": {"confidence_floor": 0.8}}},
+        plugin_dir=tmp_path,
+        write=store.write,
+        secrets={},
+        managed=frozenset({"plugins.entries.petasos.settings.overrides.rules.confidence_floor"}),
+    )
+    assert result["saved"] is True
+    assert store.settings["enabled"] is False
+
+
 def test_reset_restores_when_the_first_write_changes_disk_then_raises(tmp_path: Path) -> None:
     store = Store(overrides={"fail_mode": "open"})
     before = deepcopy(store.settings)
@@ -78,3 +152,36 @@ def test_reset_restores_when_the_first_write_changes_disk_then_raises(tmp_path: 
     with pytest.raises(TypeError):
         clear_overrides(before, None, plugin_dir=tmp_path, write=write, secrets={})
     assert store.settings == before
+
+
+def test_reset_of_unlocked_leaf_preserves_a_managed_sibling(tmp_path: Path) -> None:
+    store = Store(
+        level="strict", overrides={"fail_mode": "open", "rules": {"confidence_floor": 0.8}}
+    )
+    result = clear_overrides(
+        store.settings,
+        "fail_mode",
+        plugin_dir=tmp_path,
+        write=store.write,
+        secrets={},
+        managed=frozenset(
+            {
+                "plugins.entries.petasos.settings.level",
+                "plugins.entries.petasos.settings.overrides.rules.confidence_floor",
+            }
+        ),
+    )
+    assert result["cleared"] is True
+    assert store.settings["overrides"] == {"rules": {"confidence_floor": 0.8}}
+
+
+def test_save_passes_only_validated_settings_to_the_writer(tmp_path: Path) -> None:
+    store = Store(enabled=True)
+    save_settings(
+        store.settings,
+        {"level": "strict", "unrecognised": "value"},
+        plugin_dir=tmp_path,
+        write=store.write,
+        secrets={},
+    )
+    assert store.settings == {"enabled": True, "level": "strict"}
