@@ -263,8 +263,10 @@ async def scan_ingestion_result(
         head_findings: tuple[ScanFinding, ...] = () if head is None else head.findings
         merged = merge_findings(
             (
-                ScanResult(scanner_name="ingest-head", findings=head_findings),
-                ScanResult(scanner_name="ingest-sweep", findings=tuple(mapped)),
+                ScanResult(
+                    scanner_name="ingest-combined",
+                    findings=tuple(dict.fromkeys((*head_findings, *mapped))),
+                ),
             )
         )
         return IngestionScanResult(
