@@ -104,6 +104,10 @@ class EventSpool:
             return False
 
 
+def _slot(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
 def set_spool_key(secret: bytes | None, *, path: str | None = None) -> None:
     """Set a path-specific or fallback signing key derived from the session secret.
 
@@ -113,7 +117,7 @@ def set_spool_key(secret: bytes | None, *, path: str | None = None) -> None:
     if path is None:
         _SPOOL_KEY = derived
         return
-    slot = os.path.normcase(path)
+    slot = _slot(path)
     if derived is None:
         _SPOOL_KEYS.pop(slot, None)
     else:
@@ -129,7 +133,7 @@ def _reset_spool_key() -> None:
 
 def _spool_key_for(path: str) -> bytes | None:
     """Key for *path*, else the fallback. Never raises."""
-    return _SPOOL_KEYS.get(os.path.normcase(path), _SPOOL_KEY)
+    return _SPOOL_KEYS.get(_slot(path), _SPOOL_KEY)
 
 
 def verification_key(secret: bytes | None) -> bytes | None:
