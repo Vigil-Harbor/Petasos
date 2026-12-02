@@ -14,3 +14,14 @@ async def test_upstream_truncation_keeps_the_earlier_source_budget_gap() -> None
     assert any(
         span.start == clipped.tail and span.end == len(text) + 1000 for span in coverage.spans
     )
+
+
+async def test_non_ascii_digits_use_the_malformed_json_fallback() -> None:
+    for number in ("1٢", "1.٢", "1e٢"):
+        selected = await select_sources(f'[{number}, "eval(x)"]')
+        assert selected.targets
+        assert all(target.region.projection == "raw" for target in selected.targets)
+    for number in ("12", "1.2", "1e2", "-1.2e-3"):
+        selected = await select_sources(f'[{number}, "eval(x)"]')
+        assert selected.targets
+        assert all(target.region.projection == "json_string" for target in selected.targets)
