@@ -126,6 +126,8 @@ class Enforcer:
         if self._core._closed:
             return _CLOSED_CALL
         decision: Decision | None = None
+        key = None
+        reservation = None
         try:
             with self._core.replays.lock:
                 key = self._core.replays.key(
@@ -141,6 +143,8 @@ class Enforcer:
                     self._core.replays.finish(key, reservation, decision)
         except Exception as exc:
             logger.error("Petasos tool_call failed: %s", exc, exc_info=True)
+            with contextlib.suppress(Exception), self._core.replays.lock:
+                self._core.replays.cancel(key, reservation)
             if decision is None:
                 decision = self._failed_call(call)
         return _CLOSED_CALL if self._core._closed else decision
