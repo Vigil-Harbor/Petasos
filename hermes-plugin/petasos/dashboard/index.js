@@ -3148,13 +3148,21 @@
     var filterKey = JSON.stringify(filters);
     var dataState = useState(null);
     var failureState = useState(null);
-    var olderState = useState({ key: filterKey, chunks: [] });
+    var olderState = useState({ reading: null, chunks: [] });
     var loadingMore = useState(false);
     var extraEvent = useState(null);
     var limitState = useState(false);
     var retryState = useState(0);
     var returnTo = useRef("");
     var anchored = useRef(false);
+    var readingRef = useRef(null);
+    var readingFilter = useRef(filterKey);
+    // Invalidate a reading immediately, before any old page can publish after navigation.
+    if (readingFilter.current !== filterKey) {
+      readingFilter.current = filterKey;
+      readingRef.current = null;
+      anchored.current = false;
+    }
     var noteState = useState("");
     var lookupState = useState(0);
     var olderFailureState = useState(null);
@@ -3193,11 +3201,14 @@
         // page under them could drop or repeat events at the seam.
         if (anchored.current || backwards) return null;
         var latest = begin();
+        var reading = {};
+        readingRef.current = reading;
+        loadingMore[1](false);
         var live = requestNow();
         return call("/activity" + query(live)).then(
           function (body) {
             if (!latest()) return;
-            dataState[1]({ key: filterKey, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
+            dataState[1]({ key: filterKey, reading: reading, page: body, options: body.options, counts: body.summary, request: live, readAt: Date.now() });
             failureState[1](null);
           },
           function (failure) {
@@ -3212,14 +3223,14 @@
     var data = dataState[0] && dataState[0].key === filterKey ? dataState[0] : null;
     var failure = failureState[0] && failureState[0].key === filterKey ? failureState[0].failure : null;
     var page = data && data.page;
-    var older = olderState[0].key === filterKey ? olderState[0].chunks : [];
-    var olderFailure = olderFailureState[0] && olderFailureState[0].key === filterKey ? olderFailureState[0].failure : null;
+    var older = data && data.reading === readingRef.current && olderState[0].reading === data.reading ? olderState[0].chunks : [];
+    var olderFailure = data && olderFailureState[0] && olderFailureState[0].reading === data.reading ? olderFailureState[0].failure : null;
     if (!older.length && !loadingMore[0] && !olderFailure) anchored.current = false;
 
     function loadOlder() {
       var last = older.length ? older[older.length - 1] : page;
-      if (!last || !last.next_cursor) return;
-      var key = filterKey;
+      if (!last || !last.next_cursor || data.reading !== readingRef.current) return;
+      var reading = data.reading;
       // From here the list is one reading: a refresh already under way must not
       // replace the first page; the cursor keeps older pages within its record boundary.
       anchored.current = true;
@@ -3229,25 +3240,27 @@
       call("/activity" + query(Object.assign({}, data.request, { cursor: last.next_cursor })))
         .then(
           function (body) {
+            if (readingRef.current !== reading) return;
             if (body.cursor_reset) {
               // The record was rotated under the cursor: rows, counts and signatures are all read again.
               reload("The record was rotated while you were reading, so the list was reloaded from the newest event.");
               return;
             }
             olderState[1](function (held) {
-              return { key: key, chunks: (held.key === key ? held.chunks : []).concat([body]) };
+              return { reading: reading, chunks: (held.reading === reading ? held.chunks : []).concat([body]) };
             });
           },
           function (problem) {
+            if (readingRef.current !== reading) return;
             if (problem.code === "record_changed") {
               reload("The record changed while you were reading, so the list was reloaded from the newest event.");
               return;
             }
-            olderFailureState[1]({ key: key, failure: problem });
+            olderFailureState[1]({ reading: reading, failure: problem });
           }
         )
         .finally(function () {
-          loadingMore[1](false);
+          if (readingRef.current === reading) loadingMore[1](false);
         });
     }
 
@@ -3326,7 +3339,10 @@
       go("activity", route);
     }
     function reload(note) {
-      olderState[1]({ key: filterKey, chunks: [] });
+      readingRef.current = null;
+      begin();
+      loadingMore[1](false);
+      olderState[1]({ reading: null, chunks: [] });
       olderFailureState[1](null);
       anchored.current = false;
       noteState[1](note || "");

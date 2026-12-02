@@ -327,3 +327,26 @@ def test_refused_controls_show_the_reason(
     )
     assert report["errors"] == [], report
     assert report["shown"] is True, report
+
+
+@pytest.fixture(scope="module")
+def activity_dashboard(petasos_wheel: Path) -> Iterator[str]:
+    """A populated, disposable reading for pagination regressions."""
+    home = Path(prepare(petasos_wheel, "page-reading")["home"])
+    board = start(petasos_wheel, home)
+    try:
+        yield board.url
+    finally:
+        assert stop(board.pid)
+
+
+@pytest.mark.parametrize("case", ["page_reload", "page_reload_before_newest", "page_roundtrip"])
+def test_older_pages_continue_only_their_original_reading(
+    petasos_wheel: Path, activity_dashboard: str, case: str
+) -> None:
+    """Reloads and filter round trips cannot join older pages to a new first page."""
+    report = run_browser(
+        petasos_wheel, {"action": "current", "url": activity_dashboard, "case": case}, timeout=120
+    )
+    assert report["errors"] == [], report
+    assert report["events"] == report["first_page"], report

@@ -13,7 +13,15 @@ from tests.hermes_host.dashboard_server import TOKEN
 
 def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
-    if request["case"] in {"refused_keep", "refused_pause", "refused_resume", "trial_keys"}:
+    if request["case"] in {
+        "page_reload",
+        "page_reload_before_newest",
+        "page_roundtrip",
+        "refused_keep",
+        "refused_pause",
+        "refused_resume",
+        "trial_keys",
+    }:
         return check_regression(request)
     base = str(request["url"])
     case = request["case"]
@@ -214,7 +222,48 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
         page.on("pageerror", lambda error: report["errors"].append(str(error)))
         _open(page, base, "overview")
         page.locator(".petasos-verdict").wait_for()
-        if case.startswith("refused_"):
+        if case.startswith("page_"):
+            readings: list[dict[str, Any]] = []
+
+            def small_page(route: Any) -> None:
+                url = re.sub(r"([?&])limit=\d+", r"\g<1>limit=2", route.request.url)
+                response = route.fetch(url=url)
+                body = response.json()
+                for event in body["events"]:
+                    event["summary"] += " " + event["scan_id"]
+                readings.append(body)
+                route.fulfill(response=response, json=body)
+
+            page.route(re.compile(r"/api/plugins/petasos/activity\?"), small_page)
+            _open(page, base, "activity", "?range=all")
+            page.locator(".petasos-event").first.wait_for()
+            page.evaluate(_FETCH_GATES)
+            if case.startswith("page_reload"):
+                # Keep the actual older answer pending while a new reading begins.
+                page.evaluate("() => window.holdTabRead('older', '/activity?')")
+            page.get_by_role("button", name=_named("Show older events")).click()
+            if case.startswith("page_reload"):
+                page.wait_for_function("() => window.tabGates.older.ready")
+                if case == "page_reload_before_newest":
+                    _hold(page, "newest", "/activity?")
+                page.get_by_role("button", name=_named("Reload from the newest")).click()
+                page.wait_for_timeout(300)
+                _release(page, "older")
+                if case == "page_reload_before_newest":
+                    _release(page, "newest")
+            else:
+                page.get_by_role("button", name=_named("Reload from the newest")).wait_for()
+                _open(page, base, "activity", "?range=all&q=absent-page-search")
+                _open(page, base, "activity", "?range=all")
+            _settle(page, 50)
+            report["events"] = page.locator(".petasos-event").evaluate_all(
+                "nodes => nodes.map(n => n.id)"
+            )
+            first = next(body for body in reversed(readings) if body.get("summary") is not None)
+            report["first_page"] = [
+                "petasos-event-" + event["scan_id"] for event in first["events"]
+            ]
+        elif case.startswith("refused_"):
             if case == "refused_resume":
                 reset = page.request.put(
                     base + "/api/plugins/petasos/settings",
@@ -297,3 +346,52 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             report["problem"] = page.locator("#petasos-try-overrides-error").all_text_contents()
         browser.close()
     return report
+
+
+_FETCH_GATES = """() => {
+  const sdk = window.__HERMES_PLUGIN_SDK__;
+  const fetch = sdk.fetchJSON;
+  window.tabGates = {};
+  window.holdTabRead = (id, path, method = 'GET', error = null, before = false) => {
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    window.tabGates[id] = {
+      path, method, error, before, wait, release, claimed: false, ready: false};
+  };
+  sdk.fetchJSON = async (path, options = {}) => {
+    const gate = Object.values(window.tabGates).find(g => !g.claimed &&
+      path.replace('/api/plugins/petasos', '').startsWith(g.path) &&
+      (options.method || 'GET') === g.method);
+    if (gate) {
+      gate.claimed = true;
+      if (gate.before) { gate.ready = true; await gate.wait; }
+    }
+    let result, failure;
+    try { result = await fetch(path, options); } catch (error) { failure = error; }
+    if (gate && !gate.before) {
+      gate.ready = true;
+      await gate.wait;
+    }
+    if (gate && gate.error) throw new Error(gate.error);
+    if (failure) throw failure;
+    return result;
+  };
+}"""
+
+
+def _hold(
+    page: Any,
+    identity: str,
+    path: str,
+    method: str = "GET",
+    error: str | None = None,
+    *,
+    before: bool = False,
+) -> None:
+    page.evaluate("a => window.holdTabRead(...a)", [identity, path, method, error, before])
+
+
+def _release(page: Any, identity: str) -> None:
+    page.wait_for_function("id => window.tabGates[id].ready", arg=identity)
+    page.evaluate("id => window.tabGates[id].release()", identity)
+    page.wait_for_timeout(100)
