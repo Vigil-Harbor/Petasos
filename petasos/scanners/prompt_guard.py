@@ -252,11 +252,12 @@ def _load(*, local_files_only: bool) -> tuple[Any, Any]:
 
 
 def would_download() -> bool:
-    """True when the next scan would fetch model weights.
+    """Return whether model loading could require a download.
 
-    Does not import the model and does not use the network. A model already
-    in memory, a complete snapshot, offline mode, a missing token, or a
-    missing package is False.
+    This conservative check ignores cached load failures, so callers that must
+    avoid downloads remain protected if a retry cooldown expires before scanning.
+    It imports no backend and uses no network. Loaded or cached weights, offline
+    mode, a missing token, or a missing package return False.
     """
     if _MODEL is not None or _snapshot_complete():
         return False
@@ -414,6 +415,8 @@ class PromptGuardScanner:
 
         Omitting ``threshold`` uses the module cutoff.
         """
+        if not 0.0 <= threshold <= 1.0:
+            raise ValueError("threshold must be finite and between 0 and 1")
         self._threshold = threshold
 
     @property

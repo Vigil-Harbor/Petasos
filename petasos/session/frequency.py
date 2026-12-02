@@ -184,6 +184,12 @@ class FrequencyTracker:
         """Return whether updates require authenticated session tokens."""
         return self._session_secret is not None
 
+    def matches_session_secret(self, secret: bytes | None) -> bool:
+        """Check a shared owner's token binding without exposing the held secret."""
+        if self._session_secret is None or secret is None:
+            return self._session_secret is None and secret is None
+        return _hmac.compare_digest(self._session_secret, secret)
+
     def mint_token(self, session_id: str, host_id: str) -> SessionToken:
         """Return an authenticated token for a session and host."""
         if self._session_secret is None:

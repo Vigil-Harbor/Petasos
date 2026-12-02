@@ -1,4 +1,4 @@
-"""Expose syntactic scanners and load optional scanners on demand."""
+"""Expose scanner wrappers eagerly; load optional backend packages on first use."""
 
 from __future__ import annotations
 

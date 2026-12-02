@@ -105,6 +105,8 @@ class Pipeline:
                 raise ValueError(
                     "frequency_tracker.requires_token must match config.session_secret being set"
                 )
+            if not frequency_tracker.matches_session_secret(self._secrets.session_secret):
+                raise ValueError("frequency_tracker must share the pipeline session secret")
             self._frequency_tracker = frequency_tracker
         else:
             self._frequency_tracker = FrequencyTracker(self._config, secrets=self._secrets)
@@ -112,10 +114,14 @@ class Pipeline:
         self._alert_manager = AlertManager(self._config, on_alert=on_alert)
 
         # Per-scanner circuit-breaker state. Single-threaded asyncio access only.
-        self._breaker_consecutive_timeouts: dict[str, int] = {}
-        self._breaker_open_until: dict[str, float] = {}
-        self._last_scan_durations: dict[str, float] = {}
-        self._last_scan_errors: dict[str, str] = {}
+        self._breaker_consecutive_timeouts: dict[str | int, int] = {}
+        self._breaker_open_until: dict[str | int, float] = {}
+        self._last_scan_durations: dict[str | int, float] = {}
+        self._last_scan_errors: dict[str | int, str] = {}
+        self._semgrep_slot = next(
+            (slot for slot, s in enumerate(self._ml_scanners) if isinstance(s, SemgrepScanner)),
+            None,
+        )
         self._semgrep_lock = threading.Lock()
 
     @property
@@ -195,6 +201,50 @@ class Pipeline:
         extra = self._config.scanners.presidio.entities_extra
         return self._config.rules, extra
 
+    def _apply_finding_rules(
+        self, findings: tuple[ScanFinding, ...], *, direction: Direction
+    ) -> tuple[ScanFinding, ...]:
+        """Apply the same suppression, confidence and severity policy to any scan."""
+        rules, _ = self._rules_for()
+        findings = _suppress_scanner_findings(
+            [ScanResult(scanner_name="policy", findings=findings)],
+            frozenset(rules.suppress),
+            direction,
+            rules.injection_floor_scope,
+        )[0].findings
+        if rules.confidence_floor > 0.0:
+            findings = tuple(f for f in findings if f.confidence >= rules.confidence_floor)
+
+        if rules.severity_overrides:
+            overridden: list[ScanFinding] = []
+            for f in findings:
+                override = rules.severity_overrides.get(f.rule_id)
+                if override is None:
+                    # Structural findings bypass retargeting; the floor branch handles injection.
+                    overridden.append(f)
+                    continue
+                if _is_floor_rule(f.rule_id, direction, rules.injection_floor_scope):
+                    # Injection floor overrides can only promote severity.
+                    try:
+                        override_sev = Severity(override)
+                    except ValueError:
+                        overridden.append(f)
+                        continue
+                    if severity_rank(override_sev) > severity_rank(f.severity):
+                        overridden.append(replace(f, severity=override_sev))
+                    else:
+                        overridden.append(f)
+                else:
+                    try:
+                        override_sev = Severity(override)
+                    except ValueError:
+                        overridden.append(f)
+                        continue
+                    overridden.append(replace(f, severity=override_sev))
+            findings = tuple(overridden)
+
+        return findings
+
     def _build_feature_status(self) -> MappingProxyType[str, str]:
         def _status(enabled: bool) -> str:
             return "enabled" if enabled else "disabled"
@@ -241,17 +291,19 @@ class Pipeline:
         segments: tuple[tuple[int, int], ...] | None = None,
         upstream_total_chars: int | None = None,
     ) -> PreparedSemgrepScan | None:
-        scanner = next((s for s in self._ml_scanners if isinstance(s, SemgrepScanner)), None)
-        if scanner is None:
+        slot = self._semgrep_slot
+        if slot is None:
             return None
+        scanner = self._ml_scanners[slot]
+        assert isinstance(scanner, SemgrepScanner)
         refusal = None
         with self._semgrep_lock:
-            until = self._breaker_open_until.get("semgrep")
+            until = self._breaker_open_until.get(slot)
             if until is not None and time.monotonic() < until:
                 refusal = "ScannerCircuitOpen: semgrep.cooldown"
             elif until is not None:
-                self._breaker_open_until.pop("semgrep", None)
-                self._breaker_consecutive_timeouts.pop("semgrep", None)
+                self._breaker_open_until.pop(slot, None)
+                self._breaker_consecutive_timeouts.pop(slot, None)
 
         return await scanner.prepare(
             original_text,
@@ -263,6 +315,8 @@ class Pipeline:
         )
 
     def _record_semgrep(self, result: ScanResult) -> None:
+        slot = self._semgrep_slot
+        assert slot is not None
         neutral = {
             "semgrep.queue_full",
             "semgrep.queue_deadline",
@@ -276,23 +330,23 @@ class Pipeline:
             "ScannerCircuitOpen: semgrep.cooldown",
         }
         with self._semgrep_lock:
-            self._last_scan_durations["semgrep"] = result.duration_ms
+            self._last_scan_durations[slot] = result.duration_ms
             if result.error:
-                self._last_scan_errors["semgrep"] = result.error
+                self._last_scan_errors[slot] = result.error
             else:
-                self._last_scan_errors.pop("semgrep", None)
+                self._last_scan_errors.pop(slot, None)
             if result.error in neutral or (result.coverage and result.coverage.target_count == 0):
                 return
             if result.error and result.error.startswith(_TIMEOUT_ERROR_PREFIX):
-                count = self._breaker_consecutive_timeouts.get("semgrep", 0) + 1
-                self._breaker_consecutive_timeouts["semgrep"] = count
+                count = self._breaker_consecutive_timeouts.get(slot, 0) + 1
+                self._breaker_consecutive_timeouts[slot] = count
                 if count >= self._config.scanners.breaker_threshold:
-                    self._breaker_open_until["semgrep"] = (
+                    self._breaker_open_until[slot] = (
                         time.monotonic() + self._config.scanners.breaker_cooldown_seconds
                     )
             else:
-                self._breaker_consecutive_timeouts.pop("semgrep", None)
-                self._breaker_open_until.pop("semgrep", None)
+                self._breaker_consecutive_timeouts.pop(slot, None)
+                self._breaker_open_until.pop(slot, None)
 
     async def _scan_semgrep(self, original_text: str) -> ScanResult:
         token = await self._prepare_semgrep(original_text)
@@ -428,8 +482,8 @@ class Pipeline:
 
         # Prepared results retain ownership; only unstarted work is skipped.
         fanout_scanners = [
-            s
-            for s in self._ml_scanners
+            (slot, s)
+            for slot, s in enumerate(self._ml_scanners)
             if prepared_semgrep is None or not isinstance(s, SemgrepScanner)
         ]
         if early_exit:
@@ -441,6 +495,7 @@ class Pipeline:
                 else self._scan_with_breaker(
                     s,
                     normalized_text,
+                    slot=slot,
                     direction=direction,
                     session_id=session_id,
                     # Presidio alone accepts per-call entity extras so scope can change live.
@@ -450,12 +505,12 @@ class Pipeline:
                         else None
                     ),
                 )
-                for s in fanout_scanners
+                for slot, s in fanout_scanners
             ]
             raw_results = await asyncio.gather(*tasks, return_exceptions=True)
             ml_results = [
                 _normalize_gather_result(r, getattr(s, "name", "unknown"))
-                for r, s in zip(raw_results, fanout_scanners, strict=True)
+                for r, (_, s) in zip(raw_results, fanout_scanners, strict=True)
             ]
         else:
             ml_results = []
@@ -473,40 +528,13 @@ class Pipeline:
                 rules.injection_floor_scope,
             )
 
-        merged = merge_findings(all_results)
+        merged = merge_findings(
+            all_results, direction=direction, scope=rules.injection_floor_scope
+        )
 
         standalone_tier3 = _standalone_tier3_check(merged)
 
-        if rules.confidence_floor > 0.0:
-            merged = tuple(f for f in merged if f.confidence >= rules.confidence_floor)
-
-        if rules.severity_overrides:
-            overridden: list[ScanFinding] = []
-            for f in merged:
-                override = rules.severity_overrides.get(f.rule_id)
-                if override is None:
-                    # Structural findings bypass retargeting; the floor branch handles injection.
-                    overridden.append(f)
-                    continue
-                if _is_floor_rule(f.rule_id, direction, rules.injection_floor_scope):
-                    # Injection floor overrides can only promote severity.
-                    try:
-                        override_sev = Severity(override)
-                    except ValueError:
-                        overridden.append(f)
-                        continue
-                    if severity_rank(override_sev) > severity_rank(f.severity):
-                        overridden.append(replace(f, severity=override_sev))
-                    else:
-                        overridden.append(f)
-                else:
-                    try:
-                        override_sev = Severity(override)
-                    except ValueError:
-                        overridden.append(f)
-                        continue
-                    overridden.append(replace(f, severity=override_sev))
-            merged = tuple(overridden)
+        merged = self._apply_finding_rules(merged, direction=direction)
 
         try:
             freq_result = await self._frequency_hook(merged, session_id, weight_cap=weight_cap)
@@ -528,7 +556,12 @@ class Pipeline:
         sanitized_content: str | None = None
         anonymization = self._config.anonymization
         if anonymization.enabled:
-            pii_findings = [f for f in merged if f.finding_type == "pii"]
+            pii_findings = [
+                f
+                for r in all_results
+                for f in self._apply_finding_rules(r.findings, direction=direction)
+                if f.finding_type == "pii"
+            ]
             # See docs/architecture/rationale.md, "Pipeline ordering and attribution".
             if anonymization.entities:
                 from petasos.scanners.presidio import _recover_entity_type
@@ -537,6 +570,11 @@ class Pipeline:
                 pii_findings = [
                     f for f in pii_findings if _recover_entity_type(f.rule_id) in allowed
                 ]
+            pii_findings = list(
+                merge_findings(
+                    [ScanResult(scanner_name="anonymization", findings=tuple(pii_findings))]
+                )
+            )
             if pii_findings:
                 try:
                     from petasos.scanners.presidio import anonymize as _anonymize

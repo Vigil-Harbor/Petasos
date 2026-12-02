@@ -103,19 +103,19 @@ def scanner_health(self: Pipeline) -> list[dict[str, Any]]:
                 "last_error": minimal_err,
             }
         )
-    for s in self._ml_scanners:
+    for slot, s in enumerate(self._ml_scanners):
         sname = s.name
         if isinstance(s, SemgrepScanner):
             with self._semgrep_lock:
-                open_until = self._breaker_open_until.get(sname, 0.0)
-                timeouts = self._breaker_consecutive_timeouts.get(sname, 0)
-                scan_err = self._last_scan_errors.get(sname)
-                last_ms = self._last_scan_durations.get(sname)
+                open_until = self._breaker_open_until.get(slot, 0.0)
+                timeouts = self._breaker_consecutive_timeouts.get(slot, 0)
+                scan_err = self._last_scan_errors.get(slot)
+                last_ms = self._last_scan_durations.get(slot)
         else:
-            open_until = self._breaker_open_until.get(sname, 0.0)
-            timeouts = self._breaker_consecutive_timeouts.get(sname, 0)
-            scan_err = self._last_scan_errors.get(sname)
-            last_ms = self._last_scan_durations.get(sname)
+            open_until = self._breaker_open_until.get(slot, 0.0)
+            timeouts = self._breaker_consecutive_timeouts.get(slot, 0)
+            scan_err = self._last_scan_errors.get(slot)
+            last_ms = self._last_scan_durations.get(slot)
 
         probe_fn = getattr(s, "availability", None)
         probe_ok = True
@@ -165,6 +165,7 @@ async def _scan_with_breaker(
     scanner: Scanner,
     normalized_text: str,
     *,
+    slot: int,
     direction: Direction,
     session_id: str | None,
     extra_entities: Sequence[str] | None = None,
@@ -181,14 +182,14 @@ async def _scan_with_breaker(
     sname = getattr(scanner, "name", "unknown")
     threshold = self._config.scanners.breaker_threshold
 
-    open_until = self._breaker_open_until.get(sname)
+    open_until = self._breaker_open_until.get(slot)
     if open_until is not None:
         if time.monotonic() < open_until:
             err = (
                 f"{_BREAKER_OPEN_ERROR_PREFIX}: short-circuited after "
                 f"{threshold} consecutive timeouts"
             )
-            self._last_scan_errors[sname] = err
+            self._last_scan_errors[slot] = err
             return ScanResult(
                 scanner_name=sname,
                 findings=(),
@@ -197,8 +198,8 @@ async def _scan_with_breaker(
             )
         # Cooldown expired — clear the old streak so the scanner must
         # accumulate a fresh consecutive-timeout run to reopen the breaker.
-        self._breaker_consecutive_timeouts.pop(sname, None)
-        self._breaker_open_until.pop(sname, None)
+        self._breaker_consecutive_timeouts.pop(slot, None)
+        self._breaker_open_until.pop(slot, None)
 
     _t0 = time.monotonic()
     result = await _scan_one(
@@ -209,22 +210,26 @@ async def _scan_with_breaker(
         timeout=self._config.scanners.timeout_seconds,
         extra_entities=extra_entities,
     )
-    self._last_scan_durations[sname] = (time.monotonic() - _t0) * 1000
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        # Keep cancellation contained without attributing abandoned work to the scanner.
+        return result
+    self._last_scan_durations[slot] = (time.monotonic() - _t0) * 1000
     if result.error is not None:
-        self._last_scan_errors[sname] = result.error
+        self._last_scan_errors[slot] = result.error
     else:
-        self._last_scan_errors.pop(sname, None)
+        self._last_scan_errors.pop(slot, None)
 
     if result.error is not None and result.error.startswith(_TIMEOUT_ERROR_PREFIX):
-        count = self._breaker_consecutive_timeouts.get(sname, 0) + 1
-        self._breaker_consecutive_timeouts[sname] = count
+        count = self._breaker_consecutive_timeouts.get(slot, 0) + 1
+        self._breaker_consecutive_timeouts[slot] = count
         if count >= threshold:
-            self._breaker_open_until[sname] = (
+            self._breaker_open_until[slot] = (
                 time.monotonic() + self._config.scanners.breaker_cooldown_seconds
             )
     else:
         # Any non-timeout outcome (success or a different error) breaks the
         # consecutive-timeout streak and re-closes the breaker.
-        self._breaker_consecutive_timeouts.pop(sname, None)
-        self._breaker_open_until.pop(sname, None)
+        self._breaker_consecutive_timeouts.pop(slot, None)
+        self._breaker_open_until.pop(slot, None)
     return result

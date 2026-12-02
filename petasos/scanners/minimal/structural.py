@@ -22,7 +22,7 @@ _JSON_BETWEEN = frozenset(" \t\r\n,:0123456789+-.eEtrufalsn")
 
 
 def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFinding]) -> None:
-    payload_size = len(text.encode("utf-8"))
+    payload_size = len(text.encode("utf-8", errors="surrogatepass"))
     if payload_size > self._max_payload_bytes:
         findings.append(
             ScanFinding(

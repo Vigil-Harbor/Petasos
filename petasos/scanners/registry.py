@@ -1,15 +1,15 @@
 """Turn the scanners section into live scanners and one status per backend.
 
-Importing this module does not import an optional backend. Each backend is
-imported inside its own builder, and only when that scanner is ``auto`` or
-``on``. ``off`` is not constructed, probed, or imported.
+Importing the scanner package loads its wrappers without importing optional
+backend packages. Backends load on first use. An ``off`` scanner is neither
+constructed nor probed.
 
 ``is_registered`` is the registration rule. ``active`` and ``unavailable`` are
 in the composed list. ``not_installed`` and ``off`` are not. The state is the
-whole answer: the reason never changes it. ``unavailable`` therefore always
-has a scanner in the list, so every scan of that id returns an error and the
-pipeline's fail mode applies. ``not_installed`` is only the quiet case:
-``auto`` and the package is absent.
+whole answer: the reason never changes it. ``unavailable`` always has a scanner
+in the list: placeholders always return errors, while retained instances decide
+input applicability and may return clean results for inapplicable input.
+``not_installed`` is only the quiet case: ``auto`` and the package is absent.
 """
 
 from __future__ import annotations
@@ -431,25 +431,37 @@ def fix_for(status: ScannerStatus) -> str | None:
 def recommendations(composition: Composition, role: str | None = None) -> tuple[str, ...]:
     """Plain-language actions for an operator, in a stable order.
 
-    No active injection scanner suggests the prompt-guard extra. Role
-    ``support`` or ``admin`` with no active personal-information scanner
-    suggests the presidio extra. Each ``unavailable`` scanner adds its
-    reason and the fix, in registry order, before those suggestions.
+    Missing capabilities suggest enabling a disabled scanner or installing its
+    extra. Personal-information advice applies to ``support`` and ``admin``.
+    Unavailable scanners add their reason and fix first, in registry order.
     """
     lines = [
         _unavailable_line(status)
         for status in composition.statuses
         if status.state == "unavailable"
     ]
+
+    def advice(capability: Capability, fallback: str) -> str:
+        return next(
+            (
+                status.reason
+                for status in composition.statuses
+                if status.state == "off" and capability in status.detects and status.reason
+            ),
+            fallback,
+        )
+
     if not _capability_active(composition, "injection"):
         lines.append(
             "No injection scanner is active. "
-            "Install the prompt-guard extra: pip install petasos[prompt-guard]."
+            + advice(
+                "injection", "Install the prompt-guard extra: pip install petasos[prompt-guard]."
+            )
         )
     if role in _PII_ROLES and not _capability_active(composition, "pii"):
         lines.append(
             f"Role {role} has no active personal-information scanner. "
-            "Install the presidio extra: pip install petasos[presidio]."
+            + advice("pii", "Install the presidio extra: pip install petasos[presidio].")
         )
     return tuple(lines)
 
