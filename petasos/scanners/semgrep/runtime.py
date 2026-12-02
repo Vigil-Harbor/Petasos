@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -600,12 +600,19 @@ class Runtime:
         finally:
             CHILD_OBSERVER.reset(observer_token)
             if job.root is not None and not retain:
+                cleanup_outcome = replace(
+                    outcome,
+                    error="semgrep.cleanup_failed",
+                    coverage=replace(outcome.coverage, status="error")
+                    if outcome.coverage
+                    else None,
+                )
                 try:
                     await remove_root(
                         job.root,
                         self.executor,
                         self._removal_deadline(job, time.monotonic()),
-                        result_for(job.selection or Selection(), error="semgrep.cleanup_failed"),
+                        cleanup_outcome,
                     )
                     job.root = None
                 except CpuCleanupFailure as exc:
@@ -617,7 +624,7 @@ class Runtime:
                     )
                 except OSError as exc:
                     retain = True
-                    outcome = error_result("semgrep.cleanup_failed")
+                    outcome = cleanup_outcome
                     diagnostic = _oserror_line(exc.__cause__)
             # Read the per-process cap before taking runtime.lock: its own lock is
             # never held together with runtime.lock. Only this loop thread changes
