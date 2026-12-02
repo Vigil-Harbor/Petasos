@@ -105,6 +105,8 @@ class Pipeline:
                 raise ValueError(
                     "frequency_tracker.requires_token must match config.session_secret being set"
                 )
+            if not frequency_tracker.matches_session_secret(self._secrets.session_secret):
+                raise ValueError("frequency_tracker must share the pipeline session secret")
             self._frequency_tracker = frequency_tracker
         else:
             self._frequency_tracker = FrequencyTracker(self._config, secrets=self._secrets)
