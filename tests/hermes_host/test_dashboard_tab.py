@@ -453,3 +453,16 @@ def test_turn_back_on_preserves_unreadable_trial_text(
     )
     assert report["errors"] == [], report
     assert report["correct"] is True, report
+
+
+def test_flat_trial_keys_cannot_be_copied_as_nested_settings(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Dotted key preserves the evidence and input on screen."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "dotted_key"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["correct"] is True, report

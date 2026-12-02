@@ -15,6 +15,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     """Inject only status facts/failures; saves still go through real Hermes."""
     if request["case"] in {
         "comparison",
+        "dotted_key",
         "examples",
         "fragment",
         "invalid_unquiet",
@@ -259,6 +260,24 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             if not disabled:
                 back.click()
             report["correct"] = disabled and editor.input_value() == '{"unfinished input":'
+        elif case == "dotted_key":
+            overrides = {"rules.confidence_floor": 0.8}
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps({"overrides": overrides})))
+            report["correct"] = page.get_by_role(
+                "button", name=_named("Copy to Settings")
+            ).is_disabled()
+            nested = {
+                "rules": {
+                    "severity_overrides": {
+                        "petasos.syntactic.command.pipe-to-shell": "high",
+                    }
+                }
+            }
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps({"overrides": nested})))
+            report["nested_allowed"] = not page.get_by_role(
+                "button", name=_named("Copy to Settings")
+            ).is_disabled()
+            report["correct"] = report["correct"] and report["nested_allowed"]
         elif case == "mapping_error":
             _open(page, base, "settings", "?path=tools.aliases")
             page.locator("#petasos-expert").click()
