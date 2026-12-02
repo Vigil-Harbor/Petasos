@@ -217,8 +217,23 @@ def settings_check(
 
 def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, dict[str, str]]:
     """The session secret and the hash key. Values are never included."""
-    session_raw = read_profile_env(home, SESSION_ENV)
-    hash_raw = read_profile_env(home, HASH_ENV)
+    try:
+        # Check readability here: the runtime reader treats an absent file as unset.
+        if (home / ".env").exists():
+            (home / ".env").read_text(encoding="utf-8")
+        session_raw = read_profile_env(home, SESSION_ENV)
+        hash_raw = read_profile_env(home, HASH_ENV)
+    except (OSError, UnicodeDecodeError):
+        checks = tuple(
+            Check(
+                id=key,
+                status="fail",
+                summary="The profile's secret file could not be read. Values are not shown.",
+                next_step=f"Repair {home / '.env'} and run {command('doctor')} again.",
+            )
+            for key in ("session_secret", "hash_key")
+        )
+        return checks[0], checks[1], {"session_secret": "unknown", "hash_key": "unknown"}
     session = _session_check(session_raw)
     needed = resolved is not None and resolved.config.anonymization.mode == "hash"
     if hash_raw:

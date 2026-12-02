@@ -59,12 +59,18 @@ def _doctor(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    report = examine(home, home_reason=reason)
-    if args.json:
-        sys.stdout.write(render_json(report))
-    else:
-        sys.stdout.write(render_text(report, verbose=bool(args.verbose), color=_color(args.json)))
-    return report.exit_code
+    try:
+        report = examine(home, home_reason=reason)
+        if args.json:
+            sys.stdout.write(render_json(report))
+        else:
+            sys.stdout.write(
+                render_text(report, verbose=bool(args.verbose), color=_color(args.json))
+            )
+        return report.exit_code
+    except Exception as exc:
+        print(f"Doctor could not confirm protection ({type(exc).__name__}).", file=sys.stderr)
+        return 2
 
 
 def _install(args: argparse.Namespace) -> int:

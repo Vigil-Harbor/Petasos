@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from typing import TYPE_CHECKING
 
 import petasos
@@ -175,7 +176,7 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
         )
     try:
         text = init.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Check(
             id="plugin_files",
             status="fail",
@@ -213,6 +214,15 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             ),
             next_step=install_command(home),
         )
+    try:
+        tomllib.loads(project.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return Check(
+            id="plugin_files",
+            status="fail",
+            summary="The plugin's dependency file could not be read.",
+            next_step=install_command(home, registered_available=False),
+        )
     return Check(
         id="plugin_files",
         status="ok",
@@ -233,7 +243,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
         )
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Check(
             id="plugin_manifest",
             status="fail",
@@ -350,10 +360,10 @@ def dashboard_check(plugin_dir: Path, document: object, home: Path) -> Check:
         manifest_text = manifest.read_text(encoding="utf-8")
         api_text = api.read_text(encoding="utf-8")
         script_text = script.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Check(
             id="dashboard",
-            status="warn",
+            status="fail",
             summary="The Petasos tab will not appear. The dashboard files could not be read.",
             meaning=str(exc),
             next_step=install_command(home),
