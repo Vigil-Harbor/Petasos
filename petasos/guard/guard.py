@@ -151,7 +151,11 @@ class ToolCallGuard:
 
     def _delegates_from(self, config: PetasosConfig) -> frozenset[str]:
         return frozenset(
-            n for n in (self._normalize_tool_name(raw) for raw in config.tools.delegate_names) if n
+            n
+            for n in (
+                self._normalize_tool_name(raw, config) for raw in config.tools.delegate_names
+            )
+            if n
         )
 
     def _reject_exempt_delegates(self, delegates: frozenset[str], config: PetasosConfig) -> None:
@@ -464,10 +468,11 @@ class ToolCallGuard:
                 "selfmod frequency update failed for session=%s", session_id, exc_info=True
             )
 
-    def _normalize_tool_name(self, tool_name: str) -> str:
+    def _normalize_tool_name(self, tool_name: str, config: PetasosConfig | None = None) -> str:
         # See docs/architecture/rationale.md, "Tool alias canonicalization".
+        config = self._config if config is None else config
         name = canonicalize_tool_name(tool_name)
-        aliases = dict(self._config.tools.aliases)
+        aliases = dict(config.tools.aliases)
         if aliases:
             raw_aliases = {**DEFAULT_TOOL_ALIASES, **aliases}
         else:
@@ -480,7 +485,7 @@ class ToolCallGuard:
         if (
             resolved != pre_alias
             and name in {canonicalize_tool_name(k) for k in aliases}
-            and resolved.strip().casefold() in self._config.tools.exempt
+            and resolved.strip().casefold() in config.tools.exempt
         ):
             _logger.warning(
                 "profile alias %r -> %r blocked: target is exempt (GUARD-03)",
