@@ -72,3 +72,39 @@ async def test_cleanup_failure_keeps_engine_findings(
     finally:
         release.set()
         await wait_recovered(scanner)
+
+
+async def test_probe_admission_keeps_the_outstanding_probe(scanner: SemgrepScanner) -> None:
+    runtime = require(scanner._lease).runtime
+
+    async def enqueue() -> None:
+        with runtime.lock:
+            runtime._enqueue_probe()
+            current = runtime.probe
+            runtime._enqueue_probe()
+            assert runtime.probe is current
+
+    try:
+        await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(enqueue(), runtime.loop))
+    finally:
+        await wait_ready(scanner)
+
+
+async def test_stale_probe_does_not_publish_availability(scanner: SemgrepScanner) -> None:
+    runtime = require(scanner._lease).runtime
+
+    async def finish_stale() -> None:
+        stale = rt.Job(None, runtime, None, time.monotonic() - 1, 6)
+        with runtime.lock:
+            runtime._enqueue_probe()
+            current = runtime.probe
+            runtime.active.add(stale)
+        await runtime._execute(stale)
+        assert stale.future.result().error is not None
+        assert runtime.probe is current
+        assert runtime.availability_error is None
+
+    try:
+        await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(finish_stale(), runtime.loop))
+    finally:
+        await wait_ready(scanner)

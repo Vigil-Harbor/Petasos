@@ -290,6 +290,8 @@ class Runtime:
             return lease
 
     def _enqueue_probe(self) -> None:
+        if self.probe is not None:
+            return
         job = Job(None, self, None, time.monotonic() + 6, 6)
         self.probe = job
         self._enqueue(job)
@@ -584,7 +586,8 @@ class Runtime:
             code = str(exc)
             if code == "semgrep.engine_integrity":
                 with self.lock:
-                    self.availability_error = code
+                    if job.lease is not None or job is self.probe:
+                        self.availability_error = code
             outcome = error_result(
                 code
                 if code
@@ -644,7 +647,7 @@ class Runtime:
                         self.recovery = self.loop.create_task(self._recover(time.monotonic()))
                 else:
                     self.active.discard(job)
-                if job.selection is None:
+                if job is self.probe:
                     self.probe = None
                     self.availability_error = outcome.error
                     permanent = outcome.error in (
