@@ -72,15 +72,16 @@ def test_shared_yaml_alias_is_readable(tmp_path: Path, monkeypatch: pytest.Monke
     assert report.exit_code == 0
 
 
+@pytest.mark.parametrize("stage", ["resolve_target", "examine", "render_text"])
 def test_unexpected_doctor_error_is_one_line_and_exit_two(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stage: str
 ) -> None:
     home = healthy_home(tmp_path, monkeypatch)
 
     def broken(*args: object, **kwargs: object) -> object:
         raise RuntimeError("unexpected\nmultiline failure")
 
-    monkeypatch.setattr("petasos.hermes.commands.examine", broken)
+    monkeypatch.setattr(f"petasos.hermes.commands.{stage}", broken)
     args = argparse.Namespace(home=str(home), profile=None, json=False, verbose=False)
     assert _doctor(args) == 2
     output = capsys.readouterr()

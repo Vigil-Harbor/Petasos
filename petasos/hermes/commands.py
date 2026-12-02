@@ -55,11 +55,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def _doctor(args: argparse.Namespace) -> int:
     try:
-        home, reason = resolve_target(home=args.home, profile=args.profile)
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    try:
+        try:
+            home, reason = resolve_target(home=args.home, profile=args.profile)
+        except ValueError as exc:
+            print(" ".join(str(exc).splitlines()), file=sys.stderr)
+            return 2
         report = examine(home, home_reason=reason)
         if args.json:
             sys.stdout.write(render_json(report))
