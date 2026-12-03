@@ -52,10 +52,11 @@ class ProtocolError(ValueError):
 class CpuCleanupFailure(RuntimeError):
     """Retain the occupied worker and its immutable partial outcome."""
 
-    def __init__(self, future: Any, outcome: ScanResult) -> None:
+    def __init__(self, future: Any, outcome: ScanResult, *, may_own_child: bool = True) -> None:
         super().__init__("semgrep.cleanup_failed")
         self.future = future
         self.outcome = outcome
+        self.may_own_child = may_own_child
 
 
 _T = TypeVar("_T")
@@ -76,6 +77,7 @@ async def await_cpu(
     outcome: ScanResult,
     *,
     cleanup_deadline: Callable[[], float | None] | None = None,
+    may_own_child: bool = True,
 ) -> CpuResult[_T]:
     """Observe cancellation promptly without detaching an unkillable CPU worker."""
     waiting = asyncio.wrap_future(worker)
@@ -108,7 +110,7 @@ async def await_cpu(
     if not waiting.done():
         # Retrieve a later exception without losing ownership of the worker.
         waiting.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
-        raise CpuCleanupFailure(worker, outcome)
+        raise CpuCleanupFailure(worker, outcome, may_own_child=may_own_child)
     try:
         waiting.result()
     except CleanupFailure:

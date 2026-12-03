@@ -518,6 +518,7 @@ class Runtime:
                 job.deadline,
                 job.cancelled,
                 result_for(job.selection or Selection(), error="semgrep.cleanup_failed"),
+                may_own_child=False,
             )
             cpu_error = verification.error
             if cpu_error:
@@ -694,7 +695,7 @@ class Runtime:
             # Retained-cleanup diagnostics include the worker verdict.
             self._append_diagnostic(_native_line(exc))
             return True
-        if exc is None or isinstance(exc, OSError):
+        if not failure.may_own_child or exc is None or isinstance(exc, OSError):
             return True
         job.unconfirmable = True
         return False
