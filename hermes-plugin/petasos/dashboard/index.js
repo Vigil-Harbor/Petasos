@@ -2904,18 +2904,18 @@
 
   function EventGroup(props) {
     var group = props.group;
+    // An explicit Show or Hide belongs to the selection it was made under. A new
+    // selection is then revealed in the render that first shows it, before the
+    // list looks for its row to scroll to.
     var openState = useState(null);
-    // Reveal a new nested selection, then honor an explicit Show or Hide.
-    useEffect(function () {
-      openState[1](null);
-    }, [props.selectedId]);
+    var chosen = openState[0] && openState[0].selected === props.selectedId ? openState[0].open : null;
     var first = group.events[0];
     var last = group.events[group.events.length - 1];
     var count = group.events.length;
     var inside = group.events.some(function (event) {
       return event.scan_id === props.selectedId;
     });
-    var open = openState[0] === null ? inside && first.scan_id !== props.selectedId : openState[0];
+    var open = chosen === null ? inside && first.scan_id !== props.selectedId : chosen;
     if (count === 1) {
       return h(
         "li",
@@ -2948,7 +2948,7 @@
             className: "petasos-disclosure-toggle",
             "aria-expanded": open,
             onClick: function () {
-              openState[1](!open);
+              openState[1]({ selected: props.selectedId, open: !open });
             },
           },
           h(Icon, { name: "chevron", size: 14, className: cn("petasos-disclosure-chevron", open && "petasos-chevron-open") }),

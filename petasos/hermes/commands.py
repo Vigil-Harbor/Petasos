@@ -48,12 +48,16 @@ def _advice_for(args: argparse.Namespace) -> contextlib.AbstractContextManager[N
         if home is not None or profile is not None:
             chosen = target
         else:
+            # Plain commands are suggested only when a fresh shell provably
+            # reaches this same home. A default that cannot be resolved cleanly
+            # proves nothing, so the home is named.
+            chosen = target
             default = resolve_hermes_config_path(use_override=False, use_environment=False)
             if default.warning is None and default.path.is_absolute():
                 current = os.path.normcase(str(target.resolve()))
                 plain = os.path.normcase(str(default.path.parent.resolve()))
-                if current != plain:
-                    chosen = target
+                if current == plain:
+                    chosen = None
     return advice_home(chosen)
 
 

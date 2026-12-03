@@ -32,6 +32,7 @@ async def test_pipe_setup_failure_terminates_or_retains_spawned_child(
         raise OSError("pipe setup failed")
 
     retained: process.CleanupFailure | None = None
+    surfaced = False
     try:
         with monkeypatch.context() as patch:
             patch.setattr(subprocess, "Popen", spawn)
@@ -49,12 +50,15 @@ async def test_pipe_setup_failure_terminates_or_retains_spawned_child(
                 retained = exc
             except OSError as exc:
                 assert str(exc) == "pipe setup failed"
+                surfaced = True
         assert spawned
         child = spawned[0]
         if cleanup_blocked:
             assert retained is not None
             assert retained.child.pid == child.pid
         else:
+            # The setup failure reaches the caller; a normal return would hide it.
+            assert surfaced
             assert retained is None
             assert child.poll() is not None
             assert child.stdout is not None and child.stdout.closed

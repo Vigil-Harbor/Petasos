@@ -12,7 +12,7 @@ import pytest
 
 from petasos.hermes.commands import install_registered_cli, main, run_registered
 from petasos.hermes.home import hermes_root
-from petasos.hermes.invocation import command
+from petasos.hermes.invocation import command, quote_path
 from tests.hermes.conftest import healthy_home, write_config
 from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
@@ -92,9 +92,10 @@ def test_doctor_advice_compares_with_fresh_shell_home(
     assert command("doctor") == "petasos doctor"
 
 
-def test_unknown_fresh_shell_target_keeps_advice_unchanged(
+def test_unresolvable_fresh_shell_default_keeps_the_home_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """A default that cannot be resolved does not prove a plain command reaches this home."""
     root = hermes_root()
     home = healthy_home(root / "profiles" / "ops", monkeypatch)
     (root / "active_profile").write_text("missing", encoding="utf-8")
@@ -102,7 +103,12 @@ def test_unknown_fresh_shell_target_keeps_advice_unchanged(
     main(["doctor", "--json"])
     report = json.loads(capsys.readouterr().out)
     assert report["home"] == str(home)
-    assert all("--home" not in suggestion for suggestion in report["suggestions"])
+    assert report["suggestions"]
+    assert all(
+        f"--home {quote_path(home)}" in suggestion
+        for suggestion in report["suggestions"]
+        if "petasos " in suggestion
+    )
 
 
 @pytest.mark.parametrize("active", [None, "ops"])

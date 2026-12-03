@@ -398,6 +398,12 @@ def _scanner_line(
             f"Add it: {_add_command(status.id)}. Or turn it off in Settings.",
         )
     reason = status.reason or "no reason was reported"
+    if status.state == "unavailable" and not paused:
+        # It errors on every scan, whatever stops it, so calls are held the same way.
+        ending = "" if reason.rstrip().endswith((".", "!", "?")) else "."
+        reason = (
+            f"{reason.rstrip()}{ending} It is required and cannot run. {consequence['sentence']}"
+        )
     return (
         "warn",
         f"{status.label} is installed but cannot be used.",

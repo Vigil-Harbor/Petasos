@@ -17,6 +17,8 @@ from tests.hermes.test_review_install_support import isolated_home as isolated_h
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from petasos.model import Scanner
+
 
 @pytest.mark.parametrize("flag", [None, "mode_off", "yolo", "context"])
 @pytest.mark.parametrize("fail_mode", ["open", "degraded", "closed"])
@@ -78,3 +80,37 @@ def test_missing_scanner_consequence_matches_host_approval(
     else:
         assert consequence["holds"] is False
         assert "still run without it" in check.meaning
+
+
+@pytest.mark.parametrize(
+    ("posture", "words"),
+    [("approve", "a person is asked"), ("block", "are blocked")],
+)
+def test_installed_but_unusable_required_scanner_states_what_happens_to_calls(
+    posture: str, words: str
+) -> None:
+    """Whatever stops a required scanner, calls are held the same way, and the row says so."""
+    from dataclasses import replace
+
+    from petasos.scanners.registry import REGISTRY, BuildContext
+
+    def unusable(_section: object, _context: BuildContext) -> Scanner:
+        raise RuntimeError("The model is not downloaded")
+
+    registry = tuple(
+        replace(spec, build=unusable) if spec.id == "prompt_guard" else spec for spec in REGISTRY
+    )
+    resolved = resolve(
+        {
+            "overrides": {
+                "tools": {"dangerous_posture": posture},
+                "scanners": {"prompt_guard": {"enabled": "on"}},
+            }
+        }
+    )
+    checks, _, rows = scanner_report(resolved, registry=registry)
+    row = next(row for row in rows if row["id"] == "prompt_guard")
+    check = next(check for check in checks if check.id == "scanner_prompt_guard")
+    assert row["state"] == "unavailable"
+    assert check.meaning.startswith("The model is not downloaded.")
+    assert words in check.meaning

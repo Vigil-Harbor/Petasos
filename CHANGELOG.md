@@ -31,8 +31,9 @@ Found by an outside review of the redesign before release.
   the `open` failure policy, and a call whose own scan reaches tier three stops.
 - A newline inside a nested tool argument is read as a line break, so a command
   on its own line there is matched.
-- A tool result is scanned whatever the tool's name is; a result from a tool
-  with an empty or unrecognised name was skipped when the tool guard was off.
+- A result from a tool with an empty or unrecognised name is scanned; it was
+  skipped when the tool guard was off. Tools known not to bring content in,
+  such as `memory` and `todo`, are still not scanned.
 - A crafted Try it link can no longer write onto the page's shared objects or
   stage an unrequested pause, and text supplied in a link is not shown as
   Petasos's own words.
