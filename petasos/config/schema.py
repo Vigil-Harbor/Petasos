@@ -139,7 +139,8 @@ class SectionInfo:
     declared with ``setting`` on that field. A direct child is a row whose
     path is ``path`` plus one dotted name, so the flat result is enough to
     rebuild the tree in declaration order. ``audience``, ``restart``,
-    ``nullable`` and ``label`` come from that same field."""
+    ``nullable`` and ``label`` come from that same field. ``restart`` also
+    includes any containing group's restart requirement."""
 
     path: str
     help: str
@@ -865,7 +866,8 @@ def describe(cls: type[object]) -> tuple[FieldInfo | SectionInfo, ...]:
     A nested section is a ``SectionInfo`` immediately before its own rows.
     Each leaf default is the value a fresh instance carries, including a
     nested default that was constructed with overrides. The class passed here
-    is the root and has no row of its own.
+    is the root and has no row of its own. A group's restart requirement
+    applies to every row beneath it.
     """
     _require_plan(cls)
     return tuple(_rows(cls, "", None))
@@ -876,23 +878,31 @@ def leaves(cls: type[object]) -> tuple[FieldInfo, ...]:
     return tuple(row for row in describe(cls) if isinstance(row, FieldInfo))
 
 
-def _rows(cls: type[object], prefix: str, holder: object | None) -> list[FieldInfo | SectionInfo]:
+def _rows(
+    cls: type[object], prefix: str, holder: object | None, restart: bool = False
+) -> list[FieldInfo | SectionInfo]:
     rows: list[FieldInfo | SectionInfo] = []
     for item in _require_plan(cls):
         path = _join(prefix, item.name)
+        needs_restart = restart or item.spec.restart
         if item.kind == "section":
             rows.append(
                 SectionInfo(
                     path=path,
                     help=item.spec.help,
                     audience=item.spec.audience,
-                    restart=item.spec.restart,
+                    restart=needs_restart,
                     nullable=item.nullable,
                     label=_label(item),
                 )
             )
             rows.extend(
-                _rows(cast("type[object]", item.section), path, _nested_holder(item, holder))
+                _rows(
+                    cast("type[object]", item.section),
+                    path,
+                    _nested_holder(item, holder),
+                    needs_restart,
+                )
             )
             continue
         value = item.default if holder is None else getattr(holder, item.name)
@@ -908,7 +918,7 @@ def _rows(cls: type[object], prefix: str, holder: object | None) -> list[FieldIn
                 lt=item.spec.lt,
                 help=item.spec.help,
                 audience=item.spec.audience,
-                restart=item.spec.restart,
+                restart=needs_restart,
                 nullable=item.nullable,
                 label=_label(item),
                 choice_labels=item.spec.choice_labels if item.kind == "choice" else None,

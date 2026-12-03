@@ -1,0 +1,71 @@
+"""Live settings updates respect declared types, presence, and restart policy."""
+
+from petasos.config.schema import apply_live, describe, evolve, section, setting
+
+
+@section
+class UpdateValues:
+    live: int = setting(default=1, help="A live value.")
+    fixed: int = setting(default=1, help="A restart value.", restart=True)
+
+
+@section
+class UpdateGroup:
+    values: UpdateValues = setting(default=UpdateValues(), help="Nested values.")
+    live: int = setting(default=1, help="A group value.")
+
+
+@section
+class GroupSettings:
+    fixed: UpdateGroup = setting(default=UpdateGroup(), help="Restart group.", restart=True)
+    live: UpdateGroup = setting(default=UpdateGroup(), help="Live group.")
+    other: int = setting(default=1, help="An unrelated value.")
+
+
+def test_restart_group_covers_descendants_in_describe() -> None:
+    policy = {row.path: row.restart for row in describe(GroupSettings)}
+
+    assert policy == {
+        "fixed": True,
+        "fixed.values": True,
+        "fixed.values.live": True,
+        "fixed.values.fixed": True,
+        "fixed.live": True,
+        "live": False,
+        "live.values": False,
+        "live.values.live": False,
+        "live.values.fixed": True,
+        "live.live": False,
+        "other": False,
+    }
+
+
+def test_restart_group_retains_all_children_and_reports_changed_leaves() -> None:
+    current = GroupSettings()
+    changes = {"values": {"live": 2, "fixed": 2}, "live": 2}
+    proposed = evolve(current, {"fixed": changes, "live": changes, "other": 2})
+
+    updated, result = apply_live(current, proposed)
+
+    assert updated.fixed == current.fixed
+    assert updated.live.values.live == 2
+    assert updated.live.values.fixed == 1
+    assert updated.live.live == 2
+    assert updated.other == 2
+    assert result.applied == ("live.values.live", "live.live", "other")
+    assert result.restart_required == (
+        "fixed.values.live",
+        "fixed.values.fixed",
+        "fixed.live",
+        "live.values.fixed",
+    )
+
+
+def test_unchanged_restart_group_reports_nothing() -> None:
+    current = GroupSettings()
+
+    updated, result = apply_live(current, GroupSettings())
+
+    assert updated is current
+    assert result.applied == ()
+    assert result.restart_required == ()
