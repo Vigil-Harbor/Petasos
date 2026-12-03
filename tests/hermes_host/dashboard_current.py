@@ -48,6 +48,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "epoch_range",
         "nested_hide",
         "local_time",
+        "settings_section",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -270,7 +271,24 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "local_time":
+        if case == "settings_section":
+            _open(page, base, "settings", "?section=basics")
+            page.locator("#petasos-basic-enabled").click()
+            _open(page, base, "settings", "?section=rules")
+            report["rules"] = page.locator('.petasos-sections [aria-current="page"]').inner_text()
+            report["rule_field"] = (
+                page.locator("#petasos-field-rules-confidence_floor").count() > 0
+            )
+            _open(page, base, "settings", "?path=tools.aliases")
+            report["path"] = page.locator('.petasos-sections [aria-current="page"]').inner_text()
+            _open(page, base, "settings")
+            report["default"] = page.locator(
+                '.petasos-sections [aria-current="page"]'
+            ).inner_text()
+            report["draft_kept"] = (
+                page.get_by_role("button", name=re.compile("^Discard all")).count() > 0
+            )
+        elif case == "local_time":
             _open(page, base, "activity", "?range=custom")
             field = page.locator("#petasos-from")
             field.fill(request["value"])

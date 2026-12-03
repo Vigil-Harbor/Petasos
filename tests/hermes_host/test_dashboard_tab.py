@@ -754,3 +754,20 @@ def test_custom_local_times_reject_daylight_saving_gaps_without_shifting_input(
     assert report["value"] == value, report
     assert report["invalid"] is invalid, report
     assert report["date_notice"] is invalid, report
+
+
+def test_settings_sections_follow_the_address_without_discarding_the_draft(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Section-only navigation, setting links and the default route stay in sync."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "settings_section"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["rules"].startswith("Rules"), report
+    assert report["rule_field"] is True, report
+    assert report["path"].startswith("Tool calls"), report
+    assert report["default"].startswith("Basics"), report
+    assert report["draft_kept"] is True, report
