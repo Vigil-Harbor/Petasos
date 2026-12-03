@@ -444,6 +444,46 @@ def result_for(
     return ScanResult("semgrep", findings, duration_ms, error, coverage)
 
 
+def _stage_sources(selection: Selection, root: Path) -> tuple[Path, dict[int, Path]]:
+    raw_rules = (_RULE_ROOT / "rules.json").read_bytes()
+    manifest = json.loads((_RULE_ROOT / "manifest.json").read_bytes())
+    if hashlib.sha256(raw_rules).hexdigest() != manifest["rules_sha256"]:
+        raise ProtocolError("rules_integrity")
+    rules = root / "rules.json"
+    rules.write_bytes(raw_rules)
+    paths: dict[int, Path] = {}
+    for i, target in enumerate(selection.targets):
+        paths[i] = root / f"candidate-{i}.source"
+        paths[i].write_bytes(target.region.text.encode("utf-8"))
+    return rules, paths
+
+
+def _stage_targets(
+    root: Path, paths: dict[int, Path], batch: dict[int, Target], language: str
+) -> Path:
+    targets = root / "targets.json"
+    targets.write_text(
+        json.dumps(
+            [
+                "Targets",
+                [
+                    [
+                        "CodeTarget",
+                        {
+                            "path": {"fpath": str(paths[i]), "ppath": f"/candidate-{i}.source"},
+                            "analyzer": language,
+                            "products": ["sast"],
+                        },
+                    ]
+                    for i in batch
+                ],
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return targets
+
+
 async def scan_selected(
     selection: Selection,
     engine: str,
@@ -486,16 +526,17 @@ async def scan_selected(
         )
 
     try:
-        raw_rules = (_RULE_ROOT / "rules.json").read_bytes()
-        manifest = json.loads((_RULE_ROOT / "manifest.json").read_bytes())
-        if hashlib.sha256(raw_rules).hexdigest() != manifest["rules_sha256"]:
-            raise ProtocolError("rules_integrity")
-        rules = root / "rules.json"
-        rules.write_bytes(raw_rules)
-        paths: dict[int, Path] = {}
-        for i, target in enumerate(selection.targets):
-            paths[i] = root / f"candidate-{i}.source"
-            paths[i].write_bytes(target.region.text.encode("utf-8"))
+        staged = await await_cpu(
+            executor.submit(_stage_sources, selection, root),
+            deadline,
+            cancelled,
+            assemble("semgrep.cleanup_failed"),
+            may_own_child=False,
+        )
+        if staged.error:
+            return assemble(staged.error)
+        assert staged.value is not None
+        rules, paths = staged.value
         for language in LANGUAGES:
             batch = {
                 i: t for i, t in enumerate(selection.targets) if t.language in (None, language)
@@ -508,29 +549,18 @@ async def scan_selected(
             if time.monotonic() >= deadline:
                 error = "ScannerTimeout: semgrep.deadline"
                 break
-            targets = root / "targets.json"
-            targets.write_text(
-                json.dumps(
-                    [
-                        "Targets",
-                        [
-                            [
-                                "CodeTarget",
-                                {
-                                    "path": {
-                                        "fpath": str(paths[i]),
-                                        "ppath": f"/candidate-{i}.source",
-                                    },
-                                    "analyzer": language,
-                                    "products": ["sast"],
-                                },
-                            ]
-                            for i in batch
-                        ],
-                    ]
-                ),
-                encoding="utf-8",
+            staged_targets = await await_cpu(
+                executor.submit(_stage_targets, root, paths, batch, language),
+                deadline,
+                cancelled,
+                assemble("semgrep.cleanup_failed"),
+                may_own_child=False,
             )
+            if staged_targets.error:
+                error = staged_targets.error
+                break
+            targets = staged_targets.value
+            assert targets is not None
             process = await run_owned_process(
                 [
                     engine,
