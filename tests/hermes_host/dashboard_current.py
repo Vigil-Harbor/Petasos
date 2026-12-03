@@ -43,6 +43,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "unreadable_settings",
         "unknown_outcome",
         "unknown_signing",
+        "render_failure",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -262,7 +263,34 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "unknown_signing":
+        if case == "render_failure":
+
+            def broken_events(route: Any) -> None:
+                response = route.fetch()
+                body = response.json()
+                body["events"] = {"unexpected": "object"}
+                route.fulfill(response=response, json=body)
+
+            pattern = re.compile(r"/api/plugins/petasos/activity\?")
+            page.route(pattern, broken_events)
+            page.evaluate("() => { window.location.hash = 'activity?range=all'; }")
+            page.wait_for_timeout(500)
+            report["message"] = page.locator("body").inner_text()
+            sessions = page.get_by_role("link", name="Sessions", exact=True)
+            report["host_navigation"] = sessions.is_visible()
+            page.unroute(pattern, broken_events)
+            reload_tab = page.get_by_role("button", name="Reload Petasos tab", exact=True)
+            report["reload"] = reload_tab.count() == 1
+            if report["reload"]:
+                reload_tab.click()
+                page.locator(".petasos-view").wait_for()
+                report["recovered"] = (
+                    page.get_by_role("tab", name="Activity", exact=True).count() > 0
+                )
+                sessions.click()
+                page.wait_for_url("**/sessions")
+                report["host_navigation_works"] = True
+        elif case == "unknown_signing":
 
             def unknown_secret_status(route: Any) -> None:
                 response = route.fetch()

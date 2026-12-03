@@ -642,3 +642,20 @@ def test_unreadable_settings_make_protection_unconfirmed(
     )
     assert report["errors"] == [], report
     assert report["correct"] is True, report
+
+
+def test_render_failure_stays_inside_the_tab_and_can_be_reloaded(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An unusable view leaves Hermes navigation and a tab reload available."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "render_failure"},
+        timeout=120,
+    )
+    assert "The Petasos tab could not be shown." in report["message"], report
+    assert "Protection is unaffected by this tab." in report["message"], report
+    assert report["host_navigation"] is True, report
+    assert report["reload"] is True, report
+    assert report["recovered"] is True, report
+    assert report["host_navigation_works"] is True, report

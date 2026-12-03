@@ -6837,5 +6837,32 @@
     );
   }
 
-  PLUGINS.register("petasos", PetasosTab);
+  // Hermes has no boundary around plugin pages; contain failures to this tab.
+  class PetasosBoundary extends React.Component {
+    constructor(props) {
+      super(props);
+      this.state = { failed: false };
+    }
+
+    static getDerivedStateFromError() {
+      return { failed: true };
+    }
+
+    render() {
+      if (!this.state.failed) return h(PetasosTab);
+      return h(
+        "div",
+        { className: "petasos", role: "alert" },
+        h("p", null, "The Petasos tab could not be shown."),
+        h("p", null, "Protection is unaffected by this tab."),
+        h("button", {
+          type: "button",
+          className: "petasos-link",
+          onClick: () => this.setState({ failed: false }),
+        }, "Reload Petasos tab")
+      );
+    }
+  }
+
+  PLUGINS.register("petasos", PetasosBoundary);
 })();
