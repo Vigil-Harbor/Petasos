@@ -510,6 +510,11 @@ function EventGroup(props) {
   // list looks for its row to scroll to.
   var openState = useState(null);
   var chosen = openState[0] && openState[0].selected === props.selectedId ? openState[0].open : null;
+  // Forget a choice once the selection moves on, so coming back to that event
+  // reveals it again instead of reapplying an old Hide.
+  useEffect(function () {
+    if (openState[0] && openState[0].selected !== props.selectedId) openState[1](null);
+  }, [props.selectedId]);
   var first = group.events[0];
   var last = group.events[group.events.length - 1];
   var count = group.events.length;

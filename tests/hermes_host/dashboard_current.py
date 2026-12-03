@@ -333,6 +333,7 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             group = page.locator(".petasos-event-group").first
             group.get_by_role("button", name=re.compile("^Show all")).click()
             nested = group.locator(".petasos-events-nested .petasos-event")
+            first_id = nested.first.get_attribute("id").removeprefix("petasos-event-")
             second_id = nested.nth(1).get_attribute("id").removeprefix("petasos-event-")
             nested.first.click()
             group.get_by_role("button", name=re.compile("^Hide the")).click()
@@ -346,6 +347,14 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             )
             page.wait_for_timeout(300)
             report["new_selection_expanded"] = group.locator(".petasos-events-nested").count() == 1
+            # Back to the event that was hidden: the earlier Hide is not remembered.
+            page.evaluate(
+                "id => { window.location.hash = 'activity?range=all&event=' + id; }", first_id
+            )
+            page.wait_for_timeout(300)
+            report["returning_selection_expanded"] = (
+                group.locator(".petasos-events-nested").count() == 1
+            )
         elif case == "epoch_range":
             reads: list[str] = []
             page.on(

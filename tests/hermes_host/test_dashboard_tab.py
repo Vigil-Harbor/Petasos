@@ -723,6 +723,7 @@ def test_repeated_events_can_hide_while_a_nested_event_is_selected(
     assert report["details_kept"] is True, report
     assert report["still_collapsed"] is True, report
     assert report["new_selection_expanded"] is True, report
+    assert report["returning_selection_expanded"] is True, report
 
 
 @pytest.mark.parametrize(
