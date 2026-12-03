@@ -124,3 +124,67 @@ def test_unequal_literal_values_remain_changes(old: object, new: object) -> None
     assert updated.fixed == old
     assert result.applied == ("live",)
     assert result.restart_required == ("fixed",)
+
+
+@section
+class OptionalGroup:
+    policy: UpdateValues | None = setting(default=None, help="Optional policy.")
+
+
+@section
+class OptionalSettings:
+    live: UpdateValues | None = setting(default=None, help="Optional live group.")
+    fixed: UpdateValues | None = setting(
+        default=None, help="Optional restart group.", restart=True
+    )
+    nested: OptionalGroup = setting(
+        default=OptionalGroup(), help="A restart parent.", restart=True
+    )
+    other: int = setting(default=1, help="An unrelated value.")
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_unchanged_optional_groups_compare_without_missing_paths(present: bool) -> None:
+    policy = UpdateValues() if present else None
+    current = OptionalSettings(live=policy, fixed=policy, nested=OptionalGroup(policy=policy))
+    proposed = OptionalSettings(live=policy, fixed=policy, nested=OptionalGroup(policy=policy))
+
+    updated, result = apply_live(current, proposed)
+
+    assert updated is current
+    assert result.applied == ()
+    assert result.restart_required == ()
+
+
+@pytest.mark.parametrize("adding", [False, True])
+def test_optional_group_presence_changes_use_group_paths_and_restart_policy(adding: bool) -> None:
+    policy = UpdateValues(live=2, fixed=2)
+    old = None if adding else policy
+    new = policy if adding else None
+    current = OptionalSettings(live=old, fixed=old, nested=OptionalGroup(policy=old))
+    proposed = OptionalSettings(live=new, fixed=new, nested=OptionalGroup(policy=new), other=2)
+
+    updated, result = apply_live(current, proposed)
+
+    assert updated.live == new
+    assert updated.fixed == old
+    assert updated.nested.policy == old
+    assert updated.other == 2
+    assert result.applied == ("live", "other")
+    assert result.restart_required == ("fixed", "nested.policy")
+    assert current.other == 1
+    assert proposed.fixed == new
+
+
+def test_present_optional_groups_compare_their_children() -> None:
+    current = OptionalSettings(live=UpdateValues(), fixed=UpdateValues())
+    proposed = OptionalSettings(
+        live=UpdateValues(live=2, fixed=2), fixed=UpdateValues(live=2, fixed=2)
+    )
+
+    updated, result = apply_live(current, proposed)
+
+    assert updated.live == UpdateValues(live=2)
+    assert updated.fixed == current.fixed
+    assert result.applied == ("live.live",)
+    assert result.restart_required == ("live.fixed", "fixed.live", "fixed.fixed")

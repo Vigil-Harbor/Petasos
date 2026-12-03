@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import difflib
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import MISSING, dataclass, field, fields, replace
 from types import MappingProxyType, NoneType, UnionType
 from typing import (
@@ -989,10 +989,12 @@ def _copy_json(value: object) -> Any:
 
 @dataclass(frozen=True, slots=True)
 class ReconfigureResult:
-    """Report applied leaf changes separately from restart-bound changes.
+    """Report applied changes separately from restart-bound changes.
 
-    Paths are dotted leaf paths, in declaration order. A setting marked
-    ``restart`` is listed and left unchanged."""
+    Paths are dotted leaf paths, in declaration order, except that an optional
+    section appearing or disappearing is reported at its group path. A setting
+    marked ``restart``, or inside a restart group, is listed and left unchanged.
+    """
 
     applied: tuple[str, ...]
     restart_required: tuple[str, ...]
@@ -1028,38 +1030,43 @@ def apply_live(current: _S, proposed: _S) -> tuple[_S, ReconfigureResult]:
     """Apply every non-restart change from ``proposed`` onto ``current``.
 
     Both values are the same section. Restart changes are reported and stay
-    as they are on ``current``.
+    as they are on ``current``. Optional sections that appear or disappear
+    are compared and reported at the group path, using that group's restart
+    requirement, including any inherited from a containing group.
     """
     if type(current) is not type(proposed):
         raise ConfigError("reconfigure expects two values of the same section")
-    info = leaves(type(current))
     current_map = to_mapping(current)
     proposed_map = to_mapping(proposed)
     applied: list[str] = []
     restart_required: list[str] = []
-    for row in info:
-        old = _at(current_map, row.path)
-        new = _at(proposed_map, row.path)
-        if _same_value(old, new):
+    for path, new, restart in _changes(type(current), current_map, proposed_map):
+        if restart:
+            restart_required.append(path)
             continue
-        if row.restart:
-            restart_required.append(row.path)
-            continue
-        applied.append(row.path)
-        # Replace the leaf whole. A merge would keep the keys a mapping
+        applied.append(path)
+        # Replace the value whole. A merge would keep the keys a mapping
         # setting has just lost.
-        _place(current_map, row.path, new)
+        _place(current_map, path, new)
     updated = from_mapping(type(current), current_map) if applied else current
     return updated, ReconfigureResult(tuple(applied), tuple(restart_required))
 
 
-def _at(document: Mapping[str, Any], path: str) -> Any:
-    node: object = document
-    for part in path.split("."):
-        if not isinstance(node, Mapping) or part not in node:
-            raise KeyError(path)
-        node = node[part]
-    return node
+def _changes(
+    cls: type[object],
+    current: Mapping[str, Any],
+    proposed: Mapping[str, Any],
+    prefix: str = "",
+    restart: bool = False,
+) -> Iterator[tuple[str, object, bool]]:
+    for item in _require_plan(cls):
+        path = _join(prefix, item.name)
+        old, new = current[item.name], proposed[item.name]
+        needs_restart = restart or item.spec.restart
+        if item.kind == "section" and old is not None and new is not None:
+            yield from _changes(cast("type[object]", item.section), old, new, path, needs_restart)
+        elif not _same_value(old, new):
+            yield path, new, needs_restart
 
 
 def _place(document: dict[str, Any], path: str, value: object) -> None:
