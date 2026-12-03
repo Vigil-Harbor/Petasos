@@ -60,7 +60,7 @@ def test_guardrail_record_reports_the_target_redaction(
         )
         assert held["credential_redaction"] == status
         if status == "unchanged":
-            assert protected.endswith(str(held["target"]).rsplit("/", 1)[-1])
+            assert "config.yaml" in str(held["target"])
         else:
             assert "config.yaml" not in str(held["target"])
     finally:
