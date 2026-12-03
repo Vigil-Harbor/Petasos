@@ -4,7 +4,16 @@ from typing import Literal
 
 import pytest
 
-from petasos.config.schema import apply_live, describe, evolve, from_mapping, section, setting
+from petasos.config.schema import (
+    ConfigError,
+    apply_live,
+    describe,
+    evolve,
+    from_mapping,
+    section,
+    setting,
+    to_mapping,
+)
 
 
 @section
@@ -188,3 +197,40 @@ def test_present_optional_groups_compare_their_children() -> None:
     assert updated.fixed == current.fixed
     assert result.applied == ("live.live",)
     assert result.restart_required == ("live.fixed", "fixed.live", "fixed.fixed")
+
+
+@section
+class CapacitySettings:
+    other: int = setting(default=1, help="An independent live value.")
+    limit: int = setting(default=1, help="Live limit.")
+    capacity: int = setting(default=1, help="Restart capacity.", restart=True)
+
+    def check(self) -> None:
+        if self.limit > self.capacity:
+            raise ConfigError.at("limit", "must not be higher than capacity")
+
+
+def test_invalid_mixed_live_and_restart_tree_rejects_the_whole_proposal() -> None:
+    current = CapacitySettings()
+    proposed = CapacitySettings(other=2, limit=2, capacity=2)
+    before_current, before_proposed = to_mapping(current), to_mapping(proposed)
+
+    with pytest.raises(ConfigError) as caught:
+        apply_live(current, proposed)
+
+    assert caught.value.errors == (("limit", "must not be higher than capacity"),)
+    assert to_mapping(current) == before_current
+    assert to_mapping(proposed) == before_proposed
+
+
+def test_valid_mixed_live_and_restart_tree_applies_live_changes() -> None:
+    current = CapacitySettings(capacity=2)
+    proposed = CapacitySettings(other=2, limit=2, capacity=3)
+
+    updated, result = apply_live(current, proposed)
+
+    assert updated == CapacitySettings(other=2, limit=2, capacity=2)
+    assert result.applied == ("other", "limit")
+    assert result.restart_required == ("capacity",)
+    assert current == CapacitySettings(capacity=2)
+    assert proposed == CapacitySettings(other=2, limit=2, capacity=3)

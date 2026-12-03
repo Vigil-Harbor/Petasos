@@ -1033,6 +1033,11 @@ def apply_live(current: _S, proposed: _S) -> tuple[_S, ReconfigureResult]:
     as they are on ``current``. Optional sections that appear or disappear
     are compared and reported at the group path, using that group's restart
     requirement, including any inherited from a containing group.
+
+    The mixed tree of proposed live values and current restart-bound values
+    is validated before returning. If it fails validation, ``ConfigError``
+    rejects the whole proposal and nothing is applied, even when both input
+    trees are valid. Neither input is mutated.
     """
     if type(current) is not type(proposed):
         raise ConfigError("reconfigure expects two values of the same section")
