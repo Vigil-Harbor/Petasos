@@ -707,3 +707,19 @@ def test_custom_time_ranges_compare_epoch_bounds_and_allow_open_ends(
     assert report["errors"] == [], report
     assert report["backwards"] is backwards, report
     assert bool(report["reads"]) is not backwards, report
+
+
+def test_repeated_events_can_hide_while_a_nested_event_is_selected(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """Collapse is honored until a different selection needs to be revealed."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "nested_hide"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["collapsed"] is True, report
+    assert report["details_kept"] is True, report
+    assert report["still_collapsed"] is True, report
+    assert report["new_selection_expanded"] is True, report

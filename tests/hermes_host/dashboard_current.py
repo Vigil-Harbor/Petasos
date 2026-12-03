@@ -46,6 +46,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "render_failure",
         "nullable_save",
         "epoch_range",
+        "nested_hide",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -268,7 +269,25 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "epoch_range":
+        if case == "nested_hide":
+            _open(page, base, "activity", "?range=all")
+            group = page.locator(".petasos-event-group").first
+            group.get_by_role("button", name=re.compile("^Show all")).click()
+            nested = group.locator(".petasos-events-nested .petasos-event")
+            second_id = nested.nth(1).get_attribute("id").removeprefix("petasos-event-")
+            nested.first.click()
+            group.get_by_role("button", name=re.compile("^Hide the")).click()
+            report["collapsed"] = group.locator(".petasos-events-nested").count() == 0
+            report["details_kept"] = page.locator(".petasos-detail").count() > 0
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            report["still_collapsed"] = group.locator(".petasos-events-nested").count() == 0
+            page.evaluate(
+                "id => { window.location.hash = 'activity?range=all&event=' + id; }", second_id
+            )
+            page.wait_for_timeout(300)
+            report["new_selection_expanded"] = group.locator(".petasos-events-nested").count() == 1
+        elif case == "epoch_range":
             reads: list[str] = []
             page.on(
                 "request", lambda req: reads.append(req.url) if "/activity?" in req.url else None
