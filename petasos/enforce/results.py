@@ -144,9 +144,6 @@ def transform(
             _skip(core, call.tool, kind)
         return None
     if not _ingestion(call.tool):
-        canon = canonicalize_tool_name(call.tool)
-        if not canon:
-            return None
         _skip(core, call.tool, "excluded")
         return None
     if core.phase is not Phase.READY or core.engine is None:
