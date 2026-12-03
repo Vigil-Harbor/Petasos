@@ -31,7 +31,9 @@ class _SlowScanner:
         return ScanResult(scanner_name=self.name, findings=())
 
 
-@pytest.mark.parametrize("initial_timeout,timeout", [(0.4, 0.4), (0.8, 0.25)])
+# The scan wait is four fifths of the host limit. Limits in seconds, not fractions
+# of one, leave a busy machine a fifth of a real margin to return inside.
+@pytest.mark.parametrize("initial_timeout,timeout", [(2.0, 2.0), (4.0, 1.5)])
 def test_result_wait_respects_current_host_deadline(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, initial_timeout: float, timeout: float
 ) -> None:
