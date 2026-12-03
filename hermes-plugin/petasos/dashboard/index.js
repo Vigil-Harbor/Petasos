@@ -972,28 +972,30 @@
       var removed = before.filter(function (item) {
         return after.indexOf(item) < 0;
       });
-      return h(
-        "ul",
-        { className: "petasos-diff" },
-        added.map(function (item) {
-          return h(
-            "li",
-            { key: "+" + item },
-            h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "+"),
-            h("span", { className: "sr-only" }, "Adds "),
-            h(Ident, null, String(item))
-          );
-        }),
-        removed.map(function (item) {
-          return h(
-            "li",
-            { key: "-" + item },
-            h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "−"),
-            h("span", { className: "sr-only" }, "Removes "),
-            h(Ident, null, String(item))
-          );
-        })
-      );
+      if (added.length || removed.length) {
+        return h(
+          "ul",
+          { className: "petasos-diff" },
+          added.map(function (item) {
+            return h(
+              "li",
+              { key: "+" + item },
+              h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "+"),
+              h("span", { className: "sr-only" }, "Adds "),
+              h(Ident, null, String(item))
+            );
+          }),
+          removed.map(function (item) {
+            return h(
+              "li",
+              { key: "-" + item },
+              h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "−"),
+              h("span", { className: "sr-only" }, "Removes "),
+              h(Ident, null, String(item))
+            );
+          })
+        );
+      }
     }
     return h(
       "p",
@@ -1170,6 +1172,7 @@
     }
     var paths = leafPaths(body.overrides || {}, knownPaths(settings && settings.settings));
     for (var j = 0; j < paths.length; j += 1) {
+      if (!hasIn(stored.overrides || {}, paths[j])) return false;
       if (!holdsValue(getIn(stored.overrides || {}, paths[j]), getIn(body.overrides, paths[j]))) return false;
     }
     return true;
@@ -2422,6 +2425,7 @@
     var date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
     if (date.getMonth() !== Number(match[2]) - 1 || date.getDate() !== Number(match[3])) return null;
     if (Number(match[4]) > 23 || Number(match[5]) > 59) return null;
+    if (date.getHours() !== Number(match[4]) || date.getMinutes() !== Number(match[5])) return null;
     return date;
   }
 
@@ -2900,14 +2904,18 @@
 
   function EventGroup(props) {
     var group = props.group;
-    var openState = useState(false);
+    var openState = useState(null);
+    // Reveal a new nested selection, then honor an explicit Show or Hide.
+    useEffect(function () {
+      openState[1](null);
+    }, [props.selectedId]);
     var first = group.events[0];
     var last = group.events[group.events.length - 1];
     var count = group.events.length;
     var inside = group.events.some(function (event) {
       return event.scan_id === props.selectedId;
     });
-    var open = openState[0] || (inside && first.scan_id !== props.selectedId);
+    var open = openState[0] === null ? inside && first.scan_id !== props.selectedId : openState[0];
     if (count === 1) {
       return h(
         "li",
@@ -3213,7 +3221,7 @@
 
     var unreadableDate = filters.range === "custom" && (badDateState[0].from || badDateState[0].to);
     var customSpan = filters.range === "custom" ? rangeWindow(filters) : null;
-    var backwards = Boolean(customSpan && customSpan.since && customSpan.until && customSpan.since > customSpan.until);
+    var backwards = Boolean(customSpan && customSpan.since !== null && customSpan.until !== null && customSpan.since > customSpan.until);
     usePoll(
       function () {
         // With older pages open the list is one fixed reading: a refreshed first
@@ -5361,6 +5369,11 @@
     );
   }
 
+  function settingsSection(params) {
+    if (params.path) return topOf({ path: params.path }) || "general";
+    return params.changed ? "changed" : params.section || (params.rule ? "rules" : "basics");
+  }
+
   function Settings(props) {
     var catalog = props.catalog;
     var params = props.route.params;
@@ -5380,9 +5393,7 @@
     var savedState = useState(null);
     var expertState = useState(false);
     var searchState = useState("");
-    var sectionState = useState(
-      params.changed ? "changed" : params.section ? params.section : params.rule ? "rules" : params.path ? topOf({ path: params.path }) || "general" : "basics"
-    );
+    var sectionState = useState(settingsSection(params));
     var section = sectionState[0];
     var resetState = useState(null);
     var reviewState = useState(params.review === "1");
@@ -5429,9 +5440,9 @@
 
     useEffect(
       function () {
-        if (params.path) sectionState[1](topOf({ path: params.path }) || "general");
+        sectionState[1](settingsSection(params));
       },
-      [params.path]
+      [params.path, params.section, params.changed, params.rule]
     );
     // Typed text is kept only for settings that are still staged or still wrong.
     useEffect(
@@ -6837,5 +6848,32 @@
     );
   }
 
-  PLUGINS.register("petasos", PetasosTab);
+  // Hermes has no boundary around plugin pages; contain failures to this tab.
+  class PetasosBoundary extends React.Component {
+    constructor(props) {
+      super(props);
+      this.state = { failed: false };
+    }
+
+    static getDerivedStateFromError() {
+      return { failed: true };
+    }
+
+    render() {
+      if (!this.state.failed) return h(PetasosTab);
+      return h(
+        "div",
+        { className: "petasos", role: "alert" },
+        h("p", null, "The Petasos tab could not be shown."),
+        h("p", null, "Protection is unaffected by this tab."),
+        h("button", {
+          type: "button",
+          className: "petasos-link",
+          onClick: () => this.setState({ failed: false }),
+        }, "Reload Petasos tab")
+      );
+    }
+  }
+
+  PLUGINS.register("petasos", PetasosBoundary);
 })();

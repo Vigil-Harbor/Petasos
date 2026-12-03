@@ -43,6 +43,13 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "unreadable_settings",
         "unknown_outcome",
         "unknown_signing",
+        "render_failure",
+        "nullable_save",
+        "epoch_range",
+        "nested_hide",
+        "local_time",
+        "settings_section",
+        "list_changes",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -240,7 +247,10 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
     sync = _playwright()
     with sync.sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+        page = browser.new_page(
+            viewport={"width": WIDTH, "height": HEIGHT},
+            timezone_id=request.get("timezone"),
+        )
         page.on("pageerror", lambda error: report["errors"].append(str(error)))
         _open(page, base, "overview")
         page.locator(".petasos-verdict").wait_for()
@@ -262,7 +272,160 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "unknown_signing":
+        if case == "list_changes":
+            before = request["before"]
+            if before is None:
+                reset = page.request.delete(
+                    base + "/api/plugins/petasos/overrides/tools.exempt",
+                    headers={"X-Hermes-Session-Token": TOKEN},
+                )
+            else:
+                reset = page.request.put(
+                    base + "/api/plugins/petasos/settings",
+                    headers={"X-Hermes-Session-Token": TOKEN},
+                    data={"overrides": {"tools": {"exempt": before}}},
+                )
+            assert reset.ok, reset.text()
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            candidate = {"overrides": {"tools": {"exempt": request["after"]}}}
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps(candidate)))
+            page.get_by_role("button", name=_named("Copy to Settings")).click()
+            changes = page.get_by_role("button", name=re.compile(r"^\d+ unsaved change"))
+            changes.wait_for()
+            if changes.get_attribute("aria-expanded") != "true":
+                changes.click()
+            row = page.locator(".petasos-change").filter(has_text="tools.exempt")
+            row.wait_for()
+            report["before"] = row.locator(".petasos-before").all_text_contents()
+            report["after"] = row.locator(".petasos-after").all_text_contents()
+            report["membership"] = row.locator(".petasos-diff li").all_text_contents()
+        elif case == "settings_section":
+            _open(page, base, "settings", "?section=basics")
+            page.locator("#petasos-basic-enabled").click()
+            _open(page, base, "settings", "?section=rules")
+            report["rules"] = page.locator('.petasos-sections [aria-current="page"]').inner_text()
+            report["rule_field"] = (
+                page.locator("#petasos-field-rules-confidence_floor").count() > 0
+            )
+            _open(page, base, "settings", "?path=tools.aliases")
+            report["path"] = page.locator('.petasos-sections [aria-current="page"]').inner_text()
+            _open(page, base, "settings")
+            report["default"] = page.locator(
+                '.petasos-sections [aria-current="page"]'
+            ).inner_text()
+            report["draft_kept"] = (
+                page.get_by_role("button", name=re.compile("^Discard all")).count() > 0
+            )
+        elif case == "local_time":
+            _open(page, base, "activity", "?range=custom")
+            field = page.locator("#petasos-from")
+            field.fill(request["value"])
+            field.press("Tab")
+            page.wait_for_timeout(300)
+            report["value"] = field.input_value()
+            report["invalid"] = field.get_attribute("aria-invalid") == "true"
+            report["date_notice"] = (
+                page.get_by_text("A date in the time range cannot be read", exact=True).count() > 0
+            )
+        elif case == "nested_hide":
+            _open(page, base, "activity", "?range=all")
+            group = page.locator(".petasos-event-group").first
+            group.get_by_role("button", name=re.compile("^Show all")).click()
+            nested = group.locator(".petasos-events-nested .petasos-event")
+            second_id = nested.nth(1).get_attribute("id").removeprefix("petasos-event-")
+            nested.first.click()
+            group.get_by_role("button", name=re.compile("^Hide the")).click()
+            report["collapsed"] = group.locator(".petasos-events-nested").count() == 0
+            report["details_kept"] = page.locator(".petasos-detail").count() > 0
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            report["still_collapsed"] = group.locator(".petasos-events-nested").count() == 0
+            page.evaluate(
+                "id => { window.location.hash = 'activity?range=all&event=' + id; }", second_id
+            )
+            page.wait_for_timeout(300)
+            report["new_selection_expanded"] = group.locator(".petasos-events-nested").count() == 1
+        elif case == "epoch_range":
+            reads: list[str] = []
+            page.on(
+                "request", lambda req: reads.append(req.url) if "/activity?" in req.url else None
+            )
+            params = "?" + "&".join(
+                key + "=" + quote(value)
+                for key, value in {
+                    "range": "custom",
+                    "from": request["from"],
+                    "to": request["to"],
+                }.items()
+            )
+            _open(page, base, "activity", params)
+            _settle(page, 50)
+            report["backwards"] = (
+                page.get_by_text("The time range ends before it starts", exact=True).count() > 0
+            )
+            report["reads"] = reads
+        elif case == "nullable_save":
+            reset = page.request.delete(
+                base + "/api/plugins/petasos/overrides/frequency.weights",
+                headers={"X-Hermes-Session-Token": TOKEN},
+            )
+            assert reset.ok, reset.text()
+
+            def lost_nullable_answer(route: Any) -> None:
+                if route.request.method != "PUT":
+                    route.continue_()
+                    return
+                report["sent"] = route.request.post_data_json
+                if request["saved"]:
+                    response = route.fetch()
+                    assert response.ok, response.text()
+                route.fulfill(status=503, json={"detail": "Lost answer"})
+
+            page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), lost_nullable_answer)
+            candidate = {"overrides": {"frequency": {"weights": None}}}
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps(candidate)))
+            page.get_by_role("button", name=_named("Copy to Settings")).click()
+            page.get_by_role("button", name=_named("Save")).click()
+            page.wait_for_function(
+                "() => !document.querySelector('.petasos [data-petasos-state=saving]')"
+            )
+            page.wait_for_timeout(300)
+            report["confirmed"] = page.locator(".petasos-saved").count() > 0
+            report["draft_kept"] = (
+                page.get_by_role("button", name=re.compile("^Discard all")).count() > 0
+            )
+            report["not_saved"] = (
+                "not there when read back" in page.locator(".petasos").inner_text()
+            )
+        elif case == "render_failure":
+
+            def broken_events(route: Any) -> None:
+                response = route.fetch()
+                body = response.json()
+                body["events"] = {"unexpected": "object"}
+                route.fulfill(response=response, json=body)
+
+            pattern = re.compile(r"/api/plugins/petasos/activity\?")
+            page.route(pattern, broken_events)
+            page.evaluate("() => { window.location.hash = 'activity?range=all'; }")
+            page.wait_for_timeout(500)
+            report["message"] = page.locator("body").inner_text()
+            sessions = page.get_by_role("link", name="Sessions", exact=True)
+            report["host_navigation"] = sessions.is_visible()
+            page.unroute(pattern, broken_events)
+            reload_tab = page.get_by_role("button", name="Reload Petasos tab", exact=True)
+            report["reload"] = reload_tab.count() == 1
+            if report["reload"]:
+                reload_tab.click()
+                page.locator(".petasos-view").wait_for()
+                report["recovered"] = (
+                    page.get_by_role("tab", name="Activity", exact=True).count() > 0
+                )
+                sessions.click()
+                page.wait_for_url("**/sessions")
+                report["host_navigation_works"] = True
+        elif case == "unknown_signing":
 
             def unknown_secret_status(route: Any) -> None:
                 response = route.fetch()

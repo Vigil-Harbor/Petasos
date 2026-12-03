@@ -26,6 +26,7 @@ function parseLocal(value) {
   var date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
   if (date.getMonth() !== Number(match[2]) - 1 || date.getDate() !== Number(match[3])) return null;
   if (Number(match[4]) > 23 || Number(match[5]) > 59) return null;
+  if (date.getHours() !== Number(match[4]) || date.getMinutes() !== Number(match[5])) return null;
   return date;
 }
 
@@ -504,14 +505,18 @@ function EventRow(props) {
 
 function EventGroup(props) {
   var group = props.group;
-  var openState = useState(false);
+  var openState = useState(null);
+  // Reveal a new nested selection, then honor an explicit Show or Hide.
+  useEffect(function () {
+    openState[1](null);
+  }, [props.selectedId]);
   var first = group.events[0];
   var last = group.events[group.events.length - 1];
   var count = group.events.length;
   var inside = group.events.some(function (event) {
     return event.scan_id === props.selectedId;
   });
-  var open = openState[0] || (inside && first.scan_id !== props.selectedId);
+  var open = openState[0] === null ? inside && first.scan_id !== props.selectedId : openState[0];
   if (count === 1) {
     return h(
       "li",
@@ -817,7 +822,7 @@ function Activity(props) {
 
   var unreadableDate = filters.range === "custom" && (badDateState[0].from || badDateState[0].to);
   var customSpan = filters.range === "custom" ? rangeWindow(filters) : null;
-  var backwards = Boolean(customSpan && customSpan.since && customSpan.until && customSpan.since > customSpan.until);
+  var backwards = Boolean(customSpan && customSpan.since !== null && customSpan.until !== null && customSpan.since > customSpan.until);
   usePoll(
     function () {
       // With older pages open the list is one fixed reading: a refreshed first

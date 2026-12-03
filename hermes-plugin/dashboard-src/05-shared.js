@@ -117,28 +117,30 @@ function ChangeValues(props) {
     var removed = before.filter(function (item) {
       return after.indexOf(item) < 0;
     });
-    return h(
-      "ul",
-      { className: "petasos-diff" },
-      added.map(function (item) {
-        return h(
-          "li",
-          { key: "+" + item },
-          h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "+"),
-          h("span", { className: "sr-only" }, "Adds "),
-          h(Ident, null, String(item))
-        );
-      }),
-      removed.map(function (item) {
-        return h(
-          "li",
-          { key: "-" + item },
-          h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "−"),
-          h("span", { className: "sr-only" }, "Removes "),
-          h(Ident, null, String(item))
-        );
-      })
-    );
+    if (added.length || removed.length) {
+      return h(
+        "ul",
+        { className: "petasos-diff" },
+        added.map(function (item) {
+          return h(
+            "li",
+            { key: "+" + item },
+            h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "+"),
+            h("span", { className: "sr-only" }, "Adds "),
+            h(Ident, null, String(item))
+          );
+        }),
+        removed.map(function (item) {
+          return h(
+            "li",
+            { key: "-" + item },
+            h("span", { className: "petasos-diff-sign", "aria-hidden": true }, "−"),
+            h("span", { className: "sr-only" }, "Removes "),
+            h(Ident, null, String(item))
+          );
+        })
+      );
+    }
   }
   return h(
     "p",
@@ -315,6 +317,7 @@ function holdsChange(settings, body) {
   }
   var paths = leafPaths(body.overrides || {}, knownPaths(settings && settings.settings));
   for (var j = 0; j < paths.length; j += 1) {
+    if (!hasIn(stored.overrides || {}, paths[j])) return false;
     if (!holdsValue(getIn(stored.overrides || {}, paths[j]), getIn(body.overrides, paths[j]))) return false;
   }
   return true;

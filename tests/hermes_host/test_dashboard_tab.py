@@ -642,3 +642,169 @@ def test_unreadable_settings_make_protection_unconfirmed(
     )
     assert report["errors"] == [], report
     assert report["correct"] is True, report
+
+
+def test_render_failure_stays_inside_the_tab_and_can_be_reloaded(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """An unusable view leaves Hermes navigation and a tab reload available."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "render_failure"},
+        timeout=120,
+    )
+    assert "The Petasos tab could not be shown." in report["message"], report
+    assert "Protection is unaffected by this tab." in report["message"], report
+    assert report["host_navigation"] is True, report
+    assert report["reload"] is True, report
+    assert report["recovered"] is True, report
+    assert report["host_navigation_works"] is True, report
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_nullable_save_requires_an_explicit_override_in_the_readback(
+    petasos_wheel: Path, current_dashboard: str, saved: bool
+) -> None:
+    """Missing and explicitly saved nulls have different confirmation outcomes."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "nullable_save", "saved": saved},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["sent"]["overrides"]["frequency"]["weights"] is None, report
+    assert report["confirmed"] is saved, report
+    assert report["draft_kept"] is not saved, report
+    assert report["not_saved"] is not saved, report
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "backwards"),
+    [
+        ("1970-01-01T00:01", "1970-01-01T00:00", True),
+        ("1969-12-31T23:59", "1970-01-01T00:00", False),
+        ("1970-01-01T00:00", "1970-01-01T00:01", False),
+        ("1970-01-01T00:00", "", False),
+        ("", "1970-01-01T00:00", False),
+    ],
+)
+def test_custom_time_ranges_compare_epoch_bounds_and_allow_open_ends(
+    petasos_wheel: Path, current_dashboard: str, start: str, end: str, backwards: bool
+) -> None:
+    """An epoch-zero bound participates in validation just like any other instant."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "epoch_range",
+            "from": start,
+            "to": end,
+            "timezone": "UTC",
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["backwards"] is backwards, report
+    assert bool(report["reads"]) is not backwards, report
+
+
+def test_repeated_events_can_hide_while_a_nested_event_is_selected(
+    petasos_wheel: Path, activity_dashboard: str
+) -> None:
+    """Collapse is honored until a different selection needs to be revealed."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": activity_dashboard, "case": "nested_hide"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["collapsed"] is True, report
+    assert report["details_kept"] is True, report
+    assert report["still_collapsed"] is True, report
+    assert report["new_selection_expanded"] is True, report
+
+
+@pytest.mark.parametrize(
+    ("value", "invalid"),
+    [
+        ("2017-03-12 02:30", True),
+        ("2017-03-12 01:30", False),
+        ("2017-03-12 03:30", False),
+        ("2017-03-13 02:30", False),
+        ("2017-11-05 01:30", False),
+    ],
+)
+def test_custom_local_times_reject_daylight_saving_gaps_without_shifting_input(
+    petasos_wheel: Path, current_dashboard: str, value: str, invalid: bool
+) -> None:
+    """Nonexistent local times stay editable; ordinary and repeated times work."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "local_time",
+            "value": value,
+            "timezone": "America/New_York",
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["value"] == value, report
+    assert report["invalid"] is invalid, report
+    assert report["date_notice"] is invalid, report
+
+
+def test_settings_sections_follow_the_address_without_discarding_the_draft(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """Section-only navigation, setting links and the default route stay in sync."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "settings_section"},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["rules"].startswith("Rules"), report
+    assert report["rule_field"] is True, report
+    assert report["path"].startswith("Tool calls"), report
+    assert report["default"].startswith("Basics"), report
+    assert report["draft_kept"] is True, report
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (["review_first", "review_second"], ["review_second", "review_first"]),
+        (["review_first"], ["review_first", "review_first"]),
+        (None, []),
+        (["review_first"], ["review_second"]),
+    ],
+)
+def test_list_change_previews_show_values_even_without_membership_changes(
+    petasos_wheel: Path, current_dashboard: str, before: list[str] | None, after: list[str]
+) -> None:
+    """Order, repetitions and provenance changes retain visible values to review."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "list_changes",
+            "before": before,
+            "after": after,
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    if before is not None and set(before) != set(after):
+        assert any("Adds" in item and "review_second" in item for item in report["membership"]), (
+            report
+        )
+        assert any(
+            "Removes" in item and "review_first" in item for item in report["membership"]
+        ), report
+    else:
+        assert report["before"] == [", ".join(before or []) or "none"], report
+        assert report["after"] == [", ".join(after) or "none"], report
