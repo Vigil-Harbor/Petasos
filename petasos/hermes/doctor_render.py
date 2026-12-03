@@ -55,7 +55,17 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
     lines = [headline(report), f"Home: {report.home} ({report.home_reason})", ""]
     if not any(report.paths_summary in check.meaning for check in report.checks):
         lines.extend((report.paths_summary, ""))
+    guardrail = next((check for check in report.checks if check.id == "guardrail"), None)
+    pin = next((check for check in report.checks if check.id == "pin"), None)
+    repeated = (
+        guardrail is not None
+        and pin is not None
+        and (guardrail.summary, guardrail.meaning) == (pin.summary, pin.meaning)
+    )
     for check in report.checks:
+        # Keep both API facts, but print the pin's status and explanation once.
+        if repeated and check.id == "guardrail":
+            continue
         lines.append(f"{_paint(_MARK[check.status], check.status, color=color)}  {check.summary}")
         if check.meaning:
             for extra in check.meaning.splitlines():
@@ -63,7 +73,7 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
         if verbose:
             for extra in check.detail:
                 lines.append(f"      {extra}")
-        if verbose and check.id == "guardrail":
+        if verbose and (check.id == "guardrail" or (repeated and check.id == "pin")):
             if report.protected_paths:
                 lines.append("      Paths protected today:")
                 for path in report.protected_paths:

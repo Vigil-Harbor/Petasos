@@ -36,9 +36,8 @@ def invocation(*, registered: bool) -> Iterator[None]:
 def advice_home(home: Path | None) -> Iterator[None]:
     """Name ``home`` in every command printed inside the block.
 
-    Set when the operator pointed a command at a home or a profile, so the
-    next command it suggests acts on the same one. ``None`` leaves commands
-    as they are, which is right when Hermes or the environment chose the home.
+    Set for explicit targets and for homes Hermes or the environment chose
+    that differ from the fresh shell's default. ``None`` leaves commands plain.
     """
     token = _ADVICE_HOME.set(home)
     try:
