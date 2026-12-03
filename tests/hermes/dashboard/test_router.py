@@ -122,6 +122,43 @@ def test_an_unexpected_failure_hides_the_exception(monkeypatch: Any, tmp_path: P
     assert "Traceback" not in response.text
 
 
+def test_try_it_reads_the_plugin_surface_for_the_active_home(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """Try it builds the plugin's guardrail surface for the home this request serves."""
+    from petasos.hermes import plugin as plugin_mod
+    from petasos.hermes.guardrail import hermes_surface
+
+    home = tmp_path / "home"
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(other))
+    seen: list[frozenset[str]] = []
+
+    def capture(paths: Any, roots: Any = ()) -> Any:
+        seen.append(frozenset(str(root) for root in roots))
+        return hermes_surface(paths, roots)
+
+    monkeypatch.setattr(plugin_mod, "hermes_surface", capture)
+    client = _client(monkeypatch, home)
+    command = {"tool": "terminal", "arguments": {"command": "hermes plugins disable petasos"}}
+    asked = client.post("/api/plugins/petasos/playground", json=command)
+    assert asked.status_code == 200
+    assert asked.json()["decision"] == "approve"
+    assert asked.json()["outcome"]["label"] == "Asks a person"
+    blocked = client.post(
+        "/api/plugins/petasos/playground",
+        json={**command, "settings": {"overrides": {"tools": {"self_change": "never"}}}},
+    )
+    assert blocked.status_code == 200
+    assert blocked.json()["decision"] == "block"
+    assert "cannot change guardrails" in blocked.json()["message"]
+    assert seen
+    assert all(str(home) in roots and str(other) not in roots for roots in seen)
+    assert not list(home.glob("*.jsonl"))
+    assert not list(other.glob("*.jsonl"))
+
+
 def test_playground_and_activity_routes(monkeypatch: Any, tmp_path: Path) -> None:
     """The playground and an empty spool answer without a traceback."""
     client = _client(monkeypatch, tmp_path)
