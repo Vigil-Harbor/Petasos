@@ -51,6 +51,7 @@ from petasos.hermes.settings import PLUGIN_ID, HermesSettings
 
 if TYPE_CHECKING:
     from petasos.enforce.decisions import Decision
+    from petasos.guard.surface import GuardrailSurface
 
 logger = logging.getLogger("petasos.hermes")
 
@@ -347,6 +348,15 @@ def guardrail_roots() -> frozenset[str]:
     return frozenset({str(home), str(root)})
 
 
+def guardrail_surface() -> GuardrailSurface:
+    """The command and path surface for the resolved Hermes home.
+
+    The live plugin and Try it both call this, so a preview uses the same
+    commands, paths and roots the enforcer uses.
+    """
+    return hermes_surface(protected_paths(), guardrail_roots())
+
+
 def command_checker() -> str | None:
     """Read the active home's current context, after all plugins have loaded.
 
@@ -386,7 +396,7 @@ def host_info() -> HostInfo:
         redactor=redactor if callable(redactor) else None,
         display_path=display_path,
         protected_paths=protected_paths,
-        guardrail_surface=lambda: hermes_surface(protected_paths(), guardrail_roots()),
+        guardrail_surface=guardrail_surface,
     )
 
 

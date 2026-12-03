@@ -15,8 +15,10 @@ command. Try it shows Petasos's decision; it does not run Tirith.
 A blocking job still blocks. So do yolo and unattended settings that would
 approve every ask. Petasos keeps its other checks, including destructive
 commands, personal data leaving the agent and attempts to change protection.
-For a command with several findings, each must have another checker before
-Petasos steps aside. Use Settings to choose a job. Run
+Try it previews those protection changes with the same commands and paths the
+running plugin uses, and the trial does not record the attempt. For a command
+with several findings, each must have another checker before Petasos steps
+aside. Use Settings to choose a job. Run
 `hermes petasos doctor` to see the explanation when both plugins are loaded.
 
 ## Your changes
