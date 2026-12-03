@@ -45,14 +45,11 @@ _REAL_BACKEND_TESTS = {
     },
     "prompt-guard": {"tests/scanners/test_prompt_guard.py"},
     "semgrep": {
-        "tests/scanners/semgrep/test_engine.py",
-        "tests/scanners/semgrep/test_source.py",
-        "tests/scanners/semgrep/test_protocol.py",
-        "tests/scanners/semgrep/test_process.py",
-        "tests/scanners/semgrep/test_runtime.py",
+        *(
+            path.relative_to(_REPO_ROOT).as_posix()
+            for path in (_REPO_ROOT / "tests/scanners/semgrep").glob("test_*.py")
+        ),
         "tests/pipeline/test_semgrep.py",
-        "tests/scanners/semgrep/test_qualification.py",
-        "tests/scanners/semgrep/test_benchmark.py",
     },
 }
 
@@ -207,7 +204,20 @@ def test_all_scanner_extras_have_paired_lanes() -> None:
             for token in shlex.split(run)
             if token.startswith("tests/") and token.endswith(".py")
         }
-        assert selected == expected, (extra, selected, expected)
+        if extra == "semgrep":
+            for run in runs:
+                if not re.match(r"(?:python\s+-m\s+)?pytest\s", run):
+                    continue
+                for token in shlex.split(run):
+                    directory = _REPO_ROOT / token
+                    if token.startswith("tests/") and directory.is_dir():
+                        selected.update(
+                            path.relative_to(_REPO_ROOT).as_posix()
+                            for path in directory.rglob("test_*.py")
+                        )
+            assert selected >= expected, (extra, selected, expected)
+        else:
+            assert selected == expected, (extra, selected, expected)
         assert all((_REPO_ROOT / path).is_file() for path in selected)
 
 
