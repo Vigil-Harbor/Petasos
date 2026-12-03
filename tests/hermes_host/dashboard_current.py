@@ -49,6 +49,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "nested_hide",
         "local_time",
         "settings_section",
+        "list_changes",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -271,7 +272,35 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "settings_section":
+        if case == "list_changes":
+            before = request["before"]
+            if before is None:
+                reset = page.request.delete(
+                    base + "/api/plugins/petasos/overrides/tools.exempt",
+                    headers={"X-Hermes-Session-Token": TOKEN},
+                )
+            else:
+                reset = page.request.put(
+                    base + "/api/plugins/petasos/settings",
+                    headers={"X-Hermes-Session-Token": TOKEN},
+                    data={"overrides": {"tools": {"exempt": before}}},
+                )
+            assert reset.ok, reset.text()
+            page.get_by_role("button", name="Refresh now").click()
+            page.wait_for_timeout(300)
+            candidate = {"overrides": {"tools": {"exempt": request["after"]}}}
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps(candidate)))
+            page.get_by_role("button", name=_named("Copy to Settings")).click()
+            changes = page.get_by_role("button", name=re.compile(r"^\d+ unsaved change"))
+            changes.wait_for()
+            if changes.get_attribute("aria-expanded") != "true":
+                changes.click()
+            row = page.locator(".petasos-change").filter(has_text="tools.exempt")
+            row.wait_for()
+            report["before"] = row.locator(".petasos-before").all_text_contents()
+            report["after"] = row.locator(".petasos-after").all_text_contents()
+            report["membership"] = row.locator(".petasos-diff li").all_text_contents()
+        elif case == "settings_section":
             _open(page, base, "settings", "?section=basics")
             page.locator("#petasos-basic-enabled").click()
             _open(page, base, "settings", "?section=rules")

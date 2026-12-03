@@ -771,3 +771,40 @@ def test_settings_sections_follow_the_address_without_discarding_the_draft(
     assert report["path"].startswith("Tool calls"), report
     assert report["default"].startswith("Basics"), report
     assert report["draft_kept"] is True, report
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (["review_first", "review_second"], ["review_second", "review_first"]),
+        (["review_first"], ["review_first", "review_first"]),
+        (None, []),
+        (["review_first"], ["review_second"]),
+    ],
+)
+def test_list_change_previews_show_values_even_without_membership_changes(
+    petasos_wheel: Path, current_dashboard: str, before: list[str] | None, after: list[str]
+) -> None:
+    """Order, repetitions and provenance changes retain visible values to review."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "list_changes",
+            "before": before,
+            "after": after,
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    if before is not None and set(before) != set(after):
+        assert any("Adds" in item and "review_second" in item for item in report["membership"]), (
+            report
+        )
+        assert any(
+            "Removes" in item and "review_first" in item for item in report["membership"]
+        ), report
+    else:
+        assert report["before"] == [", ".join(before or []) or "none"], report
+        assert report["after"] == [", ".join(after) or "none"], report
