@@ -87,7 +87,7 @@ def test_missing_scanner_consequence_matches_host_approval(
     [("approve", "a person is asked"), ("block", "are blocked")],
 )
 def test_installed_but_unusable_required_scanner_states_what_happens_to_calls(
-    posture: str, words: str
+    monkeypatch: pytest.MonkeyPatch, posture: str, words: str
 ) -> None:
     """Whatever stops a required scanner, calls are held the same way, and the row says so."""
     from dataclasses import replace
@@ -108,6 +108,8 @@ def test_installed_but_unusable_required_scanner_states_what_happens_to_calls(
             }
         }
     )
+    # A person is attached, whatever this machine's own approval state is.
+    monkeypatch.setattr("petasos.hermes.host.approval_grant", lambda: ApprovalGrant())
     checks, _, rows = scanner_report(resolved, registry=registry)
     row = next(row for row in rows if row["id"] == "prompt_guard")
     check = next(check for check in checks if check.id == "scanner_prompt_guard")
