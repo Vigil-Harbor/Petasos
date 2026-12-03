@@ -1,6 +1,10 @@
 """Live settings updates respect declared types, presence, and restart policy."""
 
-from petasos.config.schema import apply_live, describe, evolve, section, setting
+from typing import Literal
+
+import pytest
+
+from petasos.config.schema import apply_live, describe, evolve, from_mapping, section, setting
 
 
 @section
@@ -69,3 +73,54 @@ def test_unchanged_restart_group_reports_nothing() -> None:
     assert updated is current
     assert result.applied == ()
     assert result.restart_required == ()
+
+
+@section
+class ChoiceSettings:
+    live: Literal[True, 1, False, 0, 2, "auto"] = setting(default=True, help="A live choice.")
+    fixed: Literal[True, 1, False, 0, 2, "auto"] = setting(
+        default=True, help="A restart choice.", restart=True
+    )
+
+
+@pytest.mark.parametrize("old,new", [(True, 1), (1, True), (False, 0), (0, False)])
+def test_equal_literal_values_of_different_types_are_changes(old: object, new: object) -> None:
+    current = from_mapping(ChoiceSettings, {"live": old, "fixed": old})
+    proposed = from_mapping(ChoiceSettings, {"live": new, "fixed": new})
+
+    updated, result = apply_live(current, proposed)
+
+    assert type(updated.live) is type(new)
+    assert updated.live == new
+    assert type(updated.fixed) is type(old)
+    assert updated.fixed == old
+    assert result.applied == ("live",)
+    assert result.restart_required == ("fixed",)
+
+
+@pytest.mark.parametrize("value", [True, 1, False, 0, 2, "auto"])
+def test_identical_literal_values_are_unchanged(value: object) -> None:
+    current = from_mapping(ChoiceSettings, {"live": value, "fixed": value})
+
+    updated, result = apply_live(
+        current, from_mapping(ChoiceSettings, {"live": value, "fixed": value})
+    )
+
+    assert updated is current
+    assert result.applied == ()
+    assert result.restart_required == ()
+
+
+@pytest.mark.parametrize("old,new", [(1, 2), (True, False), ("auto", 2)])
+def test_unequal_literal_values_remain_changes(old: object, new: object) -> None:
+    current = from_mapping(ChoiceSettings, {"live": old, "fixed": old})
+    proposed = from_mapping(ChoiceSettings, {"live": new, "fixed": new})
+
+    updated, result = apply_live(current, proposed)
+
+    assert type(updated.live) is type(new)
+    assert updated.live == new
+    assert type(updated.fixed) is type(old)
+    assert updated.fixed == old
+    assert result.applied == ("live",)
+    assert result.restart_required == ("fixed",)

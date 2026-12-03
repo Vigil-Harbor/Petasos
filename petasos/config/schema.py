@@ -1009,6 +1009,21 @@ def evolve(obj: _S, changes: Mapping[str, Any]) -> _S:
     return from_mapping(type(obj), merge(to_mapping(obj), changes))
 
 
+def _same_value(left: object, right: object) -> bool:
+    """Compare canonical containers and their members by type as well as value."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(
+            _same_value(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _same_value(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
+
 def apply_live(current: _S, proposed: _S) -> tuple[_S, ReconfigureResult]:
     """Apply every non-restart change from ``proposed`` onto ``current``.
 
@@ -1025,7 +1040,7 @@ def apply_live(current: _S, proposed: _S) -> tuple[_S, ReconfigureResult]:
     for row in info:
         old = _at(current_map, row.path)
         new = _at(proposed_map, row.path)
-        if old == new:
+        if _same_value(old, new):
             continue
         if row.restart:
             restart_required.append(row.path)
