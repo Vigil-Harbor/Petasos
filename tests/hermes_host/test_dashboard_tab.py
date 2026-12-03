@@ -676,3 +676,34 @@ def test_nullable_save_requires_an_explicit_override_in_the_readback(
     assert report["confirmed"] is saved, report
     assert report["draft_kept"] is not saved, report
     assert report["not_saved"] is not saved, report
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "backwards"),
+    [
+        ("1970-01-01T00:01", "1970-01-01T00:00", True),
+        ("1969-12-31T23:59", "1970-01-01T00:00", False),
+        ("1970-01-01T00:00", "1970-01-01T00:01", False),
+        ("1970-01-01T00:00", "", False),
+        ("", "1970-01-01T00:00", False),
+    ],
+)
+def test_custom_time_ranges_compare_epoch_bounds_and_allow_open_ends(
+    petasos_wheel: Path, current_dashboard: str, start: str, end: str, backwards: bool
+) -> None:
+    """An epoch-zero bound participates in validation just like any other instant."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "epoch_range",
+            "from": start,
+            "to": end,
+            "timezone": "UTC",
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["backwards"] is backwards, report
+    assert bool(report["reads"]) is not backwards, report

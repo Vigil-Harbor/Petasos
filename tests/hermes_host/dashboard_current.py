@@ -45,6 +45,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "unknown_signing",
         "render_failure",
         "nullable_save",
+        "epoch_range",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -242,7 +243,10 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
     sync = _playwright()
     with sync.sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+        page = browser.new_page(
+            viewport={"width": WIDTH, "height": HEIGHT},
+            timezone_id=request.get("timezone"),
+        )
         page.on("pageerror", lambda error: report["errors"].append(str(error)))
         _open(page, base, "overview")
         page.locator(".petasos-verdict").wait_for()
@@ -264,7 +268,26 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "nullable_save":
+        if case == "epoch_range":
+            reads: list[str] = []
+            page.on(
+                "request", lambda req: reads.append(req.url) if "/activity?" in req.url else None
+            )
+            params = "?" + "&".join(
+                key + "=" + quote(value)
+                for key, value in {
+                    "range": "custom",
+                    "from": request["from"],
+                    "to": request["to"],
+                }.items()
+            )
+            _open(page, base, "activity", params)
+            _settle(page, 50)
+            report["backwards"] = (
+                page.get_by_text("The time range ends before it starts", exact=True).count() > 0
+            )
+            report["reads"] = reads
+        elif case == "nullable_save":
             reset = page.request.delete(
                 base + "/api/plugins/petasos/overrides/frequency.weights",
                 headers={"X-Hermes-Session-Token": TOKEN},

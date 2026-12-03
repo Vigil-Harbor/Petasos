@@ -3214,7 +3214,7 @@
 
     var unreadableDate = filters.range === "custom" && (badDateState[0].from || badDateState[0].to);
     var customSpan = filters.range === "custom" ? rangeWindow(filters) : null;
-    var backwards = Boolean(customSpan && customSpan.since && customSpan.until && customSpan.since > customSpan.until);
+    var backwards = Boolean(customSpan && customSpan.since !== null && customSpan.until !== null && customSpan.since > customSpan.until);
     usePoll(
       function () {
         // With older pages open the list is one fixed reading: a refreshed first
