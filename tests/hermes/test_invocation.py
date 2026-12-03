@@ -134,8 +134,10 @@ def test_host_commands_keep_flags_and_restore_context(verb: str) -> None:
 def test_a_plain_doctor_run_names_no_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Hermes or the environment chose the home, so a plain command reaches it."""
-    home = healthy_home(tmp_path, monkeypatch)
+    """A plain command reaches the account's default Hermes home."""
+    from petasos.hermes.home import hermes_root
+
+    home = healthy_home(hermes_root(), monkeypatch)
     monkeypatch.setenv("HERMES_HOME", str(home))
     code = main(["doctor", "--json"])
     report = json.loads(capsys.readouterr().out)
