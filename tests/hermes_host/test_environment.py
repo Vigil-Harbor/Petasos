@@ -449,7 +449,16 @@ def test_scanner_add_and_remove_change_the_next_process(
     report = json.loads(missing.stdout)
     row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
     fix = row["fix"]
-    assert fix == "hermes petasos scanner add prompt_guard"
+    # This home is not the one a plain command would reach, so the fix names it.
+    assert shlex.split(fix) == [
+        "hermes",
+        "petasos",
+        "scanner",
+        "add",
+        "prompt_guard",
+        "--home",
+        str(home),
+    ]
     # See docs/architecture/rationale.md, "Sandbox package indexes".
     index, server = _index(
         petasos_wheel / "tmp" / f"scanner-index-{home.name}",
