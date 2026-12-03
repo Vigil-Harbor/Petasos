@@ -212,7 +212,13 @@ def reader_available() -> bool:
 
 
 def version_ok(found: str, spec: str) -> bool:
-    """True when ``found`` satisfies a ``>=`` requirement."""
+    """True when ``found`` meets a minimum final Hermes release.
+
+    Accept two/three release numbers, optional ``v``, numbered ``a``, ``b``,
+    ``rc``, ``post`` and ``dev`` suffixes (dot/hyphen separators allowed),
+    and a local ``+build`` identifier. Unknown forms never pass. This is a
+    final-release minimum check, not a general package specifier parser.
+    """
     requirement = spec.strip()
     if not requirement.startswith(">="):
         return False
@@ -223,11 +229,21 @@ def version_ok(found: str, spec: str) -> bool:
     return have >= need
 
 
-def _version_tuple(text: str) -> tuple[int, int, int] | None:
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text)
+def _version_tuple(text: str) -> tuple[int, int, int, int] | None:
+    match = re.fullmatch(
+        r"v?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?"
+        r"(?P<pre>[-.]?(?:a|b|rc)[-.]?[0-9]+)?"
+        r"(?P<post>[-.]?post[-.]?[0-9]+)?"
+        r"(?P<dev>[-.]?dev[-.]?[0-9]+)?"
+        r"(?:\+[a-z0-9]+(?:[-._][a-z0-9]+)*)?",
+        text.strip(),
+        re.IGNORECASE,
+    )
     if match is None:
         return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3) or "0")
+    # Only the position relative to the final release matters for this check.
+    stage = -1 if match["pre"] else 1 if match["post"] else -1 if match["dev"] else 0
+    return int(match[1]), int(match[2]), int(match[3] or "0"), stage
 
 
 def paths_summary(paths: tuple[str, ...]) -> str:
