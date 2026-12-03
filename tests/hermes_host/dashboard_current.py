@@ -44,6 +44,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "unknown_outcome",
         "unknown_signing",
         "render_failure",
+        "nullable_save",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -263,7 +264,40 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "render_failure":
+        if case == "nullable_save":
+            reset = page.request.delete(
+                base + "/api/plugins/petasos/overrides/frequency.weights",
+                headers={"X-Hermes-Session-Token": TOKEN},
+            )
+            assert reset.ok, reset.text()
+
+            def lost_nullable_answer(route: Any) -> None:
+                if route.request.method != "PUT":
+                    route.continue_()
+                    return
+                report["sent"] = route.request.post_data_json
+                if request["saved"]:
+                    response = route.fetch()
+                    assert response.ok, response.text()
+                route.fulfill(status=503, json={"detail": "Lost answer"})
+
+            page.route(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), lost_nullable_answer)
+            candidate = {"overrides": {"frequency": {"weights": None}}}
+            _open(page, base, "tryit", "?settings=" + quote(json.dumps(candidate)))
+            page.get_by_role("button", name=_named("Copy to Settings")).click()
+            page.get_by_role("button", name=_named("Save")).click()
+            page.wait_for_function(
+                "() => !document.querySelector('.petasos [data-petasos-state=saving]')"
+            )
+            page.wait_for_timeout(300)
+            report["confirmed"] = page.locator(".petasos-saved").count() > 0
+            report["draft_kept"] = (
+                page.get_by_role("button", name=re.compile("^Discard all")).count() > 0
+            )
+            report["not_saved"] = (
+                "not there when read back" in page.locator(".petasos").inner_text()
+            )
+        elif case == "render_failure":
 
             def broken_events(route: Any) -> None:
                 response = route.fetch()

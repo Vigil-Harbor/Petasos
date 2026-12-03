@@ -315,6 +315,7 @@ function holdsChange(settings, body) {
   }
   var paths = leafPaths(body.overrides || {}, knownPaths(settings && settings.settings));
   for (var j = 0; j < paths.length; j += 1) {
+    if (!hasIn(stored.overrides || {}, paths[j])) return false;
     if (!holdsValue(getIn(stored.overrides || {}, paths[j]), getIn(body.overrides, paths[j]))) return false;
   }
   return true;

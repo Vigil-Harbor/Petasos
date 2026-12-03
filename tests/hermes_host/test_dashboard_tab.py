@@ -659,3 +659,20 @@ def test_render_failure_stays_inside_the_tab_and_can_be_reloaded(
     assert report["reload"] is True, report
     assert report["recovered"] is True, report
     assert report["host_navigation_works"] is True, report
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_nullable_save_requires_an_explicit_override_in_the_readback(
+    petasos_wheel: Path, current_dashboard: str, saved: bool
+) -> None:
+    """Missing and explicitly saved nulls have different confirmation outcomes."""
+    report = run_browser(
+        petasos_wheel,
+        {"action": "current", "url": current_dashboard, "case": "nullable_save", "saved": saved},
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["sent"]["overrides"]["frequency"]["weights"] is None, report
+    assert report["confirmed"] is saved, report
+    assert report["draft_kept"] is not saved, report
+    assert report["not_saved"] is not saved, report
