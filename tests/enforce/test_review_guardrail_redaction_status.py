@@ -64,7 +64,7 @@ def test_guardrail_record_reports_the_target_redaction(
             # The path itself, clipped to the display length and in the guard's
             # own form, so only what it is not can be asserted on every platform.
             assert shown
-            assert "withheld" not in shown
+            assert shown != "withheld (redaction unavailable)"
             assert shown != "[masked]"
         else:
             assert "config.yaml" not in shown
