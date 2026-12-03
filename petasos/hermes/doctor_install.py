@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import petasos
 from petasos.hermes.doctor_model import Check, HermesView
 from petasos.hermes.doctor_support import (
-    enable_command,
+    enable_advice,
     install_command,
     plugin_lists,
     version_ok,
@@ -299,7 +299,7 @@ def enabled_check(document: object, home: Path, *, files_in_place: bool) -> Chec
             meaning=(
                 "A plugin on that list does not run, even when it is also on the switched-on list."
             ),
-            next_step=enable_command(home) if files_in_place else install_command(home),
+            next_step=enable_advice(home, document) if files_in_place else install_command(home),
         )
     if not on:
         return Check(
@@ -307,7 +307,7 @@ def enabled_check(document: object, home: Path, *, files_in_place: bool) -> Chec
             status="fail",
             summary="Petasos is not turned on in Hermes.",
             meaning="Hermes skips a plugin that is not on its switched-on list, with no error.",
-            next_step=enable_command(home) if files_in_place else install_command(home),
+            next_step=enable_advice(home, document) if files_in_place else install_command(home),
         )
     return Check(
         id="plugin_enabled",

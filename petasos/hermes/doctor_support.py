@@ -55,6 +55,39 @@ def enable_command(home: Path) -> str:
     return f"HERMES_HOME={quote_path(home)} hermes plugins enable petasos"
 
 
+def enable_advice(home: Path, document: object) -> str:
+    """Offer a profile enable only when managed plugin lists permit it."""
+    from petasos.hermes.host import managed_document, managed_keys
+    from petasos.hermes.pinning import owned_paths
+
+    enabled, disabled = plugin_lists(document)
+    keys = managed_keys() or frozenset()
+    blocked = {
+        key
+        for key, prevents_enable in (
+            ("plugins.enabled", "petasos" not in enabled),
+            ("plugins.disabled", "petasos" in disabled),
+        )
+        if prevents_enable and key in keys
+    }
+    if not blocked:
+        return enable_command(home)
+    try:
+        owned = {".".join(path) for path in owned_paths(managed_document() or {})}
+    except ValueError:
+        owned = set()
+    if blocked <= owned:
+        return (
+            "The plugin selection is fixed at machine level. Review removing the pin: "
+            f"{command('hermes unpin', registered=False, home=home)}. "
+            "Review the profile changes it lists before adding --accept-profile-changes --write."
+        )
+    return (
+        "Ask the administrator to enable Petasos in the machine-level plugin lists. "
+        f"Then check with {command('doctor', home=home)}."
+    )
+
+
 def refresh_command(home: Path) -> str:
     """The command that admits a saved development wheel through Hermes."""
     if os.name == "nt":
