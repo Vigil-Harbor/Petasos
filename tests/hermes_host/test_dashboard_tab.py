@@ -723,3 +723,34 @@ def test_repeated_events_can_hide_while_a_nested_event_is_selected(
     assert report["details_kept"] is True, report
     assert report["still_collapsed"] is True, report
     assert report["new_selection_expanded"] is True, report
+
+
+@pytest.mark.parametrize(
+    ("value", "invalid"),
+    [
+        ("2017-03-12 02:30", True),
+        ("2017-03-12 01:30", False),
+        ("2017-03-12 03:30", False),
+        ("2017-03-13 02:30", False),
+        ("2017-11-05 01:30", False),
+    ],
+)
+def test_custom_local_times_reject_daylight_saving_gaps_without_shifting_input(
+    petasos_wheel: Path, current_dashboard: str, value: str, invalid: bool
+) -> None:
+    """Nonexistent local times stay editable; ordinary and repeated times work."""
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "local_time",
+            "value": value,
+            "timezone": "America/New_York",
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["value"] == value, report
+    assert report["invalid"] is invalid, report
+    assert report["date_notice"] is invalid, report

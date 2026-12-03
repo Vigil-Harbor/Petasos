@@ -26,6 +26,7 @@ function parseLocal(value) {
   var date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
   if (date.getMonth() !== Number(match[2]) - 1 || date.getDate() !== Number(match[3])) return null;
   if (Number(match[4]) > 23 || Number(match[5]) > 59) return null;
+  if (date.getHours() !== Number(match[4]) || date.getMinutes() !== Number(match[5])) return null;
   return date;
 }
 

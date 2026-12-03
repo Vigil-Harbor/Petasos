@@ -47,6 +47,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         "nullable_save",
         "epoch_range",
         "nested_hide",
+        "local_time",
     }:
         return check_regression(request)
     base = str(request["url"])
@@ -269,7 +270,18 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
             _settle(page, 50)
             page.evaluate(_FETCH_GATES)
-        if case == "nested_hide":
+        if case == "local_time":
+            _open(page, base, "activity", "?range=custom")
+            field = page.locator("#petasos-from")
+            field.fill(request["value"])
+            field.press("Tab")
+            page.wait_for_timeout(300)
+            report["value"] = field.input_value()
+            report["invalid"] = field.get_attribute("aria-invalid") == "true"
+            report["date_notice"] = (
+                page.get_by_text("A date in the time range cannot be read", exact=True).count() > 0
+            )
+        elif case == "nested_hide":
             _open(page, base, "activity", "?range=all")
             group = page.locator(".petasos-event-group").first
             group.get_by_role("button", name=re.compile("^Show all")).click()
