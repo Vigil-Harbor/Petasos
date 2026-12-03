@@ -27,7 +27,8 @@ class _SlowScanner:
     async def scan(
         self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
     ) -> ScanResult:
-        await asyncio.sleep(0.7)
+        # Longer than any limit the tests set, so the wait always ends first.
+        await asyncio.sleep(30)
         return ScanResult(scanner_name=self.name, findings=())
 
 
