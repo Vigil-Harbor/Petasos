@@ -140,11 +140,14 @@ def _override_home() -> Path | None:
     return Path(expanded)
 
 
-def resolve_hermes_config_path(*, use_override: bool = True) -> HermesConfigResolution:
+def resolve_hermes_config_path(
+    *, use_override: bool = True, use_environment: bool = True
+) -> HermesConfigResolution:
     """Resolve the effective Hermes config.yaml path.
 
     Precedence: context-local override (when *use_override*) -> HERMES_HOME
     env -> active-profile pointer -> v0.15 root.  Total: never raises.
+    Disable both switches to resolve the home a fresh shell would reach.
     """
     if use_override:
         override = _override_home()
@@ -156,7 +159,7 @@ def resolve_hermes_config_path(*, use_override: bool = True) -> HermesConfigReso
             )
 
     hermes_home = os.environ.get("HERMES_HOME", "").strip()
-    if hermes_home:
+    if use_environment and hermes_home:
         return HermesConfigResolution(
             path=Path(hermes_home) / "config.yaml",
             tier="hermes_home",

@@ -31,6 +31,9 @@ Found by an outside review of the redesign before release.
   the `open` failure policy, and a call whose own scan reaches tier three stops.
 - A newline inside a nested tool argument is read as a line break, so a command
   on its own line there is matched.
+- A result from a tool with an empty or unrecognised name is scanned; it was
+  skipped when the tool guard was off. Tools known not to bring content in,
+  such as `memory` and `todo`, are still not scanned.
 - A crafted Try it link can no longer write onto the page's shared objects or
   stage an unrequested pause, and text supplied in a link is not shown as
   Petasos's own words.
@@ -93,6 +96,21 @@ Found by an outside review of the redesign before release.
   follow-up commands for that same home.
 - The history replay script drives the guard and the enforcer from recorded
   time and counts a cancelled scan once.
+- `refresh` works when the plugin is enabled by a machine-level pin, and when
+  it must refuse, its advice is a command that can work in that state.
+- Doctor's row for a missing required scanner says what the enforcer does when
+  approvals are unattended; a pinned profile's summary is printed once; a
+  pre-release of the minimum Hermes version no longer satisfies the minimum.
+- A command run under a profile Hermes chose (`hermes --profile ops petasos
+  doctor`) suggests follow-up commands that name that home.
+- The tab catches an error in its own rendering and shows a short message with
+  a reload, instead of blanking Hermes's dashboard.
+- The Semgrep scanner no longer blocks its bookkeeping on a stalled temporary
+  directory, releases a failed identity worker, and never leaves a spawned
+  engine process unowned.
+- A restart-bound settings group covers the settings beneath it, values of
+  different types compare as different, and an optional section that appears
+  or disappears is reported as one change.
 
 - Command advice and help use `hermes petasos` in Hermes and the dashboard, and `petasos` for standalone callers (PET-321).
 
@@ -146,6 +164,11 @@ Found by an outside review of the redesign before release.
   of the ask it answers. Older records are still read.
 - `Enforcer.tool_result` takes an optional keyword `timeout` that caps the
   whole scan wait.
+- `HostInfo.redactor` defaults to `None`. A host that supplies no redactor
+  gets display text withheld from its records and prompts; pass a redactor,
+  which may return the text unchanged, to have it shown. Hermes is unaffected.
+- A guardrail record's `credential_redaction` reports what redaction did to
+  its target; it always read `unchanged`.
 - Dashboard API: unreadable settings answer 409 `unreadable` instead of 500; a
   save can be refused with `managed` or `restore_failed`; the unpaired-attempt
   outcome code is `outcome_unknown` (was `not_stopped`); the secrets reading

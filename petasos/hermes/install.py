@@ -17,7 +17,7 @@ from petasos.hermes.dashboard.manifest import render_dashboard_manifest, tab_sou
 from petasos.hermes.dependencies import petasos_requirement
 from petasos.hermes.doctor import Report, examine, render_text
 from petasos.hermes.doctor_support import (
-    enable_command,
+    enable_advice,
     plugin_lists,
     read_config,
     refresh_command,
@@ -211,9 +211,12 @@ def _development(
             lines.extend(messages)
             pending = not refreshed
         else:
-            document, _problem = read_config(home / "config.yaml")
+            document, selection_problem = _effective_selection(home)
             on, off = plugin_lists(document)
-            if PLUGIN_ID in on and PLUGIN_ID not in off:
+            if selection_problem is not None:
+                pending = True
+                lines.append(f"The files are saved. {selection_problem}")
+            elif PLUGIN_ID in on and PLUGIN_ID not in off:
                 runtime = runtime_python(home)
                 probe = probe_petasos(runtime.python) if runtime is not None else None
                 matches = probe.matches_wheel(wheel) if probe is not None and probe.ok else None
@@ -238,10 +241,9 @@ def _development(
             else:
                 lines.append(
                     "The files are in place. Hermes did not turn the plugin on, "
-                    "so tool calls are not checked yet. Hermes's own command turns it on "
-                    "and installs the wheel."
+                    "so tool calls are not checked yet."
                 )
-                lines.append(f"Next: {enable_command(home)}")
+                lines.append(f"Next: {enable_advice(home, document)}")
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
@@ -312,6 +314,19 @@ def _refresh_build(
     return False, messages
 
 
+def _effective_selection(home: Path) -> tuple[object, str | None]:
+    from petasos.hermes.host import managed_overlay
+
+    document, problem = read_config(home / "config.yaml")
+    if problem is not None:
+        return None, "The profile config could not be read."
+    try:
+        with use_home(home):
+            return managed_overlay(document if isinstance(document, dict) else {}), None
+    except Exception:
+        return None, "The machine-level plugin selection could not be read."
+
+
 def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResult:
     """Rebuild from the installed plugin files without turning the plugin on."""
     from petasos.hermes.host import load_module
@@ -325,14 +340,14 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
             f"Put it in place with {command('hermes install', home=home)}.\n",
             2,
         )
-    document, problem = read_config(home / "config.yaml")
+    document, problem = _effective_selection(home)
     if problem is not None:
-        return InstallResult("Nothing was changed. The profile config could not be read.\n", 2)
+        return InstallResult(f"Nothing was changed. {problem}\n", 2)
     on, off = plugin_lists(document)
     if PLUGIN_ID not in on or PLUGIN_ID in off:
         return InstallResult(
             "Nothing was changed. Petasos is not turned on in this profile.\n"
-            f"Next: {enable_command(home)}\n",
+            f"Next: {enable_advice(home, document)}\n",
             2,
         )
     if not wheel.is_file():

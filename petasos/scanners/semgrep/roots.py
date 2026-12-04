@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
@@ -66,6 +67,7 @@ def _read_marker(root: Path) -> bytes | None:
 
 
 def _restore_marker(root: Path, raw: bytes) -> None:
+    name: str | None = None
     try:
         fd, name = tempfile.mkstemp(prefix="petasos-owner-", dir=root)
         try:
@@ -78,6 +80,10 @@ def _restore_marker(root: Path, raw: bytes) -> None:
         os.replace(name, root / _MARKER)
     except OSError:
         return
+    finally:
+        if name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(name)
 
 
 def _take_marker(root: Path) -> bytes | None:

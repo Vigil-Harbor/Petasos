@@ -310,12 +310,20 @@ async def test_long_commands_stay_linear(tmp_path: Path) -> None:
     assert result.selfmod_finding is None
     started = time.monotonic()
     result = await _evaluate(tmp_path, "echo " + "config " * 20000)
-    assert time.monotonic() - started < 5.0
+    assert time.monotonic() - started < 30.0
     _assert_write(result, "config words")
     assert result.selfmod_target == "command too long to inspect"
+    # Four times the commands may cost about four times the work. Measured as a
+    # ratio, with a loose ceiling, so a slow machine does not read as a regression.
+    started = time.monotonic()
+    result = await _evaluate(tmp_path, "; ".join(["echo config"] * 25000))
+    quarter = time.monotonic() - started
+    assert result.selfmod_finding is None
     started = time.monotonic()
     result = await _evaluate(tmp_path, "; ".join(["echo config"] * 100000))
-    assert time.monotonic() - started < 5.0
+    whole = time.monotonic() - started
+    assert whole < max(8 * quarter, 1.0)
+    assert whole < 30.0
     assert result.selfmod_finding is None
 
 

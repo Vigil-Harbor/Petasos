@@ -608,6 +608,11 @@ function ChangeSheet(props) {
   );
 }
 
+function settingsSection(params) {
+  if (params.path) return topOf({ path: params.path }) || "general";
+  return params.changed ? "changed" : params.section || (params.rule ? "rules" : "basics");
+}
+
 function Settings(props) {
   var catalog = props.catalog;
   var params = props.route.params;
@@ -627,9 +632,7 @@ function Settings(props) {
   var savedState = useState(null);
   var expertState = useState(false);
   var searchState = useState("");
-  var sectionState = useState(
-    params.changed ? "changed" : params.section ? params.section : params.rule ? "rules" : params.path ? topOf({ path: params.path }) || "general" : "basics"
-  );
+  var sectionState = useState(settingsSection(params));
   var section = sectionState[0];
   var resetState = useState(null);
   var reviewState = useState(params.review === "1");
@@ -676,9 +679,9 @@ function Settings(props) {
 
   useEffect(
     function () {
-      if (params.path) sectionState[1](topOf({ path: params.path }) || "general");
+      sectionState[1](settingsSection(params));
     },
-    [params.path]
+    [params.path, params.section, params.changed, params.rule]
   );
   // Typed text is kept only for settings that are still staged or still wrong.
   useEffect(

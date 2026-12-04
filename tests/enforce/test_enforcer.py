@@ -151,7 +151,12 @@ def test_starting_uses_the_fallback_until_init_is_released(tmp_path: Path) -> No
 def test_failed_init_blocks_under_degraded_and_names_the_error(tmp_path: Path) -> None:
     """A failed start stays failed and the marker carries the error text."""
     gate = InitGate.failed("scanner backend exploded")
-    enforcer = _enforcer(tmp_path, _Source(_snapshot()), init=gate)
+    enforcer = _enforcer(
+        tmp_path,
+        _Source(_snapshot()),
+        init=gate,
+        host=HostInfo(redactor=lambda text, **_options: text),
+    )
     enforcer.start()
     assert enforcer.settle(10)
     assert enforcer.status().state == "failed"

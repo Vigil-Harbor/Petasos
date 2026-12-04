@@ -174,7 +174,7 @@ def test_tool_classification() -> None:
     assert is_dangerous("READ_FILE", _READ_ONLY) is False
     assert is_ingestion("read_file", frozenset({"memory"})) is True
     assert is_ingestion("memory", frozenset({"memory"})) is False
-    assert is_ingestion("   ", frozenset()) is False
+    assert is_ingestion("   ", frozenset()) is True
     assert is_egress_sink("Send_Email", _SINKS) is True
     assert is_egress_sink("terminal", _SINKS) is False
     assert match_source_namespace("mcp_bank_balance", _NAMESPACES) == "mcp_bank_"

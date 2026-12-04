@@ -142,8 +142,10 @@ async def scan_ingestion_result(
 
     Scan failures are returned; task cancellation propagates. One
     ``pipeline.inspect`` on the ML-sized head, then overlapping
-    ``MinimalScanner.scan`` chunks over the covered prefix. Finding positions are
-    original-result coordinates. The inspect mutex, when provided, is held only
+    ``MinimalScanner.scan`` chunks over the covered prefix. Finding positions
+    index the scanner's normalised text, moved to where their chunk begins in the
+    result: they equal offsets in the original result only where normalisation
+    removed nothing before them. The inspect mutex, when provided, is held only
     around the head ``inspect()``.
     """
     from petasos.pipeline.findings import merge_findings
