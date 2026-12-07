@@ -80,8 +80,12 @@ def scanner_report(
             (_syntactic_row(), row),
         )
     paused = resolved.settings.enabled is False
+    from petasos.hermes.host import approval_grant
+
     consequence = held_consequence(
-        resolved.config.fail_mode, resolved.config.tools.dangerous_posture
+        resolved.config.fail_mode,
+        resolved.config.tools.dangerous_posture,
+        unattended=approval_grant().unattended is not False,
     )
     if paused:
         consequence = {
@@ -123,11 +127,13 @@ def scanner_report(
     )
 
 
-def held_consequence(fail_mode: object, posture: object) -> dict[str, object]:
+def held_consequence(
+    fail_mode: object, posture: object, *, unattended: bool = False
+) -> dict[str, object]:
     """What happens to tool calls while a required check cannot run.
 
-    Computed from the two settings that decide it, so the sentence is true
-    under each value. A required check that cannot run errors on every scan.
+    Computed from the settings and host approval grant. A required check that
+    cannot run errors on every scan. Unattended approval blocks instead of asking.
     Under ``open`` that error does not make a scan unsafe, so nothing is held.
     Otherwise a tool call that can change things is blocked, or handed to a
     person when dangerous actions are set to ask; a read-only tool call runs.
@@ -142,7 +148,7 @@ def held_consequence(fail_mode: object, posture: object) -> dict[str, object]:
                 "to let text through."
             ),
         }
-    if posture == "approve":
+    if posture == "approve" and not unattended:
         return {
             "holds": True,
             "title": "Tool calls that change things wait for a person",
@@ -392,6 +398,12 @@ def _scanner_line(
             f"Add it: {_add_command(status.id)}. Or turn it off in Settings.",
         )
     reason = status.reason or "no reason was reported"
+    if status.state == "unavailable" and not paused:
+        # It errors on every scan, whatever stops it, so calls are held the same way.
+        ending = "" if reason.rstrip().endswith((".", "!", "?")) else "."
+        reason = (
+            f"{reason.rstrip()}{ending} It is required and cannot run. {consequence['sentence']}"
+        )
     return (
         "warn",
         f"{status.label} is installed but cannot be used.",

@@ -11,7 +11,7 @@ import pytest
 
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
-from petasos.enforce import Enforcer, ManualClock, SettingsSnapshot, ToolCall
+from petasos.enforce import Enforcer, HostInfo, ManualClock, SettingsSnapshot, ToolCall
 from petasos.model import Direction, ScanResult
 from petasos.pipeline.ingest import scan_ingestion_result
 
@@ -39,6 +39,7 @@ def live_enforcer(
     events = _Events()
     enforcer = Enforcer(
         lambda: snapshot,
+        host=HostInfo(redactor=lambda text, **_options: text),
         registry=(),
         clock=clock,
         events=events,

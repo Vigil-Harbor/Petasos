@@ -488,6 +488,12 @@ Each is now read as described here; the limits listed above still stand.
   check at the moment of replacement, not a lock.
 - **Install boundary.** Install refuses a plugin directory that is a symbolic
   link or resolves outside the home.
+- **Refresh under a pin.** `refresh` goes by the plugin lists in force, the
+  pin's included. When it must refuse, its advice is a command that can work
+  in that state: reviewing the pin, or asking the administrator.
+- **Records without a redactor.** A host that supplies no redactor gets
+  guardrail targets and reasons withheld from its records, and each guardrail
+  record says what redaction did to the target it shows.
 
 ## Behaviour change
 

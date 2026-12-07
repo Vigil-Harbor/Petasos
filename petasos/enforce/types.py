@@ -160,10 +160,6 @@ def _no_command_checker() -> str | None:
     return None
 
 
-def _identity_text(text: str, **_options: object) -> str:
-    return text
-
-
 def _identity_path(path: str) -> str:
     return path
 
@@ -187,7 +183,8 @@ class HostInfo:
     decode and fetch execution in terminal command text. It defaults to none.
     ``command_prompt_name`` and ``command_guardian_name`` name the host
     approval prompt and guardian for display.
-    ``redactor`` of ``None`` means the host has no redactor.
+    ``redactor`` defaults to ``None``: display text is withheld until the host
+    supplies a redactor. An explicit pass-through redactor keeps text unchanged.
     ``protected_paths`` is the set of filesystem paths the agent must not
     modify.
     """
@@ -203,7 +200,7 @@ class HostInfo:
     command_prompt_name: str = "the host"
     command_guardian_name: str = "the host guardian"
     subagent_hooks: bool = True
-    redactor: Callable[..., str] | None = _identity_text
+    redactor: Callable[..., str] | None = None
     display_path: Callable[[str], str] = _identity_path
     protected_paths: Callable[[], frozenset[str]] = _no_paths
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface

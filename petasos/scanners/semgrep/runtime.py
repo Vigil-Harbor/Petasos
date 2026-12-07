@@ -518,6 +518,7 @@ class Runtime:
                 job.deadline,
                 job.cancelled,
                 result_for(job.selection or Selection(), error="semgrep.cleanup_failed"),
+                may_own_child=False,
             )
             cpu_error = verification.error
             if cpu_error:
@@ -534,7 +535,18 @@ class Runtime:
             elif job.deadline - time.monotonic() < min(1.5, 0.75 * job.timeout):
                 outcome = result_for(job.selection or Selection(), error="semgrep.queue_deadline")
             else:
-                job.root = self._new_root(job)
+                staged_root = await await_cpu(
+                    self.executor.submit(self._new_root, job),
+                    job.deadline,
+                    job.cancelled,
+                    result_for(job.selection or Selection(), error="semgrep.cleanup_failed"),
+                    may_own_child=False,
+                )
+                if staged_root.error:
+                    outcome = result_for(job.selection or Selection(), error=staged_root.error)
+                    return
+                job.root = staged_root.value
+                assert job.root is not None
                 if os.name == "nt" and len(str(job.root).encode("utf-8")) > 80:
                     raise ValueError("semgrep.temp_path_limit")
                 if job.selection is None:
@@ -694,7 +706,7 @@ class Runtime:
             # Retained-cleanup diagnostics include the worker verdict.
             self._append_diagnostic(_native_line(exc))
             return True
-        if exc is None or isinstance(exc, OSError):
+        if not failure.may_own_child or exc is None or isinstance(exc, OSError):
             return True
         job.unconfirmable = True
         return False

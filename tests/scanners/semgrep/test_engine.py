@@ -318,7 +318,7 @@ class TestSemgrepRealEngine:
         original = engine.await_cpu
 
         async def fail_postfilter(*args: Any, **kwargs: Any) -> Any:
-            if "cleanup_deadline" not in kwargs:
+            if "cleanup_deadline" not in kwargs and kwargs.get("may_own_child", True):
                 raise engine.CpuCleanupFailure(args[0], args[3])
             return await original(*args, **kwargs)
 

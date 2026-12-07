@@ -57,6 +57,7 @@ class Ruling:
     until: float | None = None
     kind: str = ""
     target: str = ""
+    redaction: str = "unchanged"
 
 
 class Grants:
@@ -187,55 +188,116 @@ def ruling_for(
 
     A covered change is emitted by the caller after combining both policies.
     """
-    shown = _shown(core, target)
+    shown, redaction = _shown(core, target)
     mode = _mode(core)
     if mode == "never":
-        _emit(core, call, session_id, name="refused", kind=kind, target=shown)
+        _emit(
+            core,
+            call,
+            session_id,
+            name="refused",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
         logger.info(
             "PETASOS_GUARDRAIL decision=refused tool=%s session=%s kind=%s",
             call.tool,
             session_id,
             kind,
         )
-        return Ruling(Block(refused_message(call.tool)), "refused", kind=kind, target=shown)
+        return Ruling(
+            Block(refused_message(call.tool)),
+            "refused",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
     if _cannot_ask(core):
-        _emit(core, call, session_id, name="unattended", kind=kind, target=shown)
+        _emit(
+            core,
+            call,
+            session_id,
+            name="unattended",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
         logger.info(
             "PETASOS_GUARDRAIL decision=unattended tool=%s session=%s kind=%s",
             call.tool,
             session_id,
             kind,
         )
-        return Ruling(Block(_unattended(call.tool)), "unattended", kind=kind, target=shown)
+        return Ruling(
+            Block(_unattended(call.tool)),
+            "unattended",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
     if host_asks_person(core.host, call):
-        return Ruling(None, "deferred", kind=kind, target=shown)
+        return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
     until = core.grants.live(session_id, core.clock.monotonic())
     if until is not None:
-        return Ruling(None, "covered", until=until, kind=kind, target=shown)
+        return Ruling(None, "covered", until=until, kind=kind, target=shown, redaction=redaction)
     key = core.grants.issue(session_id, lambda rule: _always(core, rule))
     if key is None:
-        _emit(core, call, session_id, name="unattended", kind=kind, target=shown)
+        _emit(
+            core,
+            call,
+            session_id,
+            name="unattended",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
         logger.info(
             "PETASOS_GUARDRAIL decision=unattended tool=%s session=%s kind=%s",
             call.tool,
             session_id,
             kind,
         )
-        return Ruling(Block(_unattended(call.tool)), "unattended", kind=kind, target=shown)
-    _emit(core, call, session_id, name="held", kind=kind, target=shown, rule_id=key)
+        return Ruling(
+            Block(_unattended(call.tool)),
+            "unattended",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
+    _emit(
+        core,
+        call,
+        session_id,
+        name="held",
+        kind=kind,
+        target=shown,
+        rule_id=key,
+        redaction=redaction,
+    )
     logger.info(
         "PETASOS_GUARDRAIL decision=held tool=%s session=%s rule_key=%s",
         call.tool,
         session_id,
         key,
     )
-    return Ruling(Approve(_ask(call.tool, shown), key), "held", kind=kind, target=shown)
+    return Ruling(
+        Approve(_ask(call.tool, shown), key), "held", kind=kind, target=shown, redaction=redaction
+    )
 
 
 def note_covered(core: Core, call: ToolCall, session_id: str, ruling: Ruling) -> None:
     """Record a live session grant or a fresh host-owned prompt."""
     if ruling.name == "deferred":
-        _emit(core, call, session_id, name="deferred", kind=ruling.kind, target=ruling.target)
+        _emit(
+            core,
+            call,
+            session_id,
+            name="deferred",
+            kind=ruling.kind,
+            target=ruling.target,
+            redaction=ruling.redaction,
+        )
         logger.info(
             "PETASOS_GUARDRAIL decision=deferred tool=%s session=%s; host will ask a person",
             call.tool,
@@ -251,6 +313,7 @@ def note_covered(core: Core, call: ToolCall, session_id: str, ruling: Ruling) ->
         target=ruling.target,
         until=ruling.until,
         scope="session",
+        redaction=ruling.redaction,
     )
     logger.info(
         "PETASOS_GUARDRAIL decision=covered tool=%s session=%s until=%s",
@@ -262,7 +325,8 @@ def note_covered(core: Core, call: ToolCall, session_id: str, ruling: Ruling) ->
 
 def note_blocked(core: Core, call: ToolCall, session_id: str, *, kind: str, target: str) -> None:
     """Record an attempt stopped by the content or session ladder."""
-    _emit(core, call, session_id, name="blocked", kind=kind, target=_shown(core, target))
+    shown, redaction = _shown(core, target)
+    _emit(core, call, session_id, name="blocked", kind=kind, target=shown, redaction=redaction)
 
 
 def note_answer(core: Core, notice: ApprovalNotice) -> None:
@@ -440,15 +504,15 @@ def _always(core: Core, rule_key: str) -> bool:
         return True
 
 
-def _shown(core: Core, target: str) -> str:
+def _shown(core: Core, target: str) -> tuple[str, str]:
+    """The target as it may be displayed, and what redaction did to it."""
     try:
         text = core.host.display_path(target)
     except Exception:
         text = target
     if not isinstance(text, str):
         text = target
-    shown, _status = redact_display_text(text, 160, redact=core.host.redactor)
-    return shown
+    return redact_display_text(text, 160, redact=core.host.redactor)
 
 
 def refused_message(tool: str) -> str:
@@ -489,6 +553,7 @@ def _emit(
     scope: str | None = None,
     rule_id: str | None = None,
     tool: str | None = None,
+    redaction: str = "unchanged",
 ) -> None:
     _emit_raw(
         core,
@@ -509,7 +574,7 @@ def _emit(
             "direction": "tool_call",
             "param_scan_degraded": False,
             "bypassed_count": None,
-            "credential_redaction": "unchanged",
+            "credential_redaction": redaction,
             **_call_ids(call),
         },
     )

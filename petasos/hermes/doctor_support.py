@@ -55,6 +55,39 @@ def enable_command(home: Path) -> str:
     return f"HERMES_HOME={quote_path(home)} hermes plugins enable petasos"
 
 
+def enable_advice(home: Path, document: object) -> str:
+    """Offer a profile enable only when managed plugin lists permit it."""
+    from petasos.hermes.host import managed_document, managed_keys
+    from petasos.hermes.pinning import owned_paths
+
+    enabled, disabled = plugin_lists(document)
+    keys = managed_keys() or frozenset()
+    blocked = {
+        key
+        for key, prevents_enable in (
+            ("plugins.enabled", "petasos" not in enabled),
+            ("plugins.disabled", "petasos" in disabled),
+        )
+        if prevents_enable and key in keys
+    }
+    if not blocked:
+        return enable_command(home)
+    try:
+        owned = {".".join(path) for path in owned_paths(managed_document() or {})}
+    except ValueError:
+        owned = set()
+    if blocked <= owned:
+        return (
+            "The plugin selection is fixed at machine level. Review removing the pin: "
+            f"{command('hermes unpin', registered=False, home=home)}. "
+            "Review the profile changes it lists before adding --accept-profile-changes --write."
+        )
+    return (
+        "Ask the administrator to enable Petasos in the machine-level plugin lists. "
+        f"Then check with {command('doctor', home=home)}."
+    )
+
+
 def refresh_command(home: Path) -> str:
     """The command that admits a saved development wheel through Hermes."""
     if os.name == "nt":
@@ -212,7 +245,13 @@ def reader_available() -> bool:
 
 
 def version_ok(found: str, spec: str) -> bool:
-    """True when ``found`` satisfies a ``>=`` requirement."""
+    """True when ``found`` meets a minimum final Hermes release.
+
+    Accept two/three release numbers, optional ``v``, numbered ``a``, ``b``,
+    ``rc``, ``post`` and ``dev`` suffixes (dot/hyphen separators allowed),
+    and a local ``+build`` identifier. Unknown forms never pass. This is a
+    final-release minimum check, not a general package specifier parser.
+    """
     requirement = spec.strip()
     if not requirement.startswith(">="):
         return False
@@ -223,11 +262,21 @@ def version_ok(found: str, spec: str) -> bool:
     return have >= need
 
 
-def _version_tuple(text: str) -> tuple[int, int, int] | None:
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text)
+def _version_tuple(text: str) -> tuple[int, int, int, int] | None:
+    match = re.fullmatch(
+        r"v?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?"
+        r"(?P<pre>[-.]?(?:a|b|rc)[-.]?[0-9]+)?"
+        r"(?P<post>[-.]?post[-.]?[0-9]+)?"
+        r"(?P<dev>[-.]?dev[-.]?[0-9]+)?"
+        r"(?:\+[a-z0-9]+(?:[-._][a-z0-9]+)*)?",
+        text.strip(),
+        re.IGNORECASE,
+    )
     if match is None:
         return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3) or "0")
+    # Only the position relative to the final release matters for this check.
+    stage = -1 if match["pre"] else 1 if match["post"] else -1 if match["dev"] else 0
+    return int(match[1]), int(match[2]), int(match[3] or "0"), stage
 
 
 def paths_summary(paths: tuple[str, ...]) -> str:

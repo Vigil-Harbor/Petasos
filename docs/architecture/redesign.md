@@ -420,6 +420,15 @@ so a profile switch takes effect live. B4 keeps that by passing the field per
 scan and marks it live. A change that
 needs a restart is always reported, never silently ignored.
 
+Three rules the first cut left implicit, written down 2026-12-03 after outside
+review. A group marked `restart` covers everything beneath it, in what is
+applied and in what is reported. Two values of different types are different
+values, so `True` to `1` is a change. An optional section that appears or
+disappears is one change, reported at the section's own path. A proposal is
+applied whole or not at all: when the mix of new live values and current
+restart-bound values does not validate, `ConfigError` rejects it and nothing
+is applied.
+
 ## 4. Layers: role and level
 
 What a user writes is a `Settings` document:
@@ -715,7 +724,7 @@ allow); `rule_always_approved(rule_key)`; `command_judge(command)`, a
 nobody (the default); `command_checker()`, the loaded owner of terminal pipe,
 decode and fetch execution or none; `command_prompt_name` and
 `command_guardian_name`, the host prompt and guardian display names;
-`subagent_hooks`; an optional `redactor` (`None` means redaction is unavailable); `display_path`; `protected_paths()`, the filesystem paths the
+`subagent_hooks`; an optional `redactor` (`None`, the default since 2026-12-03, means redaction is unavailable: text that would be redacted is withheld from records and prompts, and a host that wants it shown passes a redactor, which may return the text unchanged); `display_path`; `protected_paths()`, the filesystem paths the
 agent must not modify; and `guardrail_surface()`, the host's labelled paths and command
 patterns. The guard uses the path set when it is supplied. Callers that supply
 nothing keep the previous discovery. A recognised guardrail change is decided

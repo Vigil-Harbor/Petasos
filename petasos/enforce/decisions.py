@@ -120,11 +120,9 @@ def is_dangerous(tool_name: str, read_only: frozenset[str]) -> bool:
 
 
 def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
-    """True when a non-empty canonical name is not excluded from result scanning."""
+    """True unless a known canonical name is excluded from result scanning."""
     canon = canonicalize_tool_name(tool_name)
-    if not canon:
-        return False
-    return canon not in non_ingesting
+    return not canon or canon not in non_ingesting
 
 
 def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:

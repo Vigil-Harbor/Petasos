@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 
 
 class _SlowScanner:
+    # Longer than the short host limits these tests set, shorter than a library
+    # host's own budget.
+    seconds = 0.7
+
     @property
     def name(self) -> str:
         return "slow"
@@ -27,11 +31,13 @@ class _SlowScanner:
     async def scan(
         self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
     ) -> ScanResult:
-        await asyncio.sleep(0.7)
+        await asyncio.sleep(self.seconds)
         return ScanResult(scanner_name=self.name, findings=())
 
 
-@pytest.mark.parametrize("initial_timeout,timeout", [(0.4, 0.4), (0.8, 0.25)])
+# The scan wait is four fifths of the host limit. Limits in seconds, not fractions
+# of one, leave a busy machine a fifth of a real margin to return inside.
+@pytest.mark.parametrize("initial_timeout,timeout", [(2.0, 2.0), (4.0, 1.5)])
 def test_result_wait_respects_current_host_deadline(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, initial_timeout: float, timeout: float
 ) -> None:
@@ -41,9 +47,13 @@ def test_result_wait_respects_current_host_deadline(
     module._resolve_hook_callback_timeout = lambda: effective[0]  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "hermes_cli.plugins", module)
 
+    class _Stalled(_SlowScanner):
+        # Outlasts every limit below, so the wait always ends first.
+        seconds = 30.0
+
     class _WithSlowScanner(Enforcer):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs, scanners=(_SlowScanner(),), registry=())
+            super().__init__(*args, **kwargs, scanners=(_Stalled(),), registry=())
 
     monkeypatch.setattr(plugin, "Enforcer", _WithSlowScanner)
     ctx = _Ctx(values={"overrides": {"scanners": {"timeout_seconds": 60}}})

@@ -86,9 +86,29 @@ class _PosixChild:
         self._group_signal_complete = False
         assert self.process.stdout is not None and self.process.stderr is not None
         self.streams = (self.process.stdout, self.process.stderr)
-        for stream in self.streams:
-            if sys.platform != "win32":
-                os.set_blocking(stream.fileno(), False)
+        try:
+            for stream in self.streams:
+                if sys.platform != "win32":
+                    os.set_blocking(stream.fileno(), False)
+        except BaseException:
+            # Popen transferred ownership before pipe configuration. A failed
+            # constructor must either reap it or hand that ownership upstream.
+            end = time.monotonic() + 2
+            try:
+                observer = CLEANUP_DEADLINE_OBSERVER.get()
+                if observer is not None:
+                    observer(end)
+                self.terminate(force=True)
+                while not self.cleaned():
+                    if time.monotonic() >= end:
+                        raise CleanupFailure(self)
+                    time.sleep(0.005)
+                self.close()
+            except CleanupFailure:
+                raise
+            except BaseException as exc:
+                raise CleanupFailure(self) from exc
+            raise
 
     def read(self, index: int) -> bytes:
         try:
