@@ -764,6 +764,8 @@ function TryIt(props) {
           var live = baselineState[0];
           var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
           if (live && same) {
+            failureState[1](null);
+            liveFailureState[1](null);
             resultState[1](live);
             ranState[1](Object.assign({}, ran, { signature: signature(current(), null), trial: false }));
             announceState[1]("Showing the result with live settings: " + ((live.outcome && live.outcome.label) || "") + ".");
