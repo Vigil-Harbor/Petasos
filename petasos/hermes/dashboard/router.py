@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
+    from petasos.guard.surface import GuardrailSurface
+
 logger = logging.getLogger("petasos.hermes.dashboard")
 
 
@@ -215,6 +217,7 @@ async def _playground(request: Any) -> dict[str, Any]:
         candidate=candidate,
         redactor=_redactor(),
         protected_paths=lambda: _protected(state.home),
+        guardrail_surface=lambda: _guardrail_surface(state.home),
     )
 
 
@@ -316,3 +319,12 @@ def _protected(home: Path) -> tuple[str, ...]:
 
     with use_home(home):
         return tuple(protected_paths())
+
+
+def _guardrail_surface(home: Path) -> GuardrailSurface:
+    """The plugin's guardrail surface, read for the home this request serves."""
+    from petasos.hermes.doctor_support import use_home
+    from petasos.hermes.plugin import guardrail_surface
+
+    with use_home(home):
+        return guardrail_surface()
