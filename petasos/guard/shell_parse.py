@@ -117,7 +117,7 @@ def _program(token: str) -> str:
     return base
 
 
-def _spelled(text: str) -> list[tuple[_Simple, _Simple | None]]:
+def _spelled(text: str, *, comment_aware: bool = False) -> list[tuple[_Simple, _Simple | None]]:
     """Each command as the shell reads it, with its Windows-path spelling when that differs.
 
     A shell drops an unquoted backslash, so ``C:\\Tools\\hermes.exe`` names
@@ -131,21 +131,23 @@ def _spelled(text: str) -> list[tuple[_Simple, _Simple | None]]:
     before a character in ``_SHELL_SPECIAL`` is read as the shell reads it,
     so both parses hold the same commands and words in the same order.
     """
-    shell = _parse(text)
+    shell = _parse(text, comment_aware=comment_aware)
     if "\\" not in text or ":" not in text:
         return [(command, None) for command in shell]
-    spelled = _parse(text, drive_paths=True)
+    spelled = _parse(text, drive_paths=True, comment_aware=comment_aware)
     if len(spelled) != len(shell):
         return [(command, None) for command in shell]
     return [(s, None if d == s else d) for s, d in zip(shell, spelled, strict=True)]
 
 
-def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
+def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False) -> list[_Simple]:
     """Shell words, redirects and assignments, as a POSIX shell reads them.
 
     ``drive_paths`` keeps a backslash in a word that starts with a drive
     letter, unless the character after it is in ``_SHELL_SPECIAL``. Use it
-    only through ``_spelled``.
+    only through ``_spelled``. The additional ``comment_aware`` reading skips
+    comments and here-document bodies. A ``<<`` inside arithmetic is a shift,
+    so nothing after it is skipped as a body. The default keeps every word.
     """
     commands: list[_Simple] = []
     words: list[str] = []
@@ -154,16 +156,28 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
     quote = ""
     started = False
     redirect = False
+    document: bool | None = None
+    documents: list[tuple[str, bool]] = []
+    # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
+    # inside which ``<<`` is a shift and opens no here-document.
+    parens: list[bool] = []
+    arithmetic = 0
+    paired = -1
+    bracket = False
     index = 0
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect, started
+        nonlocal redirect, started, document
         if not started:
             return
         word = "".join(buf)
         buf.clear()
         started = False
+        if document is not None:
+            documents.append((word, document))
+            document = None
+            return
         if redirect:
             redirects.append(word)
             redirect = False
@@ -201,6 +215,12 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             buf.append(char)
             index += 1
             continue
+        if comment_aware and char == "#" and not started:
+            # ``started`` also remembers an empty quote or an escaped hash:
+            # neither can open a comment, even when the word starts with #.
+            end = text.find("\n", index)
+            index = length if end < 0 else end
+            continue
         if char == "\\" and index + 1 < length:
             nxt = text[index + 1]
             # The Windows-path reading of a pasted drive path keeps its
@@ -234,6 +254,16 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
         if char == "\n":
             finish_command()
             index += 1
+            for tag, tabs in documents:
+                while index < length:
+                    end = text.find("\n", index)
+                    if end < 0:
+                        end = length
+                    line = text[index:end]
+                    index = end + 1
+                    if (line.lstrip("\t") if tabs else line) == tag:
+                        break
+            documents.clear()
             continue
         if text.startswith("&&", index) or text.startswith("||", index):
             finish_command(text[index : index + 2])
@@ -243,17 +273,48 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             finish_command(char)
             if char in {"(", ")"}:
                 commands.append(_Simple((), (), (), scope=char))
+                if comment_aware and index != paired:
+                    double = text[index + 1 : index + 2] == char
+                    if char == "(":
+                        parens.append(double)
+                        if double:
+                            arithmetic += 1
+                            paired = index + 1
+                    elif parens and not parens[-1]:
+                        parens.pop()
+                    elif parens and double:
+                        parens.pop()
+                        arithmetic -= 1
+                        paired = index + 1
+                    elif parens:
+                        # One closer for a pair: these were two nested subshells.
+                        parens[-1] = False
+                        arithmetic -= 1
             index += 1
             continue
         if char in {">", "<"}:
             finish_word()
             heredoc = text.startswith("<<", index)
+            if (
+                comment_aware
+                and heredoc
+                and not text.startswith("<<<", index)
+                and not arithmetic
+                and not bracket
+            ):
+                document = text.startswith("<<-", index)
             while index < length and text[index] in {">", "<", "&", "|"}:
                 index += 1
             if heredoc and text[index : index + 1] == "-":
                 index += 1
             redirect = char == ">"
             continue
+        if comment_aware:
+            # ``$[ ]`` is the older spelling of arithmetic.
+            if char == "[" and buf and buf[-1] == "$":
+                bracket = True
+            elif char == "]":
+                bracket = False
         started = True
         buf.append(char)
         index += 1

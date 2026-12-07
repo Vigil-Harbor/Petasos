@@ -15,6 +15,8 @@ Found by an outside review of the redesign before release.
   followed through the name it was imported under, literal values placed in
   a command by `%`, `format`, `join` or an f-string are read, and an exec or
   spawn call is judged by the program path it runs.
+- Shell comments and here-document bodies no longer hide later guardrail
+  changes, move copy destinations, or prevent the guard from following a `cd`.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike
