@@ -262,3 +262,20 @@ def test_argument_vectors_keep_literal_hash_operands(tmp_path: Path) -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo $((1<<2)) # don't\nrm {home}/config.yaml",
+        "((x = 1<<2)) # don't\nrm {home}/config.yaml",
+        "echo $(( (1) << 2 )) # don't\nrm {home}/config.yaml",
+        "echo $((1<<2)) # don't\nrm {home}/config.yaml\n2))",
+        "echo $[1<<2] # don't\nrm {home}/config.yaml",
+        "echo $((1<<2))\ncat <<EOF\nit's\nEOF\nrm {home}/config.yaml",
+        "((echo a); cat <<EOF\nit's\nEOF\n); rm {home}/config.yaml",
+        "(((x = 1<<2)); echo done) # don't\nrm {home}/config.yaml",
+    ],
+)
+def test_a_shift_inside_arithmetic_does_not_open_a_document(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None

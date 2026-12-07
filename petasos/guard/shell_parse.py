@@ -146,7 +146,8 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     ``drive_paths`` keeps a backslash in a word that starts with a drive
     letter, unless the character after it is in ``_SHELL_SPECIAL``. Use it
     only through ``_spelled``. The additional ``comment_aware`` reading skips
-    comments and here-document bodies. The default keeps every word.
+    comments and here-document bodies. A ``<<`` inside arithmetic is a shift,
+    so nothing after it is skipped as a body. The default keeps every word.
     """
     commands: list[_Simple] = []
     words: list[str] = []
@@ -157,6 +158,12 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     redirect = False
     document: bool | None = None
     documents: list[tuple[str, bool]] = []
+    # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
+    # inside which ``<<`` is a shift and opens no here-document.
+    parens: list[bool] = []
+    arithmetic = 0
+    paired = -1
+    bracket = False
     index = 0
     length = len(text)
 
@@ -266,12 +273,35 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
             finish_command(char)
             if char in {"(", ")"}:
                 commands.append(_Simple((), (), (), scope=char))
+                if comment_aware and index != paired:
+                    double = text[index + 1 : index + 2] == char
+                    if char == "(":
+                        parens.append(double)
+                        if double:
+                            arithmetic += 1
+                            paired = index + 1
+                    elif parens and not parens[-1]:
+                        parens.pop()
+                    elif parens and double:
+                        parens.pop()
+                        arithmetic -= 1
+                        paired = index + 1
+                    elif parens:
+                        # One closer for a pair: these were two nested subshells.
+                        parens[-1] = False
+                        arithmetic -= 1
             index += 1
             continue
         if char in {">", "<"}:
             finish_word()
             heredoc = text.startswith("<<", index)
-            if comment_aware and heredoc and not text.startswith("<<<", index):
+            if (
+                comment_aware
+                and heredoc
+                and not text.startswith("<<<", index)
+                and not arithmetic
+                and not bracket
+            ):
                 document = text.startswith("<<-", index)
             while index < length and text[index] in {">", "<", "&", "|"}:
                 index += 1
@@ -279,6 +309,12 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
                 index += 1
             redirect = char == ">"
             continue
+        if comment_aware:
+            # ``$[ ]`` is the older spelling of arithmetic.
+            if char == "[" and buf and buf[-1] == "$":
+                bracket = True
+            elif char == "]":
+                bracket = False
         started = True
         buf.append(char)
         index += 1
