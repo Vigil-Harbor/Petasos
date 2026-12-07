@@ -247,6 +247,17 @@ def test_hook_passes_the_agent_when_the_task_id_is_absent(
     assert seen[0].agent is agent
 
 
+def test_host_info_hands_over_the_shared_guardrail_surface(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The enforcer receives the same surface helper Try it uses."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    info = host_info()
+    assert info.guardrail_surface is plugin_mod.guardrail_surface
+    surface = info.guardrail_surface()
+    assert any(rule.label == "hermes plugins disable" for rule in surface.commands)
+
+
 def test_host_info_reads_the_faked_modules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

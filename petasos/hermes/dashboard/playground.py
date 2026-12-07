@@ -38,6 +38,7 @@ from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for
 from petasos.hermes.host import GUARDIAN_NAME, approval_grant, command_judge
 from petasos.hermes.plugin import command_checker
+from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
 from petasos.model import Direction, PipelineResult, ScanFinding, Severity
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
@@ -46,6 +47,7 @@ from petasos.session.frequency import FrequencyTracker
 
 if TYPE_CHECKING:
     from petasos.config.sections import PetasosConfig
+    from petasos.guard.surface import GuardrailSurface
 
 logger = logging.getLogger("petasos.hermes.dashboard")
 
@@ -144,6 +146,7 @@ async def try_input(
     registry: tuple[ScannerSpec, ...] | None = None,
     redactor: _Redactor | None = None,
     protected_paths: Callable[[], Iterable[str]] | None = None,
+    guardrail_surface: Callable[[], GuardrailSurface] | None = None,
     time_budget: float = SCAN_BUDGET_S,
     max_chars: int = MAX_CHARS,
 ) -> dict[str, Any]:
@@ -152,8 +155,9 @@ async def try_input(
     Pass ``text`` or ``tool``, not both. ``candidate`` is a settings patch
     that is not saved. ``registry`` defaults to the real scanners. A scanner
     whose weights are not on disk does not take part and does not start a
-    download. ``protected_paths`` defaults to an empty set so this call does
-    not discover a Hermes home.
+    download. ``protected_paths`` defaults to an empty set. A tool trial's
+    guardrail surface defaults to the plugin's surface for the resolved
+    Hermes home; pass ``guardrail_surface`` to read a chosen home instead.
     """
     document = combine(stored, candidate or {})
     body = await _try(
@@ -165,6 +169,7 @@ async def try_input(
         registry=registry,
         redactor=redactor,
         protected_paths=protected_paths,
+        guardrail_surface=guardrail_surface,
         time_budget=time_budget,
         max_chars=max_chars,
     )
@@ -220,6 +225,7 @@ async def _try(
     registry: tuple[ScannerSpec, ...] | None,
     redactor: _Redactor | None,
     protected_paths: Callable[[], Iterable[str]] | None,
+    guardrail_surface: Callable[[], GuardrailSurface] | None,
     time_budget: float,
     max_chars: int,
 ) -> dict[str, Any]:
@@ -266,6 +272,7 @@ async def _try(
             arguments=arguments,
             redactor=redactor,
             protected_paths=paths,
+            guardrail_surface=guardrail_surface,
             time_budget=time_budget,
             skipped=skipped,
             reason=reason,
@@ -290,6 +297,7 @@ async def _try(
         arguments or {},
         redactor,
         paths,
+        guardrail_surface,
         time_budget,
     )
 
@@ -345,6 +353,7 @@ async def _syntactic_only(
     arguments: Mapping[str, Any] | None,
     redactor: _Redactor | None,
     protected_paths: Callable[[], Iterable[str]],
+    guardrail_surface: Callable[[], GuardrailSurface] | None,
     time_budget: float,
     skipped: list[dict[str, Any]],
     reason: str,
@@ -384,6 +393,7 @@ async def _syntactic_only(
         arguments or {},
         redactor,
         protected_paths,
+        guardrail_surface,
         time_budget,
     )
 
@@ -465,6 +475,7 @@ async def _text(
     risk_unavailable = False
     if not timed_out and resolved.config.frequency.enabled:
         try:
+            # Weight cap only. This guard is not asked to recognise a tool call.
             guard = ToolCallGuard(pipeline, tracker, resolved.config, protected_paths=lambda: ())
             tracker.update(
                 _SESSION, [f.rule_id for f in findings], weight_cap=guard.scan_weight_cap
@@ -485,6 +496,7 @@ async def _tool(
     arguments: Mapping[str, Any],
     redactor: _Redactor | None,
     protected_paths: Callable[[], Iterable[str]],
+    guardrail_surface: Callable[[], GuardrailSurface] | None,
     time_budget: float,
 ) -> dict[str, Any]:
     from petasos.guard.guard import ToolCallGuard
@@ -506,6 +518,9 @@ async def _tool(
         config,
         secrets=secrets,
         protected_paths=protected_paths,
+        guardrail_surface=(
+            plugin_guardrail_surface if guardrail_surface is None else guardrail_surface
+        ),
     )
     read_only = frozenset(
         canon for canon in (canonicalize_tool_name(name) for name in READ_ONLY_TOOLS) if canon

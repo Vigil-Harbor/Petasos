@@ -53,6 +53,10 @@ Found by an outside review of the redesign before release.
 
 ### Fixed
 
+- Try it previews a Hermes command that changes a guardrail the same way the
+  live plugin does. `hermes plugins disable petasos` asks under
+  `tools.self_change: approve` and is blocked under `never`. The preview
+  still does not record an attempt.
 - A hook that arrives before start-up no longer leaves the enforcer stuck in
   its starting phase.
 - A live tool call waits once for a running scan. It no longer waits a second
