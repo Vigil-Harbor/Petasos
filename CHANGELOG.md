@@ -11,7 +11,10 @@ Found by an outside review of the redesign before release.
 - The guard reads Python process commands with prefixed or triple-quoted
   strings, literal string formatting, tuples and arguments held in a single
   literal assignment. Python spawn, exec and asynchronous process calls are
-  checked too, including code carried by a terminal command.
+  checked too, including code carried by a terminal command. A call is
+  followed through the name it was imported under, literal values placed in
+  a command by `%`, `format`, `join` or an f-string are read, and an exec or
+  spawn call is judged by the program path it runs.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike

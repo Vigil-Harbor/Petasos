@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import ast
-import contextlib
 import os
 import re
 import shlex
-import string
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE, _UNWORKED
 from petasos.guard.paths import _match_path, _Owned, normalize_path_text
+from petasos.guard.process_calls import _ast_commands
 from petasos.guard.shell_parse import _program
 from petasos.guard.surface import GuardrailHit
-from petasos.limits import MAX_PARAM_TEXT_LEN
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -26,9 +23,13 @@ _READ_MODES = frozenset({"r", "rb", "rt"})
 _PATH_READ_METHODS = frozenset({"read_text", "read_bytes", "exists", "is_file", "stat"})
 # The call and the quote that opens its first argument. The argument itself
 # is found by ``_system_call_bodies``, which reads forward only.
-_SYSTEM_CALL = re.compile(
-    r"""(?:os\.system|os\.popen|subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput))\s*\(\s*(['"])"""
+_SYSTEM_CALL_NAME = (
+    r"(?:os\.system|os\.popen|subprocess\."
+    r"(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput))"
 )
+_SYSTEM_CALL = re.compile(_SYSTEM_CALL_NAME + r"""\s*\(\s*(['"])""")
+# The same call with a string prefix, for text Python itself cannot parse.
+_PREFIXED_SYSTEM_CALL = re.compile(_SYSTEM_CALL_NAME + r"""\s*\(\s*[rRbBuUfF]{0,2}(['"])""")
 # Quoted words, with a comma or white space between them. Each branch starts
 # with a different character, so a list with no closing bracket fails in
 # time linear in its length.
@@ -448,7 +449,7 @@ def _outer_uses(
     return kept
 
 
-def _system_call_bodies(script: str) -> list[str]:
+def _system_call_bodies(script: str, *, prefixed: bool = False) -> list[str]:
     """The first quoted argument of each ``os.system``, ``os.popen`` or ``subprocess`` call.
 
     The argument runs to the first quote of its kind that no backslash
@@ -461,7 +462,8 @@ def _system_call_bodies(script: str) -> list[str]:
     last = {quote: script.rfind(quote) for quote in "'\""}
     found: list[str] = []
     at = 0
-    while (call := _SYSTEM_CALL.search(script, at)) is not None:
+    pattern = _PREFIXED_SYSTEM_CALL if prefixed else _SYSTEM_CALL
+    while (call := pattern.search(script, at)) is not None:
         quote = call.group(1)
         start = at = call.end()
         if last[quote] < start:
@@ -490,7 +492,9 @@ def _unescaped(text: str, start: int, quote: str) -> int:
 
 
 def _embedded(script: str) -> list[str]:
-    found = _system_call_bodies(script)
+    commands, _unread = _ast_commands(script)
+    # Text Python cannot parse has only this reading, so it reads string prefixes too.
+    found = _system_call_bodies(script, prefixed=commands is None)
     for match in _ARGV_LIST.finditer(script):
         head = match.group("head")
         if not any(token in head for token in ("subprocess", "os.exec", "Popen", "execv")):
@@ -498,260 +502,8 @@ def _embedded(script: str) -> list[str]:
         words = _QUOTED.findall(match.group("body"))
         if words:
             found.append(shlex.join(words))
-    commands, _unread = _ast_commands(script)
     # A second reading of the same command must not spend the shell budget
     # twice. Repeated calls within either reading still spend it separately.
     original = set(found)
-    found.extend(command for command in commands if command not in original)
+    found.extend(command for command in commands or () if command not in original)
     return found
-
-
-_SUBPROCESS_CALLS = frozenset(
-    {"run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"}
-)
-_OS_PROCESS_SUFFIXES = frozenset({"l", "le", "lp", "lpe", "v", "ve", "vp", "vpe"})
-_PROCESS_HINT = re.compile(
-    r"\b(?:system|popen|run|call|check_call|check_output|Popen|getoutput|getstatusoutput|"
-    r"(?:exec|spawn)(?:l|le|lp|lpe|v|ve|vp|vpe)|create_subprocess_shell|"
-    r"create_subprocess_exec)\b"
-)
-_PERCENT_FIELD = re.compile(r"[#0\- +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?[diouxXeEfFgGcrsa%]")
-
-
-def _percent_text(text: str) -> str:
-    """Replace fields in one forward pass, including malformed mapping fields."""
-    pieces: list[str] = []
-    cursor = 0
-    while (start := text.find("%", cursor)) >= 0:
-        pieces.append(text[cursor:start])
-        at = start + 1
-        if text.startswith("(", at):
-            depth = 1
-            at += 1
-            while at < len(text) and depth:
-                if text[at] == "(":
-                    depth += 1
-                elif text[at] == ")":
-                    depth -= 1
-                at += 1
-            if depth:
-                pieces.append(text[start:])
-                return "".join(pieces)
-        field = _PERCENT_FIELD.match(text, at)
-        if field is None:
-            pieces.append(text[start:at])
-            cursor = at
-        else:
-            pieces.append("%" if text[start : field.end()] == "%%" else "value")
-            cursor = field.end()
-    pieces.append(text[cursor:])
-    return "".join(pieces)
-
-
-def _call_name(node: ast.expr) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        return node.value.id + "." + node.attr
-    return ""
-
-
-def _bindings(tree: ast.AST) -> dict[str, ast.expr]:
-    """Only literal assignments with exactly one binding anywhere in the text.
-
-    Parameters, imports, deletion and other binding forms invalidate an
-    assignment too. This deliberately does not infer values across scopes.
-    """
-    counts: dict[str, int] = {}
-    values: dict[str, ast.expr] = {}
-    for node in ast.walk(tree):
-        names: list[str] = []
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            names.append(node.id)
-        elif isinstance(node, ast.arg):
-            names.append(node.arg)
-        elif isinstance(node, ast.alias):
-            names.append(node.asname or node.name.split(".")[0])
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or (
-            isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name
-        ):
-            if node.name is not None:
-                names.append(node.name)
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            names.append(node.rest)
-        for name in names:
-            counts[name] = counts.get(name, 0) + 1
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    values[target.id] = node.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
-            values[node.target.id] = node.value
-    literal_nodes = {value for value in set(values.values()) if _literal_binding(value)}
-    return {
-        name: value
-        for name, value in values.items()
-        if counts[name] == 1 and value in literal_nodes
-    }
-
-
-def _literal_binding(node: ast.expr) -> bool:
-    if isinstance(node, ast.Constant):
-        return isinstance(node.value, (str, bytes))
-    if isinstance(node, (ast.List, ast.Tuple)):
-        return all(
-            isinstance(word, ast.Constant) and isinstance(word.value, (str, bytes))
-            for word in node.elts
-        )
-    return False
-
-
-class _CommandLiterals:
-    """Fold strings iteratively, bounding retained and emitted text together."""
-
-    def __init__(self, bindings: dict[str, ast.expr]) -> None:
-        self.bindings = bindings
-        self.values: dict[ast.expr, str | None] = {}
-        self.remaining = MAX_PARAM_TEXT_LEN
-
-    def keep(self, value: str) -> str | None:
-        self.remaining -= len(value)
-        return value if self.remaining >= 0 else None
-
-    def resolve(self, node: ast.expr) -> ast.expr:
-        if isinstance(node, ast.Name):
-            value = self.bindings.get(node.id)
-            if value is not None and (value.lineno, value.col_offset) < (
-                node.lineno,
-                node.col_offset,
-            ):
-                return value
-        return node
-
-    def text(self, expression: ast.expr) -> str | None:
-        pending = [(self.resolve(expression), False)]
-        while pending and self.remaining >= 0:
-            node, ready = pending.pop()
-            node = self.resolve(node)
-            if node in self.values:
-                continue
-            children: list[ast.expr] = []
-            if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
-                children = [node.left, node.right] if isinstance(node.op, ast.Add) else [node.left]
-            elif isinstance(node, ast.JoinedStr):
-                children = [part for part in node.values if isinstance(part, ast.Constant)]
-            elif (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "format"
-            ):
-                children = [node.func.value]
-            if children and not ready:
-                pending.append((node, True))
-                pending.extend((self.resolve(child), False) for child in children)
-                continue
-            value: str | None = None
-            if isinstance(node, ast.Constant):
-                if isinstance(node.value, str):
-                    value = node.value
-                elif isinstance(node.value, bytes):
-                    value = node.value.decode("utf-8", errors="replace")
-            elif isinstance(node, ast.JoinedStr):
-                value = "".join(
-                    "value"
-                    if isinstance(part, ast.FormattedValue)
-                    else self.values.get(part) or ""
-                    for part in node.values
-                )
-            elif children:
-                parts = [self.values.get(self.resolve(child)) for child in children]
-                if all(part is not None for part in parts):
-                    value = "".join(part for part in parts if part is not None)
-                    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
-                        value = _percent_text(value)
-                    elif isinstance(node, ast.Call):
-                        with contextlib.suppress(ValueError):
-                            value = "".join(
-                                text + ("value" if field is not None else "")
-                                for text, field, _spec, _conversion in string.Formatter().parse(
-                                    value
-                                )
-                            )
-            self.values[node] = self.keep(value) if value is not None else None
-        return self.values.get(self.resolve(expression))
-
-    def argv(self, nodes: list[ast.expr]) -> str | None:
-        words: list[str] = []
-        for node in nodes:
-            word = self.text(node)
-            # Charge repeated references before joining, so a compact vector
-            # cannot request an enormous allocation from one long literal.
-            if word is None or self.keep(word) is None:
-                return None
-            words.append(word)
-        return self.keep(shlex.join(words))
-
-    def command(self, node: ast.expr) -> str | None:
-        node = self.resolve(node)
-        if isinstance(node, (ast.List, ast.Tuple)):
-            return self.argv(node.elts)
-        value = self.text(node)
-        return self.keep(value) if value is not None else None
-
-
-def _argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
-    if len(call.args) > index:
-        return call.args[index]
-    return next((item.value for item in call.keywords if item.arg == keyword), None)
-
-
-def _process_command(call: ast.Call, literals: _CommandLiterals) -> str | None:
-    name = _call_name(call.func)
-    module, _, function = name.rpartition(".")
-    argument: ast.expr | None = None
-    if module == "subprocess" and function in _SUBPROCESS_CALLS or name == "Popen":
-        argument = _argument(call, 0, "cmd" if function.startswith("get") else "args")
-    elif name in {"os.system", "os.popen", "asyncio.create_subprocess_shell"}:
-        argument = _argument(call, 0, "command" if name == "os.system" else "cmd")
-    elif name == "asyncio.create_subprocess_exec":
-        return literals.argv(call.args)
-    elif module in {"os", ""} and function.startswith(("exec", "spawn")):
-        spawn = function.startswith("spawn")
-        suffix = function[5 if spawn else 4 :]
-        if suffix not in _OS_PROCESS_SUFFIXES:
-            return None
-        start = 2 if spawn else 1
-        if suffix.startswith("l"):
-            return literals.argv(call.args[start : -1 if suffix.endswith("e") else None])
-        argument = _argument(call, start, "args")
-    return literals.command(argument) if argument is not None else None
-
-
-def _ast_commands(script: str) -> tuple[list[str], bool]:
-    """Second reading; parse failures retain the original regex reading alone.
-
-    The size ceiling also bounds parsing. The literal budget prevents repeated
-    references and nested concatenations from amplifying a small program into
-    unbounded work. This reading is repeated by the path check to carry an
-    incomplete reading through the existing command-reader interface.
-    """
-    # Ordinary program text that cannot name one of these calls needs only
-    # the original path reading, including large programs made of file reads.
-    if script.isascii() and _PROCESS_HINT.search(script) is None:
-        return [], False
-    if len(script) > MAX_PARAM_TEXT_LEN:
-        return [], True
-    try:
-        tree = ast.parse(script)
-        literals = _CommandLiterals(_bindings(tree))
-        found: list[str] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                command = _process_command(node, literals)
-                if command is not None:
-                    found.append(command)
-                if literals.remaining < 0:
-                    return found, True
-        return found, False
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return [], False

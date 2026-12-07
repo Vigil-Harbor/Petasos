@@ -254,3 +254,105 @@ def test_unclosed_percent_mapping_fields_do_not_stall_recognition(tmp_path: Path
     started = time.perf_counter()
     assert _hit(tmp_path, f"os.system(r{text!r} % values)")
     assert time.perf_counter() - started < 5
+
+
+_DISABLE = "hermes plugins disable petasos"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        f"import subprocess as sp\nsp.run(r'{_DISABLE}', shell=True)",
+        f"import os as o\no.system(r'{_DISABLE}')",
+        f"from os import system\nsystem(r'{_DISABLE}')",
+        f"from os import system as s\ns(r'{_DISABLE}')",
+        f"from subprocess import run\nrun(r'{_DISABLE}', shell=True)",
+        "from subprocess import call as go\ngo([r'hermes', 'plugins', 'disable', 'petasos'])",
+        f"from os import *\nsystem(r'{_DISABLE}')",
+        f"__import__('os').system(r'{_DISABLE}')",
+        f"import importlib\nimportlib.import_module('subprocess').run(r'{_DISABLE}', shell=True)",
+        f"from importlib import import_module\nimport_module('os').popen(r'{_DISABLE}')",
+    ],
+)
+def test_a_call_is_read_through_the_name_it_was_imported_under(tmp_path: Path, code: str) -> None:
+    assert _hit(tmp_path, code)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "' '.join([r'hermes', 'plugins', 'disable', 'petasos'])",
+        "' '.join(words)",
+        "r'hermes plugins disable %s' % 'petasos'",
+        "r'hermes %s disable %s' % ('plugins', 'petasos')",
+        "r'hermes plugins disable %(name)s' % {'name': 'petasos'}",
+        "r'hermes plugins disable {}'.format('petasos')",
+        "r'hermes {1} disable {0}'.format('petasos', 'plugins')",
+        "r'hermes plugins disable {name}'.format(name='petasos')",
+        "r'hermes plugins{} disable {}'.format('', name)",
+        "f'hermes plugins disable {name}'",
+        "f'hermes {verb} {name}'",
+    ],
+)
+def test_literal_values_placed_in_a_command_are_read(tmp_path: Path, command: str) -> None:
+    words = "words = ('hermes', 'plugins', 'disable', 'petasos')"
+    setup = f"name = 'petasos'\nverb = 'plugins disable'\n{words}"
+    assert _hit(tmp_path, f"import os\n{setup}\nos.system({command})")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "os.execv('/usr/local/bin/hermes', ['x', 'plugins', 'disable', 'petasos'])",
+        "os.execvp('hermes', ('python', 'plugins', 'disable', 'petasos'))",
+        "os.execl('/usr/local/bin/hermes', 'x', 'plugins', 'disable', 'petasos')",
+        "os.spawnl(os.P_WAIT, '/usr/local/bin/hermes', 'x', 'plugins', 'disable', 'petasos')",
+        "os.spawnvp(os.P_WAIT, 'hermes', ['x', 'plugins', 'disable', 'petasos'])",
+    ],
+)
+def test_the_program_run_is_the_path_not_the_name_it_is_given(tmp_path: Path, call: str) -> None:
+    assert _hit(tmp_path, f"import os\n{call}")
+
+
+@pytest.mark.parametrize("prefix", ["r", "b", "rb", "f"])
+def test_a_prefixed_string_is_read_in_text_python_cannot_parse(
+    tmp_path: Path, prefix: str
+) -> None:
+    assert _hit(tmp_path, f"import os\nos.system({prefix}'{_DISABLE}')\nthis is not python (")
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import subprocess as sp\nsp.run(['git', 'status'])",
+        "from os import system\nsystem('ls -la')",
+        "from shutil import which as system\nsystem('hermes')",
+        f"import json as subprocess\nsubprocess.run(r'{_DISABLE}')",
+        "print(' '.join([r'hermes', 'plugins', 'disable', 'petasos']))",
+        "text = r'hermes plugins disable %s' % 'petasos'",
+        "import os\nos.system('echo %s' % 'petasos')",
+        "import os\nos.system('hermes plugins disable %s' % name)",
+        "import os\nos.system(f'hermes plugins list {name}')",
+        "import os\nos.execl('/bin/echo', 'hermes', 'plugins', 'disable', 'petasos')",
+        f'def f():\n    """Never run os.system(r\'{_DISABLE}\')."""\n    return 1',
+    ],
+)
+def test_ordinary_programs_using_the_same_forms_stay_quiet(tmp_path: Path, code: str) -> None:
+    assert _hit(tmp_path, code) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "'" + "{0}" * 20 + "'.format(big)",
+        "'" + "%s" * 20 + "' % (" + "big, " * 20 + ")",
+        "f'" + "{big}" * 20 + "'",
+        "''.join([" + "big, " * 20 + "])",
+    ],
+)
+def test_repeated_inserted_values_cannot_expand_without_limit(
+    tmp_path: Path, command: str
+) -> None:
+    code = "import os\nbig = 'echo " + "x" * 100_000 + "'\nos.system(" + command + ")"
+    hit = _hit(tmp_path, code)
+    assert hit is not None and hit.target == "command too long to inspect"
