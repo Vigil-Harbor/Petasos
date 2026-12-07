@@ -441,19 +441,19 @@ function TryIt(props) {
     runningState[1](true);
     var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
     var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
-    var jobs = [call("/playground", { method: "POST", body: withSettings })];
-    if (using) jobs.push(call("/playground", { method: "POST", body: request }));
     var stamp = signature(input, using);
     var latest = beginRun();
-    Promise.all(jobs)
-      .then(function (answers) {
+    // The trial answer is shown when it arrives. A live check that is still
+    // building must not hide a starting notice behind the page's request limit.
+    call("/playground", { method: "POST", body: withSettings })
+      .then(function (answer) {
         if (!latest()) return;
-        resultState[1](answers[0]);
-        baselineState[1](answers[1] || null);
+        resultState[1](answer);
         ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
-        var outcome = answers[0].outcome || {};
+        var outcome = answer.outcome || {};
         announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
-        if (!answers[0].starting && readStart().begun) writeStart({ tried: true });
+        if (!answer.starting && readStart().begun) writeStart({ tried: true });
+        runningState[1](false);
       })
       .catch(function (failure) {
         if (!latest()) return;
@@ -461,10 +461,14 @@ function TryIt(props) {
         resultState[1](null);
         baselineState[1](null);
         announceState[1]("Petasos could not check this. " + (failure.message || ""));
-      })
-      .finally(function () {
-        if (latest()) runningState[1](false);
+        runningState[1](false);
       });
+    if (using) {
+      call("/playground", { method: "POST", body: request }).then(function (answer) {
+        if (!latest()) return;
+        baselineState[1](answer);
+      });
+    }
   }
 
   // A check the person asked for brings its result into view when the result sits below the input.
@@ -811,7 +815,7 @@ function TryIt(props) {
         {
           tone: "info",
           title: "The checks are still starting",
-          action: h(Btn, { onClick: check }, "Run again"),
+          action: h(Btn, { onClick: check, disabled: running || trialInvalid }, "Run again"),
         },
         result.outcome.sentence
       ),
