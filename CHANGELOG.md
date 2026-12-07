@@ -21,6 +21,9 @@ Found by an outside review of the redesign before release.
   injection rules run, so look-alike letters inside an encoded payload are found.
 - A lone surrogate character no longer makes the built-in scan return an error
   with no findings.
+- The result of a tool reached through Hermes's Tool Search is processed under
+  the underlying tool's name, as the call was, so a taint namespace that names
+  the tool applies to its result.
 - A floor finding survives an overlapping stronger finding, and overlaps are
   resolved on the severities the settings leave in force, so a lowered finding
   cannot hide a stronger one.

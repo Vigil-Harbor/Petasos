@@ -124,3 +124,20 @@ def test_commands_report_disk_full_and_exit_nonzero(
     assert code == 2
     assert "No space left on device" in captured.out + captured.err
     assert "Traceback" not in captured.out + captured.err
+
+
+def test_a_failed_copy_of_a_built_wheel_leaves_no_build_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / "build"
+    staging.mkdir()
+    built = staging / wheel.wheel_filename()
+    built.write_bytes(b"stand-in wheel")
+    monkeypatch.setattr(wheel, "_existing_wheel", lambda: None)
+    monkeypatch.setattr(wheel, "_source_root", lambda: tmp_path)
+    monkeypatch.setattr(wheel, "_build", lambda root: (built, ""))
+    error = _inject_disk_full(monkeypatch, "fsync")
+    with pytest.raises(OSError) as raised:
+        wheel.place_wheel(tmp_path / "wheels")
+    assert raised.value is error
+    assert not staging.exists()
