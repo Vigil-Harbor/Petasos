@@ -53,6 +53,10 @@ Found by an outside review of the redesign before release.
 
 ### Fixed
 
+- The first Try it check after a new build reuses the checks while they start,
+  instead of showing a basic-checks result with no hidden text. A check that
+  cannot join that build says it is still starting and offers to run again
+  (PET-320).
 - A hook that arrives before start-up no longer leaves the enforcer stuck in
   its starting phase.
 - A live tool call waits once for a running scan. It no longer waits a second

@@ -396,7 +396,7 @@ function Severity(props) {
 
 function outcomeTone(code) {
   var destructive = ["blocked", "stopped", "declined", "not_stopped", "attempt_blocked", "block"];
-  var warning = ["asked", "attempt_asked", "flagged", "allowed", "degraded", "unchecked", "approve", "flag", "none"];
+  var warning = ["asked", "attempt_asked", "flagged", "allowed", "degraded", "unchecked", "approve", "flag", "none", "starting"];
   if (destructive.indexOf(code) >= 0) return "destructive";
   if (warning.indexOf(code) >= 0) return "warning";
   if (code === "approved" || code === "allow") return "success";

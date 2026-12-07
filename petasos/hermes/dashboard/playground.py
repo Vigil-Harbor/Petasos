@@ -1,9 +1,10 @@
 # One disposable scan supplies the preview verdict, hidden text, findings and risk together.
 """What Petasos would do with one input, without touching a live session.
 
-The dashboard is a different process from the gateway. Each call builds a
-pipeline from the resolved settings and throws it away. It does not write
-the enforcement spool, and it does not download a model.
+The dashboard is a different process from the gateway. Each trial builds a
+pipeline from the resolved settings. It does not write the enforcement spool,
+and it does not download a model. Scanners for one settings shape are built
+once and reused, so the first check can finish starting them.
 """
 
 from __future__ import annotations
@@ -12,13 +13,14 @@ import asyncio
 import json
 import logging
 import threading
+import weakref
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.layers import resolve
-from petasos.config.schema import ConfigError
+from petasos.config.schema import ConfigError, to_mapping
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import (
@@ -41,7 +43,14 @@ from petasos.hermes.plugin import command_checker
 from petasos.model import Direction, PipelineResult, ScanFinding, Severity
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
-from petasos.scanners.registry import REGISTRY, BuildContext, ScannerSpec, ScannerStatus, compose
+from petasos.scanners.registry import (
+    REGISTRY,
+    BuildContext,
+    Composition,
+    ScannerSpec,
+    ScannerStatus,
+    compose,
+)
 from petasos.session.frequency import FrequencyTracker
 
 if TYPE_CHECKING:
@@ -56,6 +65,28 @@ SCAN_BUDGET_S = 2.0
 # and keep that work out of Hermes's shared executor.
 _COMPOSE_SLOT = threading.Lock()
 _COMPOSE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
+# Remembered scanners are shared. One trial on a loop scans them at a time.
+_SCAN_TURNS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+class _CompositionMemory:
+    """One remembered build. Held on an object so the module does not rebind it."""
+
+    __slots__ = ("generation", "guard", "inflight", "inflight_key", "key", "value")
+
+    def __init__(self) -> None:
+        self.generation = 0
+        self.guard = threading.Lock()
+        self.key: tuple[object, ...] | None = None
+        self.value: Composition | None = None
+        self.inflight_key: tuple[object, ...] | None = None
+        self.inflight: Future[Composition] | None = None
+
+
+# A second trial for the same settings shape waits for the build already running.
+_MEMORY = _CompositionMemory()
 _SESSION = "petasos-playground"
 _DISPLAY_LIMIT = 500
 # A tool's name in a message when the input was text, not a tool call.
@@ -97,6 +128,9 @@ CONFIDENCE_HELP = (
     "It is not the chance that this is an attack."
 )
 _TIME_LIMIT = "Did not finish within Try it's time limit."
+# A trial that cannot use the build already running does not pretend to be done.
+_STILL_STARTING = "The checks are still starting. Press Check to run this again."
+_STILL_STARTING_REASON = "The checks are still starting."
 # Why an optional check took no part, in words. A check that is on but not
 # working keeps the registry's own reason, which names the fault.
 _PLAIN_REASON = {
@@ -210,6 +244,197 @@ def _mark(body: dict[str, Any], *, paused: bool) -> dict[str, Any]:
     return body
 
 
+def _scan_turn() -> asyncio.Lock:
+    """The scan lock for the running loop. A lock cannot move to another loop."""
+    loop = asyncio.get_running_loop()
+    turn = _SCAN_TURNS.get(loop)
+    if turn is None:
+        turn = asyncio.Lock()
+        _SCAN_TURNS[loop] = turn
+    return turn
+
+
+def _reset_shared_composition() -> None:
+    """Forget a remembered build. Tests call this so one case does not leak into the next."""
+    with _MEMORY.guard:
+        _MEMORY.generation += 1
+        _MEMORY.key = None
+        _MEMORY.value = None
+        _MEMORY.inflight_key = None
+        _MEMORY.inflight = None
+
+
+def _composition_key(config: Any, specs: tuple[ScannerSpec, ...]) -> tuple[object, ...]:
+    """Identity of the scanners a trial would build. Anonymization is applied later."""
+    scanners = json.dumps(to_mapping(config.scanners), sort_keys=True, separators=(",", ":"))
+    identity = tuple((spec.id, spec.build) for spec in specs)
+    return (config.normalization.decode_payloads, scanners, identity)
+
+
+def _saved_composition(key: tuple[object, ...]) -> Composition | None:
+    with _MEMORY.guard:
+        if _MEMORY.key == key:
+            return _MEMORY.value
+    return None
+
+
+def _inflight_composition(key: tuple[object, ...]) -> Future[Composition] | None:
+    with _MEMORY.guard:
+        if _MEMORY.inflight_key == key:
+            return _MEMORY.inflight
+    return None
+
+
+def _compose_for_trial(
+    config: Any, context: BuildContext, specs: tuple[ScannerSpec, ...]
+) -> Composition:
+    """Build scanners, then load an engine a scan would otherwise load under its own budget."""
+    composition = compose(config, context, registry=specs)
+    for scanner in composition.scanners:
+        warm = getattr(scanner, "_ensure_loaded", None)
+        if not callable(warm):
+            continue
+        try:
+            warm()
+        except Exception:
+            # The scanner keeps the failure. The trial's scan reports it.
+            logger.debug(
+                "playground could not warm %s", getattr(scanner, "name", "scanner"), exc_info=True
+            )
+    return composition
+
+
+def _remember_composition(
+    done: Future[Composition], key: tuple[object, ...], generation: int
+) -> None:
+    composed: Composition | None = None
+    if done.exception() is None:
+        composed = done.result()
+    with _MEMORY.guard:
+        if _MEMORY.inflight is done:
+            _MEMORY.inflight = None
+            _MEMORY.inflight_key = None
+        if composed is not None and _MEMORY.generation == generation:
+            _MEMORY.key = key
+            _MEMORY.value = composed
+    _COMPOSE_SLOT.release()
+
+
+async def _await_composition(worker: Future[Composition]) -> Composition:
+    pending = asyncio.wrap_future(worker)
+    # A cancelled waiter must not leave the worker's exception unretrieved.
+    pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+    return await asyncio.shield(pending)
+
+
+async def _shared_composition(config: Any, specs: tuple[ScannerSpec, ...]) -> Composition | None:
+    """The scanners for this settings shape.
+
+    A shape already built is returned at once. A shape being built is waited
+    out, including past the steady-state budget, because that build is this
+    check. A different shape that still holds the only worker is not waited
+    out past ``COMPOSE_BUDGET_S``.
+    """
+    key = _composition_key(config, specs)
+    saved = _saved_composition(key)
+    if saved is not None:
+        return saved
+    inflight = _inflight_composition(key)
+    if inflight is not None:
+        return await _await_composition(inflight)
+    acquired = await asyncio.to_thread(_COMPOSE_SLOT.acquire, True, COMPOSE_BUDGET_S)
+    if not acquired:
+        saved = _saved_composition(key)
+        if saved is not None:
+            return saved
+        inflight = _inflight_composition(key)
+        if inflight is not None:
+            return await _await_composition(inflight)
+        logger.warning(
+            "playground left a trial waiting: another composition still holds the worker "
+            "after %ss",
+            COMPOSE_BUDGET_S,
+        )
+        return None
+    saved = _saved_composition(key)
+    if saved is not None:
+        _COMPOSE_SLOT.release()
+        return saved
+    with _MEMORY.guard:
+        generation = _MEMORY.generation
+    try:
+        worker = _COMPOSE_EXECUTOR.submit(_compose_for_trial, config, BuildContext(), specs)
+    except BaseException:
+        _COMPOSE_SLOT.release()
+        raise
+    with _MEMORY.guard:
+        _MEMORY.inflight = worker
+        _MEMORY.inflight_key = key
+    worker.add_done_callback(lambda done: _remember_composition(done, key, generation))
+    return await _await_composition(worker)
+
+
+def _not_started(
+    resolved: Any, specs: tuple[ScannerSpec, ...], skipped: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Say the checks are still starting, without a basic-checks verdict."""
+    seen = {str(row.get("id")) for row in skipped}
+    rows: list[dict[str, Any]] = [
+        {
+            "id": "syntactic",
+            "label": "Basic checks",
+            "participated": False,
+            "state": "unavailable",
+            "reason": _STILL_STARTING_REASON,
+            "link": None,
+        }
+    ]
+    for spec in specs:
+        if spec.id in seen:
+            continue
+        rows.append(
+            {
+                "id": spec.id,
+                "label": spec.label,
+                "participated": False,
+                "state": "unavailable",
+                "reason": _STILL_STARTING_REASON,
+                "link": None,
+            }
+        )
+        seen.add(spec.id)
+    for row in skipped:
+        if "link" not in row:
+            row["link"] = _link(str(row.get("state") or ""), str(row.get("id") or ""))
+    rows.extend(skipped)
+    tracker = FrequencyTracker(resolved.config, secrets=Secrets())
+    risk = _risk(resolved.config, tracker, True)
+    risk["sentence"] = (
+        "The checks are still starting, so this input's risk score is not available."
+    )
+    return envelope(
+        decision="none",
+        outcome={"code": "starting", "label": "Still starting", "sentence": _STILL_STARTING},
+        confidence_help=CONFIDENCE_HELP,
+        message="",
+        findings=[],
+        findings_omitted=0,
+        normalized=None,
+        normalized_changed=False,
+        scanners=rows,
+        timed_out=False,
+        starting=True,
+        checks_incomplete=False,
+        check_note=CHECK_NOTE,
+        anonymized=None,
+        anonymization={
+            "code": "unfinished",
+            "sentence": "The checks are still starting, so there is no hidden-text preview yet.",
+        },
+        risk=risk,
+    )
+
+
 async def _try(
     document: Mapping[str, Any],
     *,
@@ -239,59 +464,32 @@ async def _try(
         raise ApiError("invalid_settings", first[1], path=first[0] or None) from exc
     specs, skipped = _registry(registry)
     paths = protected_paths if protected_paths is not None else (lambda: ())
-    composition = None
-    reason = "Another Try it check is still starting. Using basic checks for this trial."
-    if _COMPOSE_SLOT.acquire(blocking=False):
-        try:
-            worker = _COMPOSE_EXECUTOR.submit(
-                compose, resolved.config, BuildContext(), registry=specs
-            )
-        except BaseException:
-            _COMPOSE_SLOT.release()
-            raise
-        worker.add_done_callback(lambda _done: _COMPOSE_SLOT.release())
-        pending = asyncio.wrap_future(worker)
-        pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-        try:
-            composition = await asyncio.wait_for(asyncio.shield(pending), timeout=COMPOSE_BUDGET_S)
-        except TimeoutError:
-            logger.warning("playground scanner composition exceeded %ss", COMPOSE_BUDGET_S)
-            reason = "Did not finish starting within Try it's time limit."
+    composition = await _shared_composition(resolved.config, specs)
     if composition is None:
-        return await _syntactic_only(
-            resolved,
-            text=text,
-            direction=direction,
-            tool=tool,
-            arguments=arguments,
-            redactor=redactor,
-            protected_paths=paths,
-            time_budget=time_budget,
-            skipped=skipped,
-            reason=reason,
-        )
-    if text is not None:
-        return await _text(
+        return _not_started(resolved, specs, skipped)
+    async with _scan_turn():
+        if text is not None:
+            return await _text(
+                resolved,
+                composition.scanners,
+                composition.statuses,
+                skipped,
+                text,
+                direction,
+                redactor,
+                time_budget,
+            )
+        return await _tool(
             resolved,
             composition.scanners,
             composition.statuses,
             skipped,
-            text,
-            direction,
+            tool or "",
+            arguments or {},
             redactor,
+            paths,
             time_budget,
         )
-    return await _tool(
-        resolved,
-        composition.scanners,
-        composition.statuses,
-        skipped,
-        tool or "",
-        arguments or {},
-        redactor,
-        paths,
-        time_budget,
-    )
 
 
 def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars: int) -> None:
@@ -334,58 +532,6 @@ def _registry(
         }
     ]
     return kept, skipped
-
-
-async def _syntactic_only(
-    resolved: Any,
-    *,
-    text: str | None,
-    direction: str | None,
-    tool: str | None,
-    arguments: Mapping[str, Any] | None,
-    redactor: _Redactor | None,
-    protected_paths: Callable[[], Iterable[str]],
-    time_budget: float,
-    skipped: list[dict[str, Any]],
-    reason: str,
-) -> dict[str, Any]:
-    # An empty registry still builds the syntactic scanner, inside compose.
-    composition = compose(resolved.config, BuildContext(), registry=())
-    notes = list(skipped)
-    for spec in REGISTRY:
-        if any(row["id"] == spec.id for row in notes):
-            continue
-        notes.append(
-            {
-                "id": spec.id,
-                "label": spec.label,
-                "participated": False,
-                "state": "unavailable",
-                "reason": reason,
-            }
-        )
-    if text is not None:
-        return await _text(
-            resolved,
-            composition.scanners,
-            composition.statuses,
-            notes,
-            text,
-            direction,
-            redactor,
-            time_budget,
-        )
-    return await _tool(
-        resolved,
-        composition.scanners,
-        composition.statuses,
-        notes,
-        tool or "",
-        arguments or {},
-        redactor,
-        protected_paths,
-        time_budget,
-    )
 
 
 async def _text(

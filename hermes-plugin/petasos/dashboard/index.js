@@ -410,7 +410,7 @@
 
   function outcomeTone(code) {
     var destructive = ["blocked", "stopped", "declined", "not_stopped", "attempt_blocked", "block"];
-    var warning = ["asked", "attempt_asked", "flagged", "allowed", "degraded", "unchecked", "approve", "flag", "none"];
+    var warning = ["asked", "attempt_asked", "flagged", "allowed", "degraded", "unchecked", "approve", "flag", "none", "starting"];
     if (destructive.indexOf(code) >= 0) return "destructive";
     if (warning.indexOf(code) >= 0) return "warning";
     if (code === "approved" || code === "allow") return "success";
@@ -4408,6 +4408,24 @@
                 ? "Paste the text, then press Check."
                 : "Press Check to see what Petasos would do."
         )
+      );
+    } else if (result.starting) {
+      // The build is still in use for another trial. This is not a finished preview.
+      output = h(
+        Panel,
+        { title: "Result", className: "petasos-result", id: "petasos-try-result" },
+        live,
+        h(
+          Notice,
+          {
+            tone: "info",
+            title: "The checks are still starting",
+            action: h(Btn, { onClick: check }, "Run again"),
+          },
+          result.outcome.sentence
+        ),
+        h("h4", { className: "petasos-subhead" }, "Checks in this run"),
+        h(ScannerTakePart, { scanners: result.scanners })
       );
     } else {
       // A run that ran out of time, or in which a check reported an error, cannot prove an absence.
