@@ -14,7 +14,7 @@ Restart Hermes after installation so it uses the new environment. Open the Petas
 
 Choose a job and strictness in Overview or Settings. [Jobs and strictness](jobs-and-strictness.md) explains how the choices combine. Settings shows individual changes and says which need a restart. Hermes Desktop also exposes the basic plugin settings.
 
-Overview shows which checks are running or missing. [Scanner setup](scanners.md) explains how to add one. Activity shows recorded enforcement events. Try it checks a sample using a private trial: it runs no tool, changes no conversation and adds no Activity record. Its risk score describes that input alone.
+Overview shows which checks are running or missing. [Scanner setup](scanners.md) explains how to add one. Activity shows recorded enforcement events. Try it checks a sample using a private trial: it runs no tool, changes no conversation and adds no Activity record. Its risk score describes that input alone. The first check after Petasos is installed or updated waits while those checks start, and later checks reuse them. If another check is still starting, Try it says so and asks you to run it again.
 
 ## Check who can change protection
 

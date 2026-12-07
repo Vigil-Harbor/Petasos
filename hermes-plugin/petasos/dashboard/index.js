@@ -410,7 +410,7 @@
 
   function outcomeTone(code) {
     var destructive = ["blocked", "stopped", "declined", "not_stopped", "attempt_blocked", "block"];
-    var warning = ["asked", "attempt_asked", "flagged", "allowed", "degraded", "unchecked", "approve", "flag", "none"];
+    var warning = ["asked", "attempt_asked", "flagged", "allowed", "degraded", "unchecked", "approve", "flag", "none", "starting"];
     if (destructive.indexOf(code) >= 0) return "destructive";
     if (warning.indexOf(code) >= 0) return "warning";
     if (code === "approved" || code === "allow") return "success";
@@ -3838,6 +3838,7 @@
   // What one run can say about its matches, given whether it finished and whether its list was cut.
   function matchWords(run) {
     var count = (run.findings || []).length;
+    if (run.starting) return "the checks are still starting";
     if (run.timed_out) return count ? plural(count, "match", "matches") + " before the check ran out of time; there may be more" : "no match before the check ran out of time";
     if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; a check reported an error" : "no match from the checks that finished; a check reported an error";
     if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
@@ -3925,6 +3926,7 @@
     var advancedError = advancedErrorState[0] || candidateError;
     var resultState = useState(null);
     var baselineState = useState(null);
+    var liveFailureState = useState(null);
     var runningState = useState(false);
     var failureState = useState(null);
     var inputErrorState = useState("");
@@ -4047,22 +4049,24 @@
       }
       inputErrorState[1]("");
       failureState[1](null);
+      baselineState[1](null);
+      liveFailureState[1](null);
       runningState[1](true);
       var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
       var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
-      var jobs = [call("/playground", { method: "POST", body: withSettings })];
-      if (using) jobs.push(call("/playground", { method: "POST", body: request }));
       var stamp = signature(input, using);
       var latest = beginRun();
-      Promise.all(jobs)
-        .then(function (answers) {
+      // The trial answer is shown when it arrives. A live check that is still
+      // building must not hide a starting notice behind the page's request limit.
+      call("/playground", { method: "POST", body: withSettings })
+        .then(function (answer) {
           if (!latest()) return;
-          resultState[1](answers[0]);
-          baselineState[1](answers[1] || null);
+          resultState[1](answer);
           ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
-          var outcome = answers[0].outcome || {};
+          var outcome = answer.outcome || {};
           announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
-          if (readStart().begun) writeStart({ tried: true });
+          if (!answer.starting && readStart().begun) writeStart({ tried: true });
+          runningState[1](false);
         })
         .catch(function (failure) {
           if (!latest()) return;
@@ -4070,10 +4074,21 @@
           resultState[1](null);
           baselineState[1](null);
           announceState[1]("Petasos could not check this. " + (failure.message || ""));
-        })
-        .finally(function () {
-          if (latest()) runningState[1](false);
+          runningState[1](false);
         });
+      if (using) {
+        call("/playground", { method: "POST", body: request })
+          .then(function (answer) {
+            if (!latest()) return;
+            liveFailureState[1](null);
+            baselineState[1](answer);
+          })
+          .catch(function (failure) {
+            if (!latest()) return;
+            baselineState[1](null);
+            liveFailureState[1](failure);
+          });
+      }
     }
 
     // A check the person asked for brings its result into view when the result sits below the input.
@@ -4168,7 +4183,7 @@
           text = "";
         }
       }
-      return { text: text, tool: tool, marked: Boolean(result && ran && !stale && ran.text === text) };
+      return { text: text, tool: tool, marked: Boolean(result && !result.starting && ran && !stale && ran.text === text) };
     })();
     var checkRow = h(
       Fragment,
@@ -4359,6 +4374,8 @@
             var live = baselineState[0];
             var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
             if (live && same) {
+              failureState[1](null);
+              liveFailureState[1](null);
               resultState[1](live);
               ranState[1](Object.assign({}, ran, { signature: signature(current(), null), trial: false }));
               announceState[1]("Showing the result with live settings: " + ((live.outcome && live.outcome.label) || "") + ".");
@@ -4408,6 +4425,24 @@
                 ? "Paste the text, then press Check."
                 : "Press Check to see what Petasos would do."
         )
+      );
+    } else if (result.starting) {
+      // The build is still in use for another trial. This is not a finished preview.
+      output = h(
+        Panel,
+        { title: "Result", className: "petasos-result", id: "petasos-try-result" },
+        live,
+        h(
+          Notice,
+          {
+            tone: "info",
+            title: "The checks are still starting",
+            action: h(Btn, { onClick: check, disabled: running || trialInvalid }, "Run again"),
+          },
+          result.outcome.sentence
+        ),
+        h("h4", { className: "petasos-subhead" }, "Checks in this run"),
+        h(ScannerTakePart, { scanners: result.scanners })
       );
     } else {
       // A run that ran out of time, or in which a check reported an error, cannot prove an absence.
@@ -4471,8 +4506,18 @@
                 baseline.paused_note && !stale && props.detailsCurrent && props.verdict.code === "paused" ? h("p", { className: "petasos-compare-note" }, "Protection is paused now. " + baseline.paused_note) : null
               )
             )
-          : h(OutcomeHead, { outcome: result.outcome }),
-        baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
+          : h(
+              Fragment,
+              null,
+              h(OutcomeHead, { outcome: result.outcome }),
+              liveFailureState[0]
+                ? h(Notice, { tone: "warning", title: "The live settings could not be checked" }, liveFailureState[0].message || "Petasos did not finish the live check.")
+                : null
+            ),
+        baseline && sameWords && !baseline.starting ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
+        baseline && baseline.starting
+          ? h(Notice, { tone: "info", title: "The live settings are still starting" }, baseline.outcome.sentence)
+          : null,
         incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
           ? h(
               Notice,

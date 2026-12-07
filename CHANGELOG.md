@@ -53,6 +53,10 @@ Found by an outside review of the redesign before release.
 
 ### Fixed
 
+- The first Try it check after a new build reuses the checks while they start,
+  instead of showing a basic-checks result with no hidden text. A check that
+  cannot join that build says it is still starting and offers to run again
+  (PET-320).
 - Try it previews a Hermes command that changes a guardrail the same way the
   live plugin does. `hermes plugins disable petasos` asks under
   `tools.self_change: approve` and is blocked under `never`. The preview
