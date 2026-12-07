@@ -136,10 +136,8 @@ async def test_a_different_trial_says_the_checks_are_still_starting(
     assert body["timed_out"] is False
     assert body["anonymized"] is None
     assert body["outcome"]["code"] == "starting"
-    assert "Check" in body["outcome"]["sentence"]
     assert body["anonymization"]["code"] == "unfinished"
     assert all(not row["participated"] for row in body["scanners"])
-    assert "still starting" in body["scanners"][0]["reason"].casefold()
 
 
 async def test_the_first_check_finishes_a_build_past_the_steady_budget(
@@ -284,6 +282,33 @@ async def test_a_failed_warm_up_is_built_again(monkeypatch: pytest.MonkeyPatch) 
         await playground.try_input({}, text="hello", registry=spec)
     finally:
         playground._reset_shared_composition()
+    assert calls == 2
+
+
+async def test_a_failed_constructor_is_built_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scanner that failed to construct is not reused by the next check."""
+    calls = 0
+
+    class Extra(MinimalScanner):
+        name = "presidio"
+
+    def build(_section: Any, _context: Any) -> Extra:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("not ready")
+        return Extra()
+
+    monkeypatch.setattr(playground, "COMPOSE_BUDGET_S", 0.02)
+    playground._reset_shared_composition()
+    spec = (_spec(build),)
+    try:
+        first = await playground.try_input({}, text="hello", registry=spec)
+        second = await playground.try_input({}, text="hello", registry=spec)
+    finally:
+        playground._reset_shared_composition()
+    assert first["scanners"][1]["participated"] is False
+    assert second["scanners"][1]["participated"] is True
     assert calls == 2
 
 

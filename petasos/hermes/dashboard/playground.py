@@ -312,7 +312,9 @@ def _compose_for_trial(
     the scanner may remember a load error that a later build could avoid.
     """
     composition = compose(config, context, registry=specs)
-    reusable = True
+    # ``unavailable`` can be a load cooldown or a failed constructor. Both can
+    # recover, so that composition is used once and not kept.
+    reusable = not any(status.state == "unavailable" for status in composition.statuses)
     for scanner in composition.scanners:
         warm = getattr(scanner, "_ensure_loaded", None)
         if not callable(warm):

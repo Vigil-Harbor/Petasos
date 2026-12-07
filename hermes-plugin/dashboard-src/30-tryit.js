@@ -453,7 +453,7 @@ function TryIt(props) {
         ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
         var outcome = answers[0].outcome || {};
         announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
-        if (readStart().begun) writeStart({ tried: true });
+        if (!answers[0].starting && readStart().begun) writeStart({ tried: true });
       })
       .catch(function (failure) {
         if (!latest()) return;
@@ -559,7 +559,7 @@ function TryIt(props) {
         text = "";
       }
     }
-    return { text: text, tool: tool, marked: Boolean(result && ran && !stale && ran.text === text) };
+    return { text: text, tool: tool, marked: Boolean(result && !result.starting && ran && !stale && ran.text === text) };
   })();
   var checkRow = h(
     Fragment,
