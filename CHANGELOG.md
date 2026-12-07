@@ -8,6 +8,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 Found by an outside review of the redesign before release.
 
+- Shell comments and here-document bodies no longer hide later guardrail
+  changes, move copy destinations, or prevent the guard from following a `cd`.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike

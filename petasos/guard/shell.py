@@ -149,22 +149,55 @@ def _command_change(
     (see ``_MAX_DEPTH``).
     """
     rules = _index(library_rules() + surface.commands, surface)
-    commands = _spelled(text)
-    reached: dict[str, None] = {cwd: None}
-    hit = _each_command(
-        commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+    return _shell_change(
+        text, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=True
     )
-    if hit is None:
-        # A here-document's program runs in whichever directory its line reached.
-        for index, directory in enumerate(reached):
-            if index and not owned.work.spend_words(1):
-                return GuardrailHit("settings", _TOO_LONG)
-            hit = _heredoc_hit(text, owned, surface, env, directory, depth)
-            if hit is not None:
-                break
-    if hit is None:
-        hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
-    return hit
+
+
+def _shell_change(
+    text: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    plain: tuple[str, ...] | None = None,
+    quoted: bool = False,
+) -> GuardrailHit | None:
+    """Judge both whole-text readings, each with its own directory history.
+
+    The original reading runs first and keeps every word. The comment-aware
+    reading can only add a hit, and shares the recognition's work budgets.
+    Identical command streams need no second judgement.
+    """
+    previous = None
+    for comment_aware in (False, True):
+        commands = _spelled(text, comment_aware=comment_aware)
+        if commands == previous:
+            continue
+        previous = commands
+        reached: dict[str, None] = {cwd: None}
+        hit = _each_command(
+            commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+        )
+        if hit is None:
+            # A document's program runs in whichever directory its line reached.
+            for index, directory in enumerate(reached):
+                if index and not owned.work.spend_words(1):
+                    return GuardrailHit("settings", _TOO_LONG)
+                hit = _heredoc_hit(text, owned, surface, env, directory, depth)
+                if hit is not None:
+                    break
+        if hit is None and quoted:
+            hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
+        if hit is not None:
+            return hit
+        if "#" not in text and "<<" not in text:
+            # Without either opener, the additional parse would be identical.
+            break
+    return None
 
 
 def _quoted_hit(
@@ -768,8 +801,7 @@ def _nested(
     Its commands are judged in order, and a here-document in it is read as
     the program its opening line feeds, as in the command text itself.
     """
-    hit = _each_command(_spelled(script), owned, surface, rules, env, cwd, depth=depth + 1)
-    return hit or _heredoc_hit(script, owned, surface, env, cwd, depth + 1)
+    return _shell_change(script, owned, surface, rules, env, cwd, depth=depth + 1)
 
 
 def _native(

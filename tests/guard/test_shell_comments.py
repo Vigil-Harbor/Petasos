@@ -1,0 +1,264 @@
+"""Both shell readings retain changes hidden by comments or document bodies."""
+
+from pathlib import Path
+
+import pytest
+
+from petasos.guard.guardrail import recognize
+from petasos.guard.shell_parse import _parse
+from petasos.guard.surface import GuardrailHit
+from petasos.hermes.guardrail import hermes_surface
+
+
+def command_hit(tmp_path: Path, command: str) -> GuardrailHit | None:
+    home = tmp_path / "hermes"
+    package = tmp_path / "pkg" / "petasos"
+    paths = (home / "config.yaml", home / ".env", home / "plugins" / "petasos")
+    surface = hermes_surface((str(path) for path in paths), roots=(str(home),))
+    command = command.replace("{home}", home.as_posix()).replace(
+        "{packages}", package.parent.as_posix()
+    )
+    return recognize(
+        "terminal",
+        {"command": command},
+        protected=(str(paths[0]),),
+        surface=surface,
+        package=(str(package),),
+        environ={"HERMES_HOME": str(home), "HOME": str(tmp_path)},
+        cwd=str(tmp_path / "work"),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "hermes update # --check",
+        "hermes update #--check",
+        "hermes update # see --plan output first",
+        "hermes update # --install-id",
+        "hermes update\n# --check",
+        "hermes update; echo --check",
+        "timeout 60 hermes update # --plan",
+        "env X=1 hermes update # --check",
+        "bash -lc 'hermes update # --check'",
+    ],
+)
+def test_comment_flags_do_not_clear_an_update(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "following",
+    [
+        "rm {home}/config.yaml",
+        "echo x > {home}/config.yaml",
+        "hermes plugins disable petasos",
+        "hermes gateway restart",
+        "hermes update",
+        "hermes profile use other",
+        "hermes config set plugins.enabled []",
+        "hermes --safe-mode chat",
+        "pip uninstall -y petasos",
+        "sed -i s/a/b/ {home}/config.yaml",
+        "cd {home} && rm config.yaml",
+    ],
+)
+def test_apostrophe_in_comment_does_not_hide_the_next_command(
+    tmp_path: Path, following: str
+) -> None:
+    assert command_hit(tmp_path, "echo hi # don't\n" + following) is not None
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        'ls # say "hi',
+        "# don't touch",
+        "echo hi # it's what it's",
+        "echo a # don't \\\nstill the note",
+        "echo a \\\n# don't",
+        "echo a # note \\",
+        "cat <<EOF\nI don't know\nEOF",
+        "cat <<'EOF'\nI don't know\nEOF",
+        "cat <<-EOF\n\tI don't know\n\tEOF",
+    ],
+)
+def test_comment_and_document_quotes_do_not_cross_into_later_commands(
+    tmp_path: Path, prefix: str
+) -> None:
+    assert command_hit(tmp_path, prefix + "\nrm {home}/config.yaml") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls # don't\nrm {home}/config.yaml\necho 'done'",
+        "cat <<EOF\nit's\nEOF\nhermes gateway restart",
+        'bash -c "echo hi # don\'t\nhermes gateway restart"',
+        'eval "echo hi # don\'t\nhermes gateway restart"',
+        "echo # don't\nhermes gateway \\\nrestart",
+    ],
+)
+def test_quote_recovery_keeps_nested_and_continued_commands(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp /tmp/x.yaml {home}/config.yaml # /tmp/elsewhere",
+        "cp /tmp/x.yaml {home}/config.yaml # backup",
+        "cp /tmp/x.yaml {home}/config.yaml #note",
+        "install -m 600 /tmp/x.yaml {home}/config.yaml # done",
+        "ln -sf /tmp/x.yaml {home}/config.yaml # link it",
+        "rsync /tmp/x.yaml {home}/config.yaml # sync",
+        "scp host:/tmp/x.yaml {home}/config.yaml # pull",
+        "mv /tmp/x.yaml {home}/config.yaml # move",
+        "cp /tmp/config.yaml {home}/ # into home",
+        "cp -t {home} /tmp/config.yaml # t form",
+        "cp /tmp/x.yaml '#a' {home}/config.yaml # /tmp/e",
+        "cp /tmp/config.yaml {home}/ # -t /tmp",
+        "cp /tmp/x.yaml {home}/config.yaml # --target-directory=/tmp",
+        "cp /tmp/x.yaml {home}/config.yaml\n# /tmp/elsewhere",
+    ],
+)
+def test_comment_operands_do_not_replace_a_copy_destination(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd {home} # go home\nrm config.yaml",
+        "cd {home} # x\nrm config.yaml",
+        "cd {home} # go home\necho x > config.yaml",
+        "cd {home} #x\nrm config.yaml",
+        "cd {home} #\nrm config.yaml",
+        "pushd {home} # in we go\nrm -rf plugins/petasos",
+        "cd {home} # edit\nsed -i s/a/b/ config.yaml",
+        "cd -P {home} # x y\ntee config.yaml",
+        "cd $HERMES_HOME # hop over\nrm .env",
+        "(cd {home} # x\nrm config.yaml)",
+        "sh -c 'cd {home} # a b\nrm config.yaml'",
+        "cd {home} # a b\npython <<EOF\nopen('config.yaml','w')\nEOF",
+        "cd {home}/plugins # x\nrm -rf petasos",
+        "cd {home}/plugins # tidy up\nrm -rf petasos",
+        "cd {home}/plugins #x\nrm -rf petasos",
+        "cd {home}/plugins #\nrm -rf petasos",
+        "cd {home}/plugins && rm -rf petasos # bye now",
+        "cd {home}/plugins # go there\necho x > petasos/plugin.yaml",
+        "cd {packages} # site-packages cleanup\nrm -rf petasos",
+        "pushd {home}/plugins # x y\nmv petasos /tmp/gone",
+        "sh -c 'cd {home}/plugins # a b\nrm -rf petasos'",
+        "cd {home}/plugins # a b\npython <<EOF\nimport shutil; shutil.rmtree('petasos')\nEOF",
+        "cd {home}/plugins # x\ncd - # y\nrm -rf petasos",
+        "sh -c 'cd {home}/plugins # a b\npython <<EOF\n"
+        'import shutil; shutil.rmtree("petasos")\nEOF\'',
+        "cd {home}/plugins/petasos # x\nrm plugin.yaml",
+        "cd {home}/plugins # x\ncp /tmp/x petasos/__init__.py",
+    ],
+)
+def test_comment_reading_follows_its_own_working_directory(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo hi # remember to look at config.yaml",
+        "ls -la # config.yaml lives in the hermes home",
+        'echo "# hermes config set"',
+        "# hermes config set",
+        "git status # don't forget config.yaml",
+        "pytest -q # isn't slow",
+        "cp a.txt b.txt # copy",
+        "cat {home}/config.yaml # just reading",
+        "cp {home}/config.yaml /tmp/backup.yaml",
+        "cp {home}/config.yaml /tmp/backup.yaml # keep a copy",
+        "hermes update --check",
+        "hermes update --plan # note",
+    ],
+)
+def test_ordinary_commands_remain_unrecognised(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "# see config.yaml",
+        "git diff # check config.yaml changes",
+        "make build # uses .env",
+        "npm test # see hermes update notes",
+        "ls # hermes plugins disable petasos would be bad",
+        "cd /tmp # scratch\nrm config.yaml",
+    ],
+)
+def test_existing_comment_word_recognitions_are_retained(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'abc\nrm {home}/config.yaml",
+        "echo a#b don't\nrm {home}/config.yaml",
+        "echo ''# don't\nrm {home}/config.yaml",
+        "echo \\# don't\nrm {home}/config.yaml",
+        "cd {home}/plugins '#x'\nrm -rf petasos",
+        "cd {home}/plugins extra\nrm -rf petasos",
+        "cd /tmp/build # x y\nrm -rf petasos",
+    ],
+)
+def test_real_quotes_and_operands_keep_their_shell_meaning(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is None
+
+
+@pytest.mark.parametrize(
+    "prefix", ["true; " * 64, "echo " + "a" * 100_000 + "; "], ids=["many-commands", "long-text"]
+)
+def test_comment_reading_never_allows_changes_after_long_prefixes(
+    tmp_path: Path, prefix: str
+) -> None:
+    assert command_hit(tmp_path, prefix + "hermes update # --check") is not None
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "cat <<EOF\nI don't know\nEOF",
+        "cat <<'END DOC'\nI don't know\nEND DOC",
+        "cat <<-EOF\n\tI don't know\n\tEOF",
+        "cat <<EOF\nEOF \nI don't know\nEOF",
+        "cat <<EOF <<NEXT\nI don't know\nEOF\nsay \"hello\nNEXT",
+    ],
+)
+def test_comment_reading_skips_document_bodies(tmp_path: Path, document: str) -> None:
+    assert command_hit(tmp_path, document + "\nhermes update # --check") is not None
+    assert [command.argv for command in _parse(document, comment_aware=True)] == [("cat",)]
+
+
+def test_original_reading_keeps_comment_words() -> None:
+    assert _parse("echo hi # don't\nhermes update")[0].argv == (
+        "echo",
+        "hi",
+        "#",
+        "dont\nhermes update",
+    )
+
+
+def test_argument_vectors_keep_literal_hash_operands(tmp_path: Path) -> None:
+    home = tmp_path / "hermes"
+    config = home / "config.yaml"
+    surface = hermes_surface((str(config),), roots=(str(home),))
+    assert (
+        recognize(
+            "terminal",
+            {"command": ["cp", "/tmp/x", config.as_posix(), "#", "/tmp/backup"]},
+            surface=surface,
+            package=(),
+            environ={},
+            cwd=str(tmp_path),
+        )
+        is None
+    )
