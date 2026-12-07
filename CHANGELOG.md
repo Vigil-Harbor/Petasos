@@ -8,6 +8,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 Found by an outside review of the redesign before release.
 
+- The guard reads Python process commands with prefixed or triple-quoted
+  strings, literal string formatting, tuples and arguments held in a single
+  literal assignment. Python spawn, exec and asynchronous process calls are
+  checked too, including code carried by a terminal command.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike
