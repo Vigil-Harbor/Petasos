@@ -3838,6 +3838,7 @@
   // What one run can say about its matches, given whether it finished and whether its list was cut.
   function matchWords(run) {
     var count = (run.findings || []).length;
+    if (run.starting) return "the checks are still starting";
     if (run.timed_out) return count ? plural(count, "match", "matches") + " before the check ran out of time; there may be more" : "no match before the check ran out of time";
     if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; a check reported an error" : "no match from the checks that finished; a check reported an error";
     if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
@@ -4490,7 +4491,10 @@
               )
             )
           : h(OutcomeHead, { outcome: result.outcome }),
-        baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
+        baseline && sameWords && !baseline.starting ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
+        baseline && baseline.starting
+          ? h(Notice, { tone: "info", title: "The live settings are still starting" }, baseline.outcome.sentence)
+          : null,
         incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
           ? h(
               Notice,

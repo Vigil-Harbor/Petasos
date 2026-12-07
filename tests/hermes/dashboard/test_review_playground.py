@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,8 @@ from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.registry import ScannerSpec
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pytest
 
     from petasos.model import Direction, ScanResult
@@ -214,3 +217,111 @@ async def test_the_first_check_finishes_a_build_past_the_steady_budget(
     assert shown.get("starting") is not True
     assert again["anonymized"] == shown["anonymized"]
     assert calls == 1
+
+
+async def test_returning_to_a_settings_shape_does_not_build_it_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shape built earlier is reused after a different shape is built."""
+    calls = {"a": 0, "b": 0}
+
+    class Named(MinimalScanner):
+        name = "presidio"
+
+    def build(name: str) -> Callable[[Any, Any], MinimalScanner]:
+        def _build(_section: Any, _context: Any) -> MinimalScanner:
+            calls[name] += 1
+            return Named()
+
+        return _build
+
+    monkeypatch.setattr(playground, "COMPOSE_BUDGET_S", 0.02)
+    playground._reset_shared_composition()
+    first = (_spec(build("a")),)
+    second = (_spec(build("b")),)
+    try:
+        await playground.try_input({}, text="hello", registry=first)
+        await playground.try_input({}, text="hello", registry=second)
+        await playground.try_input({}, text="hello", registry=first)
+    finally:
+        playground._reset_shared_composition()
+    assert calls == {"a": 1, "b": 1}
+
+
+async def test_a_failed_warm_up_is_built_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scanner that failed to load is not reused by the next check."""
+    calls = 0
+
+    class Cold:
+        name = "presidio"
+
+        def availability(self) -> tuple[bool, None, None]:
+            return True, None, None
+
+        def _ensure_loaded(self) -> None:
+            raise RuntimeError("model missing")
+
+        async def scan(
+            self, text: str, *, direction: str = "inbound", session_id: str | None = None
+        ) -> Any:
+            del text, direction, session_id
+            from petasos.model import ScanResult
+
+            return ScanResult(
+                scanner_name=self.name, findings=(), duration_ms=0.0, error="model missing"
+            )
+
+    def build(_section: Any, _context: Any) -> Cold:
+        nonlocal calls
+        calls += 1
+        return Cold()
+
+    monkeypatch.setattr(playground, "COMPOSE_BUDGET_S", 0.02)
+    playground._reset_shared_composition()
+    spec = (_spec(build),)
+    try:
+        await playground.try_input({}, text="hello", registry=spec)
+        await playground.try_input({}, text="hello", registry=spec)
+    finally:
+        playground._reset_shared_composition()
+    assert calls == 2
+
+
+async def test_cancelling_a_waiting_trial_does_not_keep_the_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A trial cancelled while it waits for the worker does not block the next check."""
+    release = threading.Event()
+    entered = threading.Event()
+
+    class Extra(MinimalScanner):
+        name = "presidio"
+
+    def hold(_section: Any, _context: Any) -> Extra:
+        entered.set()
+        release.wait(3)
+        return Extra()
+
+    def other(_section: Any, _context: Any) -> Extra:
+        return Extra()
+
+    monkeypatch.setattr(playground, "COMPOSE_BUDGET_S", 0.3)
+    playground._reset_shared_composition()
+    holder = asyncio.create_task(playground.try_input({}, text="hello", registry=(_spec(hold),)))
+    try:
+        assert await asyncio.wait_for(asyncio.to_thread(entered.wait), 1)
+        waiting = asyncio.create_task(
+            playground.try_input({}, text="hello", registry=(_spec(other),))
+        )
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await waiting
+        release.set()
+        await holder
+        body = await playground.try_input({}, text="hello", registry=(_spec(other),))
+    finally:
+        release.set()
+        playground._reset_shared_composition()
+    assert body.get("starting") is not True
+    assert body["scanners"][1]["participated"] is True

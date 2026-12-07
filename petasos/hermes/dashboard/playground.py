@@ -73,18 +73,34 @@ _SCAN_TURNS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] 
 )
 
 
-class _CompositionMemory:
-    """One remembered build. Held on an object so the module does not rebind it."""
+# Trial and live settings are requested together, and a person can return to
+# a shape they already built. Four covers that without keeping every engine.
+_KEPT_COMPOSITIONS = 4
+_Built = tuple[Composition, bool]
 
-    __slots__ = ("generation", "guard", "inflight", "inflight_key", "key", "value")
+
+class _CompositionMemory:
+    """Remembered builds, held on an object so the module does not rebind them."""
+
+    __slots__ = ("generation", "guard", "inflight", "inflight_key", "kept")
 
     def __init__(self) -> None:
         self.generation = 0
         self.guard = threading.Lock()
-        self.key: tuple[object, ...] | None = None
-        self.value: Composition | None = None
         self.inflight_key: tuple[object, ...] | None = None
-        self.inflight: Future[Composition] | None = None
+        self.inflight: Future[_Built] | None = None
+        self.kept: dict[tuple[object, ...], Composition] = {}
+
+
+class _SlotClaim:
+    """Who owns the compose slot while a waiter may be cancelled."""
+
+    __slots__ = ("drop", "gate", "held")
+
+    def __init__(self) -> None:
+        self.gate = threading.Lock()
+        self.held = False
+        self.drop = False
 
 
 # A second trial for the same settings shape waits for the build already running.
@@ -260,11 +276,10 @@ def _scan_turn() -> asyncio.Lock:
 
 
 def _reset_shared_composition() -> None:
-    """Forget a remembered build. Tests call this so one case does not leak into the next."""
+    """Forget remembered builds. Tests call this so one case does not leak into the next."""
     with _MEMORY.guard:
         _MEMORY.generation += 1
-        _MEMORY.key = None
-        _MEMORY.value = None
+        _MEMORY.kept.clear()
         _MEMORY.inflight_key = None
         _MEMORY.inflight = None
 
@@ -278,12 +293,10 @@ def _composition_key(config: Any, specs: tuple[ScannerSpec, ...]) -> tuple[objec
 
 def _saved_composition(key: tuple[object, ...]) -> Composition | None:
     with _MEMORY.guard:
-        if _MEMORY.key == key:
-            return _MEMORY.value
-    return None
+        return _MEMORY.kept.get(key)
 
 
-def _inflight_composition(key: tuple[object, ...]) -> Future[Composition] | None:
+def _inflight_composition(key: tuple[object, ...]) -> Future[_Built] | None:
     with _MEMORY.guard:
         if _MEMORY.inflight_key == key:
             return _MEMORY.inflight
@@ -292,9 +305,14 @@ def _inflight_composition(key: tuple[object, ...]) -> Future[Composition] | None
 
 def _compose_for_trial(
     config: Any, context: BuildContext, specs: tuple[ScannerSpec, ...]
-) -> Composition:
-    """Build scanners, then load an engine a scan would otherwise load under its own budget."""
+) -> _Built:
+    """Build scanners, then load an engine a scan would otherwise load under its own budget.
+
+    A warm-up that fails is still returned for this trial. It is not kept:
+    the scanner may remember a load error that a later build could avoid.
+    """
     composition = compose(config, context, registry=specs)
+    reusable = True
     for scanner in composition.scanners:
         warm = getattr(scanner, "_ensure_loaded", None)
         if not callable(warm):
@@ -302,34 +320,63 @@ def _compose_for_trial(
         try:
             warm()
         except Exception:
-            # The scanner keeps the failure. The trial's scan reports it.
+            reusable = False
             logger.debug(
                 "playground could not warm %s", getattr(scanner, "name", "scanner"), exc_info=True
             )
-    return composition
+    return composition, reusable
 
 
-def _remember_composition(
-    done: Future[Composition], key: tuple[object, ...], generation: int
-) -> None:
+def _keep_composition(key: tuple[object, ...], composed: Composition) -> None:
+    kept = _MEMORY.kept
+    kept.pop(key, None)
+    kept[key] = composed
+    while len(kept) > _KEPT_COMPOSITIONS:
+        del kept[next(iter(kept))]
+
+
+def _remember_composition(done: Future[_Built], key: tuple[object, ...], generation: int) -> None:
     composed: Composition | None = None
+    reusable = False
     if done.exception() is None:
-        composed = done.result()
+        composed, reusable = done.result()
     with _MEMORY.guard:
         if _MEMORY.inflight is done:
             _MEMORY.inflight = None
             _MEMORY.inflight_key = None
-        if composed is not None and _MEMORY.generation == generation:
-            _MEMORY.key = key
-            _MEMORY.value = composed
+        if composed is not None and reusable and _MEMORY.generation == generation:
+            _keep_composition(key, composed)
     _COMPOSE_SLOT.release()
 
 
-async def _await_composition(worker: Future[Composition]) -> Composition:
+def _claim_slot(timeout: float, claim: _SlotClaim) -> bool:
+    """Take the compose slot, or release it if the waiter was already cancelled."""
+    got = _COMPOSE_SLOT.acquire(True, timeout)
+    with claim.gate:
+        if claim.drop:
+            if got:
+                _COMPOSE_SLOT.release()
+            return False
+        claim.held = got
+    return got
+
+
+def _abandon_claim(claim: _SlotClaim) -> None:
+    """Drop a slot the cancelled waiter will not use, including one taken later."""
+    with claim.gate:
+        if claim.held:
+            _COMPOSE_SLOT.release()
+            claim.held = False
+        else:
+            claim.drop = True
+
+
+async def _await_composition(worker: Future[_Built]) -> Composition:
     pending = asyncio.wrap_future(worker)
     # A cancelled waiter must not leave the worker's exception unretrieved.
     pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-    return await asyncio.shield(pending)
+    composed, _reusable = await asyncio.shield(pending)
+    return composed
 
 
 async def _shared_composition(config: Any, specs: tuple[ScannerSpec, ...]) -> Composition | None:
@@ -347,7 +394,12 @@ async def _shared_composition(config: Any, specs: tuple[ScannerSpec, ...]) -> Co
     inflight = _inflight_composition(key)
     if inflight is not None:
         return await _await_composition(inflight)
-    acquired = await asyncio.to_thread(_COMPOSE_SLOT.acquire, True, COMPOSE_BUDGET_S)
+    claim = _SlotClaim()
+    try:
+        acquired = await asyncio.to_thread(_claim_slot, COMPOSE_BUDGET_S, claim)
+    except BaseException:
+        _abandon_claim(claim)
+        raise
     if not acquired:
         saved = _saved_composition(key)
         if saved is not None:
@@ -361,21 +413,24 @@ async def _shared_composition(config: Any, specs: tuple[ScannerSpec, ...]) -> Co
             COMPOSE_BUDGET_S,
         )
         return None
-    saved = _saved_composition(key)
-    if saved is not None:
-        _COMPOSE_SLOT.release()
-        return saved
-    with _MEMORY.guard:
-        generation = _MEMORY.generation
     try:
+        saved = _saved_composition(key)
+        if saved is not None:
+            return saved
+        with _MEMORY.guard:
+            generation = _MEMORY.generation
         worker = _COMPOSE_EXECUTOR.submit(_compose_for_trial, config, BuildContext(), specs)
-    except BaseException:
-        _COMPOSE_SLOT.release()
-        raise
-    with _MEMORY.guard:
-        _MEMORY.inflight = worker
-        _MEMORY.inflight_key = key
-    worker.add_done_callback(lambda done: _remember_composition(done, key, generation))
+        with _MEMORY.guard:
+            _MEMORY.inflight = worker
+            _MEMORY.inflight_key = key
+        worker.add_done_callback(lambda done: _remember_composition(done, key, generation))
+        with claim.gate:
+            # The worker's callback releases the slot.
+            claim.held = False
+    finally:
+        if claim.held:
+            _COMPOSE_SLOT.release()
+            claim.held = False
     return await _await_composition(worker)
 
 
