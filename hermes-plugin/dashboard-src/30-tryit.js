@@ -316,6 +316,7 @@ function TryIt(props) {
   var advancedError = advancedErrorState[0] || candidateError;
   var resultState = useState(null);
   var baselineState = useState(null);
+  var liveFailureState = useState(null);
   var runningState = useState(false);
   var failureState = useState(null);
   var inputErrorState = useState("");
@@ -438,6 +439,8 @@ function TryIt(props) {
     }
     inputErrorState[1]("");
     failureState[1](null);
+    baselineState[1](null);
+    liveFailureState[1](null);
     runningState[1](true);
     var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
     var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
@@ -464,10 +467,17 @@ function TryIt(props) {
         runningState[1](false);
       });
     if (using) {
-      call("/playground", { method: "POST", body: request }).then(function (answer) {
-        if (!latest()) return;
-        baselineState[1](answer);
-      });
+      call("/playground", { method: "POST", body: request })
+        .then(function (answer) {
+          if (!latest()) return;
+          liveFailureState[1](null);
+          baselineState[1](answer);
+        })
+        .catch(function (failure) {
+          if (!latest()) return;
+          baselineState[1](null);
+          liveFailureState[1](failure);
+        });
     }
   }
 
@@ -884,7 +894,14 @@ function TryIt(props) {
               baseline.paused_note && !stale && props.detailsCurrent && props.verdict.code === "paused" ? h("p", { className: "petasos-compare-note" }, "Protection is paused now. " + baseline.paused_note) : null
             )
           )
-        : h(OutcomeHead, { outcome: result.outcome }),
+        : h(
+            Fragment,
+            null,
+            h(OutcomeHead, { outcome: result.outcome }),
+            liveFailureState[0]
+              ? h(Notice, { tone: "warning", title: "The live settings could not be checked" }, liveFailureState[0].message || "Petasos did not finish the live check.")
+              : null
+          ),
       baseline && sameWords && !baseline.starting ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
       baseline && baseline.starting
         ? h(Notice, { tone: "info", title: "The live settings are still starting" }, baseline.outcome.sentence)
