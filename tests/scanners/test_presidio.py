@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from petasos.model import (
     Position,
@@ -671,3 +675,22 @@ async def test_prepared_directory_runs_without_network_or_child_processes() -> N
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@requires_presidio_libs
+async def test_prepared_path_removed_before_load_never_invokes_downloader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import spacy.cli
+
+    from petasos.scanners.presidio_model import MODEL_MISSING
+
+    missing = tmp_path / "removed-model"
+    monkeypatch.setattr("petasos.scanners.presidio_model.prepared_model", lambda: missing)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a prepared path must never trigger a download")
+
+    monkeypatch.setattr(spacy.cli, "download", refuse)
+    scanner = PresidioScanner(allow_model_download=False)
+    assert (await scanner.scan("ordinary text")).error == MODEL_MISSING

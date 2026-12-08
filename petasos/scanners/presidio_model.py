@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.scanners.model_store import (
     HashMismatch,
+    ModelBusyError,
     UnsafeArchive,
     fetch_verified,
     model_directory,
@@ -189,6 +190,10 @@ def prepare_presidio(
     except KeyboardInterrupt:
         return PrepareResult(
             "interrupted", f"Presidio setup was interrupted; run {retry} again to resume."
+        )
+    except ModelBusyError:
+        return PrepareResult(
+            "busy", f"Another Presidio setup is still running; wait for it and run {retry} again."
         )
     except HashMismatch:
         return PrepareResult(

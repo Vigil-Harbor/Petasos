@@ -283,3 +283,60 @@ async def test_missing_model_is_registered_and_fail_mode_applies(
         )
         assert result.safe is safe
         assert any("model" in (r.error or "") for r in result.scanner_results)
+
+
+def test_busy_setup_is_distinct_from_offline_and_can_retry(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = presidio_model._destination(_release(server))
+    lock = path.with_name(path.name + ".lock")
+    with model_store.model_lock(lock), monkeypatch.context() as scoped:
+        scoped.setattr(
+            presidio_model, "model_lock", lambda path: model_store.model_lock(path, timeout=0.01)
+        )
+        assert _prepare(server).state == "busy"
+        assert not server.ranges
+    assert _prepare(server).ready
+
+
+def test_process_death_before_archive_move_releases_lock_and_resumes(
+    server: Server, model_root: Path
+) -> None:
+    import subprocess
+    import sys
+    import textwrap
+
+    code = textwrap.dedent(
+        """\
+        import os, sys, urllib.request
+        from dataclasses import replace
+        from petasos.scanners import model_store, presidio_model
+        from petasos.scanners.prepare import PrepareContext
+        presidio_model.installed_spacy = lambda: "3.8.18"
+        release = replace(presidio_model.RELEASES[-1], sha256=sys.argv[2])
+        original = os.replace
+        def crash(source, destination):
+            if str(destination).endswith(".whl"):
+                os._exit(77)
+            original(source, destination)
+        model_store.os.replace = crash
+        def transport(request):
+            request.full_url = sys.argv[1]
+            return urllib.request.urlopen(request, timeout=2)
+        presidio_model.prepare_presidio(
+            PrepareContext(), releases=(release,), open_url=transport, validate=lambda path: None
+        )
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, server.url, _release(server).sha256],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 77, result.stdout + result.stderr
+    assert not list(model_root.rglob(".petasos-verified"))
+    assert list(model_root.rglob("*.partial"))
+    server.ranges.clear()
+    assert _prepare(server).ready
+    assert not server.ranges

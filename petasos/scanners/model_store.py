@@ -28,6 +28,10 @@ MAX_ENTRIES = 4096
 _CHUNK = 1024 * 1024
 
 
+class ModelBusyError(TimeoutError):
+    """Another preparation still owns the model lock."""
+
+
 class UnsafeArchive(ValueError):
     """An archive cannot safely be extracted."""
 
@@ -84,7 +88,7 @@ def model_lock(path: Path, *, timeout: float = 30) -> Iterator[None]:
                 if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                     raise
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("another preparation is running") from exc
+                    raise ModelBusyError("another preparation is running") from exc
                 time.sleep(0.1)
         try:
             yield
