@@ -184,8 +184,16 @@ def prepare_presidio(
 
                 shutil.rmtree(path)
             archive = path.with_name(path.name + ".whl")
+            if not archive.is_file():
+                context.say(
+                    "Downloading Presidio's English model, several hundred megabytes. "
+                    "This can take a few minutes."
+                )
             fetch_verified(release.url, release.sha256, archive, open_url=open_url)
             unpack_model(archive, path, release.prefix, release.sha256, validate=validate)
+            # The published directory is the copy that is used; the archive would
+            # only double the space the model takes.
+            archive.unlink(missing_ok=True)
         return PrepareResult("ready", "Presidio's English model is ready.")
     except KeyboardInterrupt:
         return PrepareResult(

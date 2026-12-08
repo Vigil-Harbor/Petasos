@@ -10,10 +10,12 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`
   moves the model cache independently of Python environments.
 - Hermes's `scanner add presidio` prepares the model in the new environment
-  before reporting success. An already-listed scanner runs preparation alone;
-  a setup failure prints the retry command and exits with status 2. Doctor and
+  before reporting success. Adding a scanner that is already listed leaves the
+  list alone, lets Hermes finish an environment an earlier attempt did not
+  build, and runs preparation; a setup failure prints the retry command and exits with status 2. Doctor and
   the Checks panel report missing models with that command. Hermes scans never
   download Presidio's model, and removing its extra keeps the cached model.
+  A download announces itself before it starts.
 
 ### Security
 

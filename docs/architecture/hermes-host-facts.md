@@ -1626,7 +1626,9 @@ The scanner loads the prepared directory and returns two findings with no
 error while a process audit hook denies network access and child processes.
 A declaration change creates a different committed generation, and that new
 process returns the same result. Explicit preparation also reports ready with
-network access denied. An already-listed add exits 0 without rebuilding.
+network access denied. Adding the scanner again exits 0 and leaves the committed generation
+unchanged: asked to rebuild for a dependency list it has already built, Hermes
+builds nothing.
 The model is data shared across generations, rather than a pip-installed model
 package in either environment.
 

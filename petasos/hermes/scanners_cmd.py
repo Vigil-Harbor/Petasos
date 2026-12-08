@@ -71,10 +71,10 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         return str(exc) + "\n", 2
     lines = [edit.summary]
     with use_home(home):
-        if present and not edit.changed:
-            ok = True
-        else:
-            ok, rebuilt = republish()
+        # Also when the list did not change: Hermes builds nothing for a list it
+        # has already built, and an earlier build that failed is tried again.
+        ok, rebuilt = republish()
+        if edit.changed or not ok or not present:
             lines.append(rebuilt)
         if ok and present:
             prepared = prepare_in_runtime(home, spec)

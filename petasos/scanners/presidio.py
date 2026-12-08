@@ -248,15 +248,23 @@ class PresidioScanner:
 
                 from presidio_analyzer.nlp_engine import SpacyNlpEngine
 
-                class PreparedNlpEngine(SpacyNlpEngine):
-                    @staticmethod
-                    def _download_spacy_model_if_needed(model_name: str) -> None:
-                        # A removed cache between the probe and load must never
-                        # turn a path into an instruction to pip-install it.
-                        if not Path(model_name).is_dir():
-                            raise RuntimeError(MODEL_MISSING)
+                directory = str(model)
 
-                nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": str(model)}])
+                class PreparedNlpEngine(SpacyNlpEngine):
+                    # The whole load is replaced, not Presidio's private download
+                    # hook: whatever a Presidio release does for a model that is
+                    # not an installed package, a directory is only ever read.
+                    def load(self) -> None:
+                        import spacy
+
+                        if not Path(directory).is_dir():
+                            raise RuntimeError(MODEL_MISSING)
+                        enable_gpu = getattr(self, "_enable_gpu", None)
+                        if callable(enable_gpu):
+                            enable_gpu()
+                        self.nlp = {"en": spacy.load(directory)}
+
+                nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": directory}])
                 self._analyzer = AnalyzerEngine(nlp_engine=nlp)
             else:
                 self._analyzer = AnalyzerEngine()

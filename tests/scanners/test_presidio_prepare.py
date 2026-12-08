@@ -7,6 +7,7 @@ import hashlib
 import io
 import os
 import socket
+import stat
 import threading
 import urllib.request
 import zipfile
@@ -37,9 +38,11 @@ def _archive(entries: dict[str, bytes]) -> bytes:
     return stream.getvalue()
 
 
+_PREFIX = "en_core_web_lg/en_core_web_lg-3.8.0/"
+
+
 def _model_archive(**extra: bytes) -> bytes:
-    prefix = "en_core_web_lg/en_core_web_lg-3.8.0/"
-    return _archive({prefix + "config.cfg": b"data", prefix + "meta.json": b"{}", **extra})
+    return _archive({_PREFIX + "config.cfg": b"data", _PREFIX + "meta.json": b"{}", **extra})
 
 
 class Server:
@@ -121,6 +124,30 @@ def test_clean_fetch_and_second_run_contacts_nothing(server: Server, model_root:
     assert not list(model_root.rglob("*.py"))
 
 
+def test_a_download_is_announced_before_it_starts_and_a_ready_model_is_quiet(
+    server: Server, model_root: Path
+) -> None:
+    said: list[tuple[str, int]] = []
+
+    def note(sentence: str) -> None:
+        said.append((sentence, len(server.ranges)))
+
+    context = replace(_CONTEXT, notify=note)
+
+    def run() -> PrepareResult:
+        return prepare_presidio(
+            context, releases=(_release(server),), open_url=server.open, validate=lambda path: None
+        )
+
+    assert run().ready
+    assert len(said) == 1
+    sentence, requests_before = said[0]
+    assert "\n" not in sentence
+    assert requests_before == 0
+    assert run().ready
+    assert len(said) == 1
+
+
 def test_cut_connection_resumes(server: Server, model_root: Path) -> None:
     server.cut = True
     result = _prepare(server)
@@ -145,6 +172,64 @@ def test_hostile_paths_are_refused(server: Server, model_root: Path, name: str) 
     assert _prepare(server).state == "unsafe_archive"
     assert not list(model_root.rglob(".petasos-verified"))
     assert not (model_root.parent / "escape").exists()
+
+
+def test_a_link_entry_is_refused(server: Server, model_root: Path) -> None:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as wheel:
+        wheel.writestr(_PREFIX + "config.cfg", b"data")
+        wheel.writestr(_PREFIX + "meta.json", b"{}")
+        link = zipfile.ZipInfo(_PREFIX + "link")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        wheel.writestr(link, "/etc/hosts")
+    server.data = stream.getvalue()
+    assert _prepare(server).state == "unsafe_archive"
+    assert not list(model_root.rglob(".petasos-verified"))
+
+
+def test_names_that_differ_only_by_case_are_refused(server: Server, model_root: Path) -> None:
+    server.data = _model_archive(**{_PREFIX + "CONFIG.cfg": b"other"})
+    assert _prepare(server).state == "unsafe_archive"
+    assert not list(model_root.rglob(".petasos-verified"))
+
+
+@pytest.mark.parametrize("extra", [-40, 0, 500])
+def test_a_partial_that_is_not_this_model_does_not_block_setup_for_good(
+    server: Server, model_root: Path, extra: int
+) -> None:
+    """Shorter than the model, exactly as long, or longer: the next runs recover."""
+    path = presidio_model._destination(_release(server))
+    path.parent.mkdir(parents=True)
+    path.with_name(path.name + ".partial").write_bytes(b"z" * (len(server.data) + extra))
+    first = _prepare(server)
+    assert not first.ready
+    assert not list(model_root.rglob("config.cfg"))
+    assert _prepare(server).ready
+
+
+def test_a_published_model_that_lost_a_file_is_fetched_again(
+    server: Server, model_root: Path
+) -> None:
+    assert _prepare(server).ready
+    path = presidio_model._destination(_release(server))
+    (path / "config.cfg").unlink()
+    assert _prepare(server).ready
+    assert (path / "config.cfg").read_bytes() == b"data"
+    assert server.ranges == [None, None]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating a directory link needs a privilege")
+def test_a_link_where_the_model_belongs_is_not_followed(
+    server: Server, model_root: Path, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep").write_text("kept", encoding="utf-8")
+    path = presidio_model._destination(_release(server))
+    path.parent.mkdir(parents=True)
+    path.symlink_to(elsewhere, target_is_directory=True)
+    assert not _prepare(server).ready
+    assert sorted(item.name for item in elsewhere.iterdir()) == ["keep"]
 
 
 def test_oversize_and_entry_limits(

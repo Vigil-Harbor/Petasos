@@ -216,6 +216,8 @@ def _prepare(args: argparse.Namespace) -> int:
         PrepareContext(
             interactive=sys.stdin.isatty(),
             retry_command=args.retry_command or f"petasos scanner prepare {spec.id}",
+            # Standard output carries the result alone, so a caller can parse it.
+            notify=lambda sentence: print(sentence, file=sys.stderr, flush=True),
         ),
     )
     if args.json:

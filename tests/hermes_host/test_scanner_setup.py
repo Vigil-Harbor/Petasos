@@ -116,10 +116,14 @@ def test_presidio_ready_offline_after_setup_and_second_generation(
             )
             assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
             print("rebuild:", rebuilt.stdout)
-    assert generation_id() != first_generation
+    second_generation = generation_id()
+    assert second_generation != first_generation
     print("generation changed: true")
     repeated = _hermes(sandbox, home, ["petasos", "scanner", "add", "presidio"], extra_env=env)
     assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    # A repeated add asks Hermes again, and Hermes builds nothing for an unchanged list.
+    assert generation_id() == second_generation
+    print("repeated add kept the generation: true")
     # A real prepare child cannot reach the network and still reports ready.
     retry_inner = textwrap.dedent(
         """\

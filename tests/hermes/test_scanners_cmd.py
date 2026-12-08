@@ -158,25 +158,52 @@ def test_install_output_names_the_development_route(
     assert "Dry run" in out
 
 
-def test_presidio_already_listed_runs_prepare_without_rebuild(
+def test_an_already_listed_scanner_keeps_its_list_and_still_gets_its_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The list can name a scanner whose environment never got built.
+
+    An earlier add may have written the list and then failed in the rebuild, so
+    a repeated add has to ask Hermes again before it prepares anything.
+    """
     from petasos.scanners.prepare import PrepareResult
 
     project = _project(tmp_path, "petasos[presidio]==0.4.0")
     before = project.read_bytes()
+    order: list[str] = []
 
     def rebuild() -> tuple[bool, str]:
-        raise AssertionError("already listed must not rebuild")
+        order.append("environment")
+        return True, "New environment ready."
+
+    def prepare(home: Path, spec: object) -> PrepareResult:
+        order.append("prepare")
+        return PrepareResult("ready", "The English model is ready.")
 
     monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
-    monkeypatch.setattr(
-        "petasos.hermes.scanners_cmd.prepare_in_runtime",
-        lambda home, spec: PrepareResult("ready", "The English model is ready."),
-    )
-    code, _ = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.prepare_in_runtime", prepare)
+    code, out = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
     assert code == 0
     assert project.read_bytes() == before
+    assert order == ["environment", "prepare"]
+    assert "The English model is ready." in out
+
+
+def test_a_repeated_add_reports_an_environment_that_still_cannot_be_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _project(tmp_path, "petasos[presidio]==0.4.0")
+
+    def prepare(home: Path, spec: object) -> object:
+        raise AssertionError("nothing to prepare in an environment that was not built")
+
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.republish", lambda: (False, "Hermes could not build it.")
+    )
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.prepare_in_runtime", prepare)
+    code, out = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
+    assert code == 2
+    assert "Hermes could not build it." in out
 
 
 def test_presidio_prepare_failure_returns_two_after_rebuild(

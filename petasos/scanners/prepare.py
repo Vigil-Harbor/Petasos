@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from petasos.scanners.registry import ScannerSpec
 
 
@@ -15,10 +17,17 @@ class PrepareContext:
 
     Terminal input may be used only when ``interactive`` is true. Credentials
     for future steps belong in the process environment, never in this record.
+    ``notify`` receives a sentence before a step that can take minutes.
     """
 
     interactive: bool = False
     retry_command: str = "petasos scanner prepare"
+    notify: Callable[[str], None] | None = None
+
+    def say(self, sentence: str) -> None:
+        """Announce a long step before it starts; silent when nobody listens."""
+        if self.notify is not None:
+            self.notify(sentence)
 
 
 @dataclass(frozen=True, slots=True)

@@ -39,7 +39,9 @@ Downloads are capped at 768 MiB. spaCy loads the staging directory to validate i
 before the verified marker and model directory are published together. Each
 release has an OS file lock (POSIX flock or Windows byte-range locking); process
 exit releases it. Concurrent setup waits up to 30 seconds before reporting that
-another setup is still running. Verified archives remain available for interrupted unpacking.
+another setup is still running. A verified archive is kept until the model directory is published, so an interrupted
+unpacking does not download again, and is removed afterwards. A partial file the
+server cannot continue is discarded, so the next run starts again.
 
 A prepared model is selected by spaCy range, model version and checksum. A Hermes
 composition forbids Presidio's automatic model download even if the prepared

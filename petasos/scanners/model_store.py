@@ -164,11 +164,18 @@ def fetch_verified(
             match = re.fullmatch(
                 r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", "")
             )
-            if not match or int(match[1]) != offset or int(match[2]) < offset:
+            if (
+                not match
+                or int(match[1]) != offset
+                or int(match[2]) < offset
+                or int(match[2]) >= int(match[3])
+            ):
+                # The partial cannot be continued from what this server offers.
+                # Keeping it would fail the same way on every retry.
+                response.close()
+                partial.unlink()
                 raise ConnectionError("invalid resume response")
             total = int(match[3])
-            if int(match[2]) >= total:
-                raise ConnectionError("invalid resume response")
         elif response.status == 200:
             offset = 0
             total = int(response.headers.get("Content-Length", "0"))
