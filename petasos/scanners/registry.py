@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.model import Direction, Scanner
+    from petasos.scanners.prepare import PrepareContext, PrepareResult
 
 Capability = Literal["injection", "pii", "code"]
 """What an optional backend reports. The syntactic scanner is separate."""
@@ -134,6 +135,7 @@ class ScannerSpec:
     default_enabled: Enabled
     build: Callable[[Any, BuildContext], Scanner]
     purpose: str = ""
+    prepare: Callable[[PrepareContext], PrepareResult] | None = None
 
 
 @dataclass(frozen=True, slots=True)

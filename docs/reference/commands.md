@@ -189,17 +189,33 @@ options:
 Add or remove one scanner's packages in the environment Hermes runs.
 
 ```text
-usage: petasos scanner [-h] {add,remove} ...
+usage: petasos scanner [-h] {prepare,add,remove} ...
 
 positional arguments:
-  {add,remove}
-    add         Install one scanner's packages. Example: petasos scanner add
-                prompt_guard
-    remove      Remove one scanner's packages. Example: petasos scanner remove
-                prompt_guard
+  {prepare,add,remove}
+    prepare             Prepare an installed scanner for use in this Python environment.
+    add                 Install one scanner's packages. Example: petasos scanner add
+                        prompt_guard
+    remove              Remove one scanner's packages. Example: petasos scanner remove
+                        prompt_guard
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help            show this help message and exit
+```
+
+## `petasos scanner prepare`
+
+Prepare an installed scanner for use in this Python environment.
+
+```text
+usage: petasos scanner prepare [-h] [--json] name
+
+positional arguments:
+  name        Scanner name, for example presidio.
+
+options:
+  -h, --help  show this help message and exit
+  --json      Print setup state as JSON.
 ```
 
 ## `petasos scanner add`
@@ -409,17 +425,33 @@ options:
 Add or remove one scanner's packages in the environment Hermes runs.
 
 ```text
-usage: hermes petasos scanner [-h] {add,remove} ...
+usage: hermes petasos scanner [-h] {prepare,add,remove} ...
 
 positional arguments:
-  {add,remove}
-    add         Install one scanner's packages. Example: hermes petasos scanner add
-                prompt_guard
-    remove      Remove one scanner's packages. Example: hermes petasos scanner remove
-                prompt_guard
+  {prepare,add,remove}
+    prepare             Prepare an installed scanner for use in this Python environment.
+    add                 Install one scanner's packages. Example: hermes petasos scanner
+                        add prompt_guard
+    remove              Remove one scanner's packages. Example: hermes petasos scanner
+                        remove prompt_guard
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help            show this help message and exit
+```
+
+## `hermes petasos scanner prepare`
+
+Prepare an installed scanner for use in this Python environment.
+
+```text
+usage: hermes petasos scanner prepare [-h] [--json] name
+
+positional arguments:
+  name        Scanner name, for example presidio.
+
+options:
+  -h, --help  show this help message and exit
+  --json      Print setup state as JSON.
 ```
 
 ## `hermes petasos scanner add`
