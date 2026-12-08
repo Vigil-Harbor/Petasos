@@ -14,6 +14,7 @@ from petasos.hermes.dependencies import set_extra
 from petasos.hermes.doctor_support import use_home
 from petasos.hermes.environment import republish
 from petasos.hermes.invocation import command
+from petasos.hermes.scanner_setup import prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.scanners.registry import REGISTRY, spec_for
 
@@ -28,11 +29,6 @@ _AFTER = {
         "several minutes. The first time the check runs it downloads the model, about "
         "1.1 GB. That download needs a Hugging Face token, and the model terms have to "
         "be accepted once."
-    ),
-    "presidio": (
-        "The packages are a few hundred megabytes. The English language model is about "
-        "425 MB and is fetched the first time Presidio needs it, if it is not already "
-        "on disk."
     ),
     "semgrep": (
         "The helper package is small. The Semgrep program itself is separate and is "
@@ -73,12 +69,18 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         edit = set_extra(project, spec.extra, label=spec.label, present=present, home=home)
     except ValueError as exc:
         return str(exc) + "\n", 2
+    lines = [edit.summary]
     with use_home(home):
-        ok, rebuilt = republish()
-    lines = [
-        edit.summary,
-        rebuilt,
-    ]
+        if present and not edit.changed:
+            ok = True
+        else:
+            ok, rebuilt = republish()
+            lines.append(rebuilt)
+        if ok and present:
+            prepared = prepare_in_runtime(home, spec)
+            lines.append(prepared.sentence)
+            if not prepared.ready:
+                return "\n".join(lines) + "\n", 2
     if ok:
         lines.append(_follow(spec, present=present))
     else:

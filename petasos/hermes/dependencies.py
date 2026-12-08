@@ -78,6 +78,8 @@ def set_extra(
             if extra in extras
             else f"{label} was not in the plugin's dependency list."
         )
+    if wanted == list(extras):
+        return DependencyEdit(changed=False, extras=extras, summary=summary)
     specs[index] = _join(name, wanted, specifier)
     replacement = "dependencies = [" + ", ".join(json.dumps(item) for item in specs) + "]"
     updated = text[: matches[0].start()] + replacement + text[matches[0].end() :]

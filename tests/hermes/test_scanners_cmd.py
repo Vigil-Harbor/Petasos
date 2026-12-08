@@ -156,3 +156,80 @@ def test_install_output_names_the_development_route(
     assert wheel_filename() in out
     assert "released" in out
     assert "Dry run" in out
+
+
+def test_presidio_already_listed_runs_prepare_without_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from petasos.scanners.prepare import PrepareResult
+
+    project = _project(tmp_path, "petasos[presidio]==0.4.0")
+    before = project.read_bytes()
+
+    def rebuild() -> tuple[bool, str]:
+        raise AssertionError("already listed must not rebuild")
+
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult("ready", "The English model is ready."),
+    )
+    code, _ = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
+    assert code == 0
+    assert project.read_bytes() == before
+
+
+def test_presidio_prepare_failure_returns_two_after_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from petasos.scanners.prepare import PrepareResult
+
+    _project(tmp_path)
+    rebuilt = False
+
+    def rebuild() -> tuple[bool, str]:
+        nonlocal rebuilt
+        rebuilt = True
+        return True, "New environment ready."
+
+    def prepare(home: Path, spec: object) -> PrepareResult:
+        assert rebuilt
+        return PrepareResult("offline", "Connect to the network and run scanner add presidio.")
+
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.prepare_in_runtime", prepare)
+    code, out = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
+    assert code == 2
+    assert "network" in out
+    assert "Restart Hermes" not in out
+
+
+def test_runtime_prepare_uses_new_python_and_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import subprocess
+
+    from petasos.hermes.environment import Runtime
+    from petasos.hermes.scanner_setup import prepare_in_runtime
+    from petasos.scanners.registry import spec_for
+
+    python = tmp_path / "new python"
+    monkeypatch.setattr(
+        "petasos.hermes.scanner_setup.runtime_python", lambda home: Runtime(python)
+    )
+
+    def child(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert argv[0] == str(python)
+        assert argv[1:7] == ["-I", "-m", "petasos", "scanner", "prepare", "presidio"]
+        assert "future-private-token" not in argv
+        env = kwargs["env"]
+        assert isinstance(env, dict) and env["HF_TOKEN"] == "future-private-token"
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps({"state": "ready", "sentence": "Presidio is ready."})
+        )
+
+    monkeypatch.setattr("petasos.hermes.scanner_setup.subprocess.run", child)
+    spec = spec_for("presidio")
+    assert spec is not None
+    assert prepare_in_runtime(tmp_path, spec, env={"HF_TOKEN": "future-private-token"}).ready
