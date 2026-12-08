@@ -8,6 +8,7 @@ import io
 import os
 import socket
 import stat
+import sys
 import threading
 import urllib.request
 import zipfile
@@ -166,7 +167,9 @@ def test_hash_mismatch_leaves_nothing_loadable(server: Server, model_root: Path)
     assert not list(model_root.rglob("config.cfg"))
 
 
-@pytest.mark.parametrize("name", ["../escape", "/escape", "C:/escape", "a\\escape"])
+# zipfile on Windows turns a backslash into a slash, so the backslash case also
+# climbs out: one rule or the other refuses it on every platform.
+@pytest.mark.parametrize("name", ["../escape", "/escape", "C:/escape", "..\\escape"])
 def test_hostile_paths_are_refused(server: Server, model_root: Path, name: str) -> None:
     server.data = _model_archive(**{name: b"hostile"})
     assert _prepare(server).state == "unsafe_archive"
@@ -218,7 +221,6 @@ def test_a_published_model_that_lost_a_file_is_fetched_again(
     assert server.ranges == [None, None]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="creating a directory link needs a privilege")
 def test_a_link_where_the_model_belongs_is_not_followed(
     server: Server, model_root: Path, tmp_path: Path
 ) -> None:
@@ -227,7 +229,13 @@ def test_a_link_where_the_model_belongs_is_not_followed(
     (elsewhere / "keep").write_text("kept", encoding="utf-8")
     path = presidio_model._destination(_release(server))
     path.parent.mkdir(parents=True)
-    path.symlink_to(elsewhere, target_is_directory=True)
+    if sys.platform == "win32":
+        import _winapi
+
+        # A junction needs no privilege; a symbolic link does.
+        _winapi.CreateJunction(str(elsewhere), str(path))
+    else:
+        path.symlink_to(elsewhere, target_is_directory=True)
     assert not _prepare(server).ready
     assert sorted(item.name for item in elsewhere.iterdir()) == ["keep"]
 

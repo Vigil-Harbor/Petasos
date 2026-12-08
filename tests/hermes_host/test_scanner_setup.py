@@ -33,10 +33,15 @@ _SCAN = textwrap.dedent(
             raise OSError("network disabled for the scan proof")
         if event in {"subprocess.Popen", "os.system"}:
             raise AssertionError("scan attempted a child process")
+    # Windows opens a local socket pair for an event loop; the scan is what
+    # must stay off the network, so the loop exists before the block.
+    loop = asyncio.new_event_loop()
     sys.addaudithook(offline)
     composition = compose(PetasosConfig(), BuildContext(), registry=host_registry(REGISTRY))
     scanner = next(s for s in composition.scanners if s.name == "presidio")
-    result = asyncio.run(scanner.scan("Email alice@example.com or call 212-555-1234."))
+    result = loop.run_until_complete(
+        scanner.scan("Email alice@example.com or call 212-555-1234.")
+    )
     assert result.error is None, result.error
     assert result.findings
     path = prepared_model()

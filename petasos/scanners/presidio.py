@@ -267,7 +267,11 @@ class PresidioScanner:
                 nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": directory}])
                 self._analyzer = AnalyzerEngine(nlp_engine=nlp)
             else:
-                self._analyzer = AnalyzerEngine()
+                try:
+                    self._analyzer = AnalyzerEngine()
+                except SystemExit as exc:
+                    # spaCy's downloader ends the process when its installer fails.
+                    raise RuntimeError("spaCy model download did not complete") from exc
             self._anonymizer = AnonymizerEngine()  # type: ignore[no-untyped-call]
             self._anonymizer.add_anonymizer(_make_hmac_operator_class())
             self._loaded = True

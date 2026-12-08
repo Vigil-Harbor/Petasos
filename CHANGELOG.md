@@ -66,6 +66,9 @@ Found by an outside review of the redesign before release.
 
 ### Fixed
 
+- Outside Hermes, a Presidio scan whose model download fails in spaCy's
+  installer returns a scan error naming `petasos scanner prepare presidio`.
+  It used to end the whole process.
 - Try it previews a Hermes command that changes a guardrail the same way the
   live plugin does. `hermes plugins disable petasos` asks under
   `tools.self_change: approve` and is blocked under `never`. The preview
