@@ -39,6 +39,7 @@ _NON_SCANNER_EXTRAS = frozenset({"all", "dev"})
 _REAL_BACKEND_TESTS = {
     "presidio": {
         "tests/scanners/test_presidio.py",
+        "tests/scanners/test_presidio_prepare.py",
         "tests/scanners/test_presidio_entities.py",
         "tests/config/test_presidio_validation.py",
         "tests/pipeline/test_presidio_entities.py",

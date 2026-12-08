@@ -357,7 +357,7 @@ def _scanner_parser(sub: Any) -> None:
     for name, help_text in (
         (
             "add",
-            "Install one scanner's packages. "
+            "Install and prepare one scanner for use after a restart. "
             f"Example: {advice_command('scanner add prompt_guard')}",
         ),
         (

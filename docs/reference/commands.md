@@ -194,8 +194,8 @@ usage: petasos scanner [-h] {prepare,add,remove} ...
 positional arguments:
   {prepare,add,remove}
     prepare             Prepare an installed scanner for use in this Python environment.
-    add                 Install one scanner's packages. Example: petasos scanner add
-                        prompt_guard
+    add                 Install and prepare one scanner for use after a restart.
+                        Example: petasos scanner add prompt_guard
     remove              Remove one scanner's packages. Example: petasos scanner remove
                         prompt_guard
 
@@ -220,12 +220,13 @@ options:
 
 ## `petasos scanner add`
 
-Install one scanner's packages. Example: petasos scanner add prompt_guard
+Install and prepare one scanner for use after a restart. Example: petasos scanner add prompt_guard
 
 ```text
 usage: petasos scanner add [-h] [--home HOME] [--profile PROFILE] name
 
-Install one scanner's packages. Example: petasos scanner add prompt_guard
+Install and prepare one scanner for use after a restart. Example: petasos scanner add
+prompt_guard
 
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.
@@ -430,8 +431,8 @@ usage: hermes petasos scanner [-h] {prepare,add,remove} ...
 positional arguments:
   {prepare,add,remove}
     prepare             Prepare an installed scanner for use in this Python environment.
-    add                 Install one scanner's packages. Example: hermes petasos scanner
-                        add prompt_guard
+    add                 Install and prepare one scanner for use after a restart.
+                        Example: hermes petasos scanner add prompt_guard
     remove              Remove one scanner's packages. Example: hermes petasos scanner
                         remove prompt_guard
 
@@ -456,12 +457,13 @@ options:
 
 ## `hermes petasos scanner add`
 
-Install one scanner's packages. Example: hermes petasos scanner add prompt_guard
+Install and prepare one scanner for use after a restart. Example: hermes petasos scanner add prompt_guard
 
 ```text
 usage: hermes petasos scanner add [-h] [--home HOME] [--profile PROFILE] name
 
-Install one scanner's packages. Example: hermes petasos scanner add prompt_guard
+Install and prepare one scanner for use after a restart. Example: hermes petasos scanner
+add prompt_guard
 
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.
