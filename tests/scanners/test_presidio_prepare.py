@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import json
 import os
 import socket
 import stat
@@ -25,10 +26,12 @@ from petasos.scanners.prepare import PrepareContext, PrepareResult
 from petasos.scanners.presidio_model import ModelRelease, prepare_presidio
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 _CONTEXT = PrepareContext(retry_command="petasos scanner prepare presidio")
+# The test server is on loopback; a proxy in the environment must not get the request.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _archive(entries: dict[str, bytes]) -> bytes:
@@ -55,7 +58,7 @@ class Server:
 
     def open(self, request: urllib.request.Request) -> Any:
         request.full_url = self.url
-        return urllib.request.urlopen(request, timeout=2)
+        return _DIRECT.open(request, timeout=2)
 
 
 @pytest.fixture
@@ -108,12 +111,21 @@ def _release(server: Server) -> ModelRelease:
     return replace(presidio_model.RELEASES[-1], sha256=hashlib.sha256(server.data).hexdigest())
 
 
-def _prepare(server: Server, release: ModelRelease | None = None) -> PrepareResult:
+def _loads(path: Path) -> None:
+    return None
+
+
+def _prepare(
+    server: Server,
+    release: ModelRelease | None = None,
+    *,
+    validate: Callable[[Path], None] = _loads,
+) -> PrepareResult:
     return prepare_presidio(
         _CONTEXT,
         releases=(_release(server) if release is None else release,),
         open_url=server.open,
-        validate=lambda path: None,
+        validate=validate,
     )
 
 
@@ -219,6 +231,87 @@ def test_a_published_model_that_lost_a_file_is_fetched_again(
     assert _prepare(server).ready
     assert (path / "config.cfg").read_bytes() == b"data"
     assert server.ranges == [None, None]
+
+
+def test_a_published_model_that_no_longer_loads_is_fetched_again(
+    server: Server, model_root: Path
+) -> None:
+    assert _prepare(server).ready
+    path = presidio_model._destination(_release(server))
+    (path / "meta.json").write_bytes(b"{")
+
+    def parses(directory: Path) -> None:
+        json.loads((directory / "meta.json").read_bytes())
+
+    assert _prepare(server, validate=parses).ready
+    assert (path / "meta.json").read_bytes() == b"{}"
+    assert server.ranges == [None, None]
+
+
+def test_an_archive_left_beside_a_published_model_is_removed(
+    server: Server, model_root: Path
+) -> None:
+    assert _prepare(server).ready
+    path = presidio_model._destination(_release(server))
+    archive = path.with_name(path.name + ".whl")
+    archive.write_bytes(server.data)
+    assert _prepare(server).ready
+    assert not archive.exists()
+    assert server.ranges == [None]
+
+
+def test_a_cached_archive_over_the_size_limit_is_dropped_without_being_read(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = presidio_model._destination(_release(server))
+    path.parent.mkdir(parents=True)
+    archive = path.with_name(path.name + ".whl")
+    archive.write_bytes(server.data)
+    release = _release(server)
+    monkeypatch.setattr(model_store, "MAX_DOWNLOAD_BYTES", len(server.data) - 1)
+
+    def read(_path: Path) -> str:
+        raise AssertionError("an oversize file was hashed")
+
+    monkeypatch.setattr(model_store, "sha256", read)
+    assert _prepare(server, release).state == "unsafe_archive"
+    assert not archive.exists()
+
+
+def test_a_download_sent_away_from_https_has_its_own_state(
+    server: Server, model_root: Path
+) -> None:
+    def production(request: urllib.request.Request) -> Any:
+        request.full_url = server.url
+        return model_store.open_https(request)
+
+    result = prepare_presidio(
+        _CONTEXT, releases=(_release(server),), open_url=production, validate=_loads
+    )
+    assert result.state == "insecure_download"
+    assert server.ranges == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="creating a link needs a privilege")
+def test_a_model_directory_that_cannot_be_resolved_is_a_storage_problem(
+    server: Server, model_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a").symlink_to(tmp_path / "b")
+    (tmp_path / "b").symlink_to(tmp_path / "a")
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(tmp_path / "a" / "models"))
+    assert presidio_model.prepared_model() is None
+    assert _prepare(server).state == "storage_error"
+    assert server.ranges == []
+
+
+def test_build_context_keeps_its_positional_order() -> None:
+    from petasos.scanners.registry import BuildContext
+
+    owner, key = object(), object()
+    context = BuildContext(owner, key)
+    assert context.semgrep_lifecycle is owner
+    assert context.semgrep_scheduling_key is key
+    assert context.allow_model_download is True
 
 
 def test_a_link_where_the_model_belongs_is_not_followed(
@@ -415,7 +508,8 @@ def test_process_death_before_archive_move_releases_lock_and_resumes(
         model_store.os.replace = crash
         def transport(request):
             request.full_url = sys.argv[1]
-            return urllib.request.urlopen(request, timeout=2)
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            return direct.open(request, timeout=2)
         presidio_model.prepare_presidio(
             PrepareContext(), releases=(release,), open_url=transport, validate=lambda path: None
         )

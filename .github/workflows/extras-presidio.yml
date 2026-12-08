@@ -44,12 +44,13 @@ jobs:
         python-version: ["3.11", "3.14"]
     env:
       PETASOS_REQUIRE_PRESIDIO: "1"
-      PETASOS_MODEL_DIR: ${{ runner.temp }}/petasos-models
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[presidio,dev]"
+      # The runner context is not available in job-level env.
+      - run: echo "PETASOS_MODEL_DIR=$RUNNER_TEMP/petasos-models" >> "$GITHUB_ENV"
       - run: python -m petasos scanner prepare presidio
       - run: pytest tests/scanners/test_presidio_entities.py tests/scanners/test_presidio.py tests/scanners/test_presidio_prepare.py tests/config/test_presidio_validation.py tests/pipeline/test_presidio_entities.py -v --tb=short

@@ -43,6 +43,10 @@ another setup is still running. A verified archive is kept until the model direc
 unpacking does not download again, and is removed afterwards. A partial file the
 server cannot continue is discarded, so the next run starts again.
 
+Running the step again load-tests a model that is already published. A model
+that no longer loads is removed and fetched again, so the command that doctor
+names as the fix repairs a damaged copy.
+
 A prepared model is selected by spaCy range, model version and checksum. A Hermes
 composition forbids Presidio's automatic model download even if the prepared
 path disappears between the availability probe and load. A plain library

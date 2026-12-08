@@ -114,9 +114,9 @@ class BuildContext:
     ``compose`` registers an ``UnavailableScanner`` in its place.
     """
 
-    allow_model_download: bool = True
     semgrep_lifecycle: object | None = None
     semgrep_scheduling_key: object | None = None
+    allow_model_download: bool = True
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,6 +6,7 @@ import errno
 import http.client
 import importlib.metadata
 import re
+import shutil
 import urllib.error
 import zipfile
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.scanners.model_store import (
     HashMismatch,
+    InsecureDownload,
     ModelBusyError,
     UnsafeArchive,
     fetch_verified,
@@ -151,6 +153,16 @@ def _validate_model(path: Path) -> None:
     spacy.load(path)
 
 
+def _loads(path: Path, validate: Callable[[Path], None]) -> bool:
+    # A published model can be damaged later; the files being present is not
+    # enough for the command that is offered as the repair to say "ready".
+    try:
+        validate(path)
+    except Exception:
+        return False
+    return True
+
+
 def prepare_presidio(
     context: PrepareContext,
     *,
@@ -173,17 +185,17 @@ def prepare_presidio(
             f"No verified English model is listed for spaCy {version}; "
             f"update Petasos, then run {retry} again.",
         )
-    path = _destination(release)
     try:
+        path = _destination(release)
         with model_lock(path.with_name(path.name + ".lock")):
-            if _complete(path, release):
+            archive = path.with_name(path.name + ".whl")
+            if _complete(path, release) and _loads(path, validate):
+                # Left behind when a setup stopped between publishing and cleanup.
+                archive.unlink(missing_ok=True)
                 return PrepareResult("ready", "Presidio's English model is ready.")
             if path.exists():
-                # Never load or merge a partial directory from an interrupted setup.
-                import shutil
-
+                # Never load or merge a directory that is partial or does not load.
                 shutil.rmtree(path)
-            archive = path.with_name(path.name + ".whl")
             if not archive.is_file():
                 context.say(
                     "Downloading Presidio's English model, several hundred megabytes. "
@@ -202,6 +214,12 @@ def prepare_presidio(
     except ModelBusyError:
         return PrepareResult(
             "busy", f"Another Presidio setup is still running; wait for it and run {retry} again."
+        )
+    except InsecureDownload:
+        return PrepareResult(
+            "insecure_download",
+            "The English model download was sent somewhere that is not HTTPS; "
+            f"check the proxy settings and run {retry} again.",
         )
     except HashMismatch:
         return PrepareResult(

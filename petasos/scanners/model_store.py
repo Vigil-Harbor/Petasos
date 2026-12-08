@@ -54,7 +54,11 @@ def model_directory(
     env = os.environ if environ is None else environ
     override = env.get("PETASOS_MODEL_DIR", "")
     if override:
-        return Path(override).expanduser().resolve()
+        try:
+            return Path(override).expanduser().resolve()
+        except RuntimeError as exc:
+            # A link loop, before Python 3.13, or no home directory for "~".
+            raise OSError(errno.ELOOP, "model directory cannot be resolved") from exc
     user = Path.home() if home is None else home
     if (os.name if platform is None else platform) == "nt":
         local = env.get("LOCALAPPDATA", "")
@@ -100,19 +104,23 @@ def model_lock(path: Path, *, timeout: float = 30) -> Iterator[None]:
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+class InsecureDownload(ValueError):
+    """The download, or a redirect of it, is not HTTPS."""
+
+
 class _HTTPSRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
     ) -> urllib.request.Request | None:
         if urllib.parse.urlsplit(newurl).scheme != "https":
-            raise ValueError("model redirects must use HTTPS")
+            raise InsecureDownload("model redirects must use HTTPS")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def open_https(request: urllib.request.Request) -> Any:
     """Open HTTPS with proxy environment support and bounded socket waits."""
     if urllib.parse.urlsplit(request.full_url).scheme != "https":
-        raise ValueError("model downloads must use HTTPS")
+        raise InsecureDownload("model downloads must use HTTPS")
     return urllib.request.build_opener(_HTTPSRedirect()).open(request, timeout=30)
 
 
@@ -134,19 +142,20 @@ def fetch_verified(
     The caller holds the model lock. Injected transports are used by tests with
     loopback HTTP servers; the production transport refuses HTTP and downgrades.
     """
+    # A file over the limit cannot be the model; it is not read to find that out.
     if archive.is_file():
-        if sha256(archive) == digest:
+        if archive.stat().st_size <= MAX_DOWNLOAD_BYTES and sha256(archive) == digest:
             return
         archive.unlink()
     partial = archive.with_suffix(".partial")
     offset = partial.stat().st_size if partial.exists() else 0
+    if offset > MAX_DOWNLOAD_BYTES:
+        partial.unlink()
+        offset = 0
     # A crash can leave all the bytes but no rename. Finish without a request.
     if offset and sha256(partial) == digest:
         os.replace(partial, archive)
         return
-    if offset > MAX_DOWNLOAD_BYTES:
-        partial.unlink()
-        offset = 0
     headers = {"Accept-Encoding": "identity"}
     if offset:
         headers["Range"] = f"bytes={offset}-"
