@@ -34,7 +34,9 @@ if _presidio_available:
     try:
         import spacy
 
-        spacy.load("en_core_web_lg")
+        from petasos.scanners.presidio_model import prepared_model
+
+        spacy.load(prepared_model() or "en_core_web_lg")
         _spacy_model_available = True
     except (ImportError, OSError):
         pass
@@ -633,3 +635,39 @@ def test_a_retryable_load_is_retried_and_a_crash_is_raised(
     scanner._ensure_loaded()
     assert scanner._load_error is None
     assert scanner._loaded is True
+
+
+@requires_presidio
+async def test_prepared_directory_runs_without_network_or_child_processes() -> None:
+    """The explicit prepare path works with network and pip unavailable."""
+    import subprocess
+    import sys
+    import textwrap
+
+    from petasos.scanners.presidio_model import prepared_model
+
+    assert prepared_model() is not None, "run petasos scanner prepare presidio"
+    code = textwrap.dedent(
+        """\
+        import asyncio, sys
+        import presidio_analyzer, presidio_anonymizer
+        from petasos.scanners.presidio import PresidioScanner
+        from petasos.scanners.presidio_model import prepared_model
+        def offline(event, args):
+            if event in {"socket.connect", "socket.getaddrinfo"}:
+                raise OSError("network disabled for the scan proof")
+            if event in {"subprocess.Popen", "os.system"}:
+                raise AssertionError("scan attempted a child process")
+        sys.addaudithook(offline)
+        scanner = PresidioScanner(allow_model_download=False)
+        result = asyncio.run(scanner.scan("Email alice@example.com or call 212-555-1234."))
+        assert result.error is None, result.error
+        assert result.findings
+        assert scanner._analyzer.nlp_engine.models[0]["model_name"] == str(prepared_model())
+        print("prepared model: scan succeeded without network or child processes")
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

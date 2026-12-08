@@ -1,0 +1,285 @@
+"""Real download/resume/extraction against a small loopback HTTP archive."""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import io
+import os
+import socket
+import threading
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any, Literal
+
+import pytest
+
+from petasos.scanners import model_store, presidio_model
+from petasos.scanners.model_store import model_directory
+from petasos.scanners.prepare import PrepareContext, PrepareResult
+from petasos.scanners.presidio_model import ModelRelease, prepare_presidio
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+_CONTEXT = PrepareContext(retry_command="petasos scanner prepare presidio")
+
+
+def _archive(entries: dict[str, bytes]) -> bytes:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as wheel:
+        for name, data in entries.items():
+            wheel.writestr(name, data)
+    return stream.getvalue()
+
+
+def _model_archive(**extra: bytes) -> bytes:
+    prefix = "en_core_web_lg/en_core_web_lg-3.8.0/"
+    return _archive({prefix + "config.cfg": b"data", prefix + "meta.json": b"{}", **extra})
+
+
+class Server:
+    def __init__(self) -> None:
+        self.data = _model_archive()
+        self.ranges: list[str | None] = []
+        self.cut = False
+        self.url = ""
+
+    def open(self, request: urllib.request.Request) -> Any:
+        request.full_url = self.url
+        return urllib.request.urlopen(request, timeout=2)
+
+
+@pytest.fixture
+def server() -> Iterator[Server]:
+    state = Server()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requested = self.headers.get("Range")
+            state.ranges.append(requested)
+            start = int(requested.removeprefix("bytes=").removesuffix("-")) if requested else 0
+            self.send_response(206 if start else 200)
+            remaining = state.data[start:]
+            self.send_header("Content-Length", str(len(remaining)))
+            if start:
+                self.send_header(
+                    "Content-Range", f"bytes {start}-{len(state.data) - 1}/{len(state.data)}"
+                )
+            self.end_headers()
+            if state.cut:
+                self.wfile.write(remaining[:100])
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_RDWR)
+            else:
+                self.wfile.write(remaining)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    state.url = f"http://127.0.0.1:{httpd.server_port}/model.whl"
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield state
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()
+
+
+@pytest.fixture
+def model_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(presidio_model, "installed_spacy", lambda: "3.8.18")
+    return tmp_path / "models"
+
+
+def _release(server: Server) -> ModelRelease:
+    return replace(presidio_model.RELEASES[-1], sha256=hashlib.sha256(server.data).hexdigest())
+
+
+def _prepare(server: Server, release: ModelRelease | None = None) -> PrepareResult:
+    return prepare_presidio(
+        _CONTEXT,
+        releases=(_release(server) if release is None else release,),
+        open_url=server.open,
+        validate=lambda path: None,
+    )
+
+
+def test_clean_fetch_and_second_run_contacts_nothing(server: Server, model_root: Path) -> None:
+    assert _prepare(server).ready
+    assert _prepare(server).ready
+    assert server.ranges == [None]
+    assert list(model_root.rglob(".petasos-verified"))
+    assert not list(model_root.rglob("*.py"))
+
+
+def test_cut_connection_resumes(server: Server, model_root: Path) -> None:
+    server.cut = True
+    result = _prepare(server)
+    assert result.state == "offline"
+    assert not list(model_root.rglob(".petasos-verified"))
+    server.cut = False
+    assert _prepare(server).ready
+    assert server.ranges == [None, "bytes=100-"]
+
+
+def test_hash_mismatch_leaves_nothing_loadable(server: Server, model_root: Path) -> None:
+    result = _prepare(server, replace(_release(server), sha256="0" * 64))
+    assert result.state == "hash_mismatch"
+    assert not list(model_root.rglob(".petasos-verified"))
+    assert not list(model_root.rglob("*.partial"))
+    assert not list(model_root.rglob("config.cfg"))
+
+
+@pytest.mark.parametrize("name", ["../escape", "/escape", "C:/escape", "a\\escape"])
+def test_hostile_paths_are_refused(server: Server, model_root: Path, name: str) -> None:
+    server.data = _model_archive(**{name: b"hostile"})
+    assert _prepare(server).state == "unsafe_archive"
+    assert not list(model_root.rglob(".petasos-verified"))
+    assert not (model_root.parent / "escape").exists()
+
+
+def test_oversize_and_entry_limits(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(model_store, "MAX_UNPACK_BYTES", 1)
+    assert _prepare(server).state == "unsafe_archive"
+    monkeypatch.setattr(model_store, "MAX_UNPACK_BYTES", 100000)
+    monkeypatch.setattr(model_store, "MAX_ENTRIES", 1)
+    assert _prepare(server).state == "unsafe_archive"
+    monkeypatch.setattr(model_store, "MAX_ENTRIES", 10)
+    assert _prepare(server).ready
+
+
+def test_no_table_entry_downloads_nothing(server: Server, model_root: Path) -> None:
+    result = prepare_presidio(_CONTEXT, releases=(), open_url=server.open)
+    assert result.state == "unsupported_version"
+    assert not server.ranges
+    assert not list(model_root.rglob(".petasos-verified"))
+
+
+def test_concurrent_prepares_publish_once(server: Server, model_root: Path) -> None:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: _prepare(server), range(2)))
+    assert all(r.ready for r in results)
+    assert server.ranges == [None]
+    assert len(list(model_root.rglob(".petasos-verified"))) == 1
+
+
+@pytest.mark.parametrize("publication", ["archive", "directory"])
+def test_crash_before_publication_resumes_without_network(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch, publication: str
+) -> None:
+    original = os.replace
+
+    def crash(source: Path, destination: Path) -> None:
+        if (publication == "archive" and destination.suffix == ".whl") or (
+            publication == "directory" and source.is_dir()
+        ):
+            raise KeyboardInterrupt
+        original(source, destination)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr("petasos.scanners.model_store.os.replace", crash)
+        assert _prepare(server).state == "interrupted"
+    assert not list(model_root.rglob(".petasos-verified"))
+    assert _prepare(server).ready
+    assert server.ranges == [None]
+
+
+def test_disk_full_has_own_state(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*args: Any, **kwargs: Any) -> None:
+        raise OSError(errno.ENOSPC, "synthetic disk exhaustion")
+
+    monkeypatch.setattr(presidio_model, "fetch_verified", full)
+    assert _prepare(server).state == "disk_full"
+
+
+def test_model_directory_platform_forms(tmp_path: Path) -> None:
+    assert model_directory(platform="posix", home=tmp_path, environ={}) == (
+        tmp_path / ".cache" / "petasos" / "models"
+    )
+    assert model_directory(platform="nt", home=tmp_path, environ={}) == (
+        tmp_path / "AppData" / "Local" / "petasos" / "models"
+    )
+    assert (
+        model_directory(
+            platform="nt", home=tmp_path, environ={"LOCALAPPDATA": str(tmp_path / "local")}
+        )
+        == tmp_path / "local" / "petasos" / "models"
+    )
+    assert model_directory(environ={"PETASOS_MODEL_DIR": str(tmp_path / "override")}) == (
+        tmp_path / "override"
+    )
+
+
+def test_https_only_and_redirect_downgrade_refused() -> None:
+    with pytest.raises(ValueError, match="HTTPS"):
+        model_store.open_https(urllib.request.Request("http://example.test/model"))
+    with pytest.raises(ValueError, match="HTTPS"):
+        model_store._HTTPSRedirect().redirect_request(
+            None, None, 302, "found", {}, "http://example.test/model"
+        )
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("3.4.4", "3.4.1"),
+        ("3.7.1", "3.7.0"),
+        ("3.7.2", "3.7.1"),
+        ("3.8.18", "3.8.0"),
+        ("3.9.0", None),
+        ("3.8.0rc1", None),
+    ],
+)
+def test_model_range(version: str, expected: str | None) -> None:
+    release = presidio_model.release_for(version)
+    assert (release.version if release else None) == expected
+
+
+async def test_missing_model_is_registered_and_fail_mode_applies(
+    model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from petasos.config.sections import PetasosConfig
+    from petasos.pipeline import Pipeline
+    from petasos.scanners import presidio
+    from petasos.scanners.registry import BuildContext, compose
+
+    # Package presence is a probe seam; the scanner and pipeline are real.
+    monkeypatch.setattr(presidio, "_REQUIRED_PACKAGES", ())
+    monkeypatch.setattr(presidio_model, "prepared_model", lambda: None)
+    config = PetasosConfig()
+    scanners = replace(
+        config.scanners, prompt_guard=replace(config.scanners.prompt_guard, enabled="off")
+    )
+    cases: tuple[tuple[Literal["open", "degraded", "closed"], bool], ...] = (
+        ("open", True),
+        ("degraded", False),
+        ("closed", False),
+    )
+    for mode, safe in cases:
+        configured = replace(config, scanners=scanners, fail_mode=mode)
+        composition = compose(configured, BuildContext(allow_model_download=False))
+        status = next(s for s in composition.statuses if s.id == "presidio")
+        assert status.state == "unavailable"
+        assert not status.missing  # installed, never the quietly absent case
+        scanner = next(s for s in composition.scanners if s.name == "presidio")
+        assert isinstance(scanner, presidio.PresidioScanner)
+        result = await Pipeline(composition.scanners, config=configured).inspect(
+            "A plain sentence"
+        )
+        assert result.safe is safe
+        assert any("model" in (r.error or "") for r in result.scanner_results)

@@ -1,0 +1,261 @@
+"""Bounded, resumable model archives and atomic publication, using only stdlib."""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping
+
+MAX_DOWNLOAD_BYTES = 768 * 1024 * 1024
+MAX_UNPACK_BYTES = 2 * 1024 * 1024 * 1024
+MAX_ENTRIES = 4096
+_CHUNK = 1024 * 1024
+
+
+class UnsafeArchive(ValueError):
+    """An archive cannot safely be extracted."""
+
+
+class HashMismatch(ValueError):
+    """The downloaded bytes are not the pinned release."""
+
+
+def model_directory(
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve PETASOS_MODEL_DIR, or the per-user cache outside Python environments.
+
+    Windows uses local application data, falling back to AppData/Local. Facts
+    can be supplied explicitly so either platform form can be tested anywhere.
+    """
+    env = os.environ if environ is None else environ
+    override = env.get("PETASOS_MODEL_DIR", "")
+    if override:
+        return Path(override).expanduser().resolve()
+    user = Path.home() if home is None else home
+    if (os.name if platform is None else platform) == "nt":
+        local = env.get("LOCALAPPDATA", "")
+        base = Path(local) if local else user / "AppData" / "Local"
+        return base / "petasos" / "models"
+    return user / ".cache" / "petasos" / "models"
+
+
+@contextmanager
+def model_lock(path: Path, *, timeout: float = 30) -> Iterator[None]:
+    """Hold an OS lock; process death releases it without stale-lock recovery."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as stream:
+        if stream.tell() == 0:
+            stream.write(b"\0")
+            stream.flush()
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("another preparation is running") from exc
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            if sys.platform == "win32":
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+class _HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> urllib.request.Request | None:
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise ValueError("model redirects must use HTTPS")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_https(request: urllib.request.Request) -> Any:
+    """Open HTTPS with proxy environment support and bounded socket waits."""
+    if urllib.parse.urlsplit(request.full_url).scheme != "https":
+        raise ValueError("model downloads must use HTTPS")
+    return urllib.request.build_opener(_HTTPSRedirect()).open(request, timeout=30)
+
+
+def sha256(path: Path) -> str:
+    """Hash a file without reading it all into memory."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fetch_verified(
+    url: str,
+    digest: str,
+    archive: Path,
+    *,
+    open_url: Callable[[urllib.request.Request], Any] = open_https,
+) -> None:
+    """Resume into a partial file, then publish only a matching archive.
+
+    The caller holds the model lock. Injected transports are used by tests with
+    loopback HTTP servers; the production transport refuses HTTP and downgrades.
+    """
+    if archive.is_file():
+        if sha256(archive) == digest:
+            return
+        archive.unlink()
+    partial = archive.with_suffix(".partial")
+    offset = partial.stat().st_size if partial.exists() else 0
+    # A crash can leave all the bytes but no rename. Finish without a request.
+    if offset and sha256(partial) == digest:
+        os.replace(partial, archive)
+        return
+    if offset > MAX_DOWNLOAD_BYTES:
+        partial.unlink()
+        offset = 0
+    headers = {"Accept-Encoding": "identity"}
+    if offset:
+        headers["Range"] = f"bytes={offset}-"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        response = open_url(request)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 416 or not offset:
+            raise
+        # An obsolete or corrupt partial cannot be resumed; restart on retry.
+        partial.unlink()
+        raise ConnectionError("partial no longer matches the server") from exc
+    with response:
+        if response.status == 206:
+            match = re.fullmatch(
+                r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", "")
+            )
+            if not match or int(match[1]) != offset or int(match[2]) < offset:
+                raise ConnectionError("invalid resume response")
+            total = int(match[3])
+            if int(match[2]) >= total:
+                raise ConnectionError("invalid resume response")
+        elif response.status == 200:
+            offset = 0
+            total = int(response.headers.get("Content-Length", "0"))
+        else:
+            raise ConnectionError("unexpected download response")
+        if total > MAX_DOWNLOAD_BYTES:
+            raise UnsafeArchive("download exceeds the size limit")
+        expected = response.headers.get("Content-Length")
+        received = 0
+        with partial.open("ab" if offset else "wb") as stream:
+            while chunk := response.read(_CHUNK):
+                received += len(chunk)
+                if offset + received > MAX_DOWNLOAD_BYTES:
+                    raise UnsafeArchive("download exceeds the size limit")
+                stream.write(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if expected is not None and received != int(expected):
+            raise ConnectionError("download interrupted")
+        if total and offset + received != total:
+            raise ConnectionError("download interrupted")
+    if sha256(partial) != digest:
+        partial.unlink()
+        raise HashMismatch("release checksum did not match")
+    os.replace(partial, archive)
+
+
+def unpack_model(
+    archive: Path,
+    destination: Path,
+    prefix: str,
+    digest: str,
+    *,
+    validate: Callable[[Path], None],
+) -> None:
+    """Extract model data only, with bounds and no links or escaping paths.
+
+    A ready marker and every model file move together in one directory rename.
+    The caller verifies the archive and holds the model lock.
+    """
+    stage_prefix = f".{destination.name}-staging-"
+    # Only this artifact's unpublished directories, while holding its lock.
+    for old in destination.parent.glob(stage_prefix + "*"):
+        if old.is_dir() and not old.is_symlink():
+            shutil.rmtree(old)
+    stage = Path(tempfile.mkdtemp(prefix=stage_prefix, dir=destination.parent))
+    try:
+        with zipfile.ZipFile(archive) as wheel:
+            infos = wheel.infolist()
+            if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACK_BYTES:
+                raise UnsafeArchive("archive exceeds extraction limits")
+            seen: set[str] = set()
+            for info in infos:
+                name = info.filename
+                parts = PurePosixPath(name).parts
+                mode = info.external_attr >> 16
+                if (
+                    not parts
+                    or name.startswith("/")
+                    or "\\" in name
+                    or any(p in {".", ".."} or ":" in p for p in parts)
+                    or name.casefold() in seen
+                    or stat.S_ISLNK(mode)
+                    or (stat.S_IFMT(mode) not in {0, stat.S_IFREG, stat.S_IFDIR})
+                ):
+                    raise UnsafeArchive("unsafe archive entry")
+                seen.add(name.casefold())
+                if not name.startswith(prefix) or info.is_dir():
+                    continue
+                relative = name.removeprefix(prefix)
+                if not relative:
+                    continue
+                target = stage / relative
+                if not target.resolve().is_relative_to(stage.resolve()):
+                    raise UnsafeArchive("archive path escapes destination")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with wheel.open(info) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output, _CHUNK)
+                    output.flush()
+                    os.fsync(output.fileno())
+        if not (stage / "config.cfg").is_file() or not (stage / "meta.json").is_file():
+            raise UnsafeArchive("archive has no complete model")
+        validate(stage)
+        with (stage / ".petasos-verified").open("w", encoding="ascii") as marker:
+            marker.write(digest)
+            marker.flush()
+            os.fsync(marker.fileno())
+        os.replace(stage, destination)
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+__all__ = ["model_directory"]

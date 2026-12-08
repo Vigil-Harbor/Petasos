@@ -145,10 +145,12 @@ class PresidioScanner:
         entities: list[str] | None = None,
         language: str = "en",
         score_threshold: float = 0.35,
+        allow_model_download: bool = True,
     ) -> None:
         # A concrete entity list prevents Presidio from enabling all recognizers.
         self._entities = list(DEFAULT_PRESIDIO_ENTITIES) if entities is None else list(entities)
         self._language = language
+        self._allow_model_download = allow_model_download
         self._score_threshold = score_threshold
         self._analyzer: Any = None
         self._anonymizer: Any = None
@@ -184,6 +186,11 @@ class PresidioScanner:
                 return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
             if spec is None or spec.origin is None:
                 return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
+        if not self._allow_model_download and not self._loaded:
+            from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
+
+            if prepared_model() is None:
+                return (False, MODEL_MISSING, None)
         return (True, None, None)
 
     @staticmethod
@@ -196,7 +203,7 @@ class PresidioScanner:
             return str(exc)
         msg = str(exc)
         if "spacy" in msg.lower() or "model" in msg.lower():
-            return "spaCy model not found. Run: python -m spacy download en_core_web_lg"
+            return "Presidio's spaCy model unavailable; run petasos scanner prepare presidio."
         return msg
 
     def _ensure_loaded(self) -> None:
@@ -228,16 +235,40 @@ class PresidioScanner:
 
     def _do_load(self) -> None:
         try:
+            from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
+
+            model = prepared_model()
+            if model is None and not self._allow_model_download:
+                raise RuntimeError(MODEL_MISSING)
             from presidio_analyzer import AnalyzerEngine
             from presidio_anonymizer import AnonymizerEngine
 
-            self._analyzer = AnalyzerEngine()
+            if model is not None:
+                from pathlib import Path
+
+                from presidio_analyzer.nlp_engine import SpacyNlpEngine
+
+                class PreparedNlpEngine(SpacyNlpEngine):
+                    @staticmethod
+                    def _download_spacy_model_if_needed(model_name: str) -> None:
+                        # A removed cache between the probe and load must never
+                        # turn a path into an instruction to pip-install it.
+                        if not Path(model_name).is_dir():
+                            raise RuntimeError(MODEL_MISSING)
+
+                nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": str(model)}])
+                self._analyzer = AnalyzerEngine(nlp_engine=nlp)
+            else:
+                self._analyzer = AnalyzerEngine()
             self._anonymizer = AnonymizerEngine()  # type: ignore[no-untyped-call]
             self._anonymizer.add_anonymizer(_make_hmac_operator_class())
             self._loaded = True
         except Exception as exc:
             from petasos.scanners import _is_missing_package
+            from petasos.scanners.presidio_model import MODEL_MISSING
 
+            if str(exc) == MODEL_MISSING:
+                raise
             if isinstance(exc, ImportError) and _is_missing_package(exc, set(_REQUIRED_PACKAGES)):
                 self._load_error = exc
                 self._load_error_retryable = True
@@ -286,9 +317,9 @@ class PresidioScanner:
             )
         except Exception as exc:
             elapsed = (time.perf_counter() - start_time) * 1000
-            msg = str(exc)
-            if "spacy" in msg.lower() or "model" in msg.lower():
-                msg = "spaCy model not found. Run: python -m spacy download en_core_web_lg"
+            from petasos.scanners.presidio_model import MODEL_MISSING
+
+            msg = MODEL_MISSING if str(exc) == MODEL_MISSING else self._load_error_message(exc)
             return ScanResult(
                 scanner_name=self.name,
                 findings=(),
