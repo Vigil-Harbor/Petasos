@@ -147,7 +147,10 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     letter, unless the character after it is in ``_SHELL_SPECIAL``. Use it
     only through ``_spelled``. The additional ``comment_aware`` reading skips
     comments and here-document bodies. A ``<<`` inside arithmetic is a shift,
-    so nothing after it is skipped as a body. The default keeps every word.
+    so nothing after it is skipped as a body. It also reads ``$'…'`` and
+    ``$"…"`` as Bash does: the dollar is part of the quoting, and a backslash
+    inside ``$'…'`` escapes. The default keeps every word and reads those two
+    as a shell without them does, so each shell's reading is checked.
     """
     commands: list[_Simple] = []
     words: list[str] = []
@@ -163,7 +166,11 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     parens: list[bool] = []
     arithmetic = 0
     paired = -1
-    bracket = False
+    # Open brackets of a ``$[ ]``, counted so a subscript does not close it.
+    bracket = 0
+    # Where the last unquoted dollar sits, and whether the open quote is ``$'``.
+    dollar = -1
+    ansi = False
     index = 0
     length = len(text)
 
@@ -203,7 +210,16 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
         if quote:
             if char == quote:
                 quote = ""
+                ansi = False
                 index += 1
+                continue
+            if ansi and char == "\\" and index + 1 < length:
+                decoded, index, ended = _ansi_c_escape(text, index)
+                buf.append(decoded)
+                if ended:
+                    # A NUL ends the string; the rest of the quote is dropped.
+                    close = _ansi_c_close(text, index)
+                    index = length if close < 0 else close
                 continue
             # Inside double quotes a backslash escapes only these characters.
             # Before anything else the shell keeps it, as in "C:\Users\name".
@@ -245,6 +261,9 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
         if char in {"'", '"'}:
             started = True
             quote = char
+            if comment_aware and dollar == index - 1 and buf and buf[-1] == "$":
+                buf.pop()
+                ansi = char == "'"
             index += 1
             continue
         if char in {" ", "\t"}:
@@ -311,10 +330,12 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.
-            if char == "[" and buf and buf[-1] == "$":
-                bracket = True
-            elif char == "]":
-                bracket = False
+            if char == "[" and (bracket or (buf and buf[-1] == "$")):
+                bracket += 1
+            elif char == "]" and bracket:
+                bracket -= 1
+            elif char == "$":
+                dollar = index
         started = True
         buf.append(char)
         index += 1
@@ -322,6 +343,94 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
         finish_word()
     finish_command()
     return commands
+
+
+_ANSI_C_SIMPLE = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
+_OCTAL = "01234567"
+_HEX = "0123456789abcdefABCDEF"
+
+
+def _digits(text: str, start: int, allowed: str, most: int) -> int:
+    """The index after at most ``most`` characters of ``allowed`` from ``start``."""
+    end = start
+    while end < len(text) and end - start < most and text[end] in allowed:
+        end += 1
+    return end
+
+
+def _ansi_c_byte(text: str, index: int) -> tuple[int, int] | None:
+    """The byte a ``\\nnn`` or ``\\xHH`` at ``index`` stands for, and the index after it."""
+    if not text.startswith("\\", index):
+        return None
+    start = index + 1
+    base = 8
+    end = _digits(text, start, _OCTAL, 3)
+    if end == start and text.startswith("x", start):
+        start += 1
+        base = 16
+        end = _digits(text, start, _HEX, 2)
+    if end == start:
+        return None
+    return int(text[start:end], base) & 0xFF, end
+
+
+def _ansi_c_escape(text: str, index: int) -> tuple[str, int, bool]:
+    """What the backslash escape at ``index`` inside ``$'…'`` stands for.
+
+    Returns the text, the index after the escape, and whether the string ends
+    there, as it does at a NUL. A run of byte escapes is read together, so a
+    character written as its UTF-8 bytes is one character. An escape Bash
+    does not know keeps its backslash.
+    """
+    raw = bytearray()
+    at = index
+    while (byte := _ansi_c_byte(text, at)) is not None:
+        value, at = byte
+        if not value:
+            return raw.decode("utf-8", "replace"), at, True
+        raw.append(value)
+    if raw:
+        return raw.decode("utf-8", "replace"), at, False
+    char = text[index + 1]
+    if char in _ANSI_C_SIMPLE:
+        return _ANSI_C_SIMPLE[char], index + 2, False
+    if char in {"u", "U"}:
+        end = _digits(text, index + 2, _HEX, 4 if char == "u" else 8)
+        if end > index + 2:
+            code = int(text[index + 2 : end], 16)
+            if not code:
+                return "", end, True
+            if code <= 0x10FFFF:
+                return chr(code), end, False
+    if char == "c" and index + 2 < len(text):
+        return chr(ord(text[index + 2]) & 0x1F), index + 3, False
+    return "\\" + char, index + 2, False
+
+
+def _ansi_c_close(text: str, index: int) -> int:
+    """The index of the quote that closes a ``$'…'`` read from ``index``, or -1."""
+    while index < len(text):
+        if text[index] == "\\":
+            index += 2
+        elif text[index] == "'":
+            return index
+        else:
+            index += 1
+    return -1
 
 
 def _leading_assignments(

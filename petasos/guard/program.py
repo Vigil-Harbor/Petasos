@@ -139,10 +139,6 @@ def _code_names_path(
     ``exists``, ``is_file`` or ``stat``. Any other use is a change. A path
     built in a variable and used later is still not visible.
     """
-    # The command and path readings share this ceiling. An incomplete AST
-    # reading is reported here even when none of its readable commands matched.
-    if _ast_commands(code)[1]:
-        return GuardrailHit("settings", _TOO_LONG)
     occurrences = _protected_uses(code, owned, env, cwd)
     if owned.work.spent:
         # A use whose path was not worked out may be anything; it is never a read.
@@ -491,8 +487,9 @@ def _unescaped(text: str, start: int, quote: str) -> int:
     return -1
 
 
-def _embedded(script: str) -> list[str]:
-    commands, _unread = _ast_commands(script)
+def _embedded(script: str) -> tuple[list[str], bool]:
+    """The commands Python program text hands to a process, and whether text was left unread."""
+    commands, unread = _ast_commands(script)
     # Text Python cannot parse has only this reading, so it reads string prefixes too.
     found = _system_call_bodies(script, prefixed=commands is None)
     for match in _ARGV_LIST.finditer(script):
@@ -506,4 +503,4 @@ def _embedded(script: str) -> list[str]:
     # twice. Repeated calls within either reading still spend it separately.
     original = set(found)
     found.extend(command for command in commands or () if command not in original)
-    return found
+    return found, unread

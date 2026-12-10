@@ -279,3 +279,55 @@ def test_argument_vectors_keep_literal_hash_operands(tmp_path: Path) -> None:
 )
 def test_a_shift_inside_arithmetic_does_not_open_a_document(tmp_path: Path, command: str) -> None:
     assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo $[a[0]<<2] # don't\nrm {home}/config.yaml",
+        "echo $[ a[b[0]] << 2 ] # don't\nrm {home}/config.yaml",
+    ],
+)
+def test_a_subscript_does_not_end_bracket_arithmetic(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm $'{home}/config.yaml'",
+        'rm $"{home}/config.yaml"',
+        "rm $'{home}/con\\x66ig.yaml'",
+        "rm $'{home}/con\\146ig.yaml'",
+        "rm $'{home}/con\\u0066ig.yaml'",
+        "rm $'{home}/config.yaml\\0.bak'",
+        "echo x > $'{home}/config.yaml'",
+        "hermes plugins $'disable' petasos",
+        "$'hermes' gateway restart",
+        "bash -c \"rm $'{home}/config.yaml'\"",
+        # A shell without this quoting ends the string at the backslash and runs the removal.
+        "echo $'\\'; rm {home}/config.yaml #'",
+    ],
+)
+def test_dollar_quoted_words_are_read_as_each_shell_reads_them(
+    tmp_path: Path, command: str
+) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "printf '%s\\n' $'it\\'s # \"\nrm {home}/config.yaml\n'",
+        "cat $'{home}/config.yaml'",
+        "echo $'ready' $\"set\"",
+    ],
+)
+def test_dollar_quoted_text_that_changes_nothing_stays_quiet(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is None
+
+
+def test_dollar_quote_escapes_are_decoded_in_the_additional_reading_only() -> None:
+    text = "rm $'caf\\xc3\\xa9 \\101\\tb' \\$'kept'"
+    assert _parse(text, comment_aware=True)[0].argv == ("rm", "caf\u00e9 A\tb", "$kept")
+    assert _parse(text)[0].argv == ("rm", "$caf\\xc3\\xa9 \\101\\tb", "$kept")

@@ -194,8 +194,8 @@ def _shell_change(
             hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
         if hit is not None:
             return hit
-        if "#" not in text and "<<" not in text:
-            # Without either opener, the additional parse would be identical.
+        if not any(opener in text for opener in ("#", "<<", "$'", '$"')):
+            # Without one of these, the additional parse would be identical.
             break
     return None
 
@@ -920,10 +920,15 @@ def _judge_code(
     if depth > _MAX_DEPTH and text.strip():
         return GuardrailHit("settings", _TOO_DEEP)
     visible = _strip_python_comments(text)
-    for piece in _embedded(visible):
+    pieces, unread = _embedded(visible)
+    for piece in pieces:
         if depth >= _MAX_DEPTH:
             return GuardrailHit("settings", _TOO_DEEP)
         hit = _command_change(piece, owned, surface, env, cwd, depth=depth + 1)
         if hit is not None:
             return hit
+    if unread:
+        # An incomplete reading of Python is reported even when none of its
+        # readable commands matched. Only text read as Python is read this way.
+        return GuardrailHit("settings", _TOO_LONG)
     return _code_names_path(visible, owned, env, cwd)

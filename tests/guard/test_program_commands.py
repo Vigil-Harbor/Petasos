@@ -219,7 +219,8 @@ def test_parser_failures_keep_the_regex_reading(
         raise failure("unreadable program")
 
     monkeypatch.setattr(ast, "parse", fail_parse)
-    assert _hit(tmp_path, "os.system('hermes gateway restart')")
+    hit = _hit(tmp_path, "os.system('hermes gateway restart')")
+    assert hit is not None and hit.target != "command too long to inspect"
 
 
 def test_hostile_program_input_is_bounded_and_unread_text_is_reported(tmp_path: Path) -> None:
@@ -254,6 +255,55 @@ def test_unclosed_percent_mapping_fields_do_not_stall_recognition(tmp_path: Path
     started = time.perf_counter()
     assert _hit(tmp_path, f"os.system(r{text!r} % values)")
     assert time.perf_counter() - started < 5
+
+
+def test_percent_fields_without_a_conversion_do_not_stall_recognition(tmp_path: Path) -> None:
+    text = "hermes gateway restart %" + "0" * 30_000
+    started = time.perf_counter()
+    assert _hit(tmp_path, f"os.system({text!r} % ())")
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    "call",
+    ["os.system(t.format(''))", "os.system(p % w)", "os.system(''.join(w))"],
+)
+def test_text_bound_once_and_read_by_many_calls_is_bounded(tmp_path: Path, call: str) -> None:
+    # Every call reads the whole template or sequence and emits nothing.
+    code = (
+        "t = '" + "{0}" * 10_000 + "'\n"
+        "p = '" + "%s" * 10_000 + "'\n"
+        "w = (" + "''," * 10_000 + ")\n" + (call + "\n") * 10_000
+    )
+    started = time.perf_counter()
+    hit = _hit(tmp_path, code)
+    assert hit is not None and hit.target == "command too long to inspect"
+    assert time.perf_counter() - started < 5
+
+
+def test_a_small_template_given_empty_values_is_still_read(tmp_path: Path) -> None:
+    code = "t = 'hermes gateway {0}restart'\n" + "os.system(t.format(''))\n" * 50
+    hit = _hit(tmp_path, code)
+    assert hit is not None and hit.target != "command too long to inspect"
+
+
+def test_a_field_that_is_not_an_index_keeps_the_commands_read_before_it(tmp_path: Path) -> None:
+    # A superscript two is a digit and not a number Python can convert.
+    code = (
+        "os.system('hermes ' + 'gateway restart')\n"
+        "os.system('{\u00b2}'.format(**{'\u00b2': 'echo'}))"
+    )
+    hit = _hit(tmp_path, code)
+    assert hit is not None and hit.target != "command too long to inspect"
+
+
+def test_an_unread_python_reading_is_kept_to_python_text(tmp_path: Path) -> None:
+    word = "x" * 400_000
+    code = f"a = '{word}'\nexecv(a, [a, a, a])"
+    hit = _hit(tmp_path, code)
+    assert hit is not None and hit.target == "command too long to inspect"
+    # Node receives the same text as its own program, which names no protected path.
+    assert _hit(tmp_path, "node -e " + shlex.quote(code), tool="terminal") is None
 
 
 _DISABLE = "hermes plugins disable petasos"

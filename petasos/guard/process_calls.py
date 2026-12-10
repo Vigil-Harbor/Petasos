@@ -26,7 +26,8 @@ _PROCESS_HINT = re.compile(
     r"(?:exec|spawn)(?:l|le|lp|lpe|v|ve|vp|vpe)|create_subprocess_shell|"
     r"create_subprocess_exec)\b"
 )
-_PERCENT_FIELD = re.compile(r"[#0\- +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?[diouxXeEfFgGcrsa%]")
+# Possessive, so a run of digits with no conversion after it is read once.
+_PERCENT_FIELD = re.compile(r"[#0\- +]*+(?:\*|\d++)?(?:\.(?:\*|\d++))?[hlL]?[diouxXeEfFgGcrsa%]")
 
 
 def _percent_pieces(text: str, inserted: list[str], named: Mapping[str, str]) -> Iterator[str]:
@@ -174,12 +175,24 @@ def _literal_binding(node: ast.expr) -> bool:
 
 
 class _CommandLiterals:
-    """Fold strings iteratively, bounding retained and emitted text together."""
+    """Fold strings iteratively, bounding retained and emitted text together.
+
+    Reading is bounded as well: a template or a sequence bound once and used
+    by many calls is read again by each, whatever text comes out.
+    """
 
     def __init__(self, bindings: dict[str, ast.expr]) -> None:
         self.bindings = bindings
         self.values: dict[ast.expr, str | None] = {}
         self.remaining = MAX_PARAM_TEXT_LEN
+        self.work = MAX_PARAM_TEXT_LEN
+
+    def read(self, cost: int = 1) -> bool:
+        """Spend reading work. Running out leaves the program unread."""
+        self.work -= cost
+        if self.work < 0:
+            self.remaining = -1
+        return self.remaining >= 0
 
     def keep(self, value: str) -> str | None:
         self.remaining -= len(value)
@@ -197,7 +210,7 @@ class _CommandLiterals:
 
     def text(self, expression: ast.expr) -> str | None:
         pending = [(self.resolve(expression), False)]
-        while pending and self.remaining >= 0:
+        while pending and self.read():
             node, ready = pending.pop()
             node = self.resolve(node)
             if node in self.values:
@@ -293,7 +306,7 @@ class _CommandLiterals:
             return None if left is None or right is None else left + right
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
             template = self.known(node.left)
-            if template is None:
+            if template is None or not self.read(len(template)):
                 return None
             ordered, named = self.percent_values(node)
             return self.within(
@@ -308,6 +321,8 @@ class _CommandLiterals:
             if template is None:
                 return None
             if node.func.attr == "format":
+                if not self.read(len(template)):
+                    return None
                 return self.within(self.format_pieces(template, node))
             words = self.joined_words(node)
             if words is not None:
@@ -337,7 +352,7 @@ class _CommandLiterals:
             if field == "":
                 source = call.args[automatic] if automatic < len(call.args) else None
                 automatic += 1
-            elif field.isdigit() and len(field) < 6:
+            elif field.isascii() and field.isdigit() and len(field) < 6:
                 source = call.args[int(field)] if int(field) < len(call.args) else None
             else:
                 source = keywords.get(field)
@@ -419,9 +434,14 @@ def _ast_commands(script: str) -> tuple[list[str] | None, bool]:
         return [], True
     try:
         tree = ast.parse(script)
+    except (RecursionError, MemoryError):
+        return [], True
+    except (SyntaxError, ValueError):
+        return None, False
+    found: list[str] = []
+    try:
         literals = _CommandLiterals(_bindings(tree))
         names = _import_names(tree)
-        found: list[str] = []
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 command = _process_command(node, literals, names)
@@ -429,8 +449,8 @@ def _ast_commands(script: str) -> tuple[list[str] | None, bool]:
                     found.append(command)
                 if literals.remaining < 0:
                     return found, True
-        return found, False
-    except (RecursionError, MemoryError):
-        return [], True
-    except (SyntaxError, ValueError):
-        return None, False
+    except (RecursionError, MemoryError, ValueError):
+        # A call that could not be folded leaves text unread. What was read
+        # before it stands.
+        return found, True
+    return found, False

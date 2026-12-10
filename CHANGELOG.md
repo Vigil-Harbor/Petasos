@@ -17,6 +17,9 @@ Found by an outside review of the redesign before release.
   spawn call is judged by the program path it runs.
 - Shell comments and here-document bodies no longer hide later guardrail
   changes, move copy destinations, or prevent the guard from following a `cd`.
+- The guard reads a word quoted as `$'…'` or `$"…"` the way Bash does, with
+  its escapes decoded, as well as the way a shell without that quoting does. A
+  protected path or a guardrail command written that way is recognised.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike
