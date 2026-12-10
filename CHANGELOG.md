@@ -4,6 +4,20 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- `petasos scanner prepare <name>` runs a scanner's explicit setup step, with
+  resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`
+  moves the model cache independently of Python environments.
+- Hermes's `scanner add presidio` prepares the model in the new environment
+  before reporting success. Adding a scanner that is already listed leaves the
+  list alone, lets Hermes finish an environment an earlier attempt did not
+  build, and runs preparation; a setup failure prints the retry command and exits with status 2. Doctor and
+  the Checks panel report missing models with that command. Hermes scans never
+  download Presidio's model, and removing its extra keeps the cached model.
+  A download announces itself before it starts. Preparation load-tests a
+  model that is already present and fetches a new copy when it no longer loads.
+
 ### Security
 
 Found by an outside review of the redesign before release.
@@ -53,6 +67,9 @@ Found by an outside review of the redesign before release.
 
 ### Fixed
 
+- Outside Hermes, a Presidio scan whose model download fails in spaCy's
+  installer returns a scan error naming `petasos scanner prepare presidio`.
+  It used to end the whole process.
 - Try it previews a Hermes command that changes a guardrail the same way the
   live plugin does. `hermes plugins disable petasos` asks under
   `tools.self_change: approve` and is blocked under `never`. The preview
@@ -161,6 +178,9 @@ Found by an outside review of the redesign before release.
 
 ### Changed
 
+- The `presidio` extra requires presidio-analyzer and presidio-anonymizer
+  2.2.353 or newer. Earlier releases were accepted by the old bound but the
+  scanner could not load with them.
 - The PII-to-egress log line names the rule and severity instead of the
   scanner's own message.
 - Guardrail attempt and decision records carry the host's `tool_call_id` and

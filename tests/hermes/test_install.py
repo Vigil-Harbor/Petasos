@@ -324,6 +324,12 @@ def test_reinstall_keeps_added_scanners_and_removal_still_works(
     source.write_bytes(b"same")
     monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
     monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", lambda: (True, "Rebuilt."))
+    from petasos.scanners.prepare import PrepareResult
+
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult("ready", "Scanner is ready."),
+    )
     home = tmp_path / "profile"
     _install(home)
     project = home / "plugins" / "petasos" / "pyproject.toml"

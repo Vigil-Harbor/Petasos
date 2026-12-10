@@ -494,7 +494,12 @@ def register(ctx: PluginContext) -> None:
         reg = _registrations.get(key)
         if reg is None:
             source = HermesSettings(ctx)
-            enforcer = Enforcer(source, host=host_info(), spool_path=spool_path())
+            from petasos.hermes.scanner_setup import host_registry
+            from petasos.scanners.registry import REGISTRY
+
+            enforcer = Enforcer(
+                source, host=host_info(), spool_path=spool_path(), registry=host_registry(REGISTRY)
+            )
             reg = _Registration(key, enforcer, source, ctx)
             _registrations[key] = reg
             created = True
