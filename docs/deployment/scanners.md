@@ -124,6 +124,8 @@ still owns authentication, redirects, caching and resume.
 Identity is checked before downloading because the Hub maps even a 401 with
 `X-Error-Code: GatedRepo` to a gated-access error. This distinguishes a rejected
 token from a valid token whose account has not been granted model access.
+The model's access is granted by Meta request by request, so an account whose
+request is submitted but not yet approved gets the same `terms_required` result.
 The results distinguish `needs_token`, `token_rejected`, `terms_required`,
 `offline`, `disk_full`, `storage_error`, `interrupted`, `busy`, `not_installed`,
 `hash_mismatch`, `revision_unavailable` and `invalid_model`; every failure names

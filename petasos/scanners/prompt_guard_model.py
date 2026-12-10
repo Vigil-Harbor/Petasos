@@ -278,8 +278,8 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
     if isinstance(exc, GatedRepoError):
         return _failure(
             "terms_required",
-            "PromptGuard model access is not granted "
-            "(accept Meta's terms with the token's account)",
+            "The token's account has no access to PromptGuard's model yet (submit Meta's "
+            "access form on the model page; a submitted request may still await approval)",
             context,
             MODEL_PAGE,
         )
