@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from petasos.guard.guardrail import recognize
+from petasos.guard.process_calls import _ast_commands, _import_names
+from petasos.guard.program import _embedded
 from petasos.hermes.guardrail import hermes_surface
 from petasos.limits import MAX_PARAM_TEXT_LEN
 
@@ -70,7 +72,9 @@ def test_process_command_argument_forms_are_read(tmp_path: Path, call: str) -> N
 @pytest.mark.parametrize("command", ["rm {config}", "cd {home} && rm config.yaml"])
 def test_raw_shell_command_paths_are_read(tmp_path: Path, command: str) -> None:
     home = tmp_path / "hermes"
-    command = command.format(home=home.as_posix(), config=(home / "config.yaml").as_posix())
+    command = command.format(
+        home=shlex.quote(home.as_posix()), config=shlex.quote((home / "config.yaml").as_posix())
+    )
     assert _hit(tmp_path, f"os.system({('r' + repr(command))})")
 
 
@@ -304,6 +308,54 @@ def test_an_unread_python_reading_is_kept_to_python_text(tmp_path: Path) -> None
     assert hit is not None and hit.target == "command too long to inspect"
     # Node receives the same text as its own program, which names no protected path.
     assert _hit(tmp_path, "node -e " + shlex.quote(code), tool="terminal") is None
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f():\n    import os as m\n    m.system(C)\ndef g():\n    import math as m\n",
+        "def g():\n    import math as m\ndef f():\n    import os as m\n    m.system(C)\n",
+        "def f():\n    from os import system as go\n    go(C)\n"
+        "def g():\n    from shutil import which as go\n",
+        "import math as os\ndef f():\n    import os\n    os.system(C)\n",
+    ],
+)
+def test_a_name_imported_twice_keeps_the_process_call_it_may_stand_for(
+    tmp_path: Path, code: str
+) -> None:
+    assert _hit(tmp_path, code.replace("(C)", "('hermes ' + 'gateway restart')"))
+
+
+def test_an_import_that_is_not_followed_is_recorded_without_its_name() -> None:
+    # Each call through the name would otherwise copy the whole imported name.
+    long = "package." + "x" * 100_000
+    names = _import_names(ast.parse(f"import {long} as m\nfrom {long} import run\nimport os"))
+    assert names["os"] == ("os",)
+    assert all(len(target) < 40 for targets in names.values() for target in targets)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "import importlib as loader\nloader.import_module('os').system(C)",
+        "from importlib import import_module as load\nload('os').system(C)",
+    ],
+)
+def test_an_importer_is_followed_through_the_name_it_was_imported_under(
+    tmp_path: Path, call: str
+) -> None:
+    assert _hit(tmp_path, call.replace("(C)", "('hermes ' + 'gateway restart')"))
+
+
+def test_the_program_keyword_of_an_asynchronous_exec_is_read() -> None:
+    assert _ast_commands("asyncio.create_subprocess_exec(program='tool')") == (["tool"], False)
+    assert _ast_commands("asyncio.create_subprocess_exec()") == ([], False)
+
+
+def test_two_calls_with_the_same_text_are_each_judged_once() -> None:
+    twice = "os.system('echo ready')\nos.system(r'echo ready')"
+    assert _embedded(twice)[0].count("echo ready") == 2
+    assert _embedded("os.system('echo ready')")[0].count("echo ready") == 1
 
 
 _DISABLE = "hermes plugins disable petasos"

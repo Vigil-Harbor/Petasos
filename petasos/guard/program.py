@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -499,8 +500,13 @@ def _embedded(script: str) -> tuple[list[str], bool]:
         words = _QUOTED.findall(match.group("body"))
         if words:
             found.append(shlex.join(words))
-    # A second reading of the same command must not spend the shell budget
-    # twice. Repeated calls within either reading still spend it separately.
-    original = set(found)
-    found.extend(command for command in commands or () if command not in original)
+    # A second reading of the same call must not spend the shell budget twice,
+    # so each command the first reading found stands for one found by the
+    # second. Separate calls with the same text still spend it separately.
+    counted = Counter(found)
+    for command in commands or ():
+        if counted[command]:
+            counted[command] -= 1
+        else:
+            found.append(command)
     return found, unread

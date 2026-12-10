@@ -160,7 +160,7 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     started = False
     redirect = False
     document: bool | None = None
-    documents: list[tuple[str, bool]] = []
+    documents: list[tuple[str, bool, bool]] = []
     # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
     # inside which ``<<`` is a shift and opens no here-document.
     parens: list[bool] = []
@@ -168,21 +168,24 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     paired = -1
     # Open brackets of a ``$[ ]``, counted so a subscript does not close it.
     bracket = 0
-    # Where the last unquoted dollar sits, and whether the open quote is ``$'``.
+    # Where the last unquoted dollar sits. Only that dollar opens ``$[``,
+    # ``$'`` or ``$"``; one that was quoted or escaped is an ordinary character.
     dollar = -1
-    ansi = False
+    # Whether any part of the word being read was quoted or escaped.
+    literal = False
     index = 0
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect, started, document
+        nonlocal redirect, started, document, literal
         if not started:
             return
         word = "".join(buf)
         buf.clear()
         started = False
+        quoted, literal = literal, False
         if document is not None:
-            documents.append((word, document))
+            documents.append((word, document, quoted))
             document = None
             return
         if redirect:
@@ -210,16 +213,7 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
         if quote:
             if char == quote:
                 quote = ""
-                ansi = False
                 index += 1
-                continue
-            if ansi and char == "\\" and index + 1 < length:
-                decoded, index, ended = _ansi_c_escape(text, index)
-                buf.append(decoded)
-                if ended:
-                    # A NUL ends the string; the rest of the quote is dropped.
-                    close = _ansi_c_close(text, index)
-                    index = length if close < 0 else close
                 continue
             # Inside double quotes a backslash escapes only these characters.
             # Before anything else the shell keeps it, as in "C:\Users\name".
@@ -255,15 +249,24 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
                 continue
             if nxt != "\n":
                 started = True
+                literal = True
                 buf.append(nxt)
             index += 2
             continue
         if char in {"'", '"'}:
             started = True
-            quote = char
+            literal = True
             if comment_aware and dollar == index - 1 and buf and buf[-1] == "$":
                 buf.pop()
-                ansi = char == "'"
+                if char == "'":
+                    # Bash finds the closing quote first, a backslash taking
+                    # the character after it, and decodes what lies between.
+                    close = _ansi_c_close(text, index + 1)
+                    end = length if close < 0 else close
+                    buf.append(_ansi_c_text(text[index + 1 : end]))
+                    index = end + 1
+                    continue
+            quote = char
             index += 1
             continue
         if char in {" ", "\t"}:
@@ -273,13 +276,9 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
         if char == "\n":
             finish_command()
             index += 1
-            for tag, tabs in documents:
+            for tag, tabs, quoted in documents:
                 while index < length:
-                    end = text.find("\n", index)
-                    if end < 0:
-                        end = length
-                    line = text[index:end]
-                    index = end + 1
+                    line, index = _document_line(text, index, joined=not quoted)
                     if (line.lstrip("\t") if tabs else line) == tag:
                         break
             documents.clear()
@@ -330,7 +329,7 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.
-            if char == "[" and (bracket or (buf and buf[-1] == "$")):
+            if char == "[" and (bracket or dollar == index - 1):
                 bracket += 1
             elif char == "]" and bracket:
                 bracket -= 1
@@ -415,10 +414,31 @@ def _ansi_c_escape(text: str, index: int) -> tuple[str, int, bool]:
             if not code:
                 return "", end, True
             if code <= 0x10FFFF:
-                return chr(code), end, False
+                # A lone surrogate is not text a path or a command can hold.
+                return ("\ufffd" if 0xD800 <= code <= 0xDFFF else chr(code)), end, False
     if char == "c" and index + 2 < len(text):
-        return chr(ord(text[index + 2]) & 0x1F), index + 3, False
+        operand = text[index + 2]
+        end = index + 3
+        if operand == "\\" and text.startswith("\\", end):
+            # ``\\c\\\\`` is one control escape: the pair stands for one backslash.
+            end += 1
+        return ("\x7f" if operand == "?" else chr(ord(operand) & 0x1F)), end, False
     return "\\" + char, index + 2, False
+
+
+def _ansi_c_text(content: str) -> str:
+    """The text of a ``$'…'`` string, given what lies between its quotes."""
+    pieces: list[str] = []
+    index = 0
+    while (at := content.find("\\", index)) >= 0 and at + 1 < len(content):
+        pieces.append(content[index:at])
+        decoded, index, ended = _ansi_c_escape(content, at)
+        pieces.append(decoded)
+        if ended:
+            # A NUL ends the string; the rest of the quote is dropped.
+            return "".join(pieces)
+    pieces.append(content[index:])
+    return "".join(pieces)
 
 
 def _ansi_c_close(text: str, index: int) -> int:
@@ -447,29 +467,56 @@ def _leading_assignments(
     return assignments, words[index:]
 
 
+def _continued(line: str) -> bool:
+    """Whether the line ends in a backslash that no backslash before it escapes."""
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
+def _document_line(text: str, index: int, *, joined: bool) -> tuple[str, int]:
+    """The here-document line that starts at ``index``, and the index after it.
+
+    Under an unquoted delimiter the shell removes a backslash and the newline
+    after it before it compares the line with the delimiter, so ``joined``
+    reads such lines as one. A quoted delimiter keeps every line as written.
+    """
+    parts: list[str] = []
+    length = len(text)
+    while True:
+        end = text.find("\n", index)
+        if end < 0:
+            end = length
+        line = text[index:end]
+        index = end + 1
+        if not joined or not _continued(line) or index >= length:
+            parts.append(line)
+            return "".join(parts), index
+        parts.append(line[:-1])
+
+
 def _heredocs(text: str) -> list[tuple[str, str]]:
     """The opening line and the body of each here-document.
 
     A document with no closing line runs to the end of the text.
     """
-    lines = text.split("\n")
     found: list[tuple[str, str]] = []
     index = 0
-    while index < len(lines):
-        opened = _HEREDOC_OPEN.search(lines[index])
+    length = len(text)
+    while index < length:
+        opener, index = _document_line(text, index, joined=False)
+        opened = _HEREDOC_OPEN.search(opener)
         if opened is None:
-            index += 1
             continue
         tag = opened.group(3)
         tabs = bool(opened.group(1))
-        end = index + 1
-        while end < len(lines) and (lines[end].lstrip("\t") if tabs else lines[end]) != tag:
-            end += 1
-        body = lines[index + 1 : end]
-        found.append(
-            (lines[index], "\n".join(line.lstrip("\t") if tabs else line for line in body))
-        )
-        index = end + 1
+        body: list[str] = []
+        while index < length:
+            line, index = _document_line(text, index, joined=not opened.group(2))
+            if tabs:
+                line = line.lstrip("\t")
+            if line == tag:
+                break
+            body.append(line)
+        found.append((opener, "\n".join(body)))
     return found
 
 

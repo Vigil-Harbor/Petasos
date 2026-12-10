@@ -79,33 +79,69 @@ _IMPORTERS = frozenset({"__import__", "importlib.import_module", "import_module"
 _STAR_CALLS = {"os": ("system", "popen"), "subprocess": tuple(sorted(_SUBPROCESS_CALLS))}
 
 
-def _import_names(tree: ast.AST) -> dict[str, str]:
-    """The module or call each imported local name stands for."""
-    names: dict[str, str] = {}
+# Every imported module or call this reading follows. Any other import is
+# recorded as ``_OTHER``, whatever its name and however long it is.
+_FOLLOWED = frozenset(
+    {
+        "os",
+        "subprocess",
+        "asyncio",
+        "importlib",
+        "os.system",
+        "os.popen",
+        "asyncio.create_subprocess_shell",
+        "asyncio.create_subprocess_exec",
+        "importlib.import_module",
+    }
+    | {"subprocess." + function for function in _SUBPROCESS_CALLS}
+    | {"os." + kind + suffix for kind in ("exec", "spawn") for suffix in _OS_PROCESS_SUFFIXES}
+)
+_OTHER = "?"
+
+
+def _import_names(tree: ast.AST) -> dict[str, tuple[str, ...]]:
+    """What each imported local name may stand for, anywhere in the text.
+
+    Scopes are not followed, so a name imported twice keeps every followed
+    module or call it was given: a second import cannot hide the first.
+    """
+    names: dict[str, tuple[str, ...]] = {}
+
+    def bind(local: str, target: str) -> None:
+        target = target if target in _FOLLOWED else _OTHER
+        known = names.get(local, ())
+        if target not in known:
+            names[local] = (*known, target)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.asname:
-                    names[alias.asname] = alias.name
+                # ``import os.path`` binds ``os``; ``import os.path as p`` binds the submodule.
+                top = alias.name.partition(".")[0]
+                bind(alias.asname or top, alias.name if alias.asname else top)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             for alias in node.names:
                 if alias.name != "*":
-                    names[alias.asname or alias.name] = node.module + "." + alias.name
+                    bind(alias.asname or alias.name, node.module + "." + alias.name)
                     continue
                 for function in _STAR_CALLS.get(node.module, ()):
-                    names.setdefault(function, node.module + "." + function)
+                    bind(function, node.module + "." + function)
     return names
 
 
-def _call_name(node: ast.expr, names: Mapping[str, str]) -> str:
-    """The dotted name a call is made through, after its imports are followed."""
+def _stands_for(name: str, names: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
+    return names.get(name, (name,))
+
+
+def _call_names(node: ast.expr, names: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
+    """The dotted names a call may be made through, after its imports are followed."""
     if isinstance(node, ast.Name):
-        return names.get(node.id, node.id)
+        return _stands_for(node.id, names)
     if not isinstance(node, ast.Attribute):
-        return ""
+        return ()
     base = node.value
     if isinstance(base, ast.Name):
-        return names.get(base.id, base.id) + "." + node.attr
+        return tuple(module + "." + node.attr for module in _stands_for(base.id, names))
     # ``__import__('os').system`` names its module in a literal.
     if (
         isinstance(base, ast.Call)
@@ -114,14 +150,16 @@ def _call_name(node: ast.expr, names: Mapping[str, str]) -> str:
         and isinstance(base.args[0].value, str)
     ):
         importer = base.func
-        called = ""
+        called: tuple[str, ...] = ()
         if isinstance(importer, ast.Name):
-            called = names.get(importer.id, importer.id)
+            called = _stands_for(importer.id, names)
         elif isinstance(importer, ast.Attribute) and isinstance(importer.value, ast.Name):
-            called = importer.value.id + "." + importer.attr
-        if called in _IMPORTERS:
-            return base.args[0].value + "." + node.attr
-    return ""
+            called = tuple(
+                module + "." + importer.attr for module in _stands_for(importer.value.id, names)
+            )
+        if not _IMPORTERS.isdisjoint(called):
+            return (base.args[0].value + "." + node.attr,)
+    return ()
 
 
 def _bindings(tree: ast.AST) -> dict[str, ast.expr]:
@@ -384,9 +422,16 @@ def _argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
 
 
 def _process_command(
-    call: ast.Call, literals: _CommandLiterals, names: Mapping[str, str]
+    call: ast.Call, literals: _CommandLiterals, names: Mapping[str, tuple[str, ...]]
 ) -> str | None:
-    name = _call_name(call.func, names)
+    for name in _call_names(call.func, names):
+        command = _named_command(name, call, literals)
+        if command is not None:
+            return command
+    return None
+
+
+def _named_command(name: str, call: ast.Call, literals: _CommandLiterals) -> str | None:
     module, _, function = name.rpartition(".")
     argument: ast.expr | None = None
     if module == "subprocess" and function in _SUBPROCESS_CALLS or name == "Popen":
@@ -394,7 +439,9 @@ def _process_command(
     elif name in {"os.system", "os.popen", "asyncio.create_subprocess_shell"}:
         argument = _argument(call, 0, "command" if name == "os.system" else "cmd")
     elif name == "asyncio.create_subprocess_exec":
-        return literals.argv(call.args)
+        program = next((item.value for item in call.keywords if item.arg == "program"), None)
+        words = [*([program] if program is not None else []), *call.args]
+        return literals.argv(words) if words else None
     elif module in {"os", ""} and function.startswith(("exec", "spawn")):
         spawn = function.startswith("spawn")
         suffix = function[5 if spawn else 4 :]

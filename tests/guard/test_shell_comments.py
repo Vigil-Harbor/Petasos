@@ -331,3 +331,38 @@ def test_dollar_quote_escapes_are_decoded_in_the_additional_reading_only() -> No
     text = "rm $'caf\\xc3\\xa9 \\101\\tb' \\$'kept'"
     assert _parse(text, comment_aware=True)[0].argv == ("rm", "caf\u00e9 A\tb", "$kept")
     assert _parse(text)[0].argv == ("rm", "$caf\\xc3\\xa9 \\101\\tb", "$kept")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The shell joins a backslash and its newline before it looks for the delimiter.
+        "cat <<EOF\nI don't know\nE\\\nOF\nrm {home}/config.yaml",
+        "cat <<-EOF\n\tI don't know\n\tE\\\nOF\nrm {home}/config.yaml",
+        # The program in the second document needs the Python reading.
+        "cat <<EOF\nE\\\nOF\npython3 <<PY\nimport os\n"
+        "os.system('hermes ' + 'plugins disable petasos')\nPY",
+        # A quoted or escaped dollar does not open arithmetic.
+        "cat '$'[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
+        "cat \\$[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
+        # The quote closes where Bash closes it, whatever the escape before it.
+        "printf '%s\\n' $'a\\c\\\\' # \"\nrm {home}/config.yaml",
+        "printf '%s\\n' $'\\c' # \"\nrm {home}/config.yaml",
+    ],
+)
+def test_documents_and_quotes_end_where_the_shell_ends_them(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+def test_a_quoted_delimiter_keeps_backslash_lines_in_the_body() -> None:
+    quoted = _parse("cat <<'EOF'\nrm x\nE\\\nOF\nEOF\necho done", comment_aware=True)
+    assert [command.argv for command in quoted] == [("cat",), ("echo", "done")]
+    joined = _parse("cat <<EOF\nrm x\nE\\\nOF\necho done", comment_aware=True)
+    assert [command.argv for command in joined] == [("cat",), ("echo", "done")]
+    even = _parse("cat <<EOF\nE\\\\\nOF\nEOF\necho done", comment_aware=True)
+    assert [command.argv for command in even] == [("cat",), ("echo", "done")]
+
+
+def test_a_control_escape_takes_one_backslash_pair_and_no_closing_quote() -> None:
+    text = "echo $'\\c\\' ; rm x' $'\\c\\\\' $'a\\c'"
+    assert _parse(text, comment_aware=True)[0].argv == ("echo", "\x1c' ; rm x", "\x1c", "a\\c")
