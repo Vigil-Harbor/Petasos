@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from petasos.scanners import prompt_guard as pg
 from petasos.scanners.model_store import HashMismatch, ModelBusyError, model_lock
-from petasos.scanners.prepare import PrepareContext, PrepareResult
+from petasos.scanners.prepare import PrepareContext, PrepareResult, terminal_attached
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -95,7 +95,7 @@ def _credential(context: PrepareContext) -> tuple[str | None, str]:
     except (OSError, UnicodeError):
         # No saved token, or one that cannot be read: ask instead.
         pass
-    if context.interactive and sys.stdin.isatty():
+    if context.interactive and terminal_attached():
         # getpass's fallback can echo. Refuse it before it reads any input.
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)

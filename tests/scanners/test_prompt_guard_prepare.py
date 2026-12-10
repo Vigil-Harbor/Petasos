@@ -261,7 +261,7 @@ def test_credential_sources_named_without_values(
         token_path.parent.mkdir(parents=True)
         token_path.write_text(_TOKEN)
     else:
-        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        monkeypatch.setattr(pm, "terminal_attached", lambda: True)
         prompts = []
 
         def prompt(text: str) -> str:

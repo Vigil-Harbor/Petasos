@@ -16,6 +16,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   A cached model is now loaded from its directory. Loaded by repository name, a
   recent Hugging Face client made one request to the hub during the first scan
   even when every file was cached.
+  Setup asks for a token only at a real terminal; on Windows, input redirected
+  from the null device is no longer taken for one.
 
 - `petasos scanner prepare <name>` runs a scanner's explicit setup step, with
   resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`

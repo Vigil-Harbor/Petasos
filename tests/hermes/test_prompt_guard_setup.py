@@ -100,6 +100,14 @@ def test_real_prepare_child_no_token_no_terminal(
     monkeypatch.setattr(
         "petasos.hermes.scanner_setup.runtime_python", lambda home: Runtime(Path(sys.executable))
     )
+    # The child is given the null device as its input, whatever this run has:
+    # Windows calls that device a terminal, and a prompt there would never return.
+    run: Any = subprocess.run
+
+    def run_without_input(*args: Any, **kwargs: Any) -> Any:
+        return run(*args, stdin=subprocess.DEVNULL, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_without_input)
     spec = spec_for("prompt_guard")
     assert spec is not None
     env = dict(os.environ, HF_TOKEN="", HUGGING_FACE_HUB_TOKEN="")
