@@ -6,6 +6,14 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ### Added
 
+- PromptGuard now has explicit, verified model preparation through
+  `petasos scanner prepare prompt_guard` and Hermes's `scanner add prompt_guard`.
+  Setup uses the shared Hub cache and a token from the environment, saved Hub
+  credentials, or one no-echo terminal prompt, without saving a supplied token.
+  Failures name the missing step and retry command; completed files survive a
+  retry. Hermes scans never download PromptGuard weights, and doctor and Checks
+  report an installed scanner with a missing model and the add command to fix it.
+
 - `petasos scanner prepare <name>` runs a scanner's explicit setup step, with
   resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`
   moves the model cache independently of Python environments.

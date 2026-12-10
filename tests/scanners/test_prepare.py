@@ -23,5 +23,5 @@ def test_prepare_receives_terminal_capability_and_retry() -> None:
 
 
 def test_library_prepare_does_not_require_a_hermes_home() -> None:
-    assert main(["scanner", "prepare", "prompt_guard"]) == 0
+    assert main(["scanner", "prepare", "semgrep"]) == 0
     assert main(["scanner", "prepare", "unknown"]) == 2

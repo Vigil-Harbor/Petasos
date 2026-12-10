@@ -1,10 +1,12 @@
-# Verified Presidio models
+# Verified scanner models
 
 [Scanner setup](../usage/scanners.md) describes the user commands. The registry's
 optional prepare step is explicit and independent of inspection. It returns a
 machine state and a sentence; its context says whether terminal input is
 available and supplies the retry command. A scanner without a step is ready by
-definition. PromptGuard has no prepare step yet.
+definition. Presidio and PromptGuard both have a prepare step.
+
+## Presidio
 
 Presidio uses an English spaCy model from the publisher's GitHub release assets.
 The table in `petasos/scanners/presidio_model.py` selects a model from the installed
@@ -52,3 +54,81 @@ composition forbids Presidio's automatic model download even if the prepared
 path disappears between the availability probe and load. A plain library
 composition keeps Presidio's previous fallback when no prepared model exists.
 No root API exports or settings keys are added.
+
+
+## PromptGuard
+
+`hermes petasos scanner add prompt_guard` prepares the model in Hermes's new
+Python environment; library users run `petasos scanner prepare prompt_guard`.
+Preparation keeps the pinned snapshot in the Hugging Face Hub cache:
+`HF_HUB_CACHE`, otherwise `$HF_HOME/hub` (`HF_HOME` defaults to
+`~/.cache/huggingface`). It survives environment rebuilds and removing the extra.
+Existing cached installs continue to work. No second copy is made in
+`PETASOS_MODEL_DIR`. Hermes scans always load local files only, even when a token
+is present; an installed scanner with a missing model stays registered and the
+configured failure policy applies. Doctor and Checks name the add command.
+A plain library composition retains its previous automatic download behaviour.
+
+The model is `meta-llama/Llama-Prompt-Guard-2-86M`, pinned to
+`a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The table in
+`petasos/scanners/prompt_guard_model.py` was established on **2026-12-09** from
+unauthenticated publisher metadata:
+
+- [Pinned tree](https://huggingface.co/api/models/meta-llama/Llama-Prompt-Guard-2-86M/tree/a8ded8e697ce7c355e395a0df51f94adb4a2fd27)
+  provides file sizes and git blob ids. It answered 200 but masked LFS object
+  ids, including with `?expand=true`.
+- [Pinned revision with blobs](https://huggingface.co/api/models/meta-llama/Llama-Prompt-Guard-2-86M/revision/a8ded8e697ce7c355e395a0df51f94adb4a2fd27?blobs=true)
+  exposes both LFS SHA-256 values. These also match the SHA-256 values in the
+  expanded tree's VirusTotal report links. No weights or token were used to
+  establish the table.
+
+| File | Bytes | Verification digest |
+| --- | ---: | --- |
+| config.json | 871 | git blob `523fd77f2094749c94c3cec5f1230508c54d71d5` |
+| tokenizer_config.json | 19674 | git blob `58c511edbc1ccdea19453c3a8ecd838fd42bc917` |
+| special_tokens_map.json | 286 | git blob `2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd` |
+| tokenizer.json | 16351353 | SHA-256 `3e7e96867c2acdd575f0862c74822e05d1d15b93d9d9a4a2144b1ce83ae3339f` |
+| model.safetensors | 1115268200 | SHA-256 `e72017dbbe89c1232dcbc4a74ce0c389db5b468c42afd05850347b2a8c5f6b09` |
+
+Reproduce with an unauthenticated GET to the two API URLs above. For ordinary
+files, compare SHA-1 of `b"blob " + decimal_size + b"\0" + contents`; for LFS files,
+compare SHA-256 of the contents. Sizes and hashes are checked during preparation,
+including repeated preparation, never during scans. The four files in the
+scanner's inexpensive completeness probe remain unchanged; preparation also
+verifies `special_tokens_map.json`, which can affect tokenizer loading. Only
+these five model data files are downloaded. A bad cached file is removed along
+with its Hub blob and fetched again; a bad downloaded file is removed and returns
+`hash_mismatch`. Preparation finishes by loading safetensors and the tokenizer
+from the snapshot directory with local-only loading, `token=False` and Hub
+offline mode. Ready therefore includes a real load test, without a network lookup.
+
+A complete verified snapshot needs no token, prompt or network request.
+Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the
+Hub's saved token (`HF_TOKEN_PATH`, otherwise `$HF_HOME/token`). With none of
+those, it asks once through `getpass` only if stdin is a terminal; it refuses
+getpass's echoing fallback. Under Hermes the child inherits stdin and stderr,
+so the prompt runs where the download runs. No parent prompt or credential
+transfer is needed. A supplied token is passed explicitly to the Hub API and
+downloader, never to login or a persistence API. Token rejection names its
+source. Hub/HTTP logging and output are suppressed while handling credentials,
+including debug diagnostics and hostile error bodies; hf-xet and the legacy
+hf-transfer accelerator are disabled for this step to avoid native diagnostics. The Hub HTTP implementation
+still owns authentication, redirects, caching and resume.
+
+Identity is checked before downloading because the Hub maps even a 401 with
+`X-Error-Code: GatedRepo` to a gated-access error. This distinguishes a rejected
+token from a valid token whose account has not been granted model access.
+The results distinguish `needs_token`, `token_rejected`, `terms_required`,
+`offline`, `disk_full`, `storage_error`, `interrupted`, `busy`, `not_installed`,
+`hash_mismatch`, `revision_unavailable` and `invalid_model`; every failure names
+a relevant page and the retry command, without exception text. An OS lock shared
+across environments serializes prepare, using the same 30-second wait as Presidio.
+
+Retrying resumes setup by keeping verified complete files. The installed Hub
+version owns partial-file resume: Hub 1.33 uses unique temporary files and
+removes them after failure, so an unfinished file starts over on that version;
+earlier versions can reuse incomplete bytes. Petasos does not implement a second
+Hub downloader. Loopback tests exercise the real Hub client without gated access.
+Optional pinned-weight proofs take a copied snapshot through
+`PETASOS_PROMPT_GUARD_SNAPSHOT`; CI has no Hugging Face secret and instead tests
+real torch/transformers with a small locally constructed model.

@@ -43,7 +43,7 @@ That is all a first setup needs. If something looks wrong, run `hermes petasos d
 The install above runs the built-in check. It looks for known attack patterns and needs nothing else. Two more checks are optional. Each is one command, then a restart of Hermes:
 
 - **Personal information** (names, phone numbers, card numbers): `hermes petasos scanner add presidio`. It needs no account or key. The command installs the packages and prepares a verified English model of about 400 MB. Restart Hermes afterwards; scans do not download its model.
-- **Reworded attacks**, caught by a small model: `hermes petasos scanner add prompt_guard`. The packages are about a gigabyte. The model comes from Meta through Hugging Face, which asks for a free account, acceptance of the model's terms and an access token before it will download. [Scanner setup](docs/usage/scanners.md) has those steps.
+- **Reworded attacks**, caught by a small model: `hermes petasos scanner add prompt_guard`. The command installs the packages, about a gigabyte, and prepares the verified model, about 1.1 GB. The model comes from Meta through Hugging Face, which asks for a free account, acceptance of the model's terms and an access token before it will download. The command asks once without echo and never saves the token; an already cached model needs no token. Restart Hermes afterwards; scans never download the model. [Scanner setup](docs/usage/scanners.md) has those steps.
 
 The Checks panel in the Petasos tab shows which checks are running.
 

@@ -299,7 +299,7 @@ class TestPromptGuardAvailability:
         assert ok is False
         assert cause is None
         assert pg._MODEL_REVISION in (reason or "")
-        assert f"hf download {pg._MODEL_ID} --revision {pg._MODEL_REVISION}" in (reason or "")
+        assert "petasos scanner prepare prompt_guard" in (reason or "")
 
     def test_installed_without_weights_stays_registered_under_auto(
         self, monkeypatch: pytest.MonkeyPatch
@@ -794,10 +794,10 @@ class TestPromptGuardRealLibraries:
         backend = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
         # Per-character tokenization guarantees whitespace-free round trips.
         backend.pre_tokenizer = pre_tokenizers.Split(Regex("."), behavior="isolated")
-        tokenizer = PreTrainedTokenizerFast(
-            tokenizer_object=backend, unk_token="[UNK]", pad_token="[PAD]"
-        )
-        config = DebertaV2Config(
+        tokenizer_type: Any = PreTrainedTokenizerFast
+        tokenizer = tokenizer_type(tokenizer_object=backend, unk_token="[UNK]", pad_token="[PAD]")
+        config_type: Any = DebertaV2Config
+        config = config_type(
             vocab_size=len(vocab),
             hidden_size=16,
             num_hidden_layers=1,
@@ -807,7 +807,7 @@ class TestPromptGuardRealLibraries:
             num_labels=2,
             pad_token_id=1,
         )
-        model = DebertaV2ForSequenceClassification(config)
+        model: Any = DebertaV2ForSequenceClassification(config)
         model.eval()
         return model, tokenizer
 

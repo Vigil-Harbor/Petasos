@@ -45,8 +45,7 @@ Changelog = "https://github.com/Vigil-Harbor/Petasos/blob/master/CHANGELOG.md"
 petasos = "petasos.cli:main"
 
 [project.optional-dependencies]
-# huggingface-hub 0.34 is the first with the `hf` command the docs and the scanner's
-# error message name.
+# huggingface-hub owns authenticated, resumable model preparation.
 prompt-guard = [
     "torch>=2.6,<3",
     "transformers>=4.51,<6",
@@ -112,6 +111,8 @@ module = [
     "torch.*",
     "tokenizers",
     "tokenizers.*",
+    "huggingface_hub",
+    "huggingface_hub.*",
     "pytest_benchmark",
     "pytest_benchmark.*",
     "yaml",

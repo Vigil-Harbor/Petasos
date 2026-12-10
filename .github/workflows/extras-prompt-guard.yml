@@ -9,6 +9,17 @@ on:
     paths:
       - "petasos/scanners/prompt_guard.py"
       - "petasos/scanners/registry.py"
+      - "petasos/scanners/prompt_guard_model.py"
+      - "petasos/scanners/prepare.py"
+      - "petasos/scanners/model_store.py"
+      - "petasos/hermes/scanner_setup.py"
+      - "petasos/hermes/scanners_cmd.py"
+      - "petasos/hermes/doctor_advice.py"
+      - "petasos/hermes/commands.py"
+      - "tests/scanners/test_prompt_guard_prepare.py"
+      - "tests/hermes/test_prompt_guard_setup.py"
+      - "tests/hermes/test_scanners_cmd.py"
+      - "tests/hermes_host/test_scanner_setup.py"
       - "tests/scanners/test_prompt_guard.py"
       - "tests/conftest.py" # home of the fail-loud collection guard this lane arms
       - "pyproject.toml"
@@ -40,6 +51,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[prompt-guard,dev]"
-      - run: pytest tests/scanners/test_prompt_guard.py -v --tb=short
+      - run: pytest tests/scanners/test_prompt_guard.py tests/scanners/test_prompt_guard_prepare.py tests/hermes/test_prompt_guard_setup.py tests/hermes/test_scanners_cmd.py -v --tb=short
+        env:
+          HF_HOME: ${{ runner.temp }}/petasos-hf
+          HF_TOKEN_PATH: ${{ runner.temp }}/petasos-hf/token
+          HF_TOKEN: ""
+          HUGGING_FACE_HUB_TOKEN: ""
       # Proves `[all]` resolves on every cell. A real install is proven by the proof gate.
       - run: pip install --dry-run -e ".[all]"

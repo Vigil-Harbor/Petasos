@@ -289,10 +289,11 @@ def _compose_one(
 
 
 def _build_prompt_guard(section: Any, context: BuildContext) -> Scanner:
-    del context
     from petasos.scanners.prompt_guard import PromptGuardScanner
 
-    return PromptGuardScanner(threshold=section.threshold)
+    return PromptGuardScanner(
+        threshold=section.threshold, allow_model_download=context.allow_model_download
+    )
 
 
 def _build_presidio(section: Any, context: BuildContext) -> Scanner:
@@ -341,6 +342,12 @@ def _prepare_presidio(context: PrepareContext) -> PrepareResult:
     return prepare_presidio(context)
 
 
+def _prepare_prompt_guard(context: PrepareContext) -> PrepareResult:
+    from petasos.scanners.prompt_guard_model import prepare_prompt_guard
+
+    return prepare_prompt_guard(context)
+
+
 REGISTRY: tuple[ScannerSpec, ...] = (
     ScannerSpec(
         id="presidio",
@@ -361,6 +368,7 @@ REGISTRY: tuple[ScannerSpec, ...] = (
         section="prompt_guard",
         default_enabled="auto",
         build=_build_prompt_guard,
+        prepare=_prepare_prompt_guard,
         purpose="Reworded instructions check",
     ),
     ScannerSpec(
