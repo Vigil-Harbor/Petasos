@@ -55,12 +55,7 @@ FILES = (
 
 def snapshot_directory() -> Path:
     """Use the same cache and immutable revision as the scanner."""
-    return (
-        Path(pg._cache_dir())
-        / f"models--{pg._MODEL_ID.replace('/', '--')}"
-        / "snapshots"
-        / pg._MODEL_REVISION
-    )
+    return Path(pg._snapshot_dir())
 
 
 def _verified(path: Path, file: ModelFile) -> bool:
@@ -97,7 +92,8 @@ def _credential(context: PrepareContext) -> tuple[str | None, str]:
         value = Path(token_path).expanduser().read_text(encoding="utf-8").strip()
         if value:
             return value, "the saved token"
-    except FileNotFoundError:
+    except (OSError, UnicodeError):
+        # No saved token, or one that cannot be read: ask instead.
         pass
     if context.interactive and sys.stdin.isatty():
         # getpass's fallback can echo. Refuse it before it reads any input.
@@ -142,27 +138,23 @@ def _private_hub() -> Iterator[None]:
 
 def _validate_model(path: Path) -> None:
     from huggingface_hub import constants
-    from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+    del path  # The scanner's own loader reads the same snapshot directory.
     offline = constants.HF_HUB_OFFLINE
     constants.HF_HUB_OFFLINE = True
     try:
-        model = AutoModelForSequenceClassification.from_pretrained(
-            path,
-            local_files_only=True,
-            token=False,
-            use_safetensors=True,
-        )
-        AutoTokenizer.from_pretrained(path, local_files_only=True, token=False)
-        model.eval()
+        # The load a scan will make, so "ready" means that load works.
+        pg._load(local_files_only=True)
     finally:
         constants.HF_HUB_OFFLINE = offline
 
 
 def _failure(
-    state: str, detail: str, context: PrepareContext, page: str = MODEL_PAGE
+    state: str, detail: str, context: PrepareContext, page: str | None = None
 ) -> PrepareResult:
-    return PrepareResult(state, f"{detail}; open {page} and run {context.retry_command} again.")
+    # A page is named only where opening it is part of the fix.
+    step = f"open {page} and run" if page else "run"
+    return PrepareResult(state, f"{detail}; {step} {context.retry_command} again.")
 
 
 def prepare_prompt_guard(
@@ -183,12 +175,7 @@ def prepare_prompt_guard(
             importlib.util.find_spec(pkg) is None
             for pkg in (*pg._REQUIRED_PACKAGES, "huggingface_hub", "sentencepiece")
         ):
-            return _failure(
-                "not_installed",
-                "Install petasos[prompt-guard] first",
-                context,
-                "https://pypi.org/project/petasos/",
-            )
+            return _failure("not_installed", "Install petasos[prompt-guard] first", context)
         path = snapshot_directory()
         with model_lock(path.parent.parent / ".petasos-prepare.lock"):
             missing = []
@@ -205,11 +192,11 @@ def prepare_prompt_guard(
                 return PrepareResult("ready", "PromptGuard's verified model is ready.")
             token, source = _credential(context)
             if token is None:
-                return _failure(
+                return PrepareResult(
                     "needs_token",
-                    "PromptGuard needs a Hugging Face token for its model download",
-                    context,
-                    TOKEN_PAGE,
+                    "PromptGuard's model download needs a Hugging Face token; create a read "
+                    f"token at {TOKEN_PAGE}, then run {context.retry_command} in a terminal, "
+                    "which asks for it, or with HF_TOKEN set.",
                 )
             if pg._offline():
                 return _failure(
@@ -217,9 +204,6 @@ def prepare_prompt_guard(
                     "PromptGuard setup is offline or timed out (disable offline mode to resume)",
                     context,
                 )
-            context.say(
-                "Downloading PromptGuard's model, about 1.1 GB; this can take a few minutes."
-            )
             with _private_hub():
                 from huggingface_hub import HfApi, hf_hub_download
 
@@ -227,6 +211,11 @@ def prepare_prompt_guard(
                 # Validate identity first so rejected credentials and gated access
                 # remain separate states, without interpreting exception text.
                 HfApi(endpoint=endpoint, token=token).whoami(token=token)
+            # Announced outside the block above, which silences the terminal.
+            context.say(
+                "Downloading PromptGuard's model, about 1.1 GB; this can take a few minutes."
+            )
+            with _private_hub():
                 for file in missing:
                     downloaded = Path(
                         hf_hub_download(
@@ -245,7 +234,9 @@ def prepare_prompt_guard(
             return PrepareResult("ready", "PromptGuard's verified model is ready.")
     except KeyboardInterrupt:
         return _failure(
-            "interrupted", "PromptGuard setup was interrupted (running again resumes)", context
+            "interrupted",
+            "PromptGuard setup was interrupted (files already complete are kept)",
+            context,
         )
     except ModelBusyError:
         return _failure(
@@ -260,7 +251,6 @@ def prepare_prompt_guard(
             "not_installed",
             "PromptGuard's packages could not be imported (reinstall petasos[prompt-guard])",
             context,
-            "https://pypi.org/project/petasos/",
         )
     except Exception as exc:
         return _exception_result(exc, source, context)
@@ -291,6 +281,7 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
             "PromptGuard model access is not granted "
             "(accept Meta's terms with the token's account)",
             context,
+            MODEL_PAGE,
         )
     # Hub 0.34 whoami re-raises requests.HTTPError rather than HfHubHTTPError;
     # Hub 1.x keeps the Hub type. Both preserve the HTTP response.
@@ -314,7 +305,9 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
         or isinstance(exc, HfHubHTTPError)
     ):
         return _failure(
-            "offline", "PromptGuard setup is offline or timed out (running again resumes)", context
+            "offline",
+            "PromptGuard setup is offline or timed out (files already complete are kept)",
+            context,
         )
     if isinstance(exc, (OSError, UnicodeError)):
         if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:

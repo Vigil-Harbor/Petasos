@@ -98,15 +98,19 @@ def _cache_dir() -> str:
     return os.path.join(_hf_home(), "hub")
 
 
-def _snapshot_complete() -> bool:
-    # A killed download leaves a directory that looks cached, because the hub
-    # writes small files first. Keying on the files lets a partial snapshot resume.
-    snapshot = os.path.join(
+def _snapshot_dir() -> str:
+    return os.path.join(
         _cache_dir(),
         f"models--{_MODEL_ID.replace('/', '--')}",
         "snapshots",
         _MODEL_REVISION,
     )
+
+
+def _snapshot_complete() -> bool:
+    # A killed download leaves a directory that looks cached, because the hub
+    # writes small files first. Keying on the files lets a partial snapshot resume.
+    snapshot = _snapshot_dir()
     return all(os.path.isfile(os.path.join(snapshot, name)) for name in _SNAPSHOT_FILES)
 
 
@@ -234,21 +238,22 @@ def _score(text: str) -> float:
 def _load(*, local_files_only: bool) -> tuple[Any, Any]:
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    cache_dir = _cache_dir()
+    source: str
+    where: dict[str, Any]
+    if local_files_only:
+        # The snapshot directory itself, not the repository id: by id, newer hub
+        # clients make a metadata request even when every file is cached.
+        source, where = _snapshot_dir(), {}
+        if not os.path.isdir(source):
+            raise FileNotFoundError("the PromptGuard snapshot is not in the cache")
+    else:
+        source = _MODEL_ID
+        where = {"revision": _MODEL_REVISION, "cache_dir": _cache_dir()}
     # use_safetensors: no pickle file is ever loaded.
     model = AutoModelForSequenceClassification.from_pretrained(
-        _MODEL_ID,
-        revision=_MODEL_REVISION,
-        cache_dir=cache_dir,
-        local_files_only=local_files_only,
-        use_safetensors=True,
+        source, local_files_only=local_files_only, use_safetensors=True, **where
     )
-    tokenizer = AutoTokenizer.from_pretrained(
-        _MODEL_ID,
-        revision=_MODEL_REVISION,
-        cache_dir=cache_dir,
-        local_files_only=local_files_only,
-    )
+    tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=local_files_only, **where)
     model.eval()
     return model, tokenizer
 
@@ -317,9 +322,7 @@ def _ensure_model(*, allow_model_download: bool = True) -> None:
             return
         # Re-checked under the lock: another copy's load can have failed since
         # this scan's own check, and the cooldown has to hold across copies.
-        ok, reason, _cause = (
-            _availability() if allow_model_download else _availability(allow_model_download=False)
-        )
+        ok, reason, _cause = _availability(allow_model_download=allow_model_download)
         if not ok:
             raise _ScanRefused(reason or "prompt_guard unavailable")
         _LOAD_STARTED = time.monotonic()
@@ -386,9 +389,7 @@ def _scan_sync(
     window = _window(text)
     if not window:
         return None
-    ok, reason, _cause = (
-        _availability() if allow_model_download else _availability(allow_model_download=False)
-    )
+    ok, reason, _cause = _availability(allow_model_download=allow_model_download)
     if not ok:
         raise _ScanRefused(reason or "prompt_guard unavailable")
     _ensure_model(allow_model_download=allow_model_download)
@@ -441,11 +442,7 @@ class PromptGuardScanner:
 
     def availability(self) -> tuple[bool, str | None, AvailabilityCause | None]:
         """Cheap backend-presence probe. Never imports the backend."""
-        return (
-            _availability()
-            if self._allow_model_download
-            else _availability(allow_model_download=False)
-        )
+        return _availability(allow_model_download=self._allow_model_download)
 
     async def scan(
         self,
@@ -471,12 +468,9 @@ class PromptGuardScanner:
             return (time.perf_counter() - start) * 1000
 
         try:
-            if self._allow_model_download:
-                score = await asyncio.to_thread(_scan_sync, text, cancelled)
-            else:
-                score = await asyncio.to_thread(
-                    _scan_sync, text, cancelled, allow_model_download=False
-                )
+            score = await asyncio.to_thread(
+                _scan_sync, text, cancelled, allow_model_download=self._allow_model_download
+            )
             if score is None:
                 return ScanResult(scanner_name=self.name, findings=(), duration_ms=elapsed())
             return _map_score(score, elapsed(), self._threshold)

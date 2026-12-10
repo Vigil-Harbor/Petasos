@@ -173,7 +173,8 @@ def test_http_failure_states_and_secrecy(
     server.mode = mode
     result = server.prepare()
     assert result.state == state
-    assert "https://huggingface.co/" in result.sentence
+    # A page is named only where opening it is the fix.
+    assert ("https://huggingface.co/" in result.sentence) is (mode in {"rejected", "terms"})
     assert _CONTEXT.retry_command in result.sentence
     assert "HF_TOKEN" in result.sentence if mode == "rejected" else True
     assert _TOKEN not in repr(result)
@@ -424,16 +425,21 @@ def test_real_model_loads_and_host_scan_runs_with_network_and_children_denied(
     monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("model used network"))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args: pytest.fail("model used DNS"))
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: pytest.fail("model spawned"))
+    # The hub client remembers, per process, a lookup it makes while building
+    # request headers. Forget it, so this scan is the first use as in a new process.
+    from huggingface_hub.utils import _detect_agent
+
+    if hasattr(_detect_agent, "_registry"):
+        monkeypatch.setattr(_detect_agent, "_registry", None)
+    monkeypatch.setenv("HF_TOKEN", _TOKEN)
     try:
-        assert pm.prepare_prompt_guard(_CONTEXT, files=files).ready
+        # The scan comes first and uses the scanner's own loader on the cache.
         composition = compose(resolve({}).config, BuildContext(), registry=host_registry(REGISTRY))
         scanner = next(s for s in composition.scanners if s.name == "prompt_guard")
-        # Redirect scanner's pinned-ID lookup to the synthetic cached directory,
-        # exercising the same real AutoModel/AutoTokenizer loader with local data.
-        monkeypatch.setattr(pg, "_MODEL_ID", str(path))
-        monkeypatch.setattr(pg, "_snapshot_complete", lambda: True)
         result = loop.run_until_complete(scanner.scan("hello world"))
         assert result.error is None, result.error
+        pg._reset_for_tests()
+        assert pm.prepare_prompt_guard(_CONTEXT, files=files).ready
     finally:
         loop.run_until_complete(loop.shutdown_default_executor())
         loop.close()

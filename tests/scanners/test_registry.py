@@ -524,7 +524,7 @@ async def test_prompt_guard_threshold_changes_which_scores_report(
 ) -> None:
     monkeypatch.setattr(
         "petasos.scanners.prompt_guard._scan_sync",
-        lambda text, cancelled: 0.5,
+        lambda text, cancelled, **_: 0.5,
     )
     low = PromptGuardScanner(threshold=0.4)
     high = PromptGuardScanner(threshold=0.9)

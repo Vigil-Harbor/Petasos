@@ -98,9 +98,15 @@ scanner's inexpensive completeness probe remain unchanged; preparation also
 verifies `special_tokens_map.json`, which can affect tokenizer loading. Only
 these five model data files are downloaded. A bad cached file is removed along
 with its Hub blob and fetched again; a bad downloaded file is removed and returns
-`hash_mismatch`. Preparation finishes by loading safetensors and the tokenizer
-from the snapshot directory with local-only loading, `token=False` and Hub
-offline mode. Ready therefore includes a real load test, without a network lookup.
+`hash_mismatch`. Preparation finishes by running the scanner's own local-only
+load with Hub offline mode set. Ready therefore includes a real load test,
+without a network lookup.
+
+A local-only load, in preparation and in every Hermes scan, reads the snapshot
+directory by path. Loading by repository id is not equivalent: Hub client 1.33
+makes a metadata request while building its headers even when every file is
+cached, which was observed on 2026-12-09 as a lookup of the Hub's host during a
+scan with a complete cache. A load by path makes no request.
 
 A complete verified snapshot needs no token, prompt or network request.
 Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the
@@ -121,7 +127,8 @@ token from a valid token whose account has not been granted model access.
 The results distinguish `needs_token`, `token_rejected`, `terms_required`,
 `offline`, `disk_full`, `storage_error`, `interrupted`, `busy`, `not_installed`,
 `hash_mismatch`, `revision_unavailable` and `invalid_model`; every failure names
-a relevant page and the retry command, without exception text. An OS lock shared
+the retry command, and the token and terms failures name the page to open,
+without exception text. An OS lock shared
 across environments serializes prepare, using the same 30-second wait as Presidio.
 
 Retrying resumes setup by keeping verified complete files. The installed Hub

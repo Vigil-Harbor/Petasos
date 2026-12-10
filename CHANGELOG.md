@@ -13,6 +13,9 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   Failures name the missing step and retry command; completed files survive a
   retry. Hermes scans never download PromptGuard weights, and doctor and Checks
   report an installed scanner with a missing model and the add command to fix it.
+  A cached model is now loaded from its directory. Loaded by repository name, a
+  recent Hugging Face client made one request to the hub during the first scan
+  even when every file was cached.
 
 - `petasos scanner prepare <name>` runs a scanner's explicit setup step, with
   resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`

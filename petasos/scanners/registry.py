@@ -411,11 +411,22 @@ def compose(
     return Composition(scanners=tuple(scanners), statuses=tuple(statuses))
 
 
+def _prompt_guard_model_missing() -> tuple[str, ...]:
+    from petasos.scanners.prompt_guard import _prerequisite_message
+
+    return (
+        _prerequisite_message(allow_model_download=True),
+        _prerequisite_message(allow_model_download=False),
+    )
+
+
 def _fix(status: ScannerStatus) -> str:
     from petasos.scanners.presidio_model import MODEL_MISSING
 
     if status.id == "presidio" and status.reason == MODEL_MISSING:
         return "petasos scanner prepare presidio"
+    if status.id == "prompt_guard" and status.reason in _prompt_guard_model_missing():
+        return "petasos scanner prepare prompt_guard"
     known = _SEMGREP_FIX.get(status.reason or "")
     if known is not None:
         return known
