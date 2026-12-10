@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from petasos.model import (
     Position,
@@ -34,7 +39,9 @@ if _presidio_available:
     try:
         import spacy
 
-        spacy.load("en_core_web_lg")
+        from petasos.scanners.presidio_model import prepared_model
+
+        spacy.load(prepared_model() or "en_core_web_lg")
         _spacy_model_available = True
     except (ImportError, OSError):
         pass
@@ -633,3 +640,89 @@ def test_a_retryable_load_is_retried_and_a_crash_is_raised(
     scanner._ensure_loaded()
     assert scanner._load_error is None
     assert scanner._loaded is True
+
+
+@requires_presidio
+async def test_prepared_directory_runs_without_network_or_child_processes() -> None:
+    """The explicit prepare path works with network and pip unavailable."""
+    import subprocess
+    import sys
+    import textwrap
+
+    from petasos.scanners.presidio_model import prepared_model
+
+    if prepared_model() is None:
+        # A model installed as a package is a supported setup, but not this one.
+        if os.environ.get("PETASOS_REQUIRE_PRESIDIO"):
+            pytest.fail("run petasos scanner prepare presidio")
+        pytest.skip("no prepared model; run petasos scanner prepare presidio")
+    code = textwrap.dedent(
+        """\
+        import asyncio, sys
+        import presidio_analyzer, presidio_anonymizer
+        from petasos.scanners.presidio import PresidioScanner
+        from petasos.scanners.presidio_model import prepared_model
+        def offline(event, args):
+            if event in {"socket.connect", "socket.getaddrinfo"}:
+                raise OSError("network disabled for the scan proof")
+            if event in {"subprocess.Popen", "os.system"}:
+                raise AssertionError("scan attempted a child process")
+        # Windows opens a local socket pair for an event loop; the scan is what
+        # must stay off the network, so the loop exists before the block.
+        loop = asyncio.new_event_loop()
+        sys.addaudithook(offline)
+        scanner = PresidioScanner(allow_model_download=False)
+        result = loop.run_until_complete(
+            scanner.scan("Email alice@example.com or call 212-555-1234.")
+        )
+        assert result.error is None, result.error
+        assert result.findings
+        assert scanner._analyzer.nlp_engine.models[0]["model_name"] == str(prepared_model())
+        print("prepared model: scan succeeded without network or child processes")
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@requires_presidio_libs
+async def test_prepared_path_removed_before_load_never_invokes_downloader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import spacy.cli
+
+    from petasos.scanners.presidio_model import MODEL_MISSING
+
+    missing = tmp_path / "removed-model"
+    monkeypatch.setattr("petasos.scanners.presidio_model.prepared_model", lambda: missing)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a prepared path must never trigger a download")
+
+    monkeypatch.setattr(spacy.cli, "download", refuse)
+    scanner = PresidioScanner(allow_model_download=False)
+    assert (await scanner.scan("ordinary text")).error == MODEL_MISSING
+
+
+@requires_presidio_libs
+async def test_a_download_that_ends_in_an_exit_is_a_scan_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """spaCy's downloader calls sys.exit when its installer fails."""
+    import spacy.cli
+    import spacy.util
+
+    if spacy.util.is_package("en_core_web_lg"):
+        pytest.skip("the model is installed as a package, so nothing is downloaded")
+    monkeypatch.setattr("petasos.scanners.presidio_model.prepared_model", lambda: None)
+
+    def installer_failed(*args: object, **kwargs: object) -> None:
+        raise SystemExit(2)
+
+    monkeypatch.setattr(spacy.cli, "download", installer_failed)
+    result = await PresidioScanner().scan("Email alice@example.com")
+    assert result.findings == ()
+    assert result.error is not None
+    assert "petasos scanner prepare presidio" in result.error

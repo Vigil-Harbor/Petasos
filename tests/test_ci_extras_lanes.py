@@ -39,6 +39,7 @@ _NON_SCANNER_EXTRAS = frozenset({"all", "dev"})
 _REAL_BACKEND_TESTS = {
     "presidio": {
         "tests/scanners/test_presidio.py",
+        "tests/scanners/test_presidio_prepare.py",
         "tests/scanners/test_presidio_entities.py",
         "tests/config/test_presidio_validation.py",
         "tests/pipeline/test_presidio_entities.py",
@@ -385,3 +386,20 @@ def test_prompt_guard_lane_has_every_cell() -> None:
 
 def test_presidio_lane_has_both_python_versions() -> None:
     assert _matrix("extras-presidio.yml")["python-version"] == ["3.11", "3.14"]
+
+
+def test_no_workflow_reads_the_runner_context_in_job_env() -> None:
+    """GitHub rejects the whole file, and the lane then never runs."""
+    offenders = []
+    for path in sorted(_WORKFLOWS_DIR.glob("*.yml")):
+        workflow = _load_workflow(path.name) or {}
+        scopes = [workflow.get("env") or {}]
+        scopes += [(job or {}).get("env") or {} for job in (workflow.get("jobs") or {}).values()]
+        for env in scopes:
+            if isinstance(env, dict):
+                offenders += [
+                    f"{path.name}: {name}"
+                    for name, value in env.items()
+                    if re.search(r"\$\{\{[^}]*\brunner\.", str(value))
+                ]
+    assert offenders == []

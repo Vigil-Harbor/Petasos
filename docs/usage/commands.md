@@ -14,7 +14,7 @@ Run `hermes petasos config set enabled false` to pause protection and `hermes pe
 
 ## Add a check or repair an install
 
-`hermes petasos scanner add presidio` adds the personal-information check's packages to the plugin's dependency list and asks Hermes to rebuild its environment. `hermes petasos scanner remove presidio` removes that extra. Restart Hermes afterwards; a running process keeps its environment. See [scanner setup](scanners.md) for model prerequisites.
+`hermes petasos scanner add presidio` adds the personal-information check's packages to the plugin's dependency list and asks Hermes to rebuild its environment, then prepares the English model in the new environment. If preparation cannot finish, it prints what is needed; run the same command again to resume. When the extra is already listed, the list is left alone, Hermes builds nothing for a list it has already built, and preparation runs. `hermes petasos scanner remove presidio` removes that extra and keeps the cached model. Restart Hermes afterwards; a running process keeps its environment. See [scanner setup](scanners.md) for model prerequisites.
 
 `hermes petasos install --dry-run` previews a development refresh. `hermes petasos install` refreshes the plugin files and this build's wheel and enables the plugin through Hermes.
 

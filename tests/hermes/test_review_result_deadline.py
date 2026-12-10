@@ -53,7 +53,8 @@ def test_result_wait_respects_current_host_deadline(
 
     class _WithSlowScanner(Enforcer):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs, scanners=(_Stalled(),), registry=())
+            kwargs["registry"] = ()
+            super().__init__(*args, **kwargs, scanners=(_Stalled(),))
 
     monkeypatch.setattr(plugin, "Enforcer", _WithSlowScanner)
     ctx = _Ctx(values={"overrides": {"scanners": {"timeout_seconds": 60}}})
