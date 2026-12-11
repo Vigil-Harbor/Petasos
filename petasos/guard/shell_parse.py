@@ -256,7 +256,7 @@ def _parse(
                 started = True
                 literal = True
                 buf.append(nxt)
-            elif dollar == index - 1:
+            elif dollar >= 0 and dollar == index - 1:
                 # The shell removes a backslash-newline before it reads the
                 # word, so the dollar still stands next to what follows.
                 dollar = index + 1
@@ -336,7 +336,7 @@ def _parse(
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.
-            if char == "[" and (bracket or dollar == index - 1):
+            if char == "[" and (bracket or (dollar >= 0 and dollar == index - 1)):
                 bracket += 1
             elif char == "]" and bracket:
                 bracket -= 1

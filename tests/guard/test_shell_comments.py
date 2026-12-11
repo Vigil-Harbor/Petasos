@@ -347,6 +347,9 @@ def test_dollar_quote_escapes_are_decoded_in_the_additional_reading_only() -> No
         "cat \\$[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
         # A continued line keeps the dollar next to the bracket.
         "echo $\\\n[1<<2] # don't\nrm {home}/config.yaml",
+        # A bracket with no dollar before it opens nothing, even at the start.
+        "[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
+        "\\\n[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
         # The quote closes where Bash closes it, whatever the escape before it.
         "printf '%s\\n' $'a\\c\\\\' # \"\nrm {home}/config.yaml",
         "printf '%s\\n' $'\\c' # \"\nrm {home}/config.yaml",
