@@ -421,14 +421,16 @@ def _argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
     return next((item.value for item in call.keywords if item.arg == keyword), None)
 
 
-def _process_command(
+def _process_commands(
     call: ast.Call, literals: _CommandLiterals, names: Mapping[str, tuple[str, ...]]
-) -> str | None:
+) -> list[str]:
+    """Each distinct command the call runs under every target its name may stand for."""
+    found: dict[str, None] = {}
     for name in _call_names(call.func, names):
         command = _named_command(name, call, literals)
         if command is not None:
-            return command
-    return None
+            found[command] = None
+    return list(found)
 
 
 def _named_command(name: str, call: ast.Call, literals: _CommandLiterals) -> str | None:
@@ -491,9 +493,7 @@ def _ast_commands(script: str) -> tuple[list[str] | None, bool]:
         names = _import_names(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
-                command = _process_command(node, literals, names)
-                if command is not None:
-                    found.append(command)
+                found.extend(_process_commands(node, literals, names))
                 if literals.remaining < 0:
                     return found, True
     except (RecursionError, MemoryError, ValueError):

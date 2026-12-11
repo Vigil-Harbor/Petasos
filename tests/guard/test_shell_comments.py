@@ -345,6 +345,8 @@ def test_dollar_quote_escapes_are_decoded_in_the_additional_reading_only() -> No
         # A quoted or escaped dollar does not open arithmetic.
         "cat '$'[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
         "cat \\$[ <<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
+        # A continued line keeps the dollar next to the bracket.
+        "echo $\\\n[1<<2] # don't\nrm {home}/config.yaml",
         # The quote closes where Bash closes it, whatever the escape before it.
         "printf '%s\\n' $'a\\c\\\\' # \"\nrm {home}/config.yaml",
         "printf '%s\\n' $'\\c' # \"\nrm {home}/config.yaml",
@@ -402,4 +404,20 @@ def test_older_bash_takes_one_backslash_for_a_control_escape() -> None:
     "command", ["rm $'{home}/config.yaml\\c@.bak'", "rm $'{home}/config.yaml\\c`x'"]
 )
 def test_a_control_escape_for_nul_ends_the_string(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <\\\n<EOF\nI don't know\nEOF\nrm {home}/config.yaml",
+        "cat <\\\n<\\\n-EOF\n\tI don't know\n\tEOF\nrm {home}/config.yaml",
+        "cat <\\\n<<word # don't\nrm {home}/config.yaml",
+        "(\\\n(x=1<<2)) # don't\nrm {home}/config.yaml",
+        "echo $\\\n\\\n[1<<2] # don't\nrm {home}/config.yaml",
+        "python3 <\\\n<PY\nimport os\nos.system('hermes ' + 'plugins disable petasos')\nPY",
+        "python3 <\\\n<\\\n-PY\nimport os\nos.system('hermes ' + 'gateway restart')\nPY",
+    ],
+)
+def test_operators_are_read_across_a_continued_line(tmp_path: Path, command: str) -> None:
     assert command_hit(tmp_path, command) is not None

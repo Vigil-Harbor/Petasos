@@ -197,7 +197,7 @@ def _shell_change(
             hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
         if hit is not None:
             return hit
-        if not any(opener in text for opener in ("#", "<<", "$'", '$"')):
+        if not any(opener in text for opener in ("#", "<<", "$'", '$"', "\\\n")):
             # Without one of these, the additional parse would be identical.
             break
     return None

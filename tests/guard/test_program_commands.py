@@ -326,6 +326,17 @@ def test_a_name_imported_twice_keeps_the_process_call_it_may_stand_for(
     assert _hit(tmp_path, code.replace("(C)", "('hermes ' + 'gateway restart')"))
 
 
+def test_every_process_call_a_name_may_stand_for_is_read(tmp_path: Path) -> None:
+    # As ``os.system`` the call runs ``hermes``; as ``os.execlp`` it runs the
+    # whole command. Each reading is judged.
+    code = (
+        "from os import system as go\n"
+        "from os import execlp as go\n"
+        "go('hermes', 'hermes', 'gateway', 'restart')\n"
+    )
+    assert _hit(tmp_path, code)
+
+
 def test_an_import_that_is_not_followed_is_recorded_without_its_name() -> None:
     # Each call through the name would otherwise copy the whole imported name.
     long = "package." + "x" * 100_000

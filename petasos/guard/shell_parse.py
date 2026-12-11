@@ -256,6 +256,10 @@ def _parse(
                 started = True
                 literal = True
                 buf.append(nxt)
+            elif dollar == index - 1:
+                # The shell removes a backslash-newline before it reads the
+                # word, so the dollar still stands next to what follows.
+                dollar = index + 1
             index += 2
             continue
         if char in {"'", '"'}:
@@ -297,18 +301,19 @@ def _parse(
             if char in {"(", ")"}:
                 commands.append(_Simple((), (), (), scope=char))
                 if comment_aware and index != paired:
-                    double = text[index + 1 : index + 2] == char
+                    following = _joined(text, index + 1)
+                    double = text[following : following + 1] == char
                     if char == "(":
                         parens.append(double)
                         if double:
                             arithmetic += 1
-                            paired = index + 1
+                            paired = following
                     elif parens and not parens[-1]:
                         parens.pop()
                     elif parens and double:
                         parens.pop()
                         arithmetic -= 1
-                        paired = index + 1
+                        paired = following
                     elif parens:
                         # One closer for a pair: these were two nested subshells.
                         parens[-1] = False
@@ -317,19 +322,16 @@ def _parse(
             continue
         if char in {">", "<"}:
             finish_word()
-            heredoc = text.startswith("<<", index)
+            operator, index = _operator(text, index)
+            heredoc = operator.startswith("<<")
             if (
                 comment_aware
                 and heredoc
-                and not text.startswith("<<<", index)
+                and not operator.startswith("<<<")
                 and not arithmetic
                 and not bracket
             ):
-                document = text.startswith("<<-", index)
-            while index < length and text[index] in {">", "<", "&", "|"}:
-                index += 1
-            if heredoc and text[index : index + 1] == "-":
-                index += 1
+                document = operator.startswith("<<-")
             redirect = char == ">"
             continue
         if comment_aware:
@@ -347,6 +349,31 @@ def _parse(
         finish_word()
     finish_command()
     return commands
+
+
+def _joined(text: str, index: int) -> int:
+    """The index of the character the shell reads next, past any backslash-newline."""
+    while text.startswith("\\\n", index):
+        index += 2
+    return index
+
+
+def _operator(text: str, index: int) -> tuple[str, int]:
+    """A redirection operator read from ``index`` as the shell reads it, and the index after it.
+
+    The shell removes a backslash-newline before it reads an operator, so
+    ``<\\`` and a newline followed by ``<`` is ``<<``.
+    """
+    chars: list[str] = []
+    at = index
+    while at < len(text) and text[at] in {">", "<", "&", "|"}:
+        chars.append(text[at])
+        index = at + 1
+        at = _joined(text, index)
+    operator = "".join(chars)
+    if operator.startswith("<<") and text.startswith("-", at):
+        return operator + "-", at + 1
+    return operator, index
 
 
 _ANSI_C_SIMPLE = {
@@ -513,7 +540,9 @@ def _heredocs(text: str) -> list[tuple[str, str]]:
     index = 0
     length = len(text)
     while index < length:
-        opener, index = _document_line(text, index, joined=False)
+        # A command line is joined over backslash-newline before the shell
+        # reads its operators, so ``<\\`` and a newline then ``<`` opens one.
+        opener, index = _document_line(text, index, joined=True)
         opened = _HEREDOC_OPEN.search(opener)
         if opened is None:
             continue
