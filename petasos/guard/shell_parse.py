@@ -534,15 +534,24 @@ def _document_line(text: str, index: int, *, joined: bool) -> tuple[str, int]:
 def _heredocs(text: str) -> list[tuple[str, str]]:
     """The opening line and the body of each here-document.
 
-    A document with no closing line runs to the end of the text.
+    A document with no closing line runs to the end of the text. The shell
+    joins a command line over backslash-newline before it reads operators,
+    so ``<\\`` and a newline then ``<`` opens a document. Joining can also
+    pull a quoted ``<<`` into an opener, so the documents of the line-by-line
+    reading are kept as well.
     """
+    found = _document_scan(text, joined=False)
+    if "\\\n" in text:
+        found.extend(item for item in _document_scan(text, joined=True) if item not in found)
+    return found
+
+
+def _document_scan(text: str, *, joined: bool) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     index = 0
     length = len(text)
     while index < length:
-        # A command line is joined over backslash-newline before the shell
-        # reads its operators, so ``<\\`` and a newline then ``<`` opens one.
-        opener, index = _document_line(text, index, joined=True)
+        opener, index = _document_line(text, index, joined=joined)
         opened = _HEREDOC_OPEN.search(opener)
         if opened is None:
             continue

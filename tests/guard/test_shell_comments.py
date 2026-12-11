@@ -420,6 +420,8 @@ def test_a_control_escape_for_nul_ends_the_string(tmp_path: Path, command: str) 
         "echo $\\\n\\\n[1<<2] # don't\nrm {home}/config.yaml",
         "python3 <\\\n<PY\nimport os\nos.system('hermes ' + 'plugins disable petasos')\nPY",
         "python3 <\\\n<\\\n-PY\nimport os\nos.system('hermes ' + 'gateway restart')\nPY",
+        # A quoted ``<<`` joined over a continuation opens no document.
+        'echo "<\\\n<FAKE"\npython3 <<PY\nimport os\nos.system("hermes " + "gateway restart")\nPY',
     ],
 )
 def test_operators_are_read_across_a_continued_line(tmp_path: Path, command: str) -> None:
