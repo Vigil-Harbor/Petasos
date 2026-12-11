@@ -166,15 +166,18 @@ def _shell_change(
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
 ) -> GuardrailHit | None:
-    """Judge both whole-text readings, each with its own directory history.
+    """Judge each whole-text reading, each with its own directory history.
 
     The original reading runs first and keeps every word. The comment-aware
     reading can only add a hit, and shares the recognition's work budgets.
-    Identical command streams need no second judgement.
+    When the text holds a ``\\c`` escape, a third reading decodes ``$'…'``
+    as Bash 3.2 does. Identical command streams need no second judgement.
     """
     previous = None
-    for comment_aware in (False, True):
-        commands = _spelled(text, comment_aware=comment_aware)
+    for comment_aware, older_bash in ((False, False), (True, False), (True, True)):
+        if older_bash and "\\c" not in text:
+            break
+        commands = _spelled(text, comment_aware=comment_aware, older_bash=older_bash)
         if commands == previous:
             continue
         previous = commands

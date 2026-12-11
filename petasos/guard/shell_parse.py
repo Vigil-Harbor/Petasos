@@ -117,7 +117,9 @@ def _program(token: str) -> str:
     return base
 
 
-def _spelled(text: str, *, comment_aware: bool = False) -> list[tuple[_Simple, _Simple | None]]:
+def _spelled(
+    text: str, *, comment_aware: bool = False, older_bash: bool = False
+) -> list[tuple[_Simple, _Simple | None]]:
     """Each command as the shell reads it, with its Windows-path spelling when that differs.
 
     A shell drops an unquoted backslash, so ``C:\\Tools\\hermes.exe`` names
@@ -131,16 +133,18 @@ def _spelled(text: str, *, comment_aware: bool = False) -> list[tuple[_Simple, _
     before a character in ``_SHELL_SPECIAL`` is read as the shell reads it,
     so both parses hold the same commands and words in the same order.
     """
-    shell = _parse(text, comment_aware=comment_aware)
+    shell = _parse(text, comment_aware=comment_aware, older_bash=older_bash)
     if "\\" not in text or ":" not in text:
         return [(command, None) for command in shell]
-    spelled = _parse(text, drive_paths=True, comment_aware=comment_aware)
+    spelled = _parse(text, drive_paths=True, comment_aware=comment_aware, older_bash=older_bash)
     if len(spelled) != len(shell):
         return [(command, None) for command in shell]
     return [(s, None if d == s else d) for s, d in zip(shell, spelled, strict=True)]
 
 
-def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False) -> list[_Simple]:
+def _parse(
+    text: str, *, drive_paths: bool = False, comment_aware: bool = False, older_bash: bool = False
+) -> list[_Simple]:
     """Shell words, redirects and assignments, as a POSIX shell reads them.
 
     ``drive_paths`` keeps a backslash in a word that starts with a drive
@@ -151,6 +155,7 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
     ``$"…"`` as Bash does: the dollar is part of the quoting, and a backslash
     inside ``$'…'`` escapes. The default keeps every word and reads those two
     as a shell without them does, so each shell's reading is checked.
+    ``older_bash`` decodes ``$'…'`` as Bash 3.2, macOS's ``/bin/bash``, does.
     """
     commands: list[_Simple] = []
     words: list[str] = []
@@ -263,7 +268,7 @@ def _parse(text: str, *, drive_paths: bool = False, comment_aware: bool = False)
                     # the character after it, and decodes what lies between.
                     close = _ansi_c_close(text, index + 1)
                     end = length if close < 0 else close
-                    buf.append(_ansi_c_text(text[index + 1 : end]))
+                    buf.append(_ansi_c_text(text[index + 1 : end], older=older_bash))
                     index = end + 1
                     continue
             quote = char
@@ -387,13 +392,15 @@ def _ansi_c_byte(text: str, index: int) -> tuple[int, int] | None:
     return int(text[start:end], base) & 0xFF, end
 
 
-def _ansi_c_escape(text: str, index: int) -> tuple[str, int, bool]:
+def _ansi_c_escape(text: str, index: int, *, older: bool = False) -> tuple[str, int, bool]:
     """What the backslash escape at ``index`` inside ``$'…'`` stands for.
 
     Returns the text, the index after the escape, and whether the string ends
     there, as it does at a NUL. A run of byte escapes is read together, so a
     character written as its UTF-8 bytes is one character. An escape Bash
-    does not know keeps its backslash.
+    does not know keeps its backslash. ``older`` reads ``\\c`` as Bash 3.2
+    does: it takes one backslash, so a second starts the next escape, and
+    ``\\c`` at the end stands for a backslash.
     """
     raw = bytearray()
     at = index
@@ -419,20 +426,24 @@ def _ansi_c_escape(text: str, index: int) -> tuple[str, int, bool]:
     if char == "c" and index + 2 < len(text):
         operand = text[index + 2]
         end = index + 3
+        if older:
+            return chr(ord(operand) & 0x1F), end, False
         if operand == "\\" and text.startswith("\\", end):
             # ``\\c\\\\`` is one control escape: the pair stands for one backslash.
             end += 1
         return ("\x7f" if operand == "?" else chr(ord(operand) & 0x1F)), end, False
+    if char == "c" and older:
+        return "\\", index + 2, False
     return "\\" + char, index + 2, False
 
 
-def _ansi_c_text(content: str) -> str:
+def _ansi_c_text(content: str, *, older: bool = False) -> str:
     """The text of a ``$'…'`` string, given what lies between its quotes."""
     pieces: list[str] = []
     index = 0
     while (at := content.find("\\", index)) >= 0 and at + 1 < len(content):
         pieces.append(content[index:at])
-        decoded, index, ended = _ansi_c_escape(content, at)
+        decoded, index, ended = _ansi_c_escape(content, at, older=older)
         pieces.append(decoded)
         if ended:
             # A NUL ends the string; the rest of the quote is dropped.

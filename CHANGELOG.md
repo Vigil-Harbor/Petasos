@@ -34,6 +34,11 @@ Found by an outside review of the redesign before release.
 - The guard reads a word quoted as `$'…'` or `$"…"` the way Bash does, with
   its escapes decoded, as well as the way a shell without that quoting does. A
   protected path or a guardrail command written that way is recognised.
+  A `\c` escape is also decoded as Bash 3.2, the `/bin/bash` of macOS,
+  decodes it.
+- A path that starts or ends with a space or a control character is read as
+  written as well as trimmed, so stepping out of a folder named by a space
+  (`' /../config.yaml'`) no longer hides a protected file.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike

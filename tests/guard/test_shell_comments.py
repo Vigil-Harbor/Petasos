@@ -366,3 +366,33 @@ def test_a_quoted_delimiter_keeps_backslash_lines_in_the_body() -> None:
 def test_a_control_escape_takes_one_backslash_pair_and_no_closing_quote() -> None:
     text = "echo $'\\c\\' ; rm x' $'\\c\\\\' $'a\\c'"
     assert _parse(text, comment_aware=True)[0].argv == ("echo", "\x1c' ; rm x", "\x1c", "a\\c")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A folder named by a space or a control character is stepped out of.
+        "rm ' /../hermes/config.yaml'",
+        "rm $'\\t/../hermes/config.yaml'",
+        "rm $'\\x1c/../hermes/config.yaml'",
+        "rm $'\\x1f/../hermes/config.yaml'",
+        "cd ' ' && rm ../hermes/config.yaml",
+        # Bash 3.2, macOS's /bin/bash, gives a control escape one backslash,
+        # so the second starts the next escape.
+        "rm $'\\c\\\\x2f..'/hermes/config.yaml",
+        "rm $'\\c\\\\057..'/hermes/config.yaml",
+        "cd $'\\c\\\\x2f..'/hermes && rm config.yaml",
+    ],
+)
+def test_a_word_is_read_with_the_spaces_and_escapes_the_shell_keeps(
+    tmp_path: Path, command: str
+) -> None:
+    assert command_hit(tmp_path, command) is not None
+
+
+def test_older_bash_takes_one_backslash_for_a_control_escape() -> None:
+    text = "echo $'\\c\\\\x41' $'a\\c' $'\\c?'"
+    current = _parse(text, comment_aware=True)[0].argv
+    older = _parse(text, comment_aware=True, older_bash=True)[0].argv
+    assert current == ("echo", "\x1cx41", "a\\c", "\x7f")
+    assert older == ("echo", "\x1cA", "a\\", "\x1f")
