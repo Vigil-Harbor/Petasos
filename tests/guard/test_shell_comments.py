@@ -396,3 +396,10 @@ def test_older_bash_takes_one_backslash_for_a_control_escape() -> None:
     older = _parse(text, comment_aware=True, older_bash=True)[0].argv
     assert current == ("echo", "\x1cx41", "a\\c", "\x7f")
     assert older == ("echo", "\x1cA", "a\\", "\x1f")
+
+
+@pytest.mark.parametrize(
+    "command", ["rm $'{home}/config.yaml\\c@.bak'", "rm $'{home}/config.yaml\\c`x'"]
+)
+def test_a_control_escape_for_nul_ends_the_string(tmp_path: Path, command: str) -> None:
+    assert command_hit(tmp_path, command) is not None

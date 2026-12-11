@@ -426,12 +426,12 @@ def _ansi_c_escape(text: str, index: int, *, older: bool = False) -> tuple[str, 
     if char == "c" and index + 2 < len(text):
         operand = text[index + 2]
         end = index + 3
-        if older:
-            return chr(ord(operand) & 0x1F), end, False
-        if operand == "\\" and text.startswith("\\", end):
+        if not older and operand == "\\" and text.startswith("\\", end):
             # ``\\c\\\\`` is one control escape: the pair stands for one backslash.
             end += 1
-        return ("\x7f" if operand == "?" else chr(ord(operand) & 0x1F)), end, False
+        code = 0x7F if operand == "?" and not older else ord(operand) & 0x1F
+        # ``\\c@`` stands for NUL, which ends the string as ``\\0`` does.
+        return chr(code) if code else "", end, not code
     if char == "c" and older:
         return "\\", index + 2, False
     return "\\" + char, index + 2, False
