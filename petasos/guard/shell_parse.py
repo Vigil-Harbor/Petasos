@@ -542,7 +542,11 @@ def _heredocs(text: str) -> list[tuple[str, str]]:
     """
     found = _document_scan(text, joined=False)
     if "\\\n" in text:
-        found.extend(item for item in _document_scan(text, joined=True) if item not in found)
+        seen = set(found)
+        for item in _document_scan(text, joined=True):
+            if item not in seen:
+                seen.add(item)
+                found.append(item)
     return found
 
 

@@ -923,7 +923,7 @@ def _judge_code(
     if depth > _MAX_DEPTH and text.strip():
         return GuardrailHit("settings", _TOO_DEEP)
     visible = _strip_python_comments(text)
-    pieces, unread = _embedded(visible)
+    pieces, unread = _embedded(visible, text)
     for piece in pieces:
         if depth >= _MAX_DEPTH:
             return GuardrailHit("settings", _TOO_DEEP)

@@ -111,9 +111,18 @@ def _strip_python_comments(code: str) -> str:
 def _string_end(code: str, start: int) -> int:
     """Index just after the string that begins at ``start``, or the text length."""
     if code.startswith(("'''", '"""'), start):
+        # A backslash keeps the next character in a triple-quoted string too.
         quote = code[start : start + 3]
-        end = code.find(quote, start + 3)
-        return len(code) if end < 0 else end + 3
+        index = start + 3
+        length = len(code)
+        while index < length:
+            if code[index] == "\\" and index + 1 < length:
+                index += 2
+            elif code.startswith(quote, index):
+                return index + 3
+            else:
+                index += 1
+        return length
     quote = code[start]
     index = start + 1
     length = len(code)
@@ -488,9 +497,13 @@ def _unescaped(text: str, start: int, quote: str) -> int:
     return -1
 
 
-def _embedded(script: str) -> tuple[list[str], bool]:
-    """The commands Python program text hands to a process, and whether text was left unread."""
-    commands, unread = _ast_commands(script)
+def _embedded(script: str, source: str | None = None) -> tuple[list[str], bool]:
+    """The commands Python program text hands to a process, and whether text was left unread.
+
+    ``script`` has its comments removed for the pattern reading. Python's own
+    parser reads ``source``, the text as written, when it is given.
+    """
+    commands, unread = _ast_commands(script if source is None else source)
     # Text Python cannot parse has only this reading, so it reads string prefixes too.
     found = _system_call_bodies(script, prefixed=commands is None)
     for match in _ARGV_LIST.finditer(script):

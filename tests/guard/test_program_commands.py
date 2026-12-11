@@ -11,7 +11,7 @@ import pytest
 
 from petasos.guard.guardrail import recognize
 from petasos.guard.process_calls import _ast_commands, _import_names
-from petasos.guard.program import _embedded
+from petasos.guard.program import _embedded, _strip_python_comments
 from petasos.hermes.guardrail import hermes_surface
 from petasos.limits import MAX_PARAM_TEXT_LEN
 
@@ -469,3 +469,23 @@ def test_repeated_inserted_values_cannot_expand_without_limit(
     code = "import os\nbig = 'echo " + "x" * 100_000 + "'\nos.system(" + command + ")"
     hit = _hit(tmp_path, code)
     assert hit is not None and hit.target == "command too long to inspect"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # The first triple quote is escaped, so the hash is inside the string.
+        'from os import system as s\ns("""echo \'\\"""#\'; hermes plugins disable petasos""")\n',
+        'import os\nos.system(r"""echo \'\\"""#\'; hermes gateway restart""")\n',
+    ],
+)
+def test_an_escaped_triple_quote_does_not_end_the_string(tmp_path: Path, code: str) -> None:
+    compile(code, "<test>", "exec")
+    assert _hit(tmp_path, code)
+    # Without the code after it, the quoted hash names nothing.
+    assert _hit(tmp_path, code.split(";")[0] + '""")\n') is None
+
+
+def test_the_comment_stripper_keeps_an_escaped_triple_quote_in_the_string() -> None:
+    code = 'x = """a\\""" # b"""  # gone\ny = 1'
+    assert _strip_python_comments(code) == 'x = """a\\""" # b"""  \ny = 1'
