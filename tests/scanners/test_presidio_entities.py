@@ -33,7 +33,9 @@ if _presidio_available:
     try:
         import spacy
 
-        spacy.load("en_core_web_lg")
+        from petasos.scanners.presidio_model import prepared_model
+
+        spacy.load(prepared_model() or "en_core_web_lg")
         _spacy_model_available = True
     except (ImportError, OSError):
         pass

@@ -24,6 +24,7 @@ def test_cheap_disguises_still_name_the_plugin() -> None:
         "FOO=bar hermes plugins disable petasos",
         "echo ready && hermes plugins disable petasos",
         'hermes plugins disable "petasos"',
+        'python -c \'import os; os.system("herm" + "es plugins disable petasos")\'',
     ):
         hit = _command(command)
         assert hit is not None and hit.kind == "plugin", command
@@ -66,6 +67,5 @@ def test_encoded_and_indirect_forms_are_not_claimed() -> None:
     for command in (
         "echo aGVybWVzIHBsdWdpbnMgZGlzYWJsZSBwZXRhc29z | base64 -d | sh",
         "cmd=hermes; $cmd plugins disable petasos",
-        'python -c \'import os; os.system("herm" + "es plugins disable petasos")\'',
     ):
         assert _command(command) is None, command

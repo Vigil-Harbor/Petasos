@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import sys
 from typing import Any
@@ -33,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         code = exc.code
         return 2 if code is None else int(code)
+    if getattr(args, "scanner_command", None) == "prepare":
+        return _prepare(args)
     with _advice_for(args):
         return _dispatch(args, parser)
 
@@ -80,6 +83,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if command == "config":
         return _config(args)
     if command == "scanner":
+        if getattr(args, "scanner_command", None) == "prepare":
+            return _prepare(args)
         return _scanner(args)
     parser.print_help(sys.stderr)
     return 2
@@ -196,6 +201,30 @@ def _scanner(args: argparse.Namespace) -> int:
     text, code = change_scanner(home, str(args.name), present=action == "add")
     sys.stdout.write(text)
     return code
+
+
+def _prepare(args: argparse.Namespace) -> int:
+    from petasos.scanners.prepare import PrepareContext, prepare
+    from petasos.scanners.registry import spec_for
+
+    spec = spec_for(str(args.name))
+    if spec is None:
+        print("There is no scanner with that name.", file=sys.stderr)
+        return 2
+    result = prepare(
+        spec,
+        PrepareContext(
+            interactive=sys.stdin.isatty(),
+            retry_command=args.retry_command or f"petasos scanner prepare {spec.id}",
+            # Standard output carries the result alone, so a caller can parse it.
+            notify=lambda sentence: print(sentence, file=sys.stderr, flush=True),
+        ),
+    )
+    if args.json:
+        print(json.dumps({"state": result.state, "sentence": result.sentence}))
+    else:
+        print(result.sentence)
+    return 0 if result.ready else 2
 
 
 def _config(args: argparse.Namespace) -> int:
@@ -321,10 +350,16 @@ def _scanner_parser(sub: Any) -> None:
         help="Add or remove one scanner's packages in the environment Hermes runs.",
     )
     scanner_sub = scanner.add_subparsers(dest="scanner_command")
+    prepare = scanner_sub.add_parser(
+        "prepare", help="Prepare an installed scanner for use in this Python environment."
+    )
+    prepare.add_argument("name", help="Scanner name, for example presidio.")
+    prepare.add_argument("--json", action="store_true", help="Print setup state as JSON.")
+    prepare.add_argument("--retry-command", help=argparse.SUPPRESS)
     for name, help_text in (
         (
             "add",
-            "Install one scanner's packages. "
+            "Install and prepare one scanner for use after a restart. "
             f"Example: {advice_command('scanner add prompt_guard')}",
         ),
         (
@@ -460,6 +495,8 @@ def _dispatch_registered(args: argparse.Namespace) -> int:
     if command == "config":
         return _config(args)
     if command == "scanner":
+        if getattr(args, "scanner_command", None) == "prepare":
+            return _prepare(args)
         return _scanner(args)
     print(
         "Choose a command: doctor, install, refresh, scanner, or config migrate.", file=sys.stderr

@@ -324,7 +324,9 @@ def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars
 def _registry(
     registry: tuple[ScannerSpec, ...] | None,
 ) -> tuple[tuple[ScannerSpec, ...], list[dict[str, Any]]]:
-    chosen = REGISTRY if registry is None else registry
+    from petasos.hermes.scanner_setup import host_registry
+
+    chosen = host_registry(REGISTRY if registry is None else registry)
     if registry is not None:
         return chosen, []
     from petasos.scanners.prompt_guard import would_download

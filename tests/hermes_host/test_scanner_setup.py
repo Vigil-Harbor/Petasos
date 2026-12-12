@@ -1,0 +1,154 @@
+"""Opt-in setup proof with real Hermes, Presidio, and a persistent model directory."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import textwrap
+from typing import TYPE_CHECKING
+
+from tests.hermes_host.client import fresh_home
+from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.test_environment import _hermes, _petasos, _process, _run
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+pytestmark = requires_hermes_sandbox
+
+_SCAN = textwrap.dedent(
+    """\
+    import asyncio, json, sys
+    import hermes_cli.main
+    import presidio_analyzer, presidio_anonymizer
+    from petasos.config.sections import PetasosConfig
+    from petasos.hermes.scanner_setup import host_registry
+    from petasos.scanners.registry import REGISTRY, BuildContext, compose
+    from petasos.scanners.presidio_model import prepared_model
+    def offline(event, args):
+        if event in {"socket.connect", "socket.getaddrinfo"}:
+            raise OSError("network disabled for the scan proof")
+        if event in {"subprocess.Popen", "os.system"}:
+            raise AssertionError("scan attempted a child process")
+    # Windows opens a local socket pair for an event loop; the scan is what
+    # must stay off the network, so the loop exists before the block.
+    loop = asyncio.new_event_loop()
+    sys.addaudithook(offline)
+    composition = compose(PetasosConfig(), BuildContext(), registry=host_registry(REGISTRY))
+    scanner = next(s for s in composition.scanners if s.name == "presidio")
+    result = loop.run_until_complete(
+        scanner.scan("Email alice@example.com or call 212-555-1234.")
+    )
+    assert result.error is None, result.error
+    assert result.findings
+    path = prepared_model()
+    assert path is not None
+    assert scanner._analyzer.nlp_engine.models[0]["model_name"] == str(path)
+    print(json.dumps({"scan_error": result.error, "findings": len(result.findings),
+                      "prepared_directory": True, "network_access": False,
+                      "child_processes": False}))
+    """
+)
+
+
+def test_presidio_ready_offline_after_setup_and_second_generation(
+    petasos_wheel: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox = petasos_wheel
+    home = fresh_home(sandbox, request.node.name)
+    models = home / "models"
+    env = {"PETASOS_MODEL_DIR": str(models)}
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(models))
+    # Reuse an operator's publisher wheel, if supplied, without downloading it twice.
+    retained = os.environ.get("PETASOS_HERMES_MODEL_WHEEL", "")
+    if retained:
+        from pathlib import Path
+
+        from petasos.scanners.presidio_model import RELEASES, _destination
+
+        release = RELEASES[-1]
+        path = _destination(release)
+        archive = path.with_name(path.name + ".whl")
+        archive.parent.mkdir(parents=True)
+        shutil.copyfile(Path(retained), archive)
+    installed = _petasos(sandbox, home, ["hermes", "install"], extra_env=env)
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    added = _hermes(sandbox, home, ["petasos", "scanner", "add", "presidio"], extra_env=env)
+    assert added.returncode == 0, added.stdout + added.stderr
+    print("scanner add:", added.stdout)
+    doctor = _hermes(sandbox, home, ["petasos", "doctor", "--json"], extra_env=env)
+    assert doctor.returncode in (0, 1), doctor.stdout + doctor.stderr
+    check = next(c for c in json.loads(doctor.stdout)["checks"] if c["id"] == "scanner_presidio")
+    assert check["status"] == "ok", check
+    print("doctor:", json.dumps(check))
+    python = str(sandbox / "venv" / "bin" / "python")
+
+    def generation_id() -> object:
+        return _process(
+            sandbox,
+            home,
+            "import json, os, hermes_cli.main; from pathlib import Path; "
+            "from petasos.hermes.environment import runtime_python; "
+            "home = Path(os.environ['HERMES_HOME']); "
+            "print(json.dumps({'generation': str(runtime_python(home).python)}))",
+        )["generation"]
+
+    first_generation = generation_id()
+    for generation in (1, 2):
+        scan = _run(sandbox, home, [python, "-c", _SCAN], extra_env=env)
+        assert scan.returncode == 0, scan.stdout + scan.stderr
+        print(f"generation {generation}:", scan.stdout)
+        if generation == 1:
+            # A declaration-tree change forces another generation without adding
+            # another scanner or any model. Petasos remains enabled throughout.
+            project = home / "plugins" / "petasos" / "pyproject.toml"
+            before = project.read_text(encoding="utf-8")
+            project.write_text(before + "\n# environment rebuild observation\n", encoding="utf-8")
+            rebuilt = _run(
+                sandbox,
+                home,
+                [
+                    python,
+                    "-c",
+                    "import hermes_cli.main; "
+                    "from petasos.hermes.environment import republish; "
+                    "ok, message = republish(); print(message); raise SystemExit(0 if ok else 2)",
+                ],
+                extra_env=env,
+            )
+            assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
+            print("rebuild:", rebuilt.stdout)
+    second_generation = generation_id()
+    assert second_generation != first_generation
+    print("generation changed: true")
+    repeated = _hermes(sandbox, home, ["petasos", "scanner", "add", "presidio"], extra_env=env)
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    # A repeated add asks Hermes again, and Hermes builds nothing for an unchanged list.
+    assert generation_id() == second_generation
+    print("repeated add kept the generation: true")
+    # A real prepare child cannot reach the network and still reports ready.
+    retry_inner = textwrap.dedent(
+        """\
+        import sys
+        def deny(event, args):
+            if event in {'socket.connect', 'socket.getaddrinfo'}:
+                raise OSError('network disabled for the ready proof')
+        sys.addaudithook(deny)
+        from petasos.cli import main
+        raise SystemExit(main(['scanner', 'prepare', 'presidio']))
+        """
+    )
+    retry_code = (
+        "import os, subprocess, hermes_cli.main\n"
+        "from pathlib import Path\n"
+        "from petasos.hermes.environment import runtime_python\n"
+        "python = runtime_python(Path(os.environ['HERMES_HOME'])).python\n"
+        f"result = subprocess.run([str(python), '-I', '-c', {retry_inner!r}], check=False)\n"
+        "raise SystemExit(result.returncode)\n"
+    )
+    retry = _run(sandbox, home, [python, "-c", retry_code], extra_env=env)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    print("offline prepare:", retry.stdout)

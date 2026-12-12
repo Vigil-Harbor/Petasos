@@ -13,6 +13,8 @@ from petasos.hermes.doctor_model import Check, Status
 from petasos.hermes.doctor_support import join_reasons, paths_summary
 from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
+from petasos.hermes.scanner_setup import host_registry
+from petasos.scanners.presidio_model import MODEL_MISSING
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, fix_for
 
 if TYPE_CHECKING:
@@ -55,7 +57,7 @@ def scanner_report(
             (_syntactic_row(),),
         )
     try:
-        composition = compose(resolved.config, BuildContext(), registry=registry)
+        composition = compose(resolved.config, BuildContext(), registry=host_registry(registry))
     except Exception as exc:
         row: dict[str, object] = {
             "id": "scanners",
@@ -397,6 +399,13 @@ def _scanner_line(
             f"It would check for {job}. It is required and cannot run. {consequence['sentence']}",
             f"Add it: {_add_command(status.id)}. Or turn it off in Settings.",
         )
+    if status.id == "presidio" and status.reason == MODEL_MISSING:
+        return (
+            "warn",
+            "Presidio is installed but its English model is missing.",
+            str(consequence["sentence"]) if not paused else "Protection is paused.",
+            _add_command("presidio"),
+        )
     reason = status.reason or "no reason was reported"
     if status.state == "unavailable" and not paused:
         # It errors on every scan, whatever stops it, so calls are held the same way.
@@ -472,12 +481,16 @@ def _hermes_reason(status: ScannerStatus) -> str | None:
         return semgrep_host.SEMGREP_CANNOT_RUN
     if status.reason == _HOST_ONLY:
         return "Semgrep cannot run in this process yet."
+    if status.id == "presidio" and status.reason == MODEL_MISSING:
+        return "Presidio is installed but its English model is missing."
     if _package_missing(status):
         return f"{status.label} is not installed."
     return status.reason
 
 
 def _hermes_fix(status: ScannerStatus) -> str | None:
+    if status.id == "presidio" and status.reason == MODEL_MISSING:
+        return _add_command("presidio")
     text = fix_for(status)
     if text is None:
         return None
