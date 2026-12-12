@@ -22,6 +22,23 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 Found by an outside review of the redesign before release.
 
+- The guard reads Python process commands with prefixed or triple-quoted
+  strings, literal string formatting, tuples and arguments held in a single
+  literal assignment. Python spawn, exec and asynchronous process calls are
+  checked too, including code carried by a terminal command. A call is
+  followed through the name it was imported under, literal values placed in
+  a command by `%`, `format`, `join` or an f-string are read, and an exec or
+  spawn call is judged by the program path it runs.
+- Shell comments and here-document bodies no longer hide later guardrail
+  changes, move copy destinations, or prevent the guard from following a `cd`.
+- The guard reads a word quoted as `$'…'` or `$"…"` the way Bash does, with
+  its escapes decoded, as well as the way a shell without that quoting does. A
+  protected path or a guardrail command written that way is recognised.
+  A `\c` escape is also decoded as Bash 3.2, the `/bin/bash` of macOS,
+  decodes it.
+- A path that starts or ends with a space or a control character is read as
+  written as well as trimmed, so stepping out of a folder named by a space
+  (`' /../config.yaml'`) no longer hides a protected file.
 - The guard reads more command forms as guardrail changes: an empty quoted
   option value no longer hides the words after it; Python interpreter options
   (`-X`, `-W`) no longer hide `-c` code or `-m hermes_cli`; a look-alike

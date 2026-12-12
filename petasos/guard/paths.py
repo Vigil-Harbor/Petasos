@@ -224,21 +224,41 @@ def _find_path(
     above: bool,
     hedge: bool,
 ) -> GuardrailHit | None:
-    for variant in variants:
-        if not variant.strip():
+    for written in variants:
+        stripped = written.strip()
+        if not stripped:
             continue
-        for candidate in _expand_path(variant, env, cwd, hedge=hedge):
-            located = _kind_of(candidate, owned)
-            if located is not None:
-                return GuardrailHit(*located)
-        if not above:
-            continue
-        for candidate in _expand_path(variant, env, cwd, hedge=False):
-            kind = _holds(candidate, owned)
-            if kind is None and _GLOB.search(variant):
-                kind = _glob_kind(candidate, owned)
-            if kind is not None:
-                return GuardrailHit(kind, candidate)
+        # The shell keeps a space or a control character at either end of a
+        # word, so `` /../x`` steps out of a folder named by a space. A host
+        # tool may strip a path argument, so the stripped path counts too.
+        for variant in dict.fromkeys((written, stripped)):
+            found = _find_variant(variant, owned, env, cwd, above=above, hedge=hedge)
+            if found is not None:
+                return found
+    return None
+
+
+def _find_variant(
+    variant: str,
+    owned: _Owned,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    above: bool,
+    hedge: bool,
+) -> GuardrailHit | None:
+    for candidate in _expand_path(variant, env, cwd, hedge=hedge):
+        located = _kind_of(candidate, owned)
+        if located is not None:
+            return GuardrailHit(*located)
+    if not above:
+        return None
+    for candidate in _expand_path(variant, env, cwd, hedge=False):
+        kind = _holds(candidate, owned)
+        if kind is None and _GLOB.search(variant):
+            kind = _glob_kind(candidate, owned)
+        if kind is not None:
+            return GuardrailHit(kind, candidate)
     return None
 
 
@@ -334,7 +354,7 @@ def _expand_path(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool = Tr
     alone can give two paths. The last of them is the shell's own reading.
     Raises ``_Unreadable`` when the system cannot look up a ``~name`` account.
     """
-    text = raw.strip()
+    text = raw
     if len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
         text = text[1:-1]
     text = _expand_vars(text, env)
