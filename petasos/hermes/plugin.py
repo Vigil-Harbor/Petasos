@@ -187,7 +187,8 @@ class _Registration:
         if reg is None:
             return None
         try:
-            call = _tool_call(tool_name, args, task_id, kwargs)
+            name, resolved_args = resolve_tool_call(tool_name, args)
+            call = _tool_call(name, resolved_args, task_id, kwargs)
             return reg.enforcer.tool_result(call, result, timeout=_result_timeout())
         except Exception:
             logger.exception("Petasos transform_tool_result failed")
@@ -206,7 +207,8 @@ class _Registration:
         if reg is None:
             return
         try:
-            call = _tool_call(tool_name, args, task_id, kwargs)
+            name, resolved_args = resolve_tool_call(tool_name, args)
+            call = _tool_call(name, resolved_args, task_id, kwargs)
             text = result if isinstance(result, str) else ""
             duration = duration_ms if type(duration_ms) is int else 0
             reg.enforcer.tool_finished(call, text, duration_ms=duration)
