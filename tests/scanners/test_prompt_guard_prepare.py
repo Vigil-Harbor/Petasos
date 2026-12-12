@@ -629,15 +629,15 @@ def test_corrupt_shared_payload_is_left_and_the_model_downloads_afresh(server: H
     file = server.files[0]
     target = pm.snapshot_directory() / file.name
     blob = target.parent.parent.parent / "blobs" / file.digest
+    if not target.is_symlink():
+        # The Hub copied instead of linking, and uses its shared store only with links.
+        pytest.skip("the Hub cache has no symlinks")
     # Recent Hub versions link a model's blob into a cache-wide shared store.
     shared = Path(pg._cache_dir()) / "blobs" / "ab" / "payload"
     shared.parent.mkdir(parents=True)
     shared.write_bytes(b"broken")
     blob.unlink()
-    try:
-        blob.symlink_to(shared)
-    except OSError:
-        pytest.skip("symlinks are unavailable")
+    blob.symlink_to(shared)
     assert server.prepare().ready
     assert target.read_bytes() == server.data[file.name]
     assert not blob.is_symlink()
