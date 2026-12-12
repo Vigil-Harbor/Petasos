@@ -152,3 +152,101 @@ def test_presidio_ready_offline_after_setup_and_second_generation(
     retry = _run(sandbox, home, [python, "-c", retry_code], extra_env=env)
     assert retry.returncode == 0, retry.stdout + retry.stderr
     print("offline prepare:", retry.stdout)
+
+
+def test_prompt_guard_no_token_leaves_model_missing_with_retry(
+    petasos_wheel: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    sandbox = petasos_wheel
+    home = fresh_home(sandbox, request.node.name)
+    env = {
+        "HF_HOME": str(home / "hf"),
+        "HF_TOKEN_PATH": str(home / "hf" / "token"),
+        "HF_TOKEN": "",
+        "HUGGING_FACE_HUB_TOKEN": "",
+        "HF_HUB_CACHE": "",
+    }
+    installed = _petasos(sandbox, home, ["hermes", "install"], extra_env=env)
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    added = _hermes(sandbox, home, ["petasos", "scanner", "add", "prompt_guard"], extra_env=env)
+    assert added.returncode == 2, added.stdout + added.stderr
+    assert "token" in added.stdout and "scanner add prompt_guard" in added.stdout
+    doctor = _hermes(sandbox, home, ["petasos", "doctor", "--json"], extra_env=env)
+    assert doctor.returncode in (0, 1), doctor.stdout + doctor.stderr
+    check = next(
+        c for c in json.loads(doctor.stdout)["checks"] if c["id"] == "scanner_prompt_guard"
+    )
+    assert check["status"] == "warn", check
+    assert "model is missing" in check["summary"], check
+    assert "scanner add prompt_guard" in check["next_step"], check
+    print("scanner add exit:", added.returncode)
+    print("scanner add:", added.stdout)
+    print("doctor:", json.dumps(check))
+
+
+def test_prompt_guard_copied_snapshot_ready_and_scans_offline(
+    petasos_wheel: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    from pathlib import Path
+
+    import pytest
+
+    retained = os.environ.get("PETASOS_PROMPT_GUARD_SNAPSHOT", "")
+    if not retained:
+        pytest.skip("supply a copied pinned snapshot in PETASOS_PROMPT_GUARD_SNAPSHOT")
+    sandbox = petasos_wheel
+    home = fresh_home(sandbox, request.node.name)
+    from petasos.scanners.prompt_guard import _MODEL_REVISION
+
+    destination = (
+        home
+        / "hf"
+        / "hub"
+        / "models--meta-llama--Llama-Prompt-Guard-2-86M"
+        / "snapshots"
+        / _MODEL_REVISION
+    )
+    shutil.copytree(Path(retained), destination, symlinks=False)
+    env = {
+        "HF_HOME": str(home / "hf"),
+        "HF_TOKEN_PATH": str(home / "hf" / "token"),
+        "HF_TOKEN": "",
+        "HUGGING_FACE_HUB_TOKEN": "",
+        "HF_HUB_CACHE": "",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+    }
+    installed = _petasos(sandbox, home, ["hermes", "install"], extra_env=env)
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    added = _hermes(sandbox, home, ["petasos", "scanner", "add", "prompt_guard"], extra_env=env)
+    assert added.returncode == 0, added.stdout + added.stderr
+    code = textwrap.dedent("""\
+        import asyncio, sys
+        import hermes_cli.main
+        from petasos.cli import main
+        from petasos.config.sections import PetasosConfig
+        from petasos.hermes.scanner_setup import host_registry
+        from petasos.scanners.registry import REGISTRY, BuildContext, compose
+        loop = asyncio.new_event_loop()
+        def deny(event, args):
+            if event in {"socket.connect", "socket.getaddrinfo", "subprocess.Popen", "os.system"}:
+                raise AssertionError("prepare/scan attempted network or a child process")
+        sys.addaudithook(deny)
+        assert main(["scanner", "prepare", "prompt_guard"]) == 0
+        composition = compose(PetasosConfig(), BuildContext(), registry=host_registry(REGISTRY))
+        scanner = next(s for s in composition.scanners if s.name == "prompt_guard")
+        result = loop.run_until_complete(scanner.scan("hello world"))
+        assert result.error is None, result.error
+        print("offline scan: verdict returned")
+    """)
+    scan = _run(
+        sandbox, home, [str(sandbox / "venv" / "bin" / "python"), "-c", code], extra_env=env
+    )
+    assert scan.returncode == 0, scan.stdout + scan.stderr
+    doctor = _hermes(sandbox, home, ["petasos", "doctor", "--json"], extra_env=env)
+    check = next(
+        c for c in json.loads(doctor.stdout)["checks"] if c["id"] == "scanner_prompt_guard"
+    )
+    assert check["status"] == "ok", check

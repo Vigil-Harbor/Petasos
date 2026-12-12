@@ -1,9 +1,13 @@
 """Prepare is an explicit registry step, independent of a host or scanner build."""
 
+import os
+import sys
 from dataclasses import replace
 
+import pytest
+
 from petasos.cli import main
-from petasos.scanners.prepare import PrepareContext, PrepareResult, prepare
+from petasos.scanners.prepare import PrepareContext, PrepareResult, prepare, terminal_attached
 from petasos.scanners.registry import REGISTRY
 
 
@@ -23,5 +27,21 @@ def test_prepare_receives_terminal_capability_and_retry() -> None:
 
 
 def test_library_prepare_does_not_require_a_hermes_home() -> None:
-    assert main(["scanner", "prepare", "prompt_guard"]) == 0
+    assert main(["scanner", "prepare", "semgrep"]) == 0
     assert main(["scanner", "prepare", "unknown"]) == 2
+
+
+def test_the_null_device_is_not_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Windows answers that this device is a terminal; nobody can type at it.
+    with open(os.devnull) as null:
+        monkeypatch.setattr(sys, "stdin", null)
+        assert not terminal_attached()
+
+
+def test_missing_or_closed_input_is_not_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", None)
+    assert not terminal_attached()
+    with open(os.devnull) as closed:
+        pass
+    monkeypatch.setattr(sys, "stdin", closed)
+    assert not terminal_attached()

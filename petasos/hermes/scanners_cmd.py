@@ -24,12 +24,6 @@ if TYPE_CHECKING:
     from petasos.scanners.registry import ScannerSpec
 
 _AFTER = {
-    "prompt_guard": (
-        "The packages are large, on the order of a gigabyte, and the install can take "
-        "several minutes. The first time the check runs it downloads the model, about "
-        "1.1 GB. That download needs a Hugging Face token, and the model terms have to "
-        "be accepted once."
-    ),
     "semgrep": (
         "The helper package is small. The Semgrep program itself is separate and is "
         "not installed by this command."

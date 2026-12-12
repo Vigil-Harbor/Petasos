@@ -15,6 +15,7 @@ from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
 from petasos.hermes.scanner_setup import host_registry
 from petasos.scanners.presidio_model import MODEL_MISSING
+from petasos.scanners.prompt_guard import _prerequisite_message
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, fix_for
 
 if TYPE_CHECKING:
@@ -399,12 +400,12 @@ def _scanner_line(
             f"It would check for {job}. It is required and cannot run. {consequence['sentence']}",
             f"Add it: {_add_command(status.id)}. Or turn it off in Settings.",
         )
-    if status.id == "presidio" and status.reason == MODEL_MISSING:
+    if _model_missing(status):
         return (
             "warn",
-            "Presidio is installed but its English model is missing.",
+            _model_missing_summary(status),
             str(consequence["sentence"]) if not paused else "Protection is paused.",
-            _add_command("presidio"),
+            _add_command(status.id),
         )
     reason = status.reason or "no reason was reported"
     if status.state == "unavailable" and not paused:
@@ -481,16 +482,16 @@ def _hermes_reason(status: ScannerStatus) -> str | None:
         return semgrep_host.SEMGREP_CANNOT_RUN
     if status.reason == _HOST_ONLY:
         return "Semgrep cannot run in this process yet."
-    if status.id == "presidio" and status.reason == MODEL_MISSING:
-        return "Presidio is installed but its English model is missing."
+    if _model_missing(status):
+        return _model_missing_summary(status)
     if _package_missing(status):
         return f"{status.label} is not installed."
     return status.reason
 
 
 def _hermes_fix(status: ScannerStatus) -> str | None:
-    if status.id == "presidio" and status.reason == MODEL_MISSING:
-        return _add_command("presidio")
+    if _model_missing(status):
+        return _add_command(status.id)
     text = fix_for(status)
     if text is None:
         return None
@@ -499,3 +500,15 @@ def _hermes_fix(status: ScannerStatus) -> str | None:
     if status.extra is not None and "pip install" in text:
         return _add_command(status.id)
     return text
+
+
+def _model_missing(status: ScannerStatus) -> bool:
+    return (status.id == "presidio" and status.reason == MODEL_MISSING) or (
+        status.id == "prompt_guard"
+        and status.reason == _prerequisite_message(allow_model_download=False)
+    )
+
+
+def _model_missing_summary(status: ScannerStatus) -> str:
+    model = "English model" if status.id == "presidio" else "model"
+    return f"{status.label} is installed but its {model} is missing."

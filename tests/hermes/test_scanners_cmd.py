@@ -51,6 +51,12 @@ def test_add_names_the_scanner_and_the_restart(
 ) -> None:
     """Adding PromptGuard edits the dependency list and says what happens next."""
     project = _project(tmp_path)
+    from petasos.scanners.prepare import PrepareResult
+
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult("ready", "PromptGuard's model is ready."),
+    )
     monkeypatch.setattr(
         "petasos.hermes.scanners_cmd.republish",
         lambda: (True, "Hermes rebuilt the environment a new process runs."),
@@ -61,8 +67,7 @@ def test_add_names_the_scanner_and_the_restart(
     assert 'path = "wheels/petasos.whl"' in text
     assert "PromptGuard" in out
     assert "Restart Hermes" in out
-    assert "1.1 GB" in out
-    assert "Hugging Face" in out
+    assert "model is ready" in out
     assert code == 0
 
 

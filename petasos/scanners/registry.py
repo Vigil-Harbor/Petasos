@@ -289,10 +289,11 @@ def _compose_one(
 
 
 def _build_prompt_guard(section: Any, context: BuildContext) -> Scanner:
-    del context
     from petasos.scanners.prompt_guard import PromptGuardScanner
 
-    return PromptGuardScanner(threshold=section.threshold)
+    return PromptGuardScanner(
+        threshold=section.threshold, allow_model_download=context.allow_model_download
+    )
 
 
 def _build_presidio(section: Any, context: BuildContext) -> Scanner:
@@ -341,6 +342,12 @@ def _prepare_presidio(context: PrepareContext) -> PrepareResult:
     return prepare_presidio(context)
 
 
+def _prepare_prompt_guard(context: PrepareContext) -> PrepareResult:
+    from petasos.scanners.prompt_guard_model import prepare_prompt_guard
+
+    return prepare_prompt_guard(context)
+
+
 REGISTRY: tuple[ScannerSpec, ...] = (
     ScannerSpec(
         id="presidio",
@@ -361,6 +368,7 @@ REGISTRY: tuple[ScannerSpec, ...] = (
         section="prompt_guard",
         default_enabled="auto",
         build=_build_prompt_guard,
+        prepare=_prepare_prompt_guard,
         purpose="Reworded instructions check",
     ),
     ScannerSpec(
@@ -403,11 +411,22 @@ def compose(
     return Composition(scanners=tuple(scanners), statuses=tuple(statuses))
 
 
+def _prompt_guard_model_missing() -> tuple[str, ...]:
+    from petasos.scanners.prompt_guard import _prerequisite_message
+
+    return (
+        _prerequisite_message(allow_model_download=True),
+        _prerequisite_message(allow_model_download=False),
+    )
+
+
 def _fix(status: ScannerStatus) -> str:
     from petasos.scanners.presidio_model import MODEL_MISSING
 
     if status.id == "presidio" and status.reason == MODEL_MISSING:
         return "petasos scanner prepare presidio"
+    if status.id == "prompt_guard" and status.reason in _prompt_guard_model_missing():
+        return "petasos scanner prepare prompt_guard"
     known = _SEMGREP_FIX.get(status.reason or "")
     if known is not None:
         return known
