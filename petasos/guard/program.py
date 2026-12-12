@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE, _UNWORKED
 from petasos.guard.paths import _match_path, _Owned, normalize_path_text
+from petasos.guard.process_calls import _ast_commands
 from petasos.guard.shell_parse import _program
 from petasos.guard.surface import GuardrailHit
 
@@ -22,9 +24,13 @@ _READ_MODES = frozenset({"r", "rb", "rt"})
 _PATH_READ_METHODS = frozenset({"read_text", "read_bytes", "exists", "is_file", "stat"})
 # The call and the quote that opens its first argument. The argument itself
 # is found by ``_system_call_bodies``, which reads forward only.
-_SYSTEM_CALL = re.compile(
-    r"""(?:os\.system|os\.popen|subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput))\s*\(\s*(['"])"""
+_SYSTEM_CALL_NAME = (
+    r"(?:os\.system|os\.popen|subprocess\."
+    r"(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput))"
 )
+_SYSTEM_CALL = re.compile(_SYSTEM_CALL_NAME + r"""\s*\(\s*(['"])""")
+# The same call with a string prefix, for text Python itself cannot parse.
+_PREFIXED_SYSTEM_CALL = re.compile(_SYSTEM_CALL_NAME + r"""\s*\(\s*[rRbBuUfF]{0,2}(['"])""")
 # Quoted words, with a comma or white space between them. Each branch starts
 # with a different character, so a list with no closing bracket fails in
 # time linear in its length.
@@ -105,9 +111,18 @@ def _strip_python_comments(code: str) -> str:
 def _string_end(code: str, start: int) -> int:
     """Index just after the string that begins at ``start``, or the text length."""
     if code.startswith(("'''", '"""'), start):
+        # A backslash keeps the next character in a triple-quoted string too.
         quote = code[start : start + 3]
-        end = code.find(quote, start + 3)
-        return len(code) if end < 0 else end + 3
+        index = start + 3
+        length = len(code)
+        while index < length:
+            if code[index] == "\\" and index + 1 < length:
+                index += 2
+            elif code.startswith(quote, index):
+                return index + 3
+            else:
+                index += 1
+        return length
     quote = code[start]
     index = start + 1
     length = len(code)
@@ -440,7 +455,7 @@ def _outer_uses(
     return kept
 
 
-def _system_call_bodies(script: str) -> list[str]:
+def _system_call_bodies(script: str, *, prefixed: bool = False) -> list[str]:
     """The first quoted argument of each ``os.system``, ``os.popen`` or ``subprocess`` call.
 
     The argument runs to the first quote of its kind that no backslash
@@ -453,7 +468,8 @@ def _system_call_bodies(script: str) -> list[str]:
     last = {quote: script.rfind(quote) for quote in "'\""}
     found: list[str] = []
     at = 0
-    while (call := _SYSTEM_CALL.search(script, at)) is not None:
+    pattern = _PREFIXED_SYSTEM_CALL if prefixed else _SYSTEM_CALL
+    while (call := pattern.search(script, at)) is not None:
         quote = call.group(1)
         start = at = call.end()
         if last[quote] < start:
@@ -481,8 +497,15 @@ def _unescaped(text: str, start: int, quote: str) -> int:
     return -1
 
 
-def _embedded(script: str) -> list[str]:
-    found = _system_call_bodies(script)
+def _embedded(script: str, source: str | None = None) -> tuple[list[str], bool]:
+    """The commands Python program text hands to a process, and whether text was left unread.
+
+    ``script`` has its comments removed for the pattern reading. Python's own
+    parser reads ``source``, the text as written, when it is given.
+    """
+    commands, unread = _ast_commands(script if source is None else source)
+    # Text Python cannot parse has only this reading, so it reads string prefixes too.
+    found = _system_call_bodies(script, prefixed=commands is None)
     for match in _ARGV_LIST.finditer(script):
         head = match.group("head")
         if not any(token in head for token in ("subprocess", "os.exec", "Popen", "execv")):
@@ -490,4 +513,13 @@ def _embedded(script: str) -> list[str]:
         words = _QUOTED.findall(match.group("body"))
         if words:
             found.append(shlex.join(words))
-    return found
+    # A second reading of the same call must not spend the shell budget twice,
+    # so each command the first reading found stands for one found by the
+    # second. Separate calls with the same text still spend it separately.
+    counted = Counter(found)
+    for command in commands or ():
+        if counted[command]:
+            counted[command] -= 1
+        else:
+            found.append(command)
+    return found, unread

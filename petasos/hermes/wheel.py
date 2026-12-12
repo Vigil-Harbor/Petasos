@@ -47,9 +47,10 @@ def place_wheel(directory: Path) -> tuple[Path | None, str]:
     if root is not None:
         built, problem = _build(root)
         if built is not None:
-            placed = _copy(built, directory)
-            shutil.rmtree(built.parent, ignore_errors=True)
-            return placed, ""
+            try:
+                return _copy(built, directory), ""
+            finally:
+                shutil.rmtree(built.parent, ignore_errors=True)
         return None, problem
     with tempfile.TemporaryDirectory(prefix="petasos-wheel-") as staging:
         packed = Path(staging) / wheel_filename()

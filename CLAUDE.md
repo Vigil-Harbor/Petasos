@@ -69,7 +69,7 @@ Read [redesign](docs/architecture/redesign.md), [guardrail integrity](docs/archi
 - PET-2 is a parent container; PET-3/4/5 are its children (scanner wrappers).
 - When creating Plane work items, set `description_html` (the canonical field).
 
-## Wiki — Vigil Harbor knowledge layer
+## Wiki
 
 The wiki (a separate, private Vigil Harbor repository) is the
 compiled knowledge layer; Plane stays as the task tracker. In that repository, see `SCHEMA.md`
@@ -77,6 +77,13 @@ for conventions and the lint contract.
 
 Access the private wiki only when the task authorizes it. A task that prohibits
 wiki access takes precedence; prepare a local decision draft instead.
+
+`/spec-land` and `/spec-close` write their merge and close lines to the wiki. They use the first
+path below that exists on the machine, and the project folder named by the slug.
+
+Path: ~/vigil-harbor/vigil-harbor-wiki
+Path: ~/documents/vigil-harbor/vigil-harbor-wiki
+Slug: petasos
 
 **Before starting work when wiki access is authorized:**
 1. Read `index.md` to orient.

@@ -117,7 +117,9 @@ def _program(token: str) -> str:
     return base
 
 
-def _spelled(text: str) -> list[tuple[_Simple, _Simple | None]]:
+def _spelled(
+    text: str, *, comment_aware: bool = False, older_bash: bool = False
+) -> list[tuple[_Simple, _Simple | None]]:
     """Each command as the shell reads it, with its Windows-path spelling when that differs.
 
     A shell drops an unquoted backslash, so ``C:\\Tools\\hermes.exe`` names
@@ -131,21 +133,29 @@ def _spelled(text: str) -> list[tuple[_Simple, _Simple | None]]:
     before a character in ``_SHELL_SPECIAL`` is read as the shell reads it,
     so both parses hold the same commands and words in the same order.
     """
-    shell = _parse(text)
+    shell = _parse(text, comment_aware=comment_aware, older_bash=older_bash)
     if "\\" not in text or ":" not in text:
         return [(command, None) for command in shell]
-    spelled = _parse(text, drive_paths=True)
+    spelled = _parse(text, drive_paths=True, comment_aware=comment_aware, older_bash=older_bash)
     if len(spelled) != len(shell):
         return [(command, None) for command in shell]
     return [(s, None if d == s else d) for s, d in zip(shell, spelled, strict=True)]
 
 
-def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
+def _parse(
+    text: str, *, drive_paths: bool = False, comment_aware: bool = False, older_bash: bool = False
+) -> list[_Simple]:
     """Shell words, redirects and assignments, as a POSIX shell reads them.
 
     ``drive_paths`` keeps a backslash in a word that starts with a drive
     letter, unless the character after it is in ``_SHELL_SPECIAL``. Use it
-    only through ``_spelled``.
+    only through ``_spelled``. The additional ``comment_aware`` reading skips
+    comments and here-document bodies. A ``<<`` inside arithmetic is a shift,
+    so nothing after it is skipped as a body. It also reads ``$'…'`` and
+    ``$"…"`` as Bash does: the dollar is part of the quoting, and a backslash
+    inside ``$'…'`` escapes. The default keeps every word and reads those two
+    as a shell without them does, so each shell's reading is checked.
+    ``older_bash`` decodes ``$'…'`` as Bash 3.2, macOS's ``/bin/bash``, does.
     """
     commands: list[_Simple] = []
     words: list[str] = []
@@ -154,16 +164,35 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
     quote = ""
     started = False
     redirect = False
+    document: bool | None = None
+    documents: list[tuple[str, bool, bool]] = []
+    # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
+    # inside which ``<<`` is a shift and opens no here-document.
+    parens: list[bool] = []
+    arithmetic = 0
+    paired = -1
+    # Open brackets of a ``$[ ]``, counted so a subscript does not close it.
+    bracket = 0
+    # Where the last unquoted dollar sits. Only that dollar opens ``$[``,
+    # ``$'`` or ``$"``; one that was quoted or escaped is an ordinary character.
+    dollar = -1
+    # Whether any part of the word being read was quoted or escaped.
+    literal = False
     index = 0
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect, started
+        nonlocal redirect, started, document, literal
         if not started:
             return
         word = "".join(buf)
         buf.clear()
         started = False
+        quoted, literal = literal, False
+        if document is not None:
+            documents.append((word, document, quoted))
+            document = None
+            return
         if redirect:
             redirects.append(word)
             redirect = False
@@ -201,6 +230,12 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             buf.append(char)
             index += 1
             continue
+        if comment_aware and char == "#" and not started:
+            # ``started`` also remembers an empty quote or an escaped hash:
+            # neither can open a comment, even when the word starts with #.
+            end = text.find("\n", index)
+            index = length if end < 0 else end
+            continue
         if char == "\\" and index + 1 < length:
             nxt = text[index + 1]
             # The Windows-path reading of a pasted drive path keeps its
@@ -219,11 +254,27 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
                 continue
             if nxt != "\n":
                 started = True
+                literal = True
                 buf.append(nxt)
+            elif dollar >= 0 and dollar == index - 1:
+                # The shell removes a backslash-newline before it reads the
+                # word, so the dollar still stands next to what follows.
+                dollar = index + 1
             index += 2
             continue
         if char in {"'", '"'}:
             started = True
+            literal = True
+            if comment_aware and dollar == index - 1 and buf and buf[-1] == "$":
+                buf.pop()
+                if char == "'":
+                    # Bash finds the closing quote first, a backslash taking
+                    # the character after it, and decodes what lies between.
+                    close = _ansi_c_close(text, index + 1)
+                    end = length if close < 0 else close
+                    buf.append(_ansi_c_text(text[index + 1 : end], older=older_bash))
+                    index = end + 1
+                    continue
             quote = char
             index += 1
             continue
@@ -234,6 +285,12 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
         if char == "\n":
             finish_command()
             index += 1
+            for tag, tabs, quoted in documents:
+                while index < length:
+                    line, index = _document_line(text, index, joined=not quoted)
+                    if (line.lstrip("\t") if tabs else line) == tag:
+                        break
+            documents.clear()
             continue
         if text.startswith("&&", index) or text.startswith("||", index):
             finish_command(text[index : index + 2])
@@ -243,17 +300,48 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
             finish_command(char)
             if char in {"(", ")"}:
                 commands.append(_Simple((), (), (), scope=char))
+                if comment_aware and index != paired:
+                    following = _joined(text, index + 1)
+                    double = text[following : following + 1] == char
+                    if char == "(":
+                        parens.append(double)
+                        if double:
+                            arithmetic += 1
+                            paired = following
+                    elif parens and not parens[-1]:
+                        parens.pop()
+                    elif parens and double:
+                        parens.pop()
+                        arithmetic -= 1
+                        paired = following
+                    elif parens:
+                        # One closer for a pair: these were two nested subshells.
+                        parens[-1] = False
+                        arithmetic -= 1
             index += 1
             continue
         if char in {">", "<"}:
             finish_word()
-            heredoc = text.startswith("<<", index)
-            while index < length and text[index] in {">", "<", "&", "|"}:
-                index += 1
-            if heredoc and text[index : index + 1] == "-":
-                index += 1
+            operator, index = _operator(text, index)
+            heredoc = operator.startswith("<<")
+            if (
+                comment_aware
+                and heredoc
+                and not operator.startswith("<<<")
+                and not arithmetic
+                and not bracket
+            ):
+                document = operator.startswith("<<-")
             redirect = char == ">"
             continue
+        if comment_aware:
+            # ``$[ ]`` is the older spelling of arithmetic.
+            if char == "[" and (bracket or (dollar >= 0 and dollar == index - 1)):
+                bracket += 1
+            elif char == "]" and bracket:
+                bracket -= 1
+            elif char == "$":
+                dollar = index
         started = True
         buf.append(char)
         index += 1
@@ -261,6 +349,146 @@ def _parse(text: str, *, drive_paths: bool = False) -> list[_Simple]:
         finish_word()
     finish_command()
     return commands
+
+
+def _joined(text: str, index: int) -> int:
+    """The index of the character the shell reads next, past any backslash-newline."""
+    while text.startswith("\\\n", index):
+        index += 2
+    return index
+
+
+def _operator(text: str, index: int) -> tuple[str, int]:
+    """A redirection operator read from ``index`` as the shell reads it, and the index after it.
+
+    The shell removes a backslash-newline before it reads an operator, so
+    ``<\\`` and a newline followed by ``<`` is ``<<``.
+    """
+    chars: list[str] = []
+    at = index
+    while at < len(text) and text[at] in {">", "<", "&", "|"}:
+        chars.append(text[at])
+        index = at + 1
+        at = _joined(text, index)
+    operator = "".join(chars)
+    if operator.startswith("<<") and text.startswith("-", at):
+        return operator + "-", at + 1
+    return operator, index
+
+
+_ANSI_C_SIMPLE = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
+_OCTAL = "01234567"
+_HEX = "0123456789abcdefABCDEF"
+
+
+def _digits(text: str, start: int, allowed: str, most: int) -> int:
+    """The index after at most ``most`` characters of ``allowed`` from ``start``."""
+    end = start
+    while end < len(text) and end - start < most and text[end] in allowed:
+        end += 1
+    return end
+
+
+def _ansi_c_byte(text: str, index: int) -> tuple[int, int] | None:
+    """The byte a ``\\nnn`` or ``\\xHH`` at ``index`` stands for, and the index after it."""
+    if not text.startswith("\\", index):
+        return None
+    start = index + 1
+    base = 8
+    end = _digits(text, start, _OCTAL, 3)
+    if end == start and text.startswith("x", start):
+        start += 1
+        base = 16
+        end = _digits(text, start, _HEX, 2)
+    if end == start:
+        return None
+    return int(text[start:end], base) & 0xFF, end
+
+
+def _ansi_c_escape(text: str, index: int, *, older: bool = False) -> tuple[str, int, bool]:
+    """What the backslash escape at ``index`` inside ``$'…'`` stands for.
+
+    Returns the text, the index after the escape, and whether the string ends
+    there, as it does at a NUL. A run of byte escapes is read together, so a
+    character written as its UTF-8 bytes is one character. An escape Bash
+    does not know keeps its backslash. ``older`` reads ``\\c`` as Bash 3.2
+    does: it takes one backslash, so a second starts the next escape, and
+    ``\\c`` at the end stands for a backslash.
+    """
+    raw = bytearray()
+    at = index
+    while (byte := _ansi_c_byte(text, at)) is not None:
+        value, at = byte
+        if not value:
+            return raw.decode("utf-8", "replace"), at, True
+        raw.append(value)
+    if raw:
+        return raw.decode("utf-8", "replace"), at, False
+    char = text[index + 1]
+    if char in _ANSI_C_SIMPLE:
+        return _ANSI_C_SIMPLE[char], index + 2, False
+    if char in {"u", "U"}:
+        end = _digits(text, index + 2, _HEX, 4 if char == "u" else 8)
+        if end > index + 2:
+            code = int(text[index + 2 : end], 16)
+            if not code:
+                return "", end, True
+            if code <= 0x10FFFF:
+                # A lone surrogate is not text a path or a command can hold.
+                return ("\ufffd" if 0xD800 <= code <= 0xDFFF else chr(code)), end, False
+    if char == "c" and index + 2 < len(text):
+        operand = text[index + 2]
+        end = index + 3
+        if not older and operand == "\\" and text.startswith("\\", end):
+            # ``\\c\\\\`` is one control escape: the pair stands for one backslash.
+            end += 1
+        code = 0x7F if operand == "?" and not older else ord(operand) & 0x1F
+        # ``\\c@`` stands for NUL, which ends the string as ``\\0`` does.
+        return chr(code) if code else "", end, not code
+    if char == "c" and older:
+        return "\\", index + 2, False
+    return "\\" + char, index + 2, False
+
+
+def _ansi_c_text(content: str, *, older: bool = False) -> str:
+    """The text of a ``$'…'`` string, given what lies between its quotes."""
+    pieces: list[str] = []
+    index = 0
+    while (at := content.find("\\", index)) >= 0 and at + 1 < len(content):
+        pieces.append(content[index:at])
+        decoded, index, ended = _ansi_c_escape(content, at, older=older)
+        pieces.append(decoded)
+        if ended:
+            # A NUL ends the string; the rest of the quote is dropped.
+            return "".join(pieces)
+    pieces.append(content[index:])
+    return "".join(pieces)
+
+
+def _ansi_c_close(text: str, index: int) -> int:
+    """The index of the quote that closes a ``$'…'`` read from ``index``, or -1."""
+    while index < len(text):
+        if text[index] == "\\":
+            index += 2
+        elif text[index] == "'":
+            return index
+        else:
+            index += 1
+    return -1
 
 
 def _leading_assignments(
@@ -277,29 +505,71 @@ def _leading_assignments(
     return assignments, words[index:]
 
 
+def _continued(line: str) -> bool:
+    """Whether the line ends in a backslash that no backslash before it escapes."""
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
+def _document_line(text: str, index: int, *, joined: bool) -> tuple[str, int]:
+    """The here-document line that starts at ``index``, and the index after it.
+
+    Under an unquoted delimiter the shell removes a backslash and the newline
+    after it before it compares the line with the delimiter, so ``joined``
+    reads such lines as one. A quoted delimiter keeps every line as written.
+    """
+    parts: list[str] = []
+    length = len(text)
+    while True:
+        end = text.find("\n", index)
+        if end < 0:
+            end = length
+        line = text[index:end]
+        index = end + 1
+        if not joined or not _continued(line) or index >= length:
+            parts.append(line)
+            return "".join(parts), index
+        parts.append(line[:-1])
+
+
 def _heredocs(text: str) -> list[tuple[str, str]]:
     """The opening line and the body of each here-document.
 
-    A document with no closing line runs to the end of the text.
+    A document with no closing line runs to the end of the text. The shell
+    joins a command line over backslash-newline before it reads operators,
+    so ``<\\`` and a newline then ``<`` opens a document. Joining can also
+    pull a quoted ``<<`` into an opener, so the documents of the line-by-line
+    reading are kept as well.
     """
-    lines = text.split("\n")
+    found = _document_scan(text, joined=False)
+    if "\\\n" in text:
+        seen = set(found)
+        for item in _document_scan(text, joined=True):
+            if item not in seen:
+                seen.add(item)
+                found.append(item)
+    return found
+
+
+def _document_scan(text: str, *, joined: bool) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     index = 0
-    while index < len(lines):
-        opened = _HEREDOC_OPEN.search(lines[index])
+    length = len(text)
+    while index < length:
+        opener, index = _document_line(text, index, joined=joined)
+        opened = _HEREDOC_OPEN.search(opener)
         if opened is None:
-            index += 1
             continue
         tag = opened.group(3)
         tabs = bool(opened.group(1))
-        end = index + 1
-        while end < len(lines) and (lines[end].lstrip("\t") if tabs else lines[end]) != tag:
-            end += 1
-        body = lines[index + 1 : end]
-        found.append(
-            (lines[index], "\n".join(line.lstrip("\t") if tabs else line for line in body))
-        )
-        index = end + 1
+        body: list[str] = []
+        while index < length:
+            line, index = _document_line(text, index, joined=not opened.group(2))
+            if tabs:
+                line = line.lstrip("\t")
+            if line == tag:
+                break
+            body.append(line)
+        found.append((opener, "\n".join(body)))
     return found
 
 
