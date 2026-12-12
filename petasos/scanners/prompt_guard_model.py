@@ -73,13 +73,17 @@ def _verified(path: Path, file: ModelFile) -> bool:
 
 
 def _remove_bad_file(path: Path, file: ModelFile) -> None:
-    # Hub snapshots link to blobs, or copy them when symlinks are unavailable
-    # (normally Windows). Discard the damaged blob too, so the next run cannot
-    # reuse it; only delete inside this model's own blob directory.
-    blobs = snapshot_directory().parent.parent / "blobs"
-    blob = path.resolve() if path.is_symlink() else (blobs / file.digest).resolve()
-    if blob.parent == blobs.resolve():
-        blob.unlink(missing_ok=True)
+    # A Hub snapshot entry links to this model's blobs/<digest>, which recent
+    # Hub versions may in turn link into a cache-wide shared store; without
+    # symlinks (normally Windows) the snapshot holds a copy. Remove the blob
+    # entry when it holds the bad bytes, so the next run downloads afresh, but
+    # unlink a link rather than its target, which other models may share. A
+    # separate blob that still verifies is kept for the next run to copy.
+    blob = snapshot_directory().parent.parent / "blobs" / file.digest
+    if blob.is_symlink() or blob.is_file():
+        bad = path.resolve() == blob.resolve() or not blob.exists()
+        if bad or not _verified(blob, file):
+            blob.unlink()
     path.unlink(missing_ok=True)
 
 
@@ -296,6 +300,17 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
             f"Hugging Face rejected {source} (replace it with a read token)",
             context,
             TOKEN_PAGE,
+        )
+    if (
+        (isinstance(exc, HfHubHTTPError) or type(exc).__module__.startswith("requests."))
+        and response is not None
+        and (response.status_code == 429 or response.status_code >= 500)
+    ):
+        return _failure(
+            "hub_unavailable",
+            "Hugging Face is busy or unavailable (wait a few minutes; files already "
+            "complete are kept)",
+            context,
         )
     if (
         isinstance(

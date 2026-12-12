@@ -95,6 +95,8 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Hub]:
                 code, error = 404, "RevisionNotFound"
             elif not whoami and state.mode == "entry":
                 code, error = 404, "EntryNotFound"
+            elif state.mode in {"429", "503"}:
+                code = int(state.mode)
             if code != 200:
                 body = _TOKEN.encode()  # Hostile error text must never escape.
             elif whoami:
@@ -156,6 +158,8 @@ def test_real_client_download_and_cached_prepare_needs_no_token_or_network(
         ("terms", "terms_required"),
         ("revision", "revision_unavailable"),
         ("entry", "revision_unavailable"),
+        ("429", "hub_unavailable"),
+        ("503", "hub_unavailable"),
     ],
 )
 def test_http_failure_states_and_secrecy(
@@ -344,7 +348,7 @@ def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
     server: Hub,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import subprocess
@@ -375,7 +379,8 @@ def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
     assert any("/resolve/" in url and authenticated for url, authenticated in server.authenticated)
     assert _TOKEN not in repr(result)
     assert _TOKEN not in repr(argv_seen)
-    assert _TOKEN not in repr(capsys.readouterr())
+    # capfd also holds what the real child wrote to the inherited stderr.
+    assert _TOKEN not in repr(capfd.readouterr())
     assert _TOKEN not in caplog.text
     for path in Path(os.environ["HF_HOME"]).rglob("*"):
         if path.is_file():
@@ -427,10 +432,14 @@ def test_real_model_loads_and_host_scan_runs_with_network_and_children_denied(
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: pytest.fail("model spawned"))
     # The hub client remembers, per process, a lookup it makes while building
     # request headers. Forget it, so this scan is the first use as in a new process.
-    from huggingface_hub.utils import _detect_agent
-
-    if hasattr(_detect_agent, "_registry"):
-        monkeypatch.setattr(_detect_agent, "_registry", None)
+    # Hub 0.34 has no such lookup.
+    try:
+        from huggingface_hub.utils import _detect_agent
+    except ImportError:
+        pass
+    else:
+        if hasattr(_detect_agent, "_registry"):
+            monkeypatch.setattr(_detect_agent, "_registry", None)
     monkeypatch.setenv("HF_TOKEN", _TOKEN)
     try:
         # The scan comes first and uses the scanner's own loader on the cache.
@@ -594,4 +603,43 @@ def test_corrupt_cached_copy_discards_blob_and_repairs(server: Hub) -> None:
     blob.write_bytes(b"broken")
     assert server.prepare().ready
     assert target.read_bytes() == server.data[file.name]
-    assert blob.read_bytes() == server.data[file.name]
+    # Without symlinks the Hub moves a fresh blob into the snapshot.
+    if blob.exists():
+        assert blob.read_bytes() == server.data[file.name]
+
+
+def test_corrupt_cached_copy_keeps_a_verified_blob(server: Hub) -> None:
+    assert server.prepare().ready
+    file = server.files[0]
+    target = pm.snapshot_directory() / file.name
+    blob = target.parent.parent.parent / "blobs" / file.digest
+    if not blob.exists():
+        # Without symlinks the Hub moved the blob; keep a separate good copy.
+        blob.write_bytes(server.data[file.name])
+    kept = blob.stat().st_ino
+    target.unlink()
+    target.write_bytes(b"broken")
+    assert server.prepare().ready
+    assert target.read_bytes() == server.data[file.name]
+    assert blob.stat().st_ino == kept
+
+
+def test_corrupt_shared_payload_is_left_and_the_model_downloads_afresh(server: Hub) -> None:
+    assert server.prepare().ready
+    file = server.files[0]
+    target = pm.snapshot_directory() / file.name
+    blob = target.parent.parent.parent / "blobs" / file.digest
+    # Recent Hub versions link a model's blob into a cache-wide shared store.
+    shared = Path(pg._cache_dir()) / "blobs" / "ab" / "payload"
+    shared.parent.mkdir(parents=True)
+    shared.write_bytes(b"broken")
+    blob.unlink()
+    try:
+        blob.symlink_to(shared)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    assert server.prepare().ready
+    assert target.read_bytes() == server.data[file.name]
+    assert not blob.is_symlink()
+    # Another model may link to the shared payload, so it stays.
+    assert shared.read_bytes() == b"broken"

@@ -127,7 +127,7 @@ token from a valid token whose account has not been granted model access.
 The model's access is granted by Meta request by request, so an account whose
 request is submitted but not yet approved gets the same `terms_required` result.
 The results distinguish `needs_token`, `token_rejected`, `terms_required`,
-`offline`, `disk_full`, `storage_error`, `interrupted`, `busy`, `not_installed`,
+`offline`, `hub_unavailable`, `disk_full`, `storage_error`, `interrupted`, `busy`, `not_installed`,
 `hash_mismatch`, `revision_unavailable` and `invalid_model`; every failure names
 the retry command, and the token and terms failures name the page to open,
 without exception text. An OS lock shared
