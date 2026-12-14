@@ -88,7 +88,7 @@ Every feature is free, forever. If this saved your team from a bad day, a coffee
 
 ## Credits
 
-Vigil Harbor (maintainer)
+[Vigil Harbor](https://vigilharbor.com) (maintainer)
 
 Built with FastAPI, Python, vanilla JS
 
