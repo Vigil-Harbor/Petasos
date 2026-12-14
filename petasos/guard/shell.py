@@ -149,22 +149,58 @@ def _command_change(
     (see ``_MAX_DEPTH``).
     """
     rules = _index(library_rules() + surface.commands, surface)
-    commands = _spelled(text)
-    reached: dict[str, None] = {cwd: None}
-    hit = _each_command(
-        commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+    return _shell_change(
+        text, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=True
     )
-    if hit is None:
-        # A here-document's program runs in whichever directory its line reached.
-        for index, directory in enumerate(reached):
-            if index and not owned.work.spend_words(1):
-                return GuardrailHit("settings", _TOO_LONG)
-            hit = _heredoc_hit(text, owned, surface, env, directory, depth)
-            if hit is not None:
-                break
-    if hit is None:
-        hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
-    return hit
+
+
+def _shell_change(
+    text: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    plain: tuple[str, ...] | None = None,
+    quoted: bool = False,
+) -> GuardrailHit | None:
+    """Judge each whole-text reading, each with its own directory history.
+
+    The original reading runs first and keeps every word. The comment-aware
+    reading can only add a hit, and shares the recognition's work budgets.
+    When the text holds a ``\\c`` escape, a third reading decodes ``$'…'``
+    as Bash 3.2 does. Identical command streams need no second judgement.
+    """
+    previous = None
+    for comment_aware, older_bash in ((False, False), (True, False), (True, True)):
+        if older_bash and "\\c" not in text:
+            break
+        commands = _spelled(text, comment_aware=comment_aware, older_bash=older_bash)
+        if commands == previous:
+            continue
+        previous = commands
+        reached: dict[str, None] = {cwd: None}
+        hit = _each_command(
+            commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+        )
+        if hit is None:
+            # A document's program runs in whichever directory its line reached.
+            for index, directory in enumerate(reached):
+                if index and not owned.work.spend_words(1):
+                    return GuardrailHit("settings", _TOO_LONG)
+                hit = _heredoc_hit(text, owned, surface, env, directory, depth)
+                if hit is not None:
+                    break
+        if hit is None and quoted:
+            hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
+        if hit is not None:
+            return hit
+        if not any(opener in text for opener in ("#", "<<", "$'", '$"', "\\\n")):
+            # Without one of these, the additional parse would be identical.
+            break
+    return None
 
 
 def _quoted_hit(
@@ -768,8 +804,7 @@ def _nested(
     Its commands are judged in order, and a here-document in it is read as
     the program its opening line feeds, as in the command text itself.
     """
-    hit = _each_command(_spelled(script), owned, surface, rules, env, cwd, depth=depth + 1)
-    return hit or _heredoc_hit(script, owned, surface, env, cwd, depth + 1)
+    return _shell_change(script, owned, surface, rules, env, cwd, depth=depth + 1)
 
 
 def _native(
@@ -888,10 +923,15 @@ def _judge_code(
     if depth > _MAX_DEPTH and text.strip():
         return GuardrailHit("settings", _TOO_DEEP)
     visible = _strip_python_comments(text)
-    for piece in _embedded(visible):
+    pieces, unread = _embedded(visible, text)
+    for piece in pieces:
         if depth >= _MAX_DEPTH:
             return GuardrailHit("settings", _TOO_DEEP)
         hit = _command_change(piece, owned, surface, env, cwd, depth=depth + 1)
         if hit is not None:
             return hit
+    if unread:
+        # An incomplete reading of Python is reported even when none of its
+        # readable commands matched. Only text read as Python is read this way.
+        return GuardrailHit("settings", _TOO_LONG)
     return _code_names_path(visible, owned, env, cwd)

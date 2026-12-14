@@ -1597,6 +1597,48 @@ Not covered: a prompt on a terminal surface, an ask that is not a guardrail
 change, and a kanban worker that started before a settings change. The second
 gap in section 8 stays open.
 
+## 22. Scanner model setup across environment generations, v0.23.4
+
+Checked 2026-12-07 against tag `v0.23.4`, commit
+`8fc0374447313e276f6b9a2764bfc750190c966a`, in a newly prepared isolated
+sandbox. Every Hermes import and command used `bin/with-sandbox`. No gateway,
+messaging setup, model API call or account installation was used.
+
+**Observed on the unchanged Petasos build.** Development install and
+`hermes petasos scanner add presidio` both exited 0. The first scan of an email
+address ran Presidio's default loader, which printed `Downloading en-core-web-lg
+(382.1MiB)` and installed model 3.8.0 into the committed generation. The scan
+returned `error: null` and one finding, and `en_core_web_lg` was importable.
+Enabling a probe plugin with an index dependency (`tabulate==0.9.0`) created a
+second generation. A new process reported `model_importable: false`. The
+model installed by the first scan did not survive the rebuild. Reproduce by
+installing that earlier build into a fresh home, adding Presidio, scanning once,
+then enabling such a probe and checking `importlib.util.find_spec` in a new
+process after `import hermes_cli.main` activates its generation.
+
+**Observed with explicit model preparation.** The opt-in test
+`tests/hermes_host/test_scanner_setup.py::test_presidio_ready_offline_after_setup_and_second_generation`
+uses a fresh home and a model directory outside its Python environments. It
+can reuse a retained publisher wheel through `PETASOS_HERMES_MODEL_WHEEL`;
+otherwise setup downloads it. `scanner add presidio` prepares and validates the
+model before exiting 0, and doctor reports `scanner_presidio` as `ok`.
+The scanner loads the prepared directory and returns two findings with no
+error while a process audit hook denies network access and child processes.
+A declaration change creates a different committed generation, and that new
+process returns the same result. Explicit preparation also reports ready with
+network access denied. Adding the scanner again exits 0 and leaves the committed generation
+unchanged: asked to rebuild for a dependency list it has already built, Hermes
+builds nothing.
+The model is data shared across generations, rather than a pip-installed model
+package in either environment.
+
+**Observed separately, with no token or model download.** On the unchanged
+build, `hermes petasos scanner add prompt_guard` exited 0 after resolving and
+installing its packages against Hermes's pins. A new generation process,
+with Hugging Face offline flags and empty token variables, successfully
+imported torch 2.14.1 and transformers 5.20.2. This is only a package-install
+observation; PromptGuard inference, weights and gated access were not tested.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.

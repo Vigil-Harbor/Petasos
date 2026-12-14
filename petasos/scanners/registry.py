@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.model import Direction, Scanner
+    from petasos.scanners.prepare import PrepareContext, PrepareResult
 
 Capability = Literal["injection", "pii", "code"]
 """What an optional backend reports. The syntactic scanner is separate."""
@@ -105,6 +106,8 @@ class UnavailableScanner:
 class BuildContext:
     """Values a builder needs that are not in the config tree.
 
+    ``allow_model_download`` defaults to the library fallback; a host can forbid
+    downloads while scanning without the scanner detecting that host.
     ``semgrep_lifecycle`` is the process-local owner of the Semgrep engine.
     ``semgrep_scheduling_key`` groups scans that share one engine lease.
     Without a lifecycle owner the Semgrep adapter is not constructed, and
@@ -113,6 +116,7 @@ class BuildContext:
 
     semgrep_lifecycle: object | None = None
     semgrep_scheduling_key: object | None = None
+    allow_model_download: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +138,7 @@ class ScannerSpec:
     default_enabled: Enabled
     build: Callable[[Any, BuildContext], Scanner]
     purpose: str = ""
+    prepare: Callable[[PrepareContext], PrepareResult] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,7 +296,6 @@ def _build_prompt_guard(section: Any, context: BuildContext) -> Scanner:
 
 
 def _build_presidio(section: Any, context: BuildContext) -> Scanner:
-    del context
     from petasos.scanners.presidio import PresidioScanner
 
     # entities_extra is applied on each scan, so a role switch is live.
@@ -301,6 +305,7 @@ def _build_presidio(section: Any, context: BuildContext) -> Scanner:
         entities=entities,
         language=section.language,
         score_threshold=section.score_threshold,
+        allow_model_download=context.allow_model_download,
     )
 
 
@@ -330,6 +335,12 @@ def _build_semgrep(section: Any, context: BuildContext) -> Scanner:
         raise
 
 
+def _prepare_presidio(context: PrepareContext) -> PrepareResult:
+    from petasos.scanners.presidio_model import prepare_presidio
+
+    return prepare_presidio(context)
+
+
 REGISTRY: tuple[ScannerSpec, ...] = (
     ScannerSpec(
         id="presidio",
@@ -339,6 +350,7 @@ REGISTRY: tuple[ScannerSpec, ...] = (
         section="presidio",
         default_enabled="auto",
         build=_build_presidio,
+        prepare=_prepare_presidio,
         purpose="Personal details check",
     ),
     ScannerSpec(
@@ -392,6 +404,10 @@ def compose(
 
 
 def _fix(status: ScannerStatus) -> str:
+    from petasos.scanners.presidio_model import MODEL_MISSING
+
+    if status.id == "presidio" and status.reason == MODEL_MISSING:
+        return "petasos scanner prepare presidio"
     known = _SEMGREP_FIX.get(status.reason or "")
     if known is not None:
         return known
