@@ -784,6 +784,8 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
 
     repaired = prepare_presidio(PrepareContext(retry_command="petasos scanner prepare presidio"))
     assert repaired.ready, repaired.sentence
+    # The report clears with the repair, before any scan has loaded the model.
+    assert scanner.availability() == (True, None, None)
     after = _scan(scanner)
     assert after.error is None
     assert after.findings

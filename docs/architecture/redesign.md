@@ -992,7 +992,7 @@ the managed directory limits what a pin can fix; see
 - the plugin directory under `<HERMES_HOME>/plugins/`;
 - in the profile's `config.yaml`: `plugins.enabled`, `plugins.disabled`,
   `plugins.entries.petasos`, and `plugins.hook_callback_timeout`;
-- `<HERMES_HOME>/active_profile`, which redirects the CLI.
+- `<HERMES_HOME>/active_profile`, which redirects the CLI;
 - the scanner model folders (Presidio's model directory, PromptGuard's
   repository folder in the Hugging Face cache and the shared-store files its
   snapshot links to) and the Python environment the plugin imports from, as
