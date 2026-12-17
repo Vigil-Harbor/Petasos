@@ -43,12 +43,38 @@ happened:
   plugin or everything (`all`, a version, a source, another plugin beside
   it, `--force`, a global option) is a change.
 - The Petasos package itself (uninstalling it, editing its installed files).
+- The scanner models, counted under the package guardrail: Presidio's model
+  directory (`PETASOS_MODEL_DIR`), and PromptGuard's repository folder in the
+  Hugging Face cache together with the shared-store files its snapshot links
+  to. Writing, moving or deleting inside them is a change.
+- The Python environment the plugin imports from, found from the running
+  process's `site-packages` folders.
+- Installing, upgrading or removing Petasos or a scanner's packages by name
+  (`presidio-analyzer`, `presidio-anonymizer`, `torch`, `transformers`) with
+  `pip`, `uv pip`, `uv add`, `uv remove` or `uv tool`.
+- A `pip`, `uv` or `uvx` command, other than a read-only one, that names the
+  plugin's environment in one of three places: the program word
+  (`<env>/bin/pip`), the `--python` or `-p` value, or the value of a variable
+  assigned on the command (`VIRTUAL_ENV=<env>`, a `PATH` entry). Read-only
+  commands are `pip list`, `show`, `freeze`, `check`, `inspect`, `index`,
+  `help`, `download`, `hash` and `debug`, and `uv pip list`, `show`,
+  `freeze`, `tree`, `check` and `compile`.
 - Hermes's permanent approval list where an entry would pre-approve a Petasos
   rule, and Hermes's approval settings (`approvals`).
 - The evidence: the event spool and scan history.
 
 Reading settings is not a change. Reading the secrets is a separate concern,
 covered by credential protection.
+
+The models are also checked when a scanner loads them. Each Presidio release
+ships one digest of the whole unpacked model, and PromptGuard ships the digest
+of each of its five files. Before the backend reads a file, the scanner hashes
+the model and refuses to load one that differs, has an added file, or cannot
+be read. The refusal is a scanner error, so `fail_mode` applies to it as it
+does to a missing model, and the message names the scanner, the cause and the
+repair command. A failure is not kept for the life of the process: after the
+repair, the next scan loads the model. This catches a change made outside the
+guard, by another process or before Petasos started.
 
 ## The setting
 
@@ -289,7 +315,9 @@ it got in.
 - **Recognition.** `petasos.guard.guardrail` matches paths and commands. The
   Hermes adapter supplies its paths and command patterns on
   `HostInfo.guardrail_surface`. The library matches its own package directory
-  and its own commands. The guard calls that unit. Reading is not a change.
+  and its own commands, and the package commands for each scanner's packages.
+  The Hermes surface also carries the scanner model folders and the plugin's
+  environment folders. The guard calls that unit. Reading is not a change.
 - **Enforcer.** A recognised change is decided before the rest of the ladder
   and can only make the outcome stricter. `never` blocks. `approve` holds the
   call unless a live session grant covers it, and blocks when the host would
@@ -438,6 +466,40 @@ it got in.
   for its rules, and as written for its operands. So
   `ai.hermes.exe --version config.yaml` asks, as it did before the alias
   was known.
+
+- Package and model limits:
+
+  - A requirements file, or another distribution name that provides a
+    scanner's modules.
+  - The Hugging Face cache tools (`huggingface-cli delete-cache`, `hf cache`
+    deletion, `scan_cache_dir().delete_revisions` in Python text), which
+    delete PromptGuard's folder by repository id without naming its path.
+  - A recursive delete above a model folder that no destructive-command rule
+    asks for. Like the cache tools, it leaves the next load to report the
+    model missing; under `fail_mode: open` the scanner then stops checking
+    without asking.
+  - A hard link from the environment into a package manager's cache, where
+    an in-place edit of the cache's copy changes the environment's file.
+  - The environment of the interpreter Hermes started from, whose `.pth`
+    files and `sitecustomize` run at interpreter start, before the plugin's
+    environment is put on the path.
+  - Doctor and the dashboard's Try it name the folders their own process
+    resolves. A gateway started with a different `HF_HOME`, `HF_HUB_CACHE`,
+    `PETASOS_MODEL_DIR` or path protects its own.
+  - Any way of pointing an installer at the environment other than the three
+    places above: a working directory (`cd <env> && uv pip install x`), an
+    exported variable (`export VIRTUAL_ENV=<env>`), a variable handed to a
+    nested shell, `-p<path>` and stacked short options, an option value
+    spelled like a read-only word, a wildcard in the program word,
+    `python -m ensurepip`, `pip.main([...])` in Python text, and `poetry` or
+    `pdm`. The load-time check still covers the models; nothing equivalent
+    covers the packages.
+  - The environment a next start would use, when it differs from the one the
+    running process imports (after an update and before a restart).
+  - The pointer Hermes's bootstrap reads to find the committed environment
+    (`<HERMES_HOME>/installs/<key>/facts.json`), which is not a protected
+    path. A new environment named there changes what the next start imports
+    without writing to the protected folder.
 
 ## Corrections after outside review, 2026-12-02
 

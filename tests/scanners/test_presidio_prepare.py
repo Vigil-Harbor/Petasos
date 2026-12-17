@@ -253,6 +253,47 @@ def test_a_published_model_that_no_longer_loads_is_fetched_again(
     assert server.ranges == [None, None]
 
 
+def test_every_release_ships_a_files_digest() -> None:
+    for release in presidio_model.RELEASES:
+        assert len(release.files_sha256) == 64
+        assert all(char in "0123456789abcdef" for char in release.files_sha256)
+
+
+def test_a_published_model_whose_file_changed_but_still_loads_is_fetched_again(
+    server: Server, model_root: Path
+) -> None:
+    assert _prepare(server).ready
+    path = presidio_model._destination(_release(server))
+    (path / "config.cfg").write_bytes(b"altered but loads")
+    loaded: list[Path] = []
+    assert _prepare(server, validate=loaded.append).ready
+    assert (path / "config.cfg").read_bytes() == b"data"
+    assert server.ranges == [None, None]
+    # The altered folder was never handed to the loader; the fresh copy was.
+    assert all(folder != path for folder in loaded)
+
+
+def test_an_added_file_in_a_published_model_is_fetched_again(
+    server: Server, model_root: Path
+) -> None:
+    assert _prepare(server).ready
+    path = presidio_model._destination(_release(server))
+    (path / "added_tokens.json").write_bytes(b"{}")
+    assert _prepare(server).ready
+    assert not (path / "added_tokens.json").exists()
+    assert server.ranges == [None, None]
+
+
+def test_a_release_whose_files_digest_does_not_match_publishes_nothing(
+    server: Server, model_root: Path
+) -> None:
+    release = replace(_release(server), files_sha256="0" * 64)
+    result = _prepare(server, release)
+    assert result.state == "invalid_model"
+    assert not presidio_model._destination(release).exists()
+    assert not list(model_root.rglob(".petasos-verified"))
+
+
 def test_an_archive_left_beside_a_published_model_is_removed(
     server: Server, model_root: Path
 ) -> None:

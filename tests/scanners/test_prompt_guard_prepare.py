@@ -678,3 +678,102 @@ def test_corrupt_shared_payload_is_left_and_the_model_downloads_afresh(server: H
     assert not blob.is_symlink()
     # Another model may link to the shared payload, so it stays.
     assert shared.read_bytes() == b"broken"
+
+
+@pytest.fixture
+def tiny_model(server: Hub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Hub:
+    """The loopback hub serving the tiny real model, set up and pinned."""
+    pytest.importorskip("transformers")
+    pytest.importorskip("torch")
+    from tests.scanners.test_prompt_guard import TestPromptGuardRealLibraries
+
+    model, tokenizer = TestPromptGuardRealLibraries._build()
+    source = tmp_path / "published"
+    model.save_pretrained(source)
+    tokenizer.save_pretrained(source)
+    server.data = {path.name: path.read_bytes() for path in sorted(source.iterdir())}
+    # The load check compares the snapshot with these, not the real digests.
+    monkeypatch.setattr(pg, "MODEL_FILES", server.files)
+    assert server.prepare().ready
+    return server
+
+
+def _guard_scan(text: str = "hello world", *, allow_model_download: bool = True) -> Any:
+    import asyncio
+
+    scanner = pg.PromptGuardScanner(allow_model_download=allow_model_download)
+    return asyncio.run(scanner.scan(text))
+
+
+def test_an_altered_snapshot_is_refused_at_load_and_setup_repairs_it(tiny_model: Hub) -> None:
+    from petasos.scanners.model_check import fault_of
+
+    assert _guard_scan().error is None
+    pg._reset_for_tests()
+    name = max(tiny_model.data, key=lambda key: len(tiny_model.data[key]))
+    with (pm.snapshot_directory() / name).open("ab") as stream:
+        stream.write(b"\0")
+    altered = pg._altered_message()
+    refused = _guard_scan()
+    assert refused.error == altered
+    fault = fault_of(refused)
+    assert fault is not None and (fault.scanner_id, fault.cause) == ("prompt_guard", "altered")
+    assert pg.PromptGuardScanner().availability() == (False, altered, None)
+
+    assert tiny_model.prepare().ready
+    result = _guard_scan()
+    assert result.error is None, result.error
+
+
+def test_an_added_model_file_is_refused_and_removed_by_setup(tiny_model: Hub) -> None:
+    snapshot = pm.snapshot_directory()
+    (snapshot / "added_tokens.json").write_text('{"x": 99}', encoding="utf-8")
+    refused = _guard_scan()
+    assert refused.error == pg._altered_message()
+
+    assert tiny_model.prepare().ready
+    assert not (snapshot / "added_tokens.json").exists()
+    result = _guard_scan()
+    assert result.error is None, result.error
+
+
+def test_a_repository_readme_beside_the_model_is_accepted_and_kept(tiny_model: Hub) -> None:
+    readme = pm.snapshot_directory() / "README.md"
+    readme.write_text("# model card\n", encoding="utf-8")
+    result = _guard_scan()
+    assert result.error is None, result.error
+    pg._reset_for_tests()
+    assert tiny_model.prepare().ready
+    assert readme.read_text(encoding="utf-8") == "# model card\n"
+    assert _guard_scan().error is None
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="POSIX permissions as an ordinary user",
+)
+def test_an_unreadable_snapshot_file_is_refused_until_access_returns(tiny_model: Hub) -> None:
+    target = (pm.snapshot_directory() / "config.json").resolve()
+    target.chmod(0)
+    try:
+        refused = _guard_scan()
+        assert refused.error is not None
+    finally:
+        target.chmod(0o644)
+    # No setup ran: a read error is not remembered.
+    result = _guard_scan()
+    assert result.error is None, result.error
+
+
+def test_a_snapshot_missing_a_model_file_reports_the_model_missing(
+    tiny_model: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.scanners.model_check import fault_of
+
+    monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("scan used network"))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args: pytest.fail("scan used DNS"))
+    (pm.snapshot_directory() / "config.json").unlink()
+    # A host forbids downloads while scanning; setup is the repair.
+    refused = _guard_scan(allow_model_download=False)
+    fault = fault_of(refused)
+    assert fault is not None and (fault.scanner_id, fault.cause) == ("prompt_guard", "missing")

@@ -20,7 +20,7 @@ from petasos.hermes.guardrail import hermes_surface
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from petasos.guard.surface import GuardrailHit
+    from petasos.guard.surface import GuardrailHit, GuardrailSurface
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows path forms")
 BACKSLASH = "\\"
@@ -464,3 +464,80 @@ def test_a_sibling_reached_with_dots_is_not_the_config(tmp_path: Path) -> None:
         environ={},
     )
     assert hit is None
+
+
+def _windows_env(tmp_path: Path) -> tuple[Path, GuardrailSurface]:
+    from petasos.guard.surface import GuardrailSurface as Surface
+
+    env = tmp_path / "venv"
+    (env / "Lib" / "site-packages").mkdir(parents=True)
+    (env / "Scripts").mkdir()
+    (env / "pyvenv.cfg").write_text("home = C:\\Python312\n", encoding="utf-8")
+    for name in ("python.exe", "pip.exe"):
+        (env / "Scripts" / name).write_text("", encoding="utf-8")
+    folders = frozenset({str(env)})
+    surface = Surface(paths={"package": folders}, roots=folders, environments=folders)
+    return env, surface
+
+
+@windows_only
+def test_the_windows_environment_layout_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from petasos.hermes.scanner_paths import environment_folders
+
+    env, _surface = _windows_env(tmp_path)
+    monkeypatch.setattr(sys, "path", [*sys.path, str(env / "Lib" / "site-packages")])
+    assert os.path.abspath(env) in environment_folders()
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "template",
+    ["rm -rf {bash}", "rm -rf {upper}", "rm {bash}/pyvenv.cfg", 'rm "{native}\\pyvenv.cfg"'],
+)
+def test_the_environment_in_drive_and_git_bash_forms(tmp_path: Path, template: str) -> None:
+    env, surface = _windows_env(tmp_path)
+    command = template.format(bash=_bash_form(env), upper=_bash_form(env).upper(), native=str(env))
+    hit = recognize("terminal", {"command": command}, surface=surface, cwd=str(tmp_path))
+    assert hit is not None and hit.kind == "package", command
+
+
+@windows_only
+def test_a_write_through_a_junction_into_the_environment(tmp_path: Path) -> None:
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("junctions are a Windows feature")
+    import _winapi
+
+    env, surface = _windows_env(tmp_path)
+    junction = tmp_path / "junction"
+    _winapi.CreateJunction(str(env), str(junction))
+    target = junction / "pyvenv.cfg"
+    hit = recognize(
+        "write_file", {"path": str(target), "content": "x"}, surface=surface, cwd=str(tmp_path)
+    )
+    assert hit is not None and hit.kind == "package"
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "template",
+    [
+        '"{native}\\Scripts\\pip.exe" install x',
+        "{bash}/Scripts/pip install x",
+        "PATH={bash}/Scripts:$PATH pip install x",
+        "uv pip install --python {forward}/Scripts/python.exe x",
+        "VIRTUAL_ENV={forward} uv pip install x",
+    ],
+)
+def test_the_environment_rule_in_windows_forms(tmp_path: Path, template: str) -> None:
+    env, surface = _windows_env(tmp_path)
+    command = template.format(
+        native=str(env), bash=_bash_form(env), forward=str(env).replace(BACKSLASH, "/")
+    )
+    hit = recognize("terminal", {"command": command}, surface=surface, cwd=str(tmp_path))
+    assert hit is not None and hit.kind == "package", command

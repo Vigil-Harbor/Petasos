@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -780,3 +780,62 @@ def test_a_required_scanner_that_is_not_installed_is_marked_missing() -> None:
     absent = next(item for item in quiet.statuses if item.id == "prompt_guard")
     assert absent.state == "not_installed"
     assert absent.missing is True
+
+
+# Import names a scanner's probe might look for. Each is hidden in turn.
+_IMPORT_NAMES = (
+    "presidio_analyzer",
+    "presidio_anonymizer",
+    "spacy",
+    "torch",
+    "transformers",
+    "sentencepiece",
+    "huggingface_hub",
+    "psutil",
+)
+
+
+def _absent_when_hidden(spec: ScannerSpec, monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    import importlib.machinery
+    import importlib.util
+
+    from petasos.model import AVAILABILITY_CAUSE_ABSENT
+
+    section = getattr(PetasosConfig().scanners, spec.section)
+    absent: set[str] = set()
+    for hidden in _IMPORT_NAMES:
+        with monkeypatch.context() as patch:
+            for name in _IMPORT_NAMES:
+                patch.delitem(sys.modules, name, raising=False)
+
+            def find_spec(name: str, *args: object, hidden: str = hidden) -> object:
+                if name.split(".")[0] == hidden:
+                    return None
+                return importlib.machinery.ModuleSpec(name, None, origin="present")
+
+            patch.setattr(importlib.util, "find_spec", find_spec)
+            scanner = spec.build(section, BuildContext())
+            _ok, _reason, cause = cast("Any", scanner).availability()
+            if cause == AVAILABILITY_CAUSE_ABSENT:
+                absent.add(hidden)
+    return absent
+
+
+def test_scanner_packages_are_what_the_probe_reports_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from petasos.guard.surface import library_rules
+
+    rules = {(rule.words, rule.name) for rule in library_rules() if rule.kind == "package"}
+    petasos_forms = {words for words, name in rules if name == "petasos"}
+    assert petasos_forms
+    with_packages = [spec for spec in REGISTRY if spec.packages]
+    assert {spec.id for spec in with_packages} == {"presidio", "prompt_guard"}
+    for spec in with_packages:
+        absent = _absent_when_hidden(spec, monkeypatch)
+        assert absent, spec.id
+        normalized = {name.replace("_", "-") for name in absent}
+        assert normalized == set(spec.packages), spec.id
+        for package in spec.packages:
+            # The same command forms the guard reads for Petasos itself.
+            assert {words for words, name in rules if name == package} == petasos_forms

@@ -398,3 +398,33 @@ class TestFormatResultNotice:
         out = format_result_notice("findings", "read_file", None, 0, 100, 500)
         assert "prompt-injection" in out
         assert _RESULT_NOTICE["findings"] in out
+
+
+def test_model_faults_are_named_once_each_with_the_repair() -> None:
+    from petasos.enforce.messages import fault_sentences, format_content_block
+    from petasos.scanners.model_check import ModelFault
+
+    missing = ModelFault("presidio", "Presidio", "missing")
+    altered = ModelFault("prompt_guard", "PromptGuard", "altered")
+    text = fault_sentences((missing, altered, missing), lambda sid: f"fix {sid}")
+    assert text.count("Presidio's model is missing; to repair it, run fix presidio.") == 1
+    assert "PromptGuard's model failed its hash check; to repair it, run fix prompt_guard." in text
+    assert text.index("Presidio") < text.index("PromptGuard")
+    assert fault_sentences(()) == ""
+    # Without a host command, or when it fails, the library command is named.
+    assert "petasos scanner prepare presidio" in fault_sentences((missing,))
+
+    def broken(scanner_id: str) -> str:
+        raise RuntimeError("no home")
+
+    assert "petasos scanner prepare presidio" in fault_sentences((missing,), broken)
+
+    plain = format_content_block("degraded", "terminal", ())
+    assert format_content_block("degraded", "terminal", (), faults=()) == plain
+    named = format_content_block("degraded", "terminal", (), faults=(missing,))
+    assert named.startswith(plain) and "Presidio's model is missing" in named
+    notice = format_result_notice("scan_unavailable", "read_file")
+    assert format_result_notice("scan_unavailable", "read_file", faults=()) == notice
+    lines = format_result_notice("scan_unavailable", "read_file", faults=(altered,)).split("\n")
+    assert lines[0] == notice
+    assert lines[1].startswith("PromptGuard's model failed its hash check")

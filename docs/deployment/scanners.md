@@ -32,6 +32,25 @@ The release body is also returned by
 GitHub's asset `digest` field is empty for these older assets; the published
 release-body checksums above are the independent source. All six matched.
 
+Each release also ships `files_sha256`, the digest of the model directory it
+unpacks to: SHA-256 over sorted lines of `<file SHA-256>  <relative path>`,
+leaving out the `.petasos-verified` marker and the operating system's folder
+files (`.DS_Store`, `Thumbs.db`, `desktop.ini`). The values were computed on
+2026-12-17 by `python -m scripts.presidio_model_digests`, which downloads each
+wheel from its release asset URL, refuses it unless its SHA-256 matches the
+table above, and prints the digest of the files the setup step would unpack.
+Run it with version arguments to reproduce one release. The 3.8.0 value was
+also matched against a model unpacked by the setup step.
+
+| Model | Files SHA-256 |
+| --- | --- |
+| 3.4.1 | `076c3e16b271436c6b784b0f54131b314b76cb27c49ac1112f2a3a1150b39bbe` |
+| 3.5.0 | `a749a1e60e36b1c0f35b1633769414761d928891fe6a11e387104fec63ed3602` |
+| 3.6.0 | `7db2d53dcc2338e12ac7406ab5eaf247b9f6a12b5b961fccd24bb3a62aee439d` |
+| 3.7.0 | `6eb041f71c7e907633d31e926a36437de01b79bece2f8139c2f2eee6bb1c5942` |
+| 3.7.1 | `9fe79bba6ab046f04a5ffcfaf55199d2b1bcaaad35eea591ffa33ab20c4a2069` |
+| 3.8.0 | `ca5789fd9b024448bbb91d70e7e18b88146ceb5d646f8c0a1c5978f8cfe21bfb` |
+
 The standard-library downloader permits HTTPS only, including redirects, honours
 proxy environment variables and uses a 30-second socket timeout. It retains a
 partial file and resumes with a Range request. A complete archive is renamed only
@@ -45,9 +64,23 @@ another setup is still running. A verified archive is kept until the model direc
 unpacking does not download again, and is removed afterwards. A partial file the
 server cannot continue is discarded, so the next run starts again.
 
-Running the step again load-tests a model that is already published. A model
-that no longer loads is removed and fetched again, so the command that doctor
-names as the fix repairs a damaged copy.
+Running the step again checks and load-tests a model that is already
+published. A model whose files no longer match `files_sha256`, or that no
+longer loads, is removed and fetched again, so the command that doctor names
+as the fix repairs a damaged copy. A new copy is published only when its files
+match.
+
+The scanner checks the model again each time a process loads it, before spaCy
+reads a file. A model that differs, has a file added by hand, or cannot be read
+is refused with "Presidio's English model failed its hash check", and the
+configured failure policy applies. After the repair the next scan loads the
+model; no restart is needed.
+
+The model directory is a protected path while Petasos runs in Hermes, and so is
+everything else under `PETASOS_MODEL_DIR`. Point that variable at a folder kept
+for Petasos. Run the repair command (`hermes petasos scanner add presidio`)
+with the same `HF_HOME`, `HF_HUB_CACHE` and `PETASOS_MODEL_DIR` as the gateway,
+because it repairs the folders its own shell resolves.
 
 A prepared model is selected by spaCy range, model version and checksum. A Hermes
 composition forbids Presidio's automatic model download even if the prepared
@@ -70,8 +103,8 @@ configured failure policy applies. Doctor and Checks name the add command.
 A plain library composition retains its previous automatic download behaviour.
 
 The model is `meta-llama/Llama-Prompt-Guard-2-86M`, pinned to
-`a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The table in
-`petasos/scanners/prompt_guard_model.py` was established on **2026-12-09** from
+`a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The table (`MODEL_FILES` in
+`petasos/scanners/prompt_guard.py`) was established on **2026-12-09** from
 unauthenticated publisher metadata:
 
 - [Pinned tree](https://huggingface.co/api/models/meta-llama/Llama-Prompt-Guard-2-86M/tree/a8ded8e697ce7c355e395a0df51f94adb4a2fd27)
@@ -92,11 +125,17 @@ unauthenticated publisher metadata:
 
 Reproduce with an unauthenticated GET to the two API URLs above. For ordinary
 files, compare SHA-1 of `b"blob " + decimal_size + b"\0" + contents`; for LFS files,
-compare SHA-256 of the contents. Sizes and hashes are checked during preparation,
-including repeated preparation, never during scans. The four files in the
-scanner's inexpensive completeness probe remain unchanged; preparation also
-verifies `special_tokens_map.json`, which can affect tokenizer loading. Only
-these five model data files are downloaded. A bad cached file is removed along
+compare SHA-256 of the contents. Setup, the completeness probe and the load
+check read this one list of five files, so a snapshot without
+`special_tokens_map.json` reports the model missing and setup fetches that
+file. Sizes and hashes are checked during preparation, including repeated
+preparation, and again each time a process loads the model, before the
+backend reads it. A changed file, or a file in the snapshot other than these
+five and the repository's `README.md`, `LICENSE`, `USE_POLICY.md` and
+`.gitattributes`, is refused with "PromptGuard's model failed its hash check"
+and the configured failure policy applies; setup removes the added file and
+fetches a changed one again, and the next scan loads the model without a
+restart. Only these five model data files are downloaded. A bad cached file is removed along
 with its Hub blob and fetched again; a bad downloaded file is removed and returns
 `hash_mismatch`. Preparation finishes by running the scanner's own local-only
 load with Hub offline mode set. Ready therefore includes a real load test,

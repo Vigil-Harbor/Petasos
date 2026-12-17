@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TypedDict
 
 import pytest
@@ -465,6 +466,28 @@ def test_ingestion_annotation_paths() -> None:
     )
     assert ceiling is not None
     assert "Coverage: ceiling." in ceiling
+
+
+def test_degraded_messages_carry_the_model_faults() -> None:
+    from petasos.scanners.model_check import ModelFault
+
+    fault = ModelFault("presidio", "Presidio", "altered")
+    result = replace(_guard(degraded=True), scanner_faults=(fault,))
+    asked, _, _ = _decide(result, posture="approve", approve=True)
+    assert isinstance(asked, Approve)
+    assert asked.rule_key == "petasos.degraded"
+    assert "Presidio's model failed its hash check" in asked.message
+    blocked, _, _ = _decide(result, posture="block", approve=True)
+    assert isinstance(blocked, Block)
+    assert "Presidio's model failed its hash check" in blocked.message
+    # Standing and session approvals still pass with no new ask.
+    assert _decide(result, posture="approve", approve=True, recorded=True)[0] is None
+    always = {"petasos.degraded"}
+    assert _decide(result, posture="approve", approve=True, always=always)[0] is None
+    # With no fault, the text is what it was.
+    assert approve_message("terminal", "petasos.degraded", "echo", faults=()) == approve_message(
+        "terminal", "petasos.degraded", "echo"
+    )
 
 
 def test_approve_message_names_the_rule() -> None:

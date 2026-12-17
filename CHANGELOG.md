@@ -35,6 +35,35 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ### Security
 
+- The guard now protects the scanner models and the plugin's Python
+  environment. Writing, moving or deleting inside Presidio's model directory,
+  PromptGuard's folder in the Hugging Face cache (and the shared-store files
+  its snapshot links to), or the environment the plugin imports from asks
+  first, and doctor's verbose report lists those folders. Installing,
+  upgrading or removing a scanner's packages by name (`presidio-analyzer`,
+  `presidio-anonymizer`, `torch`, `transformers`) asks as it does for
+  Petasos. A `pip`, `uv` or `uvx` command that is not read-only asks when it
+  names the environment in its program word, its `--python` or `-p` value, or
+  a variable assigned on the command. Commands that now ask include activating
+  the environment, `uv run --python` pointed at it, a read-only `pip` or `uv`
+  command whose `--python` value is the environment folder or an interpreter
+  inside it, archiving a model folder, and installing `torch` or
+  `transformers` for other work. `<env>/bin/pip list` stays free.
+- Presidio and PromptGuard check their model's files against digests shipped
+  with Petasos each time a process loads it, before the backend reads a file.
+  A changed, added or unreadable file refuses the load; the configured failure
+  policy applies, as for a missing model. After the repair command the next
+  scan loads the model without a restart. Running setup again also fetches a
+  Presidio model whose files changed, and removes a file added to
+  PromptGuard's snapshot.
+- When a model is missing or fails its check, the approval prompt, the block
+  message and the result notice name the scanner, the cause and the command
+  that repairs it. Existing standing and session approvals for an unreliable
+  parameter scan still apply.
+- PromptGuard's completeness check now looks for all five model files. A
+  snapshot from an earlier setup without `special_tokens_map.json` reports the
+  model missing until `scanner add prompt_guard` fetches that file.
+
 Found by an outside review of the redesign before release.
 
 - The guard reads Python process commands with prefixed or triple-quoted
