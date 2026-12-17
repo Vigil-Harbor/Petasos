@@ -698,11 +698,10 @@ def tiny_model(server: Hub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     return server
 
 
-def _guard_scan(text: str = "hello world", *, allow_model_download: bool = True) -> Any:
+def _guard_scan(text: str = "hello world") -> Any:
     import asyncio
 
-    scanner = pg.PromptGuardScanner(allow_model_download=allow_model_download)
-    return asyncio.run(scanner.scan(text))
+    return asyncio.run(pg.PromptGuardScanner().scan(text))
 
 
 def test_an_altered_snapshot_is_refused_at_load_and_setup_repairs_it(tiny_model: Hub) -> None:
@@ -765,15 +764,17 @@ def test_an_unreadable_snapshot_file_is_refused_until_access_returns(tiny_model:
     assert result.error is None, result.error
 
 
-def test_a_snapshot_missing_a_model_file_reports_the_model_missing(
+async def test_a_snapshot_missing_a_model_file_reports_the_model_missing(
     tiny_model: Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from petasos.scanners.model_check import fault_of
 
+    # Async, so the event loop exists first: on Windows making one connects to itself.
     monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("scan used network"))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args: pytest.fail("scan used DNS"))
     (pm.snapshot_directory() / "config.json").unlink()
     # A host forbids downloads while scanning; setup is the repair.
-    refused = _guard_scan(allow_model_download=False)
+    scanner = pg.PromptGuardScanner(allow_model_download=False)
+    refused = await scanner.scan("hello world")
     fault = fault_of(refused)
     assert fault is not None and (fault.scanner_id, fault.cause) == ("prompt_guard", "missing")
