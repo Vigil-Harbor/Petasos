@@ -287,6 +287,38 @@ def test_credential_sources_named_without_values(
     assert _TOKEN not in result.sentence
     if source == "prompt":
         assert len(prompts) == 1
+        assert server.url in prompts[0]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "named"),
+    [
+        ("https://huggingface.co", None),
+        ("https://hub.example", "https://hub.example"),
+        ("https://hub.example/\x1b[2K", r"https://hub.example/\x1b[2K"),
+    ],
+)
+def test_prompt_names_a_destination_other_than_hugging_face(
+    monkeypatch: pytest.MonkeyPatch, endpoint: str, named: str | None
+) -> None:
+    """HF_ENDPOINT decides where the token goes, so the person sees it first."""
+    prompts: list[str] = []
+    monkeypatch.setattr(pm, "terminal_attached", lambda: True)
+
+    def decline(text: str) -> str:
+        prompts.append(text)
+        return ""
+
+    monkeypatch.setattr(getpass, "getpass", decline)
+    # The client reads HF_ENDPOINT once, at import.
+    monkeypatch.setattr("huggingface_hub.constants.ENDPOINT", endpoint)
+    assert pm.prepare_prompt_guard(replace(_CONTEXT, interactive=True)).state == "needs_token"
+    (prompt,) = prompts
+    assert "\x1b" not in prompt
+    if named is None:
+        assert "http" not in prompt
+    else:
+        assert f"to send to {named} " in prompt
 
 
 @pytest.mark.parametrize(

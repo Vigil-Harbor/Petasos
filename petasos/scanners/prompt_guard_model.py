@@ -22,8 +22,9 @@ from petasos.scanners.prepare import PrepareContext, PrepareResult, terminal_att
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-MODEL_PAGE = f"https://huggingface.co/{pg._MODEL_ID}"
-TOKEN_PAGE = "https://huggingface.co/settings/tokens"
+_HUB = "https://huggingface.co"
+MODEL_PAGE = f"{_HUB}/{pg._MODEL_ID}"
+TOKEN_PAGE = f"{_HUB}/settings/tokens"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +88,18 @@ def _remove_bad_file(path: Path, file: ModelFile) -> None:
     path.unlink(missing_ok=True)
 
 
-def _credential(context: PrepareContext) -> tuple[str | None, str]:
+def _prompt(endpoint: str | None) -> str:
+    # The Hub client sends the token wherever HF_ENDPOINT points. Say so when
+    # that is not Hugging Face, before anything is typed. Escaped, because the
+    # value comes from the environment and is printed to a terminal.
+    from huggingface_hub import constants
+
+    target = (endpoint or constants.ENDPOINT).rstrip("/")
+    where = "" if target == _HUB else f" to send to {ascii(target)[1:-1]}"
+    return f"Hugging Face token{where} (used once, never saved): "
+
+
+def _credential(context: PrepareContext, endpoint: str | None = None) -> tuple[str | None, str]:
     for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
         if value := os.environ.get(name, "").strip():
             return value, name
@@ -104,9 +116,7 @@ def _credential(context: PrepareContext) -> tuple[str | None, str]:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
             try:
-                return getpass.getpass(
-                    "Hugging Face token (used once, never saved): "
-                ).strip() or None, "the entered token"
+                return getpass.getpass(_prompt(endpoint)).strip() or None, "the entered token"
             except (getpass.GetPassWarning, EOFError, OSError):
                 pass
     return None, ""
@@ -194,7 +204,7 @@ def prepare_prompt_guard(
                 with _private_hub():
                     validate(path)
                 return PrepareResult("ready", "PromptGuard's verified model is ready.")
-            token, source = _credential(context)
+            token, source = _credential(context, endpoint)
             if token is None:
                 return PrepareResult(
                     "needs_token",

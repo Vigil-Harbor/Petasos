@@ -112,7 +112,9 @@ A complete verified snapshot needs no token, prompt or network request.
 Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the
 Hub's saved token (`HF_TOKEN_PATH`, otherwise `$HF_HOME/token`). With none of
 those, it asks once through `getpass` only if stdin is a terminal; it refuses
-getpass's echoing fallback. Under Hermes the child inherits stdin and stderr,
+getpass's echoing fallback. The Hub client sends the token to the address in
+`HF_ENDPOINT`, for a mirror or a private hub; when that is not
+`https://huggingface.co`, the prompt names it. Under Hermes the child inherits stdin and stderr,
 so the prompt runs where the download runs. No parent prompt or credential
 transfer is needed. A supplied token is passed explicitly to the Hub API and
 downloader, never to login or a persistence API. Token rejection names its

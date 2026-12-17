@@ -17,7 +17,9 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   recent Hugging Face client made one request to the hub during the first scan
   even when every file was cached.
   Setup asks for a token only at a real terminal; on Windows, input redirected
-  from the null device is no longer taken for one.
+  from the null device is no longer taken for one. When `HF_ENDPOINT` points
+  somewhere other than Hugging Face, the prompt names the address the token
+  will be sent to.
 
 - `petasos scanner prepare <name>` runs a scanner's explicit setup step, with
   resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`

@@ -48,6 +48,8 @@ def _run(
     try:
         return subprocess.run(
             [str(sandbox / "bin" / "with-sandbox"), *args],
+            # Under ``pytest -s`` a setup step would find a terminal and wait at its prompt.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=timeout,
