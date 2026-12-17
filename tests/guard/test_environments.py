@@ -99,12 +99,13 @@ def _change_forms(env: str) -> list[str]:
 
 
 def test_each_form_aimed_at_the_environment_is_a_change(layout: Layout) -> None:
-    for command in _change_forms(str(layout.env)):
+    # Forward slashes: a shell drops an unquoted backslash on Windows too.
+    for command in _change_forms(layout.env.as_posix()):
         assert _changes(layout, command), command
 
 
 def test_each_form_through_a_linked_folder_is_a_change(layout: Layout) -> None:
-    linked = str(layout.linked)
+    linked = layout.linked.as_posix()
     for command in (
         f"{linked}/bin/pip install x",
         f"uv pip install --python {linked}/bin/python x",
@@ -114,7 +115,7 @@ def test_each_form_through_a_linked_folder_is_a_change(layout: Layout) -> None:
 
 
 def test_read_only_and_unaimed_commands_are_free(layout: Layout) -> None:
-    env = str(layout.env)
+    env = layout.env.as_posix()
     free = [
         f"{env}/bin/pip list",
         f"{env}/bin/pip -q list",
@@ -125,15 +126,15 @@ def test_read_only_and_unaimed_commands_are_free(layout: Layout) -> None:
         f"{env}/bin/python -m petasos scanner prepare presidio",
         "pip install x",
         f"cd {env} && pip install x",
-        f"VIRTUAL_ENV={layout.root}/other uv pip install x",
-        f"{layout.model}/bin/pip install x",
+        f"VIRTUAL_ENV={layout.root.as_posix()}/other uv pip install x",
+        f"{layout.model.as_posix()}/bin/pip install x",
     ]
     for command in free:
         assert _hit(layout, command) is None, command
 
 
 def test_read_only_with_the_interpreter_named(layout: Layout) -> None:
-    env = str(layout.env)
+    env = layout.env.as_posix()
     for command in (
         f"pip --python {env}/bin/python list",
         f"uv pip list --python {env}/bin/python",
@@ -148,11 +149,11 @@ def test_read_only_with_the_interpreter_named(layout: Layout) -> None:
 
 def test_a_path_list_beyond_the_budget_is_too_long(layout: Layout) -> None:
     value = "/" + "x" * (_PATH_BUDGET + 1)
-    hit = _hit(layout, f"PATH={value}:{layout.env}/bin pip install x")
+    hit = _hit(layout, f"PATH={value}:{layout.env.as_posix()}/bin pip install x")
     assert hit == GuardrailHit("settings", _TOO_LONG)
 
 
 def test_no_environments_means_no_rule(layout: Layout) -> None:
     surface = GuardrailSurface()
-    command = f"VIRTUAL_ENV={layout.env} uv pip install x"
+    command = f"VIRTUAL_ENV={layout.env.as_posix()} uv pip install x"
     assert recognize("terminal", {"command": command}, surface=surface) is None

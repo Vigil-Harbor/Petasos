@@ -532,6 +532,12 @@ def test_a_write_through_a_junction_into_the_environment(tmp_path: Path) -> None
         "PATH={bash}/Scripts:$PATH pip install x",
         "uv pip install --python {forward}/Scripts/python.exe x",
         "VIRTUAL_ENV={forward} uv pip install x",
+        # Quoted, so the shell keeps the backslashes.
+        'VIRTUAL_ENV="{native}" uv pip install x',
+        "VIRTUAL_ENV='{native}' uv pip install x",
+        'uv pip install --python="{native}\\Scripts\\python.exe" x',
+        "uv pip install --python '{native}\\Scripts\\python.exe' x",
+        'PATH="{native}\\Scripts;$PATH" pip install x',
     ],
 )
 def test_the_environment_rule_in_windows_forms(tmp_path: Path, template: str) -> None:
