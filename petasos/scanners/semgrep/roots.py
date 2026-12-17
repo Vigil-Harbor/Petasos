@@ -196,7 +196,7 @@ def recover_roots() -> int:
                     if (
                         type(pid) is not int
                         or pid <= 0
-                        or type(born) not in (int, float)
+                        or (type(born) is not int and type(born) is not float)
                         or born <= 0
                     ):
                         verified = False

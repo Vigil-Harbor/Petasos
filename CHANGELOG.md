@@ -42,6 +42,9 @@ Found by an outside review of the redesign before release.
   followed through the name it was imported under, literal values placed in
   a command by `%`, `format`, `join` or an f-string are read, and an exec or
   spawn call is judged by the program path it runs.
+- A `pip` or `uv` command that installs, upgrades or removes Petasos is
+  recognised with options before or between its verbs (`pip -q uninstall
+  petasos`, `uv --directory /tmp remove petasos`).
 - Shell comments and here-document bodies no longer hide later guardrail
   changes, move copy destinations, or prevent the guard from following a `cd`.
 - The guard reads a word quoted as `$'…'` or `$"…"` the way Bash does, with

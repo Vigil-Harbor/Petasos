@@ -40,7 +40,10 @@ class _Store:
 
 
 def _row(body: dict[str, Any]) -> dict[str, Any]:
-    return next(row for row in body["settings"] if row["path"] == semgrep_host.SEMGREP_ENABLED)
+    found: dict[str, Any] = next(
+        row for row in body["settings"] if row["path"] == semgrep_host.SEMGREP_ENABLED
+    )
+    return found
 
 
 def test_the_form_offers_only_never_and_says_semgrep_cannot_run() -> None:
