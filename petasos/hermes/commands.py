@@ -204,7 +204,7 @@ def _scanner(args: argparse.Namespace) -> int:
 
 
 def _prepare(args: argparse.Namespace) -> int:
-    from petasos.scanners.prepare import PrepareContext, prepare
+    from petasos.scanners.prepare import PrepareContext, prepare, terminal_attached
     from petasos.scanners.registry import spec_for
 
     spec = spec_for(str(args.name))
@@ -214,7 +214,7 @@ def _prepare(args: argparse.Namespace) -> int:
     result = prepare(
         spec,
         PrepareContext(
-            interactive=sys.stdin.isatty(),
+            interactive=terminal_attached(),
             retry_command=args.retry_command or f"petasos scanner prepare {spec.id}",
             # Standard output carries the result alone, so a caller can parse it.
             notify=lambda sentence: print(sentence, file=sys.stderr, flush=True),

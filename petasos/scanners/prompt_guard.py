@@ -98,15 +98,19 @@ def _cache_dir() -> str:
     return os.path.join(_hf_home(), "hub")
 
 
-def _snapshot_complete() -> bool:
-    # A killed download leaves a directory that looks cached, because the hub
-    # writes small files first. Keying on the files lets a partial snapshot resume.
-    snapshot = os.path.join(
+def _snapshot_dir() -> str:
+    return os.path.join(
         _cache_dir(),
         f"models--{_MODEL_ID.replace('/', '--')}",
         "snapshots",
         _MODEL_REVISION,
     )
+
+
+def _snapshot_complete() -> bool:
+    # A killed download leaves a directory that looks cached, because the hub
+    # writes small files first. Keying on the files lets a partial snapshot resume.
+    snapshot = _snapshot_dir()
     return all(os.path.isfile(os.path.join(snapshot, name)) for name in _SNAPSHOT_FILES)
 
 
@@ -132,13 +136,15 @@ def _offline() -> bool:
     )
 
 
-def _prerequisite_message() -> str:
+def _prerequisite_message(*, allow_model_download: bool = True) -> str:
+    retry = (
+        "petasos scanner prepare prompt_guard"
+        if allow_model_download
+        else "hermes petasos scanner add prompt_guard"
+    )
     return (
-        f"PromptGuard model unavailable: revision {_MODEL_REVISION} of {_MODEL_ID} is not "
-        "fully cached and cannot be downloaded (no Hugging Face token, or offline). Accept "
-        f"the model license, then run: hf download {_MODEL_ID} --revision {_MODEL_REVISION}. "
-        "On a multiplexed gateway a token in profiles/<name>/.env is not seen; see "
-        'docs/deployment/hermes-desktop.md ("PromptGuard model prerequisites")'
+        f"PromptGuard is installed but its model is missing: revision {_MODEL_REVISION}; "
+        f"run {retry}."
     )
 
 
@@ -232,21 +238,22 @@ def _score(text: str) -> float:
 def _load(*, local_files_only: bool) -> tuple[Any, Any]:
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    cache_dir = _cache_dir()
+    source: str
+    where: dict[str, Any]
+    if local_files_only:
+        # The snapshot directory itself, not the repository id: by id, newer hub
+        # clients make a metadata request even when every file is cached.
+        source, where = _snapshot_dir(), {}
+        if not os.path.isdir(source):
+            raise FileNotFoundError("the PromptGuard snapshot is not in the cache")
+    else:
+        source = _MODEL_ID
+        where = {"revision": _MODEL_REVISION, "cache_dir": _cache_dir()}
     # use_safetensors: no pickle file is ever loaded.
     model = AutoModelForSequenceClassification.from_pretrained(
-        _MODEL_ID,
-        revision=_MODEL_REVISION,
-        cache_dir=cache_dir,
-        local_files_only=local_files_only,
-        use_safetensors=True,
+        source, local_files_only=local_files_only, use_safetensors=True, **where
     )
-    tokenizer = AutoTokenizer.from_pretrained(
-        _MODEL_ID,
-        revision=_MODEL_REVISION,
-        cache_dir=cache_dir,
-        local_files_only=local_files_only,
-    )
+    tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=local_files_only, **where)
     model.eval()
     return model, tokenizer
 
@@ -273,7 +280,9 @@ def would_download() -> bool:
     return True
 
 
-def _availability() -> tuple[bool, str | None, AvailabilityCause | None]:
+def _availability(
+    *, allow_model_download: bool = True
+) -> tuple[bool, str | None, AvailabilityCause | None]:
     if _MODEL is not None:
         return (True, None, None)
     for pkg in _REQUIRED_PACKAGES:
@@ -285,6 +294,8 @@ def _availability() -> tuple[bool, str | None, AvailabilityCause | None]:
             return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
         if spec is None or spec.origin is None:
             return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
+    if not allow_model_download and not _snapshot_complete():
+        return (False, _prerequisite_message(allow_model_download=False), None)
     failure = _LOAD_ERROR
     if failure is not None and (failure.retry_at is None or time.monotonic() < failure.retry_at):
         return (False, failure.message, AVAILABILITY_CAUSE_LOAD_FAILED)
@@ -295,7 +306,7 @@ def _availability() -> tuple[bool, str | None, AvailabilityCause | None]:
     return (True, None, None)
 
 
-def _ensure_model() -> None:
+def _ensure_model(*, allow_model_download: bool = True) -> None:
     """Load the shared model once. Raises ``_ScanRefused`` when a scan cannot run."""
     global _MODEL, _LOAD_ERROR, _LOAD_STARTED
     if _MODEL is not None:
@@ -311,13 +322,13 @@ def _ensure_model() -> None:
             return
         # Re-checked under the lock: another copy's load can have failed since
         # this scan's own check, and the cooldown has to hold across copies.
-        ok, reason, _cause = _availability()
+        ok, reason, _cause = _availability(allow_model_download=allow_model_download)
         if not ok:
             raise _ScanRefused(reason or "prompt_guard unavailable")
         _LOAD_STARTED = time.monotonic()
         complete = _snapshot_complete()
         try:
-            loaded = _load(local_files_only=complete)
+            loaded = _load(local_files_only=complete or not allow_model_download)
         except Exception as exc:
             # huggingface_hub raises httpx errors that are not OSError when a
             # connection drops, so anything from a network-capable load retries.
@@ -365,7 +376,9 @@ def _map_score(
     return ScanResult(scanner_name="prompt_guard", findings=findings, duration_ms=duration_ms)
 
 
-def _scan_sync(text: str, cancelled: threading.Event) -> float | None:
+def _scan_sync(
+    text: str, cancelled: threading.Event, *, allow_model_download: bool = True
+) -> float | None:
     """Load and infer off the event loop. ``None`` means nothing to score.
 
     Blank input is clean before availability is consulted, so an absent backend
@@ -376,10 +389,10 @@ def _scan_sync(text: str, cancelled: threading.Event) -> float | None:
     window = _window(text)
     if not window:
         return None
-    ok, reason, _cause = _availability()
+    ok, reason, _cause = _availability(allow_model_download=allow_model_download)
     if not ok:
         raise _ScanRefused(reason or "prompt_guard unavailable")
-    _ensure_model()
+    _ensure_model(allow_model_download=allow_model_download)
     deadline = time.monotonic() + _INFER_WAIT_SECONDS
     while not cancelled.is_set():
         remaining = deadline - time.monotonic()
@@ -410,7 +423,9 @@ def _scan_sync(text: str, cancelled: threading.Event) -> float | None:
 class PromptGuardScanner:
     """Detect injection with bounded, shared PromptGuard inference."""
 
-    def __init__(self, *, threshold: float = _BLOCK_THRESHOLD) -> None:
+    def __init__(
+        self, *, threshold: float = _BLOCK_THRESHOLD, allow_model_download: bool = True
+    ) -> None:
         """Report injection when the score is at least ``threshold``.
 
         Omitting ``threshold`` uses the module cutoff.
@@ -418,6 +433,7 @@ class PromptGuardScanner:
         if not 0.0 <= threshold <= 1.0:
             raise ValueError("threshold must be finite and between 0 and 1")
         self._threshold = threshold
+        self._allow_model_download = allow_model_download
 
     @property
     def name(self) -> str:
@@ -426,7 +442,7 @@ class PromptGuardScanner:
 
     def availability(self) -> tuple[bool, str | None, AvailabilityCause | None]:
         """Cheap backend-presence probe. Never imports the backend."""
-        return _availability()
+        return _availability(allow_model_download=self._allow_model_download)
 
     async def scan(
         self,
@@ -452,7 +468,9 @@ class PromptGuardScanner:
             return (time.perf_counter() - start) * 1000
 
         try:
-            score = await asyncio.to_thread(_scan_sync, text, cancelled)
+            score = await asyncio.to_thread(
+                _scan_sync, text, cancelled, allow_model_download=self._allow_model_download
+            )
             if score is None:
                 return ScanResult(scanner_name=self.name, findings=(), duration_ms=elapsed())
             return _map_score(score, elapsed(), self._threshold)

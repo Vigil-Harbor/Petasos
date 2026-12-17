@@ -44,7 +44,12 @@ _REAL_BACKEND_TESTS = {
         "tests/config/test_presidio_validation.py",
         "tests/pipeline/test_presidio_entities.py",
     },
-    "prompt-guard": {"tests/scanners/test_prompt_guard.py"},
+    "prompt-guard": {
+        "tests/scanners/test_prompt_guard.py",
+        "tests/scanners/test_prompt_guard_prepare.py",
+        "tests/hermes/test_prompt_guard_setup.py",
+        "tests/hermes/test_scanners_cmd.py",
+    },
     "semgrep": {
         *(
             path.relative_to(_REPO_ROOT).as_posix()

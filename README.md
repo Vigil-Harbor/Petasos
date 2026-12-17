@@ -43,7 +43,11 @@ That is all a first setup needs. If something looks wrong, run `hermes petasos d
 The install above runs the built-in check. It looks for known attack patterns and needs nothing else. Two more checks are optional. Each is one command, then a restart of Hermes:
 
 - **Personal information** (names, phone numbers, card numbers): `hermes petasos scanner add presidio`. It needs no account or key. The command installs the packages and prepares a verified English model of about 400 MB. Restart Hermes afterwards; scans do not download its model.
-- **Reworded attacks**, caught by a small model: `hermes petasos scanner add prompt_guard`. The packages are about a gigabyte. The model comes from Meta through Hugging Face, which asks for a free account, acceptance of the model's terms and an access token before it will download. [Scanner setup](docs/usage/scanners.md) has those steps.
+- **Reworded attacks**, caught by a small model from Meta: `hermes petasos scanner add prompt_guard`. Hugging Face holds the model and wants two things from you before it will download:
+  1. With a free Hugging Face account, open [the model's page](https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-86M), fill in Meta's access form and accept its terms. The form asks for your name, date of birth, country and affiliation, and Meta approves each request, so access may not be immediate.
+  2. Create a [read token](https://huggingface.co/settings/tokens) for that account.
+
+  Then run the command in a terminal and paste the token when it asks. It installs the packages, about a gigabyte, and downloads and verifies the model, about 1.1 GB. The token is not shown as you paste it and is never saved; a model that is already downloaded needs no token. Restart Hermes afterwards; scans never download the model. [Scanner setup](docs/usage/scanners.md) covers other ways to supply the token and what to do when setup stops early.
 
 The Checks panel in the Petasos tab shows which checks are running.
 

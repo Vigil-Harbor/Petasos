@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -43,6 +44,31 @@ class PrepareResult:
         return self.state == "ready"
 
 
+def terminal_attached() -> bool:
+    """Whether standard input is a terminal a person can type at.
+
+    Windows reports its null device as a terminal, and a prompt there reads
+    the console whatever standard input is, so a console is confirmed first.
+    A process with no terminal must be told what is needed, never left waiting.
+    """
+    stream = sys.stdin
+    try:
+        if stream is None or not stream.isatty():
+            return False
+        if sys.platform != "win32":
+            return True
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_ulong()
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        return bool(
+            ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode))
+        )
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def prepare(spec: ScannerSpec, context: PrepareContext) -> PrepareResult:
     """Run the registry's optional setup step without involving a host."""
     if spec.prepare is None:
@@ -61,4 +87,4 @@ def prepare(spec: ScannerSpec, context: PrepareContext) -> PrepareResult:
         )
 
 
-__all__ = ["PrepareContext", "PrepareResult", "prepare"]
+__all__ = ["PrepareContext", "PrepareResult", "prepare", "terminal_attached"]

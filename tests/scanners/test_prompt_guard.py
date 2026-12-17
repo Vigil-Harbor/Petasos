@@ -176,7 +176,7 @@ class TestPromptGuardMapping:
     async def test_blank_input_is_clean_when_backend_unavailable(
         self, monkeypatch: pytest.MonkeyPatch, text: str
     ) -> None:
-        monkeypatch.setattr(pg, "_availability", lambda: (False, pg._INSTALL_HINT, "absent"))
+        monkeypatch.setattr(pg, "_availability", lambda **_: (False, pg._INSTALL_HINT, "absent"))
         blank = await pg.PromptGuardScanner().scan(text)
         assert blank.error is None
         assert blank.findings == ()
@@ -299,7 +299,7 @@ class TestPromptGuardAvailability:
         assert ok is False
         assert cause is None
         assert pg._MODEL_REVISION in (reason or "")
-        assert f"hf download {pg._MODEL_ID} --revision {pg._MODEL_REVISION}" in (reason or "")
+        assert "petasos scanner prepare prompt_guard" in (reason or "")
 
     def test_installed_without_weights_stays_registered_under_auto(
         self, monkeypatch: pytest.MonkeyPatch
@@ -514,9 +514,9 @@ class TestPromptGuardSharing:
             def release(self) -> None:
                 infer_lock.release()
 
-        def tracked(*args: Any) -> float | None:
+        def tracked(*args: Any, **kwargs: Any) -> float | None:
             try:
-                return scan_sync(*args)
+                return scan_sync(*args, **kwargs)
             finally:
                 finished.set()
 
@@ -739,17 +739,28 @@ class TestPromptGuardSharing:
         monkeypatch.setitem(sys.modules, "transformers", fake)
         monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
 
-        pg._load(local_files_only=True)
-
+        # A load that may download names the pinned revision and the cache.
+        pg._load(local_files_only=False)
         cache = str(tmp_path / "hf" / "hub")
-        common = {
+        common: dict[str, Any] = {
             "revision": pg._MODEL_REVISION,
             "cache_dir": cache,
-            "local_files_only": True,
+            "local_files_only": False,
         }
         assert recorded["model"] == ((pg._MODEL_ID,), {**common, "use_safetensors": True})
         assert recorded["tokenizer"] == ((pg._MODEL_ID,), common)
         assert _Model.evaluated is True
+
+        # A local-only load reads the snapshot directory and never names the
+        # repository, so the hub client has nothing to look up.
+        with pytest.raises(FileNotFoundError):
+            pg._load(local_files_only=True)
+        snapshot = _snapshot_dir(tmp_path / "hf" / "hub")
+        snapshot.mkdir(parents=True)
+        pg._load(local_files_only=True)
+        local = {"local_files_only": True}
+        assert recorded["model"] == ((str(snapshot),), {**local, "use_safetensors": True})
+        assert recorded["tokenizer"] == ((str(snapshot),), local)
 
 
 class _SlotsOnlyWriter:
@@ -794,10 +805,10 @@ class TestPromptGuardRealLibraries:
         backend = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
         # Per-character tokenization guarantees whitespace-free round trips.
         backend.pre_tokenizer = pre_tokenizers.Split(Regex("."), behavior="isolated")
-        tokenizer = PreTrainedTokenizerFast(
-            tokenizer_object=backend, unk_token="[UNK]", pad_token="[PAD]"
-        )
-        config = DebertaV2Config(
+        tokenizer_type: Any = PreTrainedTokenizerFast
+        tokenizer = tokenizer_type(tokenizer_object=backend, unk_token="[UNK]", pad_token="[PAD]")
+        config_type: Any = DebertaV2Config
+        config = config_type(
             vocab_size=len(vocab),
             hidden_size=16,
             num_hidden_layers=1,
@@ -807,7 +818,7 @@ class TestPromptGuardRealLibraries:
             num_labels=2,
             pad_token_id=1,
         )
-        model = DebertaV2ForSequenceClassification(config)
+        model: Any = DebertaV2ForSequenceClassification(config)
         model.eval()
         return model, tokenizer
 
