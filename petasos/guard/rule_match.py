@@ -18,16 +18,16 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
     """True when ``argv`` matches ``rule``. The caller has matched the program."""
     if len(argv) < len(rule.words):
         return False
-    for index in range(1, len(rule.words)):
-        if argv[index].casefold() != rule.words[index].casefold():
-            return False
+    start = _after_verbs(argv, rule)
+    if start is None:
+        return False
     if rule.requires_flag is not None and not any(
         word == rule.requires_flag or word.startswith(rule.requires_flag + "=") for word in argv
     ):
         return False
     if rule.unless_flags and any(flag in argv for flag in rule.unless_flags):
         return False
-    rest = argv[len(rule.words) :]
+    rest = argv[start:]
     positionals = [word for word in rest if not word.startswith("-")]
     if rule.no_positionals and _targets(positionals):
         return False
@@ -46,6 +46,34 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
     if any(_names_plugin(word, rule.name, distribution=rule.kind == "package") for word in rest):
         return True
     return rule.bare and not _targets(positionals)
+
+
+def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
+    """Where the words after ``rule``'s verbs start, or ``None`` when they are not there.
+
+    A package manager takes its options before, between and after its verbs
+    (``pip -q uninstall``, ``uv tool --quiet uninstall``). Which of them take
+    a value differs by version, so each option is read both ways: with the
+    next word as its value, and without. That can only add a match. Other
+    programs' options are set aside before this, see ``_readings``.
+    """
+    verbs = [word.casefold() for word in rule.words[1:]]
+    if rule.kind != "package":
+        end = len(rule.words)
+        return end if [word.casefold() for word in argv[1:end]] == verbs else None
+    starts = {1}
+    for verb in verbs:
+        reached, starts = starts, set()
+        for index in range(min(reached), len(argv)):
+            if index not in reached:
+                continue
+            if argv[index].startswith("-"):
+                reached.update((index + 1, index + 2))
+            elif argv[index].casefold() == verb:
+                starts.add(index + 1)
+        if not starts:
+            return None
+    return min(starts)
 
 
 def _targets(positionals: list[str]) -> list[str]:
