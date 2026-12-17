@@ -17,6 +17,8 @@ from petasos.guard.surface import _KINDS, GuardrailHit, GuardrailSurface
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from petasos.guard.shell import _Rules
+
 
 _MAX_BRACES = 64
 _GLOB = re.compile(r"[*?\[]")
@@ -42,13 +44,17 @@ class _Owned:
 
     paths: Mapping[str, str]
     roots: tuple[str, ...]
-    # One is made for each recognition, so the two fields below are its own:
-    # the work it has left, and the answers it has already worked out. A long
-    # line is judged from several starting words, and the same words come
-    # round again. The cache keeps at most ``_SEEN_LIMIT`` characters.
+    # One is made for each recognition, so the fields below are its own: the
+    # work it has left, the answers it has already worked out, and the rules it
+    # compares with (see ``shell._rules_for``). A long line is judged from
+    # several starting words, and the same words come round again. The cache
+    # of answers keeps at most ``_SEEN_LIMIT`` characters.
     work: _Work = field(default_factory=_Work, compare=False, repr=False)
     seen: dict[_SeenKey, GuardrailHit | None] = field(
         default_factory=dict, compare=False, repr=False
+    )
+    rules: list[tuple[GuardrailSurface, _Rules]] = field(
+        default_factory=list, compare=False, repr=False
     )
 
 

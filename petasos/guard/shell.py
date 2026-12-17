@@ -132,6 +132,21 @@ def _index(rules: tuple[CommandRule, ...], surface: GuardrailSurface) -> _Rules:
     )
 
 
+def _rules_for(owned: _Owned, surface: GuardrailSurface) -> _Rules:
+    """The library's and ``surface``'s rules, indexed once for one recognition.
+
+    One text can hold thousands of nested commands, each read through
+    ``_command_change``; building the index for each would make the number of
+    rules count against every one of them.
+    """
+    for known, rules in owned.rules:
+        if known is surface:
+            return rules
+    rules = _index(library_rules() + surface.commands, surface)
+    owned.rules.append((surface, rules))
+    return rules
+
+
 def _command_change(
     text: str,
     owned: _Owned,
@@ -149,7 +164,7 @@ def _command_change(
     consults it. ``depth`` is how deep in other text ``text`` was found
     (see ``_MAX_DEPTH``).
     """
-    rules = _index(library_rules() + surface.commands, surface)
+    rules = _rules_for(owned, surface)
     return _shell_change(
         text, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=True
     )
