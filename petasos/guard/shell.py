@@ -14,6 +14,7 @@ from petasos.guard.bounds import (
     _TOO_LONG,
     _UNREADABLE,
 )
+from petasos.guard.environments import environment_hit
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -584,6 +585,9 @@ def _one_command(
     acted = (prepared[0], *module[1:]) if module else prepared
     hit = _mutation(acted, command.redirects, owned, env, cwd)
     hit = hit or _as_written(written, program, owned, env, cwd)
+    if hit is None:
+        values = [value for _name, value in (*command.assignments, *assignments)]
+        hit = environment_hit(written, values, owned, surface, env, cwd)
     if hit is not None:
         return hit
     if checks_only or depth >= _MAX_DEPTH:

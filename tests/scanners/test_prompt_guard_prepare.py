@@ -22,6 +22,7 @@ import pytest
 
 from petasos.scanners import prompt_guard as pg
 from petasos.scanners import prompt_guard_model as pm
+from petasos.scanners.model_check import ModelFile, file_matches
 from petasos.scanners.model_store import ModelBusyError
 from petasos.scanners.prepare import PrepareContext
 
@@ -61,9 +62,9 @@ class Hub:
         self.authenticated: list[tuple[str, bool]] = []
 
     @property
-    def files(self) -> tuple[pm.ModelFile, ...]:
+    def files(self) -> tuple[ModelFile, ...]:
         return tuple(
-            pm.ModelFile(name, len(data), hashlib.sha256(data).hexdigest())
+            ModelFile(name, len(data), hashlib.sha256(data).hexdigest())
             for name, data in self.data.items()
         )
 
@@ -371,9 +372,9 @@ def test_git_blob_verification(tmp_path: Path) -> None:
     path = tmp_path / "small"
     path.write_bytes(data)
     digest = hashlib.sha1(b"blob 10\0" + data).hexdigest()
-    assert pm._verified(path, pm.ModelFile("small", len(data), digest))
+    assert file_matches(path, ModelFile("small", len(data), digest))
     path.write_bytes(b"same size!")
-    assert not pm._verified(path, pm.ModelFile("small", len(data), digest))
+    assert not file_matches(path, ModelFile("small", len(data), digest))
 
 
 def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
@@ -455,9 +456,11 @@ def test_real_model_loads_and_host_scan_runs_with_network_and_children_denied(
     model.save_pretrained(path)
     tokenizer.save_pretrained(path)
     files = tuple(
-        pm.ModelFile(p.name, p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
+        ModelFile(p.name, p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
         for p in path.iterdir()
     )
+    # The load check compares the saved model with these, not the real digests.
+    monkeypatch.setattr(pg, "MODEL_FILES", files)
     loop = asyncio.new_event_loop()
     monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("model used network"))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args: pytest.fail("model used DNS"))

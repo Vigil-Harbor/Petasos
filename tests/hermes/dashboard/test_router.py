@@ -135,9 +135,9 @@ def test_try_it_reads_the_plugin_surface_for_the_active_home(
     monkeypatch.setenv("HERMES_HOME", str(other))
     seen: list[frozenset[str]] = []
 
-    def capture(paths: Any, roots: Any = ()) -> Any:
+    def capture(paths: Any, roots: Any = (), **folders: Any) -> Any:
         seen.append(frozenset(str(root) for root in roots))
-        return hermes_surface(paths, roots)
+        return hermes_surface(paths, roots, **folders)
 
     monkeypatch.setattr(plugin_mod, "hermes_surface", capture)
     client = _client(monkeypatch, home)

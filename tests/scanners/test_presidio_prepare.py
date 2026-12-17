@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import pytest
 
 from petasos.scanners import model_store, presidio_model
+from petasos.scanners.model_check import archive_tree_digest
 from petasos.scanners.model_store import model_directory
 from petasos.scanners.prepare import PrepareContext, PrepareResult
 from petasos.scanners.presidio_model import ModelRelease, prepare_presidio
@@ -108,7 +109,11 @@ def model_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _release(server: Server) -> ModelRelease:
-    return replace(presidio_model.RELEASES[-1], sha256=hashlib.sha256(server.data).hexdigest())
+    return replace(
+        presidio_model.RELEASES[-1],
+        sha256=hashlib.sha256(server.data).hexdigest(),
+        files_sha256=archive_tree_digest(io.BytesIO(server.data), _PREFIX),
+    )
 
 
 def _loads(path: Path) -> None:

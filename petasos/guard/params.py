@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from petasos.limits import MAX_PARAM_TEXT_LEN
+from petasos.scanners.model_check import fault_of
 from petasos.session.safe_json import safe_json_dumps
 
 _logger = logging.getLogger("petasos.session.guard")
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 
     from petasos.guard.guard import ToolCallGuard
     from petasos.model import Direction, ScanFinding
+    from petasos.scanners.model_check import ModelFault
 
 
 # Both parameter paths scan outbound content so command detection applies.
@@ -70,15 +72,16 @@ async def _scan_params(
     self: ToolCallGuard,
     tool_params: dict[str, Any],
     session_id: str,
-) -> tuple[tuple[ScanFinding, ...], bool, bool]:
+) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[ModelFault, ...]]:
+    """Findings, unsafe, degraded, and the model faults the scan results report."""
     # See docs/architecture/rationale.md, "Parameter scan degradation".
     try:
         if not tool_params:
-            return (), False, False
+            return (), False, False, ()
 
         rendered = render_param_text(tool_params)
         if not rendered.text:
-            return (), False, False
+            return (), False, False, ()
         if rendered.truncated:
             _logger.warning(
                 "param text exceeds length cap (%d > %d chars), truncating; session=%s",
@@ -118,18 +121,23 @@ async def _scan_params(
             if prepared is not None:
                 await prepared.discard()
 
+        faults = tuple(
+            fault
+            for fault in (fault_of(scan) for scan in result.scanner_results)
+            if fault is not None
+        )
         if result.errors and not result.findings:
             _logger.warning(
                 "param scan errored without findings, marking unsafe; error_count=%d",
                 len(result.errors),
             )
-            return (), True, True
+            return (), True, True, faults
 
         param_scan_unsafe = not result.safe
         scanner_errored = any(r.error is not None for r in result.scanner_results)
         param_scan_degraded = param_scan_unsafe and scanner_errored
         findings = result.findings
-        return findings, param_scan_unsafe, param_scan_degraded
+        return findings, param_scan_unsafe, param_scan_degraded, faults
     except Exception:
         _logger.exception("_scan_params failed unexpectedly, marking unsafe")
-        return (), True, True
+        return (), True, True, ()

@@ -17,6 +17,7 @@ from petasos.hermes.doctor_advice import scanner_report
 from petasos.hermes.scanner_setup import host_registry, prepare_in_runtime
 from petasos.pipeline import Pipeline
 from petasos.scanners import prompt_guard as pg
+from petasos.scanners.model_check import fault_of
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, spec_for
 
 
@@ -84,7 +85,11 @@ async def test_cache_disappearing_between_probe_and_load_cannot_enable_download(
     monkeypatch.setattr(pg, "_load", load)
     result = await scanner.scan("plain text")
     assert result.error
-    assert loaded == [True]
+    # The load check finds the snapshot gone before anything is loaded; no
+    # load, and so no download, is attempted.
+    assert loaded == []
+    fault = fault_of(result)
+    assert fault is not None and fault.cause == "missing"
 
 
 def test_library_default_still_allows_download() -> None:

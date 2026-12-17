@@ -90,11 +90,28 @@ _PROFILE_OPTIONS = frozenset({"--profile", "-p"})
 _UPDATE_READS = ("--check", "--plan", "--list-venv-holders", "--install-id")
 
 
-def hermes_surface(paths: Iterable[str], roots: Iterable[str] = ()) -> GuardrailSurface:
-    """Label ``paths`` and add the Hermes commands that change a guardrail."""
-    labelled: dict[str, set[str]] = {"settings": set(), "plugin": set(), "record": set()}
+def hermes_surface(
+    paths: Iterable[str],
+    roots: Iterable[str] = (),
+    *,
+    packages: Iterable[str] = (),
+    environments: Iterable[str] = (),
+) -> GuardrailSurface:
+    """Label ``paths`` and add the Hermes commands that change a guardrail.
+
+    ``packages`` are labelled ``package``: the folders the scanners load
+    from. ``environments`` are the Python environment folders a ``pip`` or
+    ``uv`` command must not install into.
+    """
+    labelled: dict[str, set[str]] = {
+        "settings": set(),
+        "plugin": set(),
+        "record": set(),
+        "package": set(),
+    }
     for raw in paths:
         labelled[_kind(str(raw))].add(str(raw))
+    labelled["package"].update(str(raw) for raw in packages)
     commands: list[CommandRule] = []
     # Without a verb Hermes opens a menu that changes both plugin lists.
     commands.append(
@@ -320,6 +337,7 @@ def hermes_surface(paths: Iterable[str], roots: Iterable[str] = ()) -> Guardrail
     return GuardrailSurface(
         paths={kind: frozenset(values) for kind, values in labelled.items()},
         roots=frozenset(str(root) for root in roots),
+        environments=frozenset(str(folder) for folder in environments),
         commands=tuple(commands),
         programs=(
             CommandProgram(

@@ -510,6 +510,9 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         command_guardian_name=core.host.command_guardian_name,
         score=score,
         tier=tier,
+        # The message builder calls it inside ``try`` and falls back to the
+        # library's command.
+        retry_command=core.host.retry_command,
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(

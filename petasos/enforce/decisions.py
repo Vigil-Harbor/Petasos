@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from petasos.enforce.messages import (
+    RetryCommand,
+    fault_sentences,
     format_block_message,
     format_content_block,
     format_result_notice,
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
     import logging
 
     from petasos.guard.guard import GuardResult
+    from petasos.scanners.model_check import ModelFault
 
 COMMAND_RULE_PREFIX = "petasos.syntactic.command."
 CHECKER_COMMAND_RULES = frozenset(
@@ -149,13 +152,25 @@ def normalize_posture(raw: object) -> str:
     return raw if raw == "approve" else "block"
 
 
-def approve_message(tool_name: str, rule_key: str, excerpt: str) -> str:
-    """The model-facing text for one approval ask."""
+def approve_message(
+    tool_name: str,
+    rule_key: str,
+    excerpt: str,
+    *,
+    faults: Sequence[ModelFault] = (),
+    retry_command: RetryCommand | None = None,
+) -> str:
+    """The model-facing text for one approval ask.
+
+    For a degraded scan, each model fault is named with its repair command.
+    """
     label = f"Command (from tool arguments): {excerpt}"
     if rule_key == "petasos.degraded":
+        sentences = fault_sentences(faults, retry_command)
+        detail = f"{sentences} " if sentences else ""
         return (
             f"Petasos asks for approval before running '{tool_name}'. "
-            f"Parameter scan is unreliable (petasos.degraded). {label}"
+            f"Parameter scan is unreliable (petasos.degraded). {detail}{label}"
         )
     return f"Petasos asks for approval before running '{tool_name}'. Rule: {rule_key}. {label}"
 
@@ -167,10 +182,15 @@ def approve_decision(
     excerpt: str,
     *,
     logger: logging.Logger,
+    faults: Sequence[ModelFault] = (),
+    retry_command: RetryCommand | None = None,
 ) -> Approve:
     """Ask the host to approve one call. Logs the ask on ``logger``."""
     logger.info("PETASOS_APPROVE tool=%s session=%s rule_key=%s", tool_name, session_id, rule_key)
-    return Approve(approve_message(tool_name, rule_key, excerpt), rule_key)
+    message = approve_message(
+        tool_name, rule_key, excerpt, faults=faults, retry_command=retry_command
+    )
+    return Approve(message, rule_key)
 
 
 def dangerous_tool_decision(
@@ -196,6 +216,7 @@ def dangerous_tool_decision(
     command_guardian_name: str = "the host guardian",
     score: float | None = None,
     tier: str | None = None,
+    retry_command: RetryCommand | None = None,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
@@ -289,7 +310,15 @@ def dangerous_tool_decision(
                 param_scan_degraded=True,
                 reason="param scan degraded",
             )
-            return Block(format_content_block("degraded", tool_name, tuple(blocking)))
+            return Block(
+                format_content_block(
+                    "degraded",
+                    tool_name,
+                    tuple(blocking),
+                    faults=result.scanner_faults,
+                    retry_command=retry_command,
+                )
+            )
         elif degraded_recorded(session_id):
             pass
         else:
@@ -299,6 +328,8 @@ def dangerous_tool_decision(
                 "petasos.degraded",
                 excerpt_for(),
                 logger=logger,
+                faults=result.scanner_faults,
+                retry_command=retry_command,
             )
 
     remaining = [f for f in command if not always_approved(f.rule_id)]
@@ -432,15 +463,21 @@ def annotate_ingestion(
     tier: str,
     logger: logging.Logger,
     emit: _Emit,
+    faults: Sequence[ModelFault] = (),
+    retry_command: RetryCommand | None = None,
 ) -> str | None:
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
     A ``cause`` yields the unavailable banner and does not emit: the caller
-    owns the cadence of that event. PII findings produce no banner. A clean
-    scan that hit the length ceiling yields the ceiling banner.
+    owns the cadence of that event. The banner names each model fault and
+    its repair command. PII findings produce no banner. A clean scan that
+    hit the length ceiling yields the ceiling banner.
     """
     if cause is not None:
-        return format_result_notice("scan_unavailable", tool_name) + "\n\n" + result_text
+        notice = format_result_notice(
+            "scan_unavailable", tool_name, faults=faults, retry_command=retry_command
+        )
+        return notice + "\n\n" + result_text
 
     blocking = [finding for finding in findings if blocks(finding.severity)]
     non_pii = [finding for finding in blocking if finding.finding_type != "pii"]

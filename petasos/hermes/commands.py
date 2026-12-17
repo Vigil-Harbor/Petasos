@@ -9,15 +9,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
 import sys
 from typing import Any
 
 from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor import examine, render_json, render_text
-from petasos.hermes.home import resolve_hermes_config_path
 from petasos.hermes.install import install_plugin, refresh_plugin
-from petasos.hermes.invocation import advice_home, invocation
+from petasos.hermes.invocation import advice_home, fresh_shell_home, invocation
 from petasos.hermes.invocation import command as advice_command
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
@@ -48,19 +46,10 @@ def _advice_for(args: argparse.Namespace) -> contextlib.AbstractContextManager[N
     # A target that cannot be resolved is reported by the command itself.
     with contextlib.suppress(Exception):
         target, _reason = resolve_target(home=home, profile=profile)
-        if home is not None or profile is not None:
-            chosen = target
-        else:
-            # Plain commands are suggested only when a fresh shell provably
-            # reaches this same home. A default that cannot be resolved cleanly
-            # proves nothing, so the home is named.
-            chosen = target
-            default = resolve_hermes_config_path(use_override=False, use_environment=False)
-            if default.warning is None and default.path.is_absolute():
-                current = os.path.normcase(str(target.resolve()))
-                plain = os.path.normcase(str(default.path.parent.resolve()))
-                if current == plain:
-                    chosen = None
+        # Plain commands are suggested only when a fresh shell provably
+        # reaches this same home.
+        explicit = home is not None or profile is not None
+        chosen = target if explicit else fresh_shell_home(target)
     return advice_home(chosen)
 
 

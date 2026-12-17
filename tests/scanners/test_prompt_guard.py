@@ -5,6 +5,7 @@ See docs/architecture/rationale.md, "Inherited guard tiers"."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import logging
 import math
@@ -30,6 +31,7 @@ from petasos.model import (
 from petasos.pipeline import Pipeline
 from petasos.pipeline.health import _BREAKER_OPEN_ERROR_PREFIX
 from petasos.scanners import prompt_guard as pg
+from petasos.scanners.model_check import ModelFile
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -45,6 +47,13 @@ _HF_ENV = (
 )
 _RULE = "petasos.promptguard.injection"
 _BENIGN = "please list the files in this folder"
+_SNAPSHOT_NAMES = tuple(file.name for file in pg.MODEL_FILES)
+# What ``_write_snapshot`` writes into each file, and the digests that match it.
+_STUB_BYTES = b"x"
+_STUB_FILES = tuple(
+    ModelFile(name, len(_STUB_BYTES), hashlib.sha256(_STUB_BYTES).hexdigest())
+    for name in _SNAPSHOT_NAMES
+)
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +65,8 @@ def _clean_state(
         for name in _HF_ENV:
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+        # The stub snapshots pass the load check only against their own digests.
+        monkeypatch.setattr(pg, "MODEL_FILES", _STUB_FILES)
     yield
     pg._reset_for_tests()
 
@@ -74,12 +85,12 @@ def _write_snapshot(
     cache: Path,
     *,
     revision: str = pg._MODEL_REVISION,
-    files: tuple[str, ...] = pg._SNAPSHOT_FILES,
+    files: tuple[str, ...] = _SNAPSHOT_NAMES,
 ) -> None:
     snapshot = _snapshot_dir(cache, revision)
     snapshot.mkdir(parents=True)
     for name in files:
-        (snapshot / name).write_bytes(b"x")
+        (snapshot / name).write_bytes(_STUB_BYTES)
 
 
 def _complete_snapshot(tmp_path: Path) -> None:

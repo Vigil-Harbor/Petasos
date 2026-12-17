@@ -12,6 +12,7 @@ import zipfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from petasos.scanners.model_check import tree_digest
 from petasos.scanners.model_store import (
     HashMismatch,
     InsecureDownload,
@@ -39,6 +40,8 @@ class ModelRelease:
     maximum: tuple[int, int, int]
     version: str
     sha256: str
+    files_sha256: str
+    """``tree_digest`` of the model folder this release unpacks to."""
 
     @property
     def url(self) -> str:
@@ -55,43 +58,51 @@ class ModelRelease:
 
 
 # Both a local download's SHA-256 and the release body's published wheel
-# checksum were checked. Sources and reproduction are in docs/deployment/scanners.md.
+# checksum were checked. ``files_sha256`` was computed from each verified wheel
+# by scripts/presidio_model_digests.py. Sources and reproduction are in
+# docs/deployment/scanners.md.
 RELEASES = (
     ModelRelease(
         (3, 4, 4),
         (3, 5, 0),
         "3.4.1",
         "7b1681d44181b1ae6517044c9beed90cb71faaa0d7dc92bf18fbe590847051d5",
+        "076c3e16b271436c6b784b0f54131b314b76cb27c49ac1112f2a3a1150b39bbe",
     ),
     ModelRelease(
         (3, 5, 0),
         (3, 6, 0),
         "3.5.0",
         "c8ac64840c1eb3e3ca7bd38bd1e1c48fb0faeb2449d54d01d5ce629af4595775",
+        "a749a1e60e36b1c0f35b1633769414761d928891fe6a11e387104fec63ed3602",
     ),
     ModelRelease(
         (3, 6, 0),
         (3, 7, 0),
         "3.6.0",
         "9012584a8fcf5bc61bedb13a4b511fb81ffff9f770958ee06366671be10632e9",
+        "7db2d53dcc2338e12ac7406ab5eaf247b9f6a12b5b961fccd24bb3a62aee439d",
     ),
     ModelRelease(
         (3, 7, 0),
         (3, 7, 2),
         "3.7.0",
         "708da1110fbe1163d059de34a2cbedb1db65c26e1e624ca925897a2711cb7d77",
+        "6eb041f71c7e907633d31e926a36437de01b79bece2f8139c2f2eee6bb1c5942",
     ),
     ModelRelease(
         (3, 7, 2),
         (3, 8, 0),
         "3.7.1",
         "ab70aeb6172cde82508f7739f35ebc9918a3d07debeed637403c8f794ba3d3dc",
+        "9fe79bba6ab046f04a5ffcfaf55199d2b1bcaaad35eea591ffa33ab20c4a2069",
     ),
     ModelRelease(
         (3, 8, 0),
         (3, 9, 0),
         "3.8.0",
         "293e9547a655b25499198ab15a525b05b9407a75f10255e405e8c3854329ab63",
+        "ca5789fd9b024448bbb91d70e7e18b88146ceb5d646f8c0a1c5978f8cfe21bfb",
     ),
 )
 
@@ -128,21 +139,38 @@ def _complete(path: Path, release: ModelRelease) -> bool:
         return False
 
 
-def prepared_model() -> Path | None:
-    """The complete verified model for this environment, without imports or network."""
+def prepared_release() -> tuple[Path, ModelRelease] | None:
+    """The complete prepared model and its release, without imports or network."""
     try:
         release = release_for(installed_spacy())
         if release is not None:
             path = _destination(release)
             if _complete(path, release):
-                return path
+                return path, release
     except (OSError, importlib.metadata.PackageNotFoundError):
         pass
     return None
 
 
+def prepared_model() -> Path | None:
+    """The complete verified model for this environment, without imports or network."""
+    found = prepared_release()
+    return None if found is None else found[0]
+
+
+def model_matches(path: Path, release: ModelRelease) -> bool:
+    """Whether the model folder holds exactly the files the release unpacks to.
+
+    Raises ``OSError`` when a file or folder cannot be read.
+    """
+    return tree_digest(path) == release.files_sha256
+
+
 MODEL_MISSING = (
     "Presidio is installed but its English model is missing; run petasos scanner prepare presidio."
+)
+MODEL_ALTERED = (
+    "Presidio's English model failed its hash check; run petasos scanner prepare presidio."
 )
 
 
@@ -189,7 +217,9 @@ def prepare_presidio(
         path = _destination(release)
         with model_lock(path.with_name(path.name + ".lock")):
             archive = path.with_name(path.name + ".whl")
-            if _complete(path, release) and _loads(path, validate):
+            # The digest comes first, so spaCy never loads an altered folder.
+            ready = _complete(path, release) and model_matches(path, release)
+            if ready and _loads(path, validate):
                 # Left behind when a setup stopped between publishing and cleanup.
                 archive.unlink(missing_ok=True)
                 return PrepareResult("ready", "Presidio's English model is ready.")
@@ -202,7 +232,15 @@ def prepare_presidio(
                     "This can take a few minutes."
                 )
             fetch_verified(release.url, release.sha256, archive, open_url=open_url)
-            unpack_model(archive, path, release.prefix, release.sha256, validate=validate)
+
+            def checked(stage: Path) -> None:
+                # Before the marker is written and the folder published: a
+                # shipped digest that does not match publishes nothing.
+                if tree_digest(stage) != release.files_sha256:
+                    raise RuntimeError("model files do not match the shipped digest")
+                validate(stage)
+
+            unpack_model(archive, path, release.prefix, release.sha256, validate=checked)
             # The published directory is the copy that is used; the archive would
             # only double the space the model takes.
             archive.unlink(missing_ok=True)
@@ -256,4 +294,11 @@ def prepare_presidio(
         )
 
 
-__all__ = ["MODEL_MISSING", "prepare_presidio", "prepared_model"]
+__all__ = [
+    "MODEL_ALTERED",
+    "MODEL_MISSING",
+    "model_matches",
+    "prepare_presidio",
+    "prepared_model",
+    "prepared_release",
+]

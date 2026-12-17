@@ -26,6 +26,7 @@ from petasos.guard.tools import NON_INGESTING_TOOLS
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.ingest import scan_ingestion_result
+from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
 
 if TYPE_CHECKING:
@@ -207,6 +208,15 @@ def transform(
             else []
         )
         detail = f" scanners={','.join(failed)}" if failed else ""
+        faults = (
+            tuple(
+                fault
+                for fault in (fault_of(item) for item in head.scanner_results)
+                if fault is not None
+            )
+            if cause == "scanner_error" and head is not None
+            else ()
+        )
         try:
             if core.book.ingest_unscanned.due(_cadence_key(call, session_id)):
                 logger.warning(
@@ -247,6 +257,8 @@ def transform(
                 tier="none",
                 logger=logger,
                 emit=core.emit,
+                faults=faults,
+                retry_command=core.host.retry_command,
             )
 
     if scan is None:

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Literal
 
+from petasos.enforce.types import library_retry_command
 from petasos.guard.guardrail import unavailable_message
 from petasos.model import PipelineResult, ScanFinding, severity_rank
 
 if TYPE_CHECKING:
     from petasos.guard.guard import GuardResult
+    from petasos.scanners.model_check import ModelFault
+
+RetryCommand = Callable[[str], str]
 
 _STRIP_PREFIX = "petasos.syntactic."
 
@@ -146,17 +151,48 @@ def format_pipeline_block_message(result: PipelineResult) -> str:
     return msg
 
 
+def fault_sentences(
+    faults: Sequence[ModelFault], retry_command: RetryCommand | None = None
+) -> str:
+    """One sentence per distinct model fault, in order: the scanner, the cause and the repair.
+
+    ``retry_command`` is the host's; when it raises or answers nothing
+    usable, the library command is named. Empty when there is no fault.
+    """
+    sentences: list[str] = []
+    for fault in dict.fromkeys(faults):
+        repair = library_retry_command(fault.scanner_id)
+        if retry_command is not None:
+            try:
+                answer = retry_command(fault.scanner_id)
+                if isinstance(answer, str) and answer.strip():
+                    repair = answer.strip()
+            except Exception:
+                # A host callable must not break the message.
+                pass
+        what = "is missing" if fault.cause == "missing" else "failed its hash check"
+        sentences.append(f"{fault.label}'s model {what}; to repair it, run {repair}.")
+    return " ".join(sentences)
+
+
 def format_content_block(
     path: ContentBlockPath,
     tool_name: str,
     findings: tuple[ScanFinding, ...],
+    *,
+    faults: Sequence[ModelFault] = (),
+    retry_command: RetryCommand | None = None,
 ) -> str:
     """Return a content-block message with a valid reason for every path.
 
-    See docs/architecture/rationale.md, "Model-facing result notices"."""
+    Model faults are named after the reason. See
+    docs/architecture/rationale.md, "Model-facing result notices"."""
     reason = _CONTENT_REASON.get(path, "Blocked by a security policy.")
     clause = _top_finding_clause(findings)
     msg = f"{_PREFIX} Tool '{tool_name}' was NOT executed. {reason}"
+    sentences = fault_sentences(faults, retry_command)
+    if sentences:
+        msg += " " + sentences
     if clause:
         msg += " " + clause
     return msg
@@ -170,10 +206,14 @@ def format_result_notice(
     scanned_chars: int = 0,
     total_chars: int = 0,
     coverage: Literal["full", "ceiling"] | None = None,
+    *,
+    faults: Sequence[ModelFault] = (),
+    retry_command: RetryCommand | None = None,
 ) -> str:
     """Return an ingestion banner without quoting matched content or adding a newline.
 
-    See docs/architecture/rationale.md, "Model-facing result notices"."""
+    Model faults are named on one more line. See
+    docs/architecture/rationale.md, "Model-facing result notices"."""
     reason = _RESULT_NOTICE.get(path, _RESULT_NOTICE_FALLBACK)
     lines = [f"{_RESULT_PREFIX} Output from tool '{tool_name}'. {reason}"]
     if finding is not None:
@@ -186,4 +226,7 @@ def format_result_notice(
         lines.append(f"Coverage: {coverage}.")
     if path in ("findings", "ceiling") and total_chars > scanned_chars:
         lines.append(f"Scanned {scanned_chars} of {total_chars} characters.")
+    sentences = fault_sentences(faults, retry_command)
+    if sentences:
+        lines.append(sentences)
     return "\n".join(lines)
