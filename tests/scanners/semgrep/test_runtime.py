@@ -257,7 +257,8 @@ async def test_thirteenth_lease_and_engine_identity_conflict(
         extra = SemgrepScanner(owner=owner, **fake_engine)
         assert extra.availability() == (False, "semgrep.lease_exhausted")
         assert extra._lease is None
-        conflict = SemgrepScanner(owner=owner, **(fake_engine | {"engine_sha256": "b" * 64}))
+        other_engine: dict[str, Any] = {**fake_engine, "engine_sha256": "b" * 64}
+        conflict = SemgrepScanner(owner=owner, **other_engine)
         assert conflict.availability() == (False, "semgrep.engine_identity_conflict")
         assert conflict._lease is None
 
