@@ -529,11 +529,12 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
     events = _page(live)["events"]
 
     def attempt(session: str) -> dict[str, Any]:
-        return next(
+        found: dict[str, Any] = next(
             event
             for event in events
             if event["session_id"] == session and event["event_type"] == "selfmod_attempt"
         )
+        return found
 
     refused = attempt("refused")
     asked = attempt("asked")
