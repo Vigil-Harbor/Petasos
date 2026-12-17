@@ -114,6 +114,20 @@ def test_each_form_through_a_linked_folder_is_a_change(layout: Layout) -> None:
         assert _changes(layout, command), command
 
 
+def test_a_bare_relative_folder_is_read_like_one_with_a_separator(layout: Layout) -> None:
+    name = layout.env.name
+    for value in (name, f"./{name}"):
+        assert _changes(layout, f"UV_PROJECT_ENVIRONMENT={value} uv sync"), value
+        assert _changes(layout, f"uv pip install --python {value} x"), value
+    for command in (
+        "UV_PROJECT_ENVIRONMENT=other uv sync",
+        "uv pip install --python 3.12 x",
+        "PIP_NO_INPUT=1 pip install x",
+        "PATH= pip install x",
+    ):
+        assert _hit(layout, command) is None, command
+
+
 def test_read_only_and_unaimed_commands_are_free(layout: Layout) -> None:
     env = layout.env.as_posix()
     free = [

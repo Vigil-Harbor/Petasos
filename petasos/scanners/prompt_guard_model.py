@@ -50,11 +50,13 @@ def _remove_bad_file(path: Path, file: ModelFile) -> None:
 def _remove_extra_entries(path: Path, files: tuple[ModelFile, ...]) -> None:
     # The loader hands the whole snapshot folder to the backend, which reads
     # optional files from it. Remove the entry itself, never a link's target.
-    if not path.is_dir():
+    # A snapshot folder that is itself a link holds someone else's files: they
+    # are left, and ``_ready`` reports them.
+    if not path.is_dir() or path.resolve() != path.parent.resolve() / path.name:
         return
-    keep = {file.name for file in files} | pg.IGNORED_NAMES
+    names = pg.extra_names(path, files)
     with os.scandir(path) as entries:
-        extra = [entry for entry in entries if entry.name not in keep]
+        extra = [entry for entry in entries if entry.name in names]
     for entry in extra:
         junction = getattr(entry, "is_junction", None)
         if callable(junction) and junction():
@@ -148,6 +150,19 @@ def _failure(
     return PrepareResult(state, f"{detail}; {step} {context.retry_command} again.")
 
 
+def _ready(path: Path, files: tuple[ModelFile, ...], context: PrepareContext) -> PrepareResult:
+    # The files are verified and load. The scanner also refuses extra names, so
+    # ask it, or setup could say ready about a snapshot the next scan refuses.
+    if pg.extra_names(path, files):
+        return _failure(
+            "extra_files",
+            "PromptGuard's model folder holds files that are not part of the model "
+            "(if that folder is a link, remove the link)",
+            context,
+        )
+    return PrepareResult("ready", "PromptGuard's verified model is ready.")
+
+
 def prepare_prompt_guard(
     context: PrepareContext,
     *,
@@ -181,7 +196,7 @@ def prepare_prompt_guard(
             if not missing:
                 with _private_hub():
                     validate(path)
-                return PrepareResult("ready", "PromptGuard's verified model is ready.")
+                return _ready(path, files, context)
             token, source = _credential(context, endpoint)
             if token is None:
                 return PrepareResult(
@@ -223,7 +238,7 @@ def prepare_prompt_guard(
                         _remove_bad_file(downloaded, file)
                         raise HashMismatch
                 validate(path)
-            return PrepareResult("ready", "PromptGuard's verified model is ready.")
+            return _ready(path, files, context)
     except KeyboardInterrupt:
         return _failure(
             "interrupted",

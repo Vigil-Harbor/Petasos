@@ -738,7 +738,11 @@ def _copied_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     from petasos.scanners import presidio_model
 
     source = presidio_model.prepared_model()
-    assert source is not None
+    if source is None:
+        # A model installed as a package is a supported setup, but not this one.
+        if os.environ.get("PETASOS_REQUIRE_PRESIDIO"):
+            pytest.fail("run petasos scanner prepare presidio")
+        pytest.skip("no prepared model; run petasos scanner prepare presidio")
     root = tmp_path / "models"
     monkeypatch.setenv("PETASOS_MODEL_DIR", str(root))
     target = root / source.relative_to(source.parent.parent)

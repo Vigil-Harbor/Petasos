@@ -598,6 +598,17 @@ def test_retry_command_names_the_home_only_when_a_fresh_shell_would_miss_it(
     assert str(other) in named
 
 
+def test_retry_command_names_a_relative_home_absolutely(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path.resolve()
+    home = folder / "relative-home"
+    home.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("HERMES_HOME", "relative-home")
+    assert str(home) in plugin_mod.retry_command("presidio")
+
+
 def test_retry_command_without_a_home_still_names_the_hermes_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

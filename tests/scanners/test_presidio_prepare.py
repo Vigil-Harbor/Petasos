@@ -273,6 +273,21 @@ def test_a_published_model_whose_file_changed_but_still_loads_is_fetched_again(
     assert all(folder != path for folder in loaded)
 
 
+@pytest.mark.skipif(
+    os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="POSIX permissions as an ordinary user",
+)
+def test_a_published_model_with_an_unreadable_file_is_fetched_again(
+    server: Server, model_root: Path
+) -> None:
+    assert _prepare(server).ready
+    path = presidio_model._destination(_release(server))
+    (path / "config.cfg").chmod(0)
+    result = _prepare(server)
+    assert result.ready, result.sentence
+    assert (path / "config.cfg").read_bytes() == b"data"
+
+
 def test_an_added_file_in_a_published_model_is_fetched_again(
     server: Server, model_root: Path
 ) -> None:

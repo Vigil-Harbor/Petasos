@@ -469,9 +469,9 @@ def annotate_ingestion(
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
     A ``cause`` yields the unavailable banner and does not emit: the caller
-    owns the cadence of that event. The banner names each model fault and
-    its repair command. PII findings produce no banner. A clean scan that
-    hit the length ceiling yields the ceiling banner.
+    owns the cadence of that event. That banner, and the one for findings,
+    names each model fault and its repair command. PII findings produce no
+    banner. A clean scan that hit the length ceiling yields the ceiling banner.
     """
     if cause is not None:
         notice = format_result_notice(
@@ -511,6 +511,8 @@ def annotate_ingestion(
             scanned_chars,
             total_chars,
             coverage=regime,
+            faults=faults,
+            retry_command=retry_command,
         )
         return notice + "\n\n" + result_text
 

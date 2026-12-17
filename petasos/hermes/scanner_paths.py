@@ -18,12 +18,38 @@ from petasos.scanners.model_store import model_directory
 _PACKAGE_FOLDERS = frozenset({"site-packages", "dist-packages"})
 
 
-def _model_folder() -> set[str]:
+def _outside(folder: str, target: str) -> bool:
+    """Whether the resolved ``target`` lies outside ``folder``.
+
+    The guard resolves a path before it compares it, so a link out of a
+    protected folder needs its target protected as well.
+    """
+    real = os.path.realpath(folder)
     try:
-        return {os.path.abspath(model_directory())}
+        return os.path.commonpath([real, target]) != real
+    except ValueError:
+        # Two drives on Windows.
+        return True
+
+
+def _model_folder() -> set[str]:
+    """Presidio's model directory, and the targets of models linked into it."""
+    try:
+        directory = os.path.abspath(model_directory())
     except (OSError, RuntimeError, ValueError):
         # A scanner cannot load from there either: it reports its model missing.
         return set()
+    found = {directory}
+    try:
+        with os.scandir(os.path.join(directory, "presidio")) as entries:
+            targets = [os.path.realpath(entry.path) for entry in entries]
+        found.update(
+            target for target in targets if os.path.isdir(target) and _outside(directory, target)
+        )
+    except (OSError, ValueError):
+        # No model is prepared yet, or the folder cannot be listed.
+        pass
+    return found
 
 
 def _repository_folders() -> set[str]:
@@ -38,20 +64,15 @@ def _repository_folders() -> set[str]:
         return set()
     found = {repository}
     snapshot = os.path.join(repository, "snapshots", prompt_guard._MODEL_REVISION)
-    try:
-        real_repository = os.path.realpath(repository)
-    except (OSError, ValueError):
-        return found
     for file in prompt_guard.MODEL_FILES:
         try:
             target = os.path.realpath(os.path.join(snapshot, file.name))
             if not os.path.isfile(target):
                 continue
-            inside = os.path.commonpath([real_repository, target]) == real_repository
+            if _outside(repository, target):
+                found.add(target)
         except (OSError, ValueError):
             continue
-        if not inside:
-            found.add(target)
     return found
 
 
@@ -61,7 +82,8 @@ def environment_folders() -> frozenset[str]:
     For each ``site-packages`` or ``dist-packages`` entry on ``sys.path``:
     the folder two levels up (``<env>\\Lib\\site-packages``) or three levels up
     (``<env>/lib/pythonX.Y/site-packages``) when it holds ``pyvenv.cfg``,
-    otherwise the package folder itself. The search goes no higher.
+    otherwise the package folder itself. The search goes no higher. A package
+    folder linked out of its environment adds its target.
     """
     found: set[str] = set()
     for entry in list(sys.path):
@@ -77,6 +99,9 @@ def environment_folders() -> frozenset[str]:
                     chosen = parent
                     break
             found.add(str(chosen))
+            target = os.path.realpath(folder)
+            if _outside(str(chosen), target):
+                found.add(target)
         except (OSError, ValueError):
             continue
     return frozenset(found)

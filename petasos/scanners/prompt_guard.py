@@ -354,6 +354,17 @@ def _availability(
     return (True, None, None)
 
 
+def extra_names(folder: Path, files: tuple[ModelFile, ...] | None = None) -> set[str]:
+    """Names in a snapshot that are neither the model's nor ignored. Raises ``OSError``.
+
+    The load check refuses a snapshot that has one, and setup uses the same
+    answer before it reports ready.
+    """
+    expected = {file.name for file in (MODEL_FILES if files is None else files)}
+    with os.scandir(folder) as entries:
+        return {entry.name for entry in entries} - expected - IGNORED_NAMES
+
+
 def _check_snapshot(*, allow_model_download: bool) -> None:
     """Refuse a snapshot whose files differ from ``MODEL_FILES``, before it is read.
 
@@ -366,9 +377,9 @@ def _check_snapshot(*, allow_model_download: bool) -> None:
     altered = _altered_message(allow_model_download=allow_model_download)
     try:
         current = _snapshot_signature()
-        expected = {file.name for file in MODEL_FILES}
-        extra = {entry.name for entry in os.scandir(folder)} - expected - IGNORED_NAMES
-        matches = not extra and all(file_matches(folder / file.name, file) for file in MODEL_FILES)
+        matches = not extra_names(folder) and all(
+            file_matches(folder / file.name, file) for file in MODEL_FILES
+        )
     except Exception:
         missing = _prerequisite_message(allow_model_download=allow_model_download)
         raise _ScanRefused(altered if folder.is_dir() else missing) from None

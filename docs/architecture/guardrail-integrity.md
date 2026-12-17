@@ -492,8 +492,17 @@ it got in.
     nested shell, `-p<path>` and stacked short options, an option value
     spelled like a read-only word, a wildcard in the program word,
     `python -m ensurepip`, `pip.main([...])` in Python text, and `poetry` or
-    `pdm`. The load-time check still covers the models; nothing equivalent
+    `pdm`. A relative value is read against the command's folder, so a
+    `UV_PROJECT_ENVIRONMENT` that `uv` resolves against a workspace root
+    above it is not recognised. The load-time check still covers the models; nothing equivalent
     covers the packages.
+  - A model changed by another process after its check and before the backend
+    opens it. The check and the load read the same folder one after the
+    other. A process that can write there can usually change Petasos's own
+    files as well.
+  - A library composition that allows downloads, when PromptGuard's snapshot
+    is incomplete: the Hugging Face client completes and loads it without
+    the digest check. Hermes never allows downloads while scanning.
   - The environment a next start would use, when it differs from the one the
     running process imports (after an update and before a restart).
   - The pointer Hermes's bootstrap reads to find the committed environment

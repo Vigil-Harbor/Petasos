@@ -135,7 +135,10 @@ five and the repository's `README.md`, `LICENSE`, `USE_POLICY.md` and
 `.gitattributes`, is refused with "PromptGuard's model failed its hash check"
 and the configured failure policy applies; setup removes the added file and
 fetches a changed one again, and the next scan loads the model without a
-restart. Only these five model data files are downloaded. A bad cached file is removed along
+restart. Setup reports ready only when the scanner would accept the snapshot.
+It deletes nothing through a snapshot folder that is itself a link, and says so
+when that folder holds other files. Only these five model data files are
+downloaded. A bad cached file is removed along
 with its Hub blob and fetched again; a bad downloaded file is removed and returns
 `hash_mismatch`. Preparation finishes by running the scanner's own local-only
 load with Hub offline mode set. Ready therefore includes a real load test,

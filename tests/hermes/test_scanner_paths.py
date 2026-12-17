@@ -170,6 +170,34 @@ def test_a_snapshot_file_linked_outside_adds_exactly_that_target(folders: Folder
     assert added == {os.path.realpath(weights)}
 
 
+def test_a_model_linked_into_the_store_adds_its_target(folders: Folders) -> None:
+    target = folders.root / "models-elsewhere" / "en_core_web_lg-9"
+    target.mkdir(parents=True)
+    (target / "config.cfg").write_text("x", encoding="utf-8")
+    linked = folders.models / "presidio" / "linked-model"
+    _link(linked, target)
+    assert str(target) in scanner_paths()
+    write: dict[str, object] = {"path": str(linked / "config.cfg"), "content": "x"}
+    assert _changes(folders, "write_file", write)
+    assert str(target.parent) not in scanner_paths()
+
+
+def test_a_package_folder_linked_out_of_its_environment_adds_its_target(
+    folders: Folders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = folders.root / "shared-packages"
+    (shared / "transformers").mkdir(parents=True)
+    env = folders.root / "linked-env"
+    (env / "lib" / "python3.12").mkdir(parents=True)
+    (env / "pyvenv.cfg").write_text("", encoding="utf-8")
+    site = env / "lib" / "python3.12" / "site-packages"
+    _link(site, shared)
+    monkeypatch.setattr(sys, "path", [*sys.path, str(site)])
+    assert {str(env), str(shared)} <= environment_folders()
+    write: dict[str, object] = {"path": str(site / "transformers" / "__init__.py"), "content": "x"}
+    assert _changes(folders, "write_file", write)
+
+
 def test_a_relative_hub_cache_is_made_absolute(
     folders: Folders, monkeypatch: pytest.MonkeyPatch
 ) -> None:

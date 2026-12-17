@@ -191,6 +191,15 @@ def _loads(path: Path, validate: Callable[[Path], None]) -> bool:
     return True
 
 
+def _intact(path: Path, release: ModelRelease) -> bool:
+    # A file that cannot be read cannot be loaded either, so it is replaced like
+    # a damaged one. A folder that cannot be removed still reports its own error.
+    try:
+        return _complete(path, release) and model_matches(path, release)
+    except OSError:
+        return False
+
+
 def prepare_presidio(
     context: PrepareContext,
     *,
@@ -218,8 +227,7 @@ def prepare_presidio(
         with model_lock(path.with_name(path.name + ".lock")):
             archive = path.with_name(path.name + ".whl")
             # The digest comes first, so spaCy never loads an altered folder.
-            ready = _complete(path, release) and model_matches(path, release)
-            if ready and _loads(path, validate):
+            if _intact(path, release) and _loads(path, validate):
                 # Left behind when a setup stopped between publishing and cleanup.
                 archive.unlink(missing_ok=True)
                 return PrepareResult("ready", "Presidio's English model is ready.")

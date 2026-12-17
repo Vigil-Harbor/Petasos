@@ -110,7 +110,9 @@ def _path_list(value: str) -> list[str]:
 def _places(
     written: tuple[str, ...], arguments: tuple[str, ...], assignments: list[str]
 ) -> list[str]:
-    places = [written[0]]
+    # A bare program word is looked up on PATH. The other two are paths even
+    # without a separator: ``UV_PROJECT_ENVIRONMENT=venv`` is ``./venv``.
+    places = [written[0]] if _separated(written[0]) else []
     for index, word in enumerate(arguments):
         if word in _PYTHON_OPTIONS and index + 1 < len(arguments):
             places.append(arguments[index + 1])
@@ -118,7 +120,7 @@ def _places(
             places.append(word.partition("=")[2])
     for value in assignments:
         places.extend(_path_list(value))
-    return [place for place in places if _separated(place)]
+    return [place for place in places if place]
 
 
 def _readings(value: str, env: Mapping[str, str], cwd: str) -> list[str]:
