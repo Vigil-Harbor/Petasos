@@ -136,8 +136,11 @@ five and the repository's `README.md`, `LICENSE`, `USE_POLICY.md` and
 and the configured failure policy applies; setup removes the added file and
 fetches a changed one again, and the next scan loads the model without a
 restart. Setup reports ready only when the scanner would accept the snapshot.
-It deletes nothing through a snapshot folder that is itself a link, and says so
-when that folder holds other files. Only these five model data files are
+When a link below the cache leads the model's folder, `snapshots` or the
+revision folder somewhere else, setup deletes nothing there: it reports
+`extra_files` for added files and `linked_folder` for a changed model file, and
+removing the link is the fix. A cache that is itself a link is repaired as
+usual. Only these five model data files are
 downloaded. A bad cached file is removed along
 with its Hub blob and fetched again; a bad downloaded file is removed and returns
 `hash_mismatch`. Preparation finishes by running the scanner's own local-only
@@ -172,7 +175,8 @@ The model's access is granted by Meta request by request, so an account whose
 request is submitted but not yet approved gets the same `terms_required` result.
 The results distinguish `needs_token`, `token_rejected`, `terms_required`,
 `offline`, `hub_unavailable`, `disk_full`, `storage_error`, `interrupted`, `busy`, `not_installed`,
-`hash_mismatch`, `revision_unavailable` and `invalid_model`; every failure names
+`hash_mismatch`, `extra_files`, `linked_folder`, `revision_unavailable` and
+`invalid_model`; every failure names
 the retry command, and the token and terms failures name the page to open,
 without exception text. An OS lock shared
 across environments serializes prepare, using the same 30-second wait as Presidio.

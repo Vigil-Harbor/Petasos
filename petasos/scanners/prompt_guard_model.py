@@ -47,12 +47,27 @@ def _remove_bad_file(path: Path, file: ModelFile) -> None:
     path.unlink(missing_ok=True)
 
 
+def _redirected(path: Path) -> bool:
+    """Whether a link below the hub cache leads the snapshot folder elsewhere.
+
+    The cache itself may be a link, for one kept on another disk. The model's
+    folder, ``snapshots`` and the revision folder below it are this model's
+    own; reached through a link they hold someone else's files, and setup
+    deletes nothing there.
+    """
+    cache = Path(pg._cache_dir())
+    try:
+        real, own = path.resolve(), cache.resolve() / path.relative_to(cache)
+        return os.path.normcase(real) != os.path.normcase(own)
+    except (OSError, RuntimeError, ValueError):
+        # Not known to be the model's own folder.
+        return True
+
+
 def _remove_extra_entries(path: Path, files: tuple[ModelFile, ...]) -> None:
     # The loader hands the whole snapshot folder to the backend, which reads
     # optional files from it. Remove the entry itself, never a link's target.
-    # A snapshot folder that is itself a link holds someone else's files: they
-    # are left, and ``_ready`` reports them.
-    if not path.is_dir() or path.resolve() != path.parent.resolve() / path.name:
+    if not path.is_dir():
         return
     names = pg.extra_names(path, files)
     with os.scandir(path) as entries:
@@ -184,13 +199,23 @@ def prepare_prompt_guard(
             return _failure("not_installed", "Install petasos[prompt-guard] first", context)
         path = snapshot_directory()
         with model_lock(path.parent.parent / ".petasos-prepare.lock"):
-            _remove_extra_entries(path, files)
+            linked = _redirected(path)
+            if not linked:
+                _remove_extra_entries(path, files)
             missing = []
             for file in files:
                 target = path / file.name
                 if target.is_file():
                     if file_matches(target, file):
                         continue
+                    if linked:
+                        return _failure(
+                            "linked_folder",
+                            "PromptGuard's model folder is reached through a link and holds "
+                            "a file that failed verification, which setup will not delete "
+                            "(remove the link)",
+                            context,
+                        )
                     _remove_bad_file(target, file)
                 missing.append(file)
             if not missing:

@@ -55,7 +55,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   policy applies, as for a missing model. After the repair command the next
   scan loads the model without a restart. Running setup again also fetches a
   Presidio model whose files changed, and removes a file added to
-  PromptGuard's snapshot.
+  PromptGuard's snapshot. It deletes nothing through a link that leads
+  PromptGuard's model folder out of the cache, and says to remove the link.
 - When a model is missing or fails its check, the approval prompt, the block
   message and the result notice name the scanner, the cause and the command
   that repairs it. Existing standing and session approvals for an unreliable
