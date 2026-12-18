@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -378,8 +377,9 @@ def retry_command(scanner_id: str) -> str:
     """
     tail = f"scanner add {scanner_id}"
     try:
-        # Absolute, so the command means the same home from any folder.
-        home = Path(os.path.abspath(resolve_hermes_config_path().path.parent))
+        # Resolved as the CLI resolves ``--home``, so the command means the
+        # same home from any folder and through any link.
+        home = resolve_hermes_config_path().path.parent.resolve()
         return command(tail, registered=True, home=fresh_shell_home(home) or False)
     except Exception:
         return command(tail, registered=True, home=False)

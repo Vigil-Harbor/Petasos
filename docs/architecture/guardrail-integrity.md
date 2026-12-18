@@ -480,6 +480,11 @@ it got in.
     without asking.
   - A hard link from the environment into a package manager's cache, where
     an in-place edit of the cache's copy changes the environment's file.
+  - A symbolic link inside the environment that leads out of it, such as the
+    files `uv` installs in its `symlink` link mode or a package folder linked
+    in by hand. The guard compares a path by where it leads, so a write
+    through that link, or one made at its target, is not recognised. Only
+    the package folder itself, when it is linked out, has its target added.
   - The environment of the interpreter Hermes started from, whose `.pth`
     files and `sitecustomize` run at interpreter start, before the plugin's
     environment is put on the path.

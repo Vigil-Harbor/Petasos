@@ -7,6 +7,8 @@ import sys
 import types
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from petasos.enforce import Allow, Approve, Block, Enforcer
 from petasos.hermes import plugin as plugin_mod
 from petasos.hermes.plugin import close, directive, host_info, register
@@ -14,8 +16,6 @@ from petasos.hermes.plugin import close, directive, host_info, register
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
-
-    import pytest
 
     from petasos.enforce.types import ToolCall
 
@@ -606,6 +606,23 @@ def test_retry_command_names_a_relative_home_absolutely(
     home.mkdir()
     monkeypatch.chdir(folder)
     monkeypatch.setenv("HERMES_HOME", "relative-home")
+    assert str(home) in plugin_mod.retry_command("presidio")
+
+
+def test_retry_command_names_the_home_a_link_leads_to(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path.resolve()
+    home = folder / "elsewhere" / "home"
+    (folder / "elsewhere" / "deep").mkdir(parents=True)
+    home.mkdir()
+    (folder / "base").mkdir()
+    try:
+        (folder / "base" / "link").symlink_to(folder / "elsewhere" / "deep")
+    except OSError:
+        pytest.skip("links cannot be made here")
+    # The system follows the link before it steps up, so this is elsewhere/home.
+    monkeypatch.setenv("HERMES_HOME", str(folder / "base" / "link" / ".." / "home"))
     assert str(home) in plugin_mod.retry_command("presidio")
 
 

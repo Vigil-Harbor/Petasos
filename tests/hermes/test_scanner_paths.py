@@ -340,7 +340,13 @@ class _Source:
 
 def _enforcer(mode: Literal["approve", "never"]) -> Enforcer:
     base = PetasosConfig()
-    config = replace(base, tools=replace(base.tools, self_change=mode))
+    # The folders hold stand-in files, which a real backend would refuse to load.
+    scanners = replace(
+        base.scanners,
+        presidio=replace(base.scanners.presidio, enabled="off"),
+        prompt_guard=replace(base.scanners.prompt_guard, enabled="off"),
+    )
+    config = replace(base, scanners=scanners, tools=replace(base.tools, self_change=mode))
     source = _Source(SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1))
     host = HostInfo(
         approve_directive=True,
