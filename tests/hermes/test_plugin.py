@@ -609,6 +609,7 @@ def test_retry_command_names_a_relative_home_absolutely(
     assert str(home) in plugin_mod.retry_command("presidio")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows steps up before following a link")
 def test_retry_command_names_the_home_a_link_leads_to(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
