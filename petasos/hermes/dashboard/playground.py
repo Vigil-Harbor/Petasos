@@ -243,7 +243,11 @@ async def _try(
     except ConfigError as exc:
         first = exc.errors[0]
         raise ApiError("invalid_settings", first[1], path=first[0] or None) from exc
-    specs, skipped = _registry(registry)
+    from petasos.hermes.scanner_setup import host_registry
+
+    # The live hook's no-download policy: a check whose model is not ready is
+    # unavailable and the fail mode decides, as it does on the hook.
+    specs = host_registry(REGISTRY if registry is None else registry)
     paths = protected_paths if protected_paths is not None else (lambda: ())
     composition = None
     reason = "Another Try it check is still starting. Using basic checks for this trial."
@@ -274,7 +278,6 @@ async def _try(
             protected_paths=paths,
             guardrail_surface=guardrail_surface,
             time_budget=time_budget,
-            skipped=skipped,
             reason=reason,
         )
     if text is not None:
@@ -282,7 +285,7 @@ async def _try(
             resolved,
             composition.scanners,
             composition.statuses,
-            skipped,
+            [],
             text,
             direction,
             redactor,
@@ -292,7 +295,7 @@ async def _try(
         resolved,
         composition.scanners,
         composition.statuses,
-        skipped,
+        [],
         tool or "",
         arguments or {},
         redactor,
@@ -321,31 +324,6 @@ def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars
             )
 
 
-def _registry(
-    registry: tuple[ScannerSpec, ...] | None,
-) -> tuple[tuple[ScannerSpec, ...], list[dict[str, Any]]]:
-    from petasos.hermes.scanner_setup import host_registry
-
-    chosen = host_registry(REGISTRY if registry is None else registry)
-    if registry is not None:
-        return chosen, []
-    from petasos.scanners.prompt_guard import would_download
-
-    if not would_download():
-        return chosen, []
-    kept = tuple(spec for spec in chosen if spec.id != "prompt_guard")
-    skipped = [
-        {
-            "id": "prompt_guard",
-            "label": "PromptGuard",
-            "participated": False,
-            "state": "unavailable",
-            "reason": "Its model is not downloaded, and Try it does not download one.",
-        }
-    ]
-    return kept, skipped
-
-
 async def _syntactic_only(
     resolved: Any,
     *,
@@ -357,24 +335,20 @@ async def _syntactic_only(
     protected_paths: Callable[[], Iterable[str]],
     guardrail_surface: Callable[[], GuardrailSurface] | None,
     time_budget: float,
-    skipped: list[dict[str, Any]],
     reason: str,
 ) -> dict[str, Any]:
     # An empty registry still builds the syntactic scanner, inside compose.
     composition = compose(resolved.config, BuildContext(), registry=())
-    notes = list(skipped)
-    for spec in REGISTRY:
-        if any(row["id"] == spec.id for row in notes):
-            continue
-        notes.append(
-            {
-                "id": spec.id,
-                "label": spec.label,
-                "participated": False,
-                "state": "unavailable",
-                "reason": reason,
-            }
-        )
+    notes: list[dict[str, Any]] = [
+        {
+            "id": spec.id,
+            "label": spec.label,
+            "participated": False,
+            "state": "unavailable",
+            "reason": reason,
+        }
+        for spec in REGISTRY
+    ]
     if text is not None:
         return await _text(
             resolved,

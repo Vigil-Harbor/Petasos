@@ -98,8 +98,10 @@ def test_reload_and_a_second_profile_keep_enforcement(installed: Sandbox) -> Non
     assert any(line.startswith("PETASOS_ARMED_RESOLUTION ") for line in named)
 
 
-def test_secrets_come_from_the_env_file(installed: Sandbox) -> None:
-    """The profile env file is the secret store. Plugin settings do not carry it."""
+def test_secrets_written_after_start_are_read_through_hermes(installed: Sandbox) -> None:
+    """Regression for PET-326: a secret saved with Hermes's writer, then popped from
+    the process environment, is still read through Hermes's secret-scope route.
+    Plugin settings do not carry it. Manual sandbox check: PETASOS_HERMES_SANDBOX."""
     result = _invoke(installed, {"action": "secrets"})
     assert result["session_set"] is True
     assert result["hash_key"] == "sandbox-hash"

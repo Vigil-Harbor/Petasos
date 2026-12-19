@@ -343,7 +343,7 @@ def tool_result(_request: dict[str, Any]) -> dict[str, Any]:
 
 
 def secrets(_request: dict[str, Any]) -> dict[str, Any]:
-    """Secrets are read from the profile env file, not from plugin settings."""
+    """Secrets written by Hermes's writer are read through Hermes, not plugin settings."""
     raw = base64.b64encode(b"sandbox-session").decode("ascii")
     config = _import("hermes_cli.config")
     config.save_env_value("PETASOS_SESSION_SECRET", raw)

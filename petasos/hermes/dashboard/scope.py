@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from petasos.hermes.dashboard.errors import ApiError
+from petasos.hermes.host import profile_secrets
 from petasos.hermes.settings import (
     HASH_ENV,
     PLUGIN_ID,
     SESSION_ENV,
     profile_binding,
-    read_profile_env,
+    secret_value,
 )
 
 
@@ -56,7 +57,8 @@ def load_home(home: Path) -> HomeState:
     """Read the active home's settings, switches, and spool location.
 
     A missing file is an empty settings document. An unreadable file is
-    reported and not guessed.
+    reported and not guessed. Secrets are read once, through Hermes's
+    profile secret route; when that route cannot run they are ``unknown``.
     """
     config_path = home / "config.yaml"
     try:
@@ -67,16 +69,17 @@ def load_home(home: Path) -> HomeState:
     stored = settings if isinstance(settings, dict) else {}
     document = _document(config_path)
     enabled, detail = _hermes_switch(document, readable)
-    if _env_unreadable(home):
+    found = profile_secrets(home)
+    if found is None:
         session_state, spool_key, verification = (
             "unknown",
             None,
-            "The profile's .env file cannot be read, so events cannot be checked.",
+            "The secrets could not be checked through Hermes, so events cannot be checked.",
         )
         hash_state = "unknown"
     else:
-        session_state, spool_key, verification = _session(home)
-        hash_state = "set" if read_profile_env(home, HASH_ENV) else "unset"
+        session_state, spool_key, verification = _session(secret_value(found, SESSION_ENV))
+        hash_state = "set" if secret_value(found, HASH_ENV) else "unset"
     spool = home / "petasos-enforcement.jsonl"
     return HomeState(
         home=home,
@@ -139,18 +142,7 @@ def _names(value: object) -> set[str]:
     return {item for item in value if isinstance(item, str)}
 
 
-def _env_unreadable(home: Path) -> bool:
-    try:
-        (home / ".env").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return False
-    except (OSError, UnicodeError):
-        return True
-    return False
-
-
-def _session(home: Path) -> tuple[str, bytes | None, str]:
-    raw = read_profile_env(home, SESSION_ENV)
+def _session(raw: str | None) -> tuple[str, bytes | None, str]:
     if not raw:
         return (
             "unset",

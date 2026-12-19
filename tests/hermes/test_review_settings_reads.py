@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from petasos.cli import main
 from petasos.config import Settings, resolve
-from petasos.hermes.settings import HermesSettings, profile_binding, read_profile_env
+from petasos.hermes.settings import HermesSettings, profile_binding
 from tests.hermes.conftest import write_plugin
 from tests.hermes.test_settings import _Store
 
@@ -36,9 +36,20 @@ def test_config_set_reports_undecodable_profile(
     assert path.read_bytes() == content
 
 
-def test_undecodable_profile_env_is_unreadable(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_bytes(b"PETASOS_HASH_KEY=\xe9\n")
-    assert read_profile_env(tmp_path, "PETASOS_HASH_KEY") is None
+def test_bound_profile_secrets_come_from_hermes_route(tmp_path: Path, secret_scope: Any) -> None:
+    """Regression for PET-326: a named profile's secrets are what Hermes's builder returns."""
+    seen: list[Path] = []
+
+    def build(hermes_home: Path) -> dict[str, str]:
+        seen.append(hermes_home)
+        return {"PETASOS_HASH_KEY": "k"}
+
+    secret_scope.build_profile_secret_scope = build
+    source = HermesSettings(_Store())
+    source.bind_profile(tmp_path)
+    snapshot = source()
+    assert snapshot.secrets.hash_key == "k"
+    assert seen == [tmp_path]
 
 
 @pytest.mark.parametrize("body", [None, "", "model:\n  default: example\n"])

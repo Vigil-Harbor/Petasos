@@ -28,6 +28,24 @@ def identity_redactor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def secret_scope(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Every test reads Hermes secrets through a fake route: ``<home>/.env`` per profile."""
+    from tests.hermes.secret_scope_fake import install_secret_scope
+
+    return install_secret_scope(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _default_token_reader() -> Iterator[None]:
+    """Each test starts and ends with the environment token reader."""
+    from petasos.scanners.credentials import install_token_reader
+
+    install_token_reader(None)
+    yield
+    install_token_reader(None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_account_home(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

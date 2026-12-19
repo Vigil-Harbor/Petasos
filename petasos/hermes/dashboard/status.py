@@ -65,7 +65,7 @@ def status(
                 replace(
                     check,
                     status="warn",
-                    summary="The profile's .env file cannot be read.",
+                    summary="The secrets could not be checked through Hermes.",
                     meaning="The key's presence is unknown; record signatures cannot be checked.",
                 )
                 if check.id in {"session_secret", "hash_key"}
@@ -217,7 +217,9 @@ def record_signing(
 ) -> dict[str, Any]:
     """Whether activity records are signed, and how to start signing them.
 
-    The steps name the profile's env file. No secret value is read or shown.
+    The steps name ``PETASOS_SESSION_SECRET`` and Hermes's settings form.
+    ``env_file`` is a display label for where Hermes keeps it; Petasos does
+    not open that file. No secret value is read or shown.
     """
     # secret_checks owns validation; presence alone cannot mean usable signing.
     # A report without that check cannot vouch for the key, so it is not called signed.
@@ -234,7 +236,8 @@ def record_signing(
         if signed
         else [
             "Make a random value: openssl rand -base64 32",
-            f"Add a line to {env_file}: PETASOS_SESSION_SECRET=<that value>",
+            "Set it as the session secret (PETASOS_SESSION_SECRET) in Hermes's settings "
+            f"form for Petasos. Hermes keeps it in {env_file}.",
             "Restart Hermes (Restart Gateway in the sidebar).",
             "New records are signed from then on. Existing records are unchanged: "
             "unsigned records stay unsigned, and records signed with an earlier key "

@@ -1,8 +1,9 @@
 """Read and write the Hermes plugin settings for the active profile.
 
 The four settings are read on every call. Defaults live in
-``petasos.config.layers``. Secrets are read with Hermes's env-file reader,
-not from ``config.yaml``. Nothing here mutates a container Hermes returned.
+``petasos.config.layers``. Secrets are read through Hermes's secret-scope
+routes, never from a file Petasos opens, and never from ``config.yaml``.
+Nothing here mutates a container Hermes returned.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -24,18 +26,25 @@ from petasos.hermes.host import (
     load_mapping,
     managed_document,
     managed_overlay,
-    read_env,
+    multiplex_active,
+    profile_secrets,
+    read_secret,
     save_env,
     save_plugin_settings,
 )
 from petasos.hermes.invocation import command
+from petasos.scanners.credentials import HF_TOKEN_ENV
 
 PLUGIN_ID = "petasos"
 # The record ``petasos hermes pin`` leaves in the managed file beside its values.
 PIN_RECORD = "petasos_managed_pin"
 SESSION_ENV = "PETASOS_SESSION_SECRET"
 HASH_ENV = "PETASOS_HASH_KEY"
-_SECRET_KEYS = frozenset({"session_secret", "hash_key"})
+# Each secret setting and the env name Hermes stores it under.
+_SECRET_ENV: Mapping[str, str] = MappingProxyType(
+    {"session_secret": SESSION_ENV, "hash_key": HASH_ENV, "hf_token": HF_TOKEN_ENV}
+)
+SECRET_KEYS = frozenset(_SECRET_ENV)
 # How many times the four settings are read while waiting for two passes to agree.
 _READ_PASSES = 4
 _KEYS = ("enabled", "role", "level", "overrides")
@@ -107,27 +116,12 @@ def _secrets_from(session_raw: str | None, hash_raw: str | None) -> tuple[Secret
     return Secrets(session_secret=session, hash_key=hash_raw), invalid
 
 
-def read_profile_env(home: Path, name: str) -> str | None:
-    """One value from ``<home>/.env``. ``None`` when the file or the name is absent."""
-    path = home / ".env"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+def secret_value(secrets: Mapping[str, str] | None, name: str) -> str | None:
+    """One stripped non-empty value from a Hermes secret mapping, or ``None``."""
+    value = None if secrets is None else secrets.get(name)
+    if not isinstance(value, str):
         return None
-    prefix = name + "="
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith("export "):
-            stripped = stripped[len("export ") :]
-        if not stripped.startswith(prefix):
-            continue
-        raw = stripped[len(prefix) :]
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-            raw = raw[1:-1]
-        return raw or None
-    return None
+    return value.strip() or None
 
 
 def _plugin_settings(document: object) -> dict[str, object] | None:
@@ -308,15 +302,23 @@ class HermesSettings:
     ``bind_profile`` points later calls at a profile directory the host named,
     so a profile switch is visible before the process home changes.
 
+    The home Hermes resolves at construction is kept as the fallback for
+    active-profile secrets that ``get_secret`` cannot see. It is never
+    resolved again: under multiplexing a later resolution could follow
+    another profile's home.
+
     Once a stored block has loaded, a read that finds none of the four keys
     is an error snapshot, so the enforcer keeps the last good settings. Only
     a source that has never loaded a block falls back to the defaults.
     """
 
     def __init__(self, ctx: ConfigStore) -> None:
+        from petasos.hermes.home import resolve_hermes_config_path
+
         self._ctx = ctx
         self._profile: Path | None = None
         self._loaded_block = False
+        self._fallback_home = resolve_hermes_config_path().path.parent
 
     def bind_profile(self, home: Path | None) -> None:
         """Read later snapshots from ``home``."""
@@ -341,13 +343,37 @@ class HermesSettings:
             )
 
     def _secret_pair(self, home: Path | None) -> tuple[Secrets, bool]:
+        names = (SESSION_ENV, HASH_ENV)
         if home is not None:
-            session_raw = read_profile_env(home, SESSION_ENV)
-            hash_raw = read_profile_env(home, HASH_ENV)
+            found = profile_secrets(home)
+            session_raw, hash_raw = (secret_value(found, name) for name in names)
         else:
-            session_raw = read_env(SESSION_ENV)
-            hash_raw = read_env(HASH_ENV)
+            session_raw, hash_raw = self._active_secrets(names)
         return _secrets_from(session_raw, hash_raw)
+
+    def _active_secrets(self, names: tuple[str, str]) -> tuple[str | None, str | None]:
+        """``get_secret`` for each name, then the fallback home's mapping on a miss.
+
+        A miss is an unscoped read under multiplexing, or no value while
+        multiplexing is off (a secret written after the process started).
+        The fallback mapping is built at most once per call.
+        """
+        fallback: Mapping[str, str] | None = None
+        built = False
+        values: list[str | None] = []
+        for name in names:
+            try:
+                value = read_secret(name)
+                missed = value is None and not multiplex_active()
+            except Exception:
+                # read_secret raises only Hermes's UnscopedSecretError.
+                value, missed = None, True
+            if missed:
+                if not built:
+                    fallback, built = profile_secrets(self._fallback_home), True
+                value = secret_value(fallback, name)
+            values.append(value)
+        return values[0], values[1]
 
     def _read(self) -> SettingsSnapshot:
         home = self._profile
@@ -401,8 +427,8 @@ def write_settings(
     ``plugin_dir`` is the installed plugin directory. Hermes reads
     ``plugin.yaml`` there. Non-secret keys use the form writer, which rejects
     a value outside the manifest's choices and refuses to put a secret in
-    ``config.yaml``. The two secrets are written to the profile env file
-    under their ``env:`` names.
+    ``config.yaml``. Secrets go to Hermes's env writer under their ``env:``
+    names.
     """
     if not isinstance(values, Mapping):
         raise TypeError("settings must be a mapping")
@@ -411,7 +437,7 @@ def write_settings(
     for key, value in values.items():
         if not isinstance(key, str):
             raise TypeError("a setting name must be text")
-        if key in _SECRET_KEYS:
+        if key in SECRET_KEYS:
             if not isinstance(value, str):
                 raise TypeError(f"{key} must be text")
             secrets[key] = value
@@ -421,8 +447,7 @@ def write_settings(
     if plain:
         save_plugin_settings(plugin_id, plugin_dir, plain)
     for key, value in secrets.items():
-        env_name = SESSION_ENV if key == "session_secret" else HASH_ENV
-        save_env(env_name, value)
+        save_env(_SECRET_ENV[key], value)
 
 
 def effective_plugin_settings(document: object) -> dict[str, object]:

@@ -25,7 +25,6 @@ from petasos.scanners.registry import REGISTRY, BuildContext, compose, spec_for
 def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     pg._reset_for_tests()
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
-    monkeypatch.setenv("HF_TOKEN_PATH", str(tmp_path / "hf" / "token"))
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     monkeypatch.setattr(pg, "_REQUIRED_PACKAGES", ())
     monkeypatch.setenv("HF_TOKEN", "hf_synthetic_no_download")

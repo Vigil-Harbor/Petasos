@@ -248,6 +248,56 @@ def test_interrupted_setup_reuses_complete_files(
     assert any("model.safetensors" in url for _, url, _ in server.requests)
 
 
+def test_saved_token_file_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression for PET-326: a saved Hub login is not a credential for setup."""
+    token_path = Path(os.environ["HF_TOKEN_PATH"])
+    token_path.parent.mkdir(parents=True)
+    token_path.write_text(_TOKEN)
+    (token_path.parent / "token").write_text(_TOKEN)
+    monkeypatch.setattr(getpass, "getpass", lambda *args: pytest.fail("prompted"))
+    result = pm.prepare_prompt_guard(_CONTEXT)
+    assert result.state == "needs_token"
+    # Under Hermes the sentence names Hermes's own HF_TOKEN and the shared provider key.
+    assert "Hermes's HF_TOKEN" in result.sentence
+    assert "Hermes's Hugging Face provider" in result.sentence
+    assert _TOKEN not in result.sentence
+
+
+def test_hub_calls_pass_the_token_explicitly(server: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression for PET-326: whoami and every download get the token string."""
+    import huggingface_hub
+
+    monkeypatch.setenv("HF_TOKEN", _TOKEN)
+    seen: list[object] = []
+    download = huggingface_hub.hf_hub_download
+    whoami = huggingface_hub.HfApi.whoami
+
+    def record_download(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("token"))
+        return download(*args, **kwargs)
+
+    def record_whoami(self: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("token"))
+        return whoami(self, *args, **kwargs)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", record_download)
+    monkeypatch.setattr(huggingface_hub.HfApi, "whoami", record_whoami)
+    result = pm.prepare_prompt_guard(
+        _CONTEXT, files=server.files, endpoint=server.url, validate=lambda path: None
+    )
+    assert result.ready
+    assert seen and all(token == _TOKEN for token in seen)
+
+
+def test_no_token_never_calls_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prepare without a token stops before any Hub call, so it never sends token=False."""
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *a, **k: pytest.fail("hub"))
+    monkeypatch.setattr(huggingface_hub.HfApi, "whoami", lambda *a, **k: pytest.fail("hub"))
+    assert pm.prepare_prompt_guard(_CONTEXT).state == "needs_token"
+
+
 def test_nonterminal_never_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(getpass, "getpass", lambda *args: pytest.fail("prompted"))
     assert pm.prepare_prompt_guard(_CONTEXT).state == "needs_token"
@@ -255,17 +305,13 @@ def test_nonterminal_never_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert pm.prepare_prompt_guard(replace(_CONTEXT, interactive=True)).state == "needs_token"
 
 
-@pytest.mark.parametrize("source", ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "saved", "prompt"])
+@pytest.mark.parametrize("source", ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "prompt"])
 def test_credential_sources_named_without_values(
     server: Hub, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     monkeypatch.delenv("HF_TOKEN")
     if source in {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}:
         monkeypatch.setenv(source, _TOKEN)
-    elif source == "saved":
-        token_path = Path(os.environ["HF_TOKEN_PATH"])
-        token_path.parent.mkdir(parents=True)
-        token_path.write_text(_TOKEN)
     else:
         monkeypatch.setattr(pm, "terminal_attached", lambda: True)
         prompts = []
@@ -283,10 +329,11 @@ def test_credential_sources_named_without_values(
         validate=lambda path: None,
     )
     assert result.state == "token_rejected"
-    assert {"saved": "saved token", "prompt": "entered token"}.get(
-        source, source
-    ) in result.sentence
+    assert ("entered token" if source == "prompt" else "HF_TOKEN token") in result.sentence
     assert _TOKEN not in result.sentence
+    # The rejected sentence explains the token Hermes's provider shares.
+    assert "Hermes's Hugging Face provider" in result.sentence
+    assert "license" in result.sentence
     if source == "prompt":
         assert len(prompts) == 1
         assert server.url in prompts[0]
@@ -384,6 +431,7 @@ def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
+    secret_scope: Any,
 ) -> None:
     import subprocess
 
@@ -402,6 +450,8 @@ def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
         return run(argv, **kwargs)
 
     monkeypatch.setattr("petasos.hermes.scanner_setup.subprocess.run", child)
+    # The child's token is the profile's own HF_TOKEN, read through Hermes.
+    secret_scope.build_profile_secret_scope = lambda hermes_home: {"HF_TOKEN": _TOKEN}
     spec = spec_for("prompt_guard")
     assert spec is not None
     result = prepare_in_runtime(

@@ -839,8 +839,9 @@ or nested shapes, which is why the basic surface is three choices and
 everything else sits behind `overrides`. The two secrets are declared with
 `type: secret` and an explicit `env:` name, so the form stores them in the
 profile's `.env` as `PETASOS_SESSION_SECRET` and `PETASOS_HASH_KEY`. Plugin
-settings calls do not reach `.env`: the adapter reads the two values with
-Hermes's own env-file reader.
+settings calls do not reach `.env`, and Petasos never opens it: the adapter
+reads declared secrets through Hermes's secret-scope route (`get_secret` for
+the active profile, `build_profile_secret_scope` for a named one).
 
 Rules the host imposes:
 
