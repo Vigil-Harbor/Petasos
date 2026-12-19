@@ -196,6 +196,18 @@ def test_prepare_child_never_sends_the_stored_token_to_a_mirror(
     assert envs[-1]["HF_TOKEN"] == "t" and hub.ready
 
 
+def test_token_name_follows_the_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rejection names the variable the active reader reads, not a matching value."""
+    from petasos.scanners import credentials
+
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setenv("HUGGING_FACE_HUB_TOKEN", "same")
+    assert credentials.token_name() == "HUGGING_FACE_HUB_TOKEN"
+    # conftest restores the default reader after each test.
+    credentials.install_token_reader(lambda: "same")
+    assert credentials.token_name() == "HF_TOKEN"
+
+
 def test_hf_token_writes_to_its_own_env_name(monkeypatch: pytest.MonkeyPatch) -> None:
     """8. hf_token goes to HF_TOKEN, never to the hash key."""
     written: list[tuple[str, str]] = []

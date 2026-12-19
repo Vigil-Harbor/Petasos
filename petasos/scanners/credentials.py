@@ -55,6 +55,18 @@ def hf_token() -> str | None:
     return value.strip() or None
 
 
+def token_name() -> str:
+    """The variable :func:`hf_token` reads, for messages about the token.
+
+    ``HUB_TOKEN_ENV`` only when the default reader falls through to it; a host
+    reader, such as Hermes's, reads ``HF_TOKEN``.
+    """
+    fell_through = (
+        not os.environ.get(HF_TOKEN_ENV, "").strip() and os.environ.get(HUB_TOKEN_ENV, "").strip()
+    )
+    return HUB_TOKEN_ENV if _reader is env_token and fell_through else HF_TOKEN_ENV
+
+
 __all__ = [
     "HF_TOKEN_ENV",
     "HF_TOKEN_HELP",
@@ -62,4 +74,5 @@ __all__ = [
     "env_token",
     "hf_token",
     "install_token_reader",
+    "token_name",
 ]

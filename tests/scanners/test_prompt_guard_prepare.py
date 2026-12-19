@@ -447,10 +447,13 @@ def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
 
     def child(argv: list[str], **kwargs: Any) -> Any:
         argv_seen.extend(argv)
+        # The loopback hub is not https://huggingface.co, so the parent withholds
+        # the profile's stored token; this stands in for a token typed for it.
+        assert "HF_TOKEN" not in kwargs["env"]
+        kwargs["env"] = dict(kwargs["env"], HF_TOKEN=_TOKEN)
         return run(argv, **kwargs)
 
     monkeypatch.setattr("petasos.hermes.scanner_setup.subprocess.run", child)
-    # The child's token is the profile's own HF_TOKEN, read through Hermes.
     secret_scope.build_profile_secret_scope = lambda hermes_home: {"HF_TOKEN": _TOKEN}
     spec = spec_for("prompt_guard")
     assert spec is not None
