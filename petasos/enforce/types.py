@@ -172,6 +172,11 @@ def _no_surface() -> GuardrailSurface:
     return GuardrailSurface()
 
 
+def library_retry_command(scanner_id: str) -> str:
+    """The library's repair command for a scanner's model."""
+    return f"petasos scanner prepare {scanner_id}"
+
+
 @dataclass(frozen=True, slots=True)
 class HostInfo:
     """What the host can do, and how the enforcer should ask it.
@@ -186,7 +191,8 @@ class HostInfo:
     ``redactor`` defaults to ``None``: display text is withheld until the host
     supplies a redactor. An explicit pass-through redactor keeps text unchanged.
     ``protected_paths`` is the set of filesystem paths the agent must not
-    modify.
+    modify. ``retry_command`` takes a scanner id and returns the command that
+    repairs that scanner's model; the default is the library's.
     """
 
     host_id: str = "petasos"
@@ -204,6 +210,7 @@ class HostInfo:
     display_path: Callable[[str], str] = _identity_path
     protected_paths: Callable[[], frozenset[str]] = _no_paths
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
+    retry_command: Callable[[str], str] = library_retry_command
 
 
 @dataclass(frozen=True, slots=True)

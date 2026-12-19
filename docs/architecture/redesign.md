@@ -725,8 +725,10 @@ nobody (the default); `command_checker()`, the loaded owner of terminal pipe,
 decode and fetch execution or none; `command_prompt_name` and
 `command_guardian_name`, the host prompt and guardian display names;
 `subagent_hooks`; an optional `redactor` (`None`, the default since 2026-12-03, means redaction is unavailable: text that would be redacted is withheld from records and prompts, and a host that wants it shown passes a redactor, which may return the text unchanged); `display_path`; `protected_paths()`, the filesystem paths the
-agent must not modify; and `guardrail_surface()`, the host's labelled paths and command
-patterns. The guard uses the path set when it is supplied. Callers that supply
+agent must not modify; `guardrail_surface()`, the host's labelled paths and command
+patterns; and `retry_command(scanner_id)`, the command that repairs a scanner's
+model in this host, which a message names when a model is missing or fails its
+hash check (the library default is `petasos scanner prepare <id>`). The guard uses the path set when it is supplied. Callers that supply
 nothing keep the previous discovery. A recognised guardrail change is decided
 before the rest of the ladder and can only make the outcome stricter. Under
 `tools.self_change: never` it is blocked. Under `approve` it is held for a
@@ -990,7 +992,14 @@ the managed directory limits what a pin can fix; see
 - the plugin directory under `<HERMES_HOME>/plugins/`;
 - in the profile's `config.yaml`: `plugins.enabled`, `plugins.disabled`,
   `plugins.entries.petasos`, and `plugins.hook_callback_timeout`;
-- `<HERMES_HOME>/active_profile`, which redirects the CLI.
+- `<HERMES_HOME>/active_profile`, which redirects the CLI;
+- the scanner model folders (Presidio's model directory, PromptGuard's
+  repository folder in the Hugging Face cache and the shared-store files its
+  snapshot links to) and the Python environment the plugin imports from, as
+  package paths and roots;
+- a `pip`, `uv` or `uvx` command other than a read-only one that names that
+  environment in its program word, its `--python` or `-p` value, or the value
+  of a variable assigned on the command.
 
 ### 7.5 Commands
 

@@ -11,6 +11,7 @@ on:
       - "petasos/scanners/presidio.py"
       - "petasos/scanners/presidio_model.py"
       - "petasos/scanners/model_store.py"
+      - "petasos/scanners/model_check.py"
       - "petasos/scanners/prepare.py"
       - "petasos/scanners/registry.py"
       - "petasos/hermes/scanner_setup.py"

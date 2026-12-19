@@ -18,6 +18,7 @@ import pytest
 from petasos.guard import paths
 from petasos.guard.bounds import _SEEN_LIMIT
 from petasos.guard.guardrail import recognize
+from petasos.guard.surface import CommandRule, GuardrailSurface
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
@@ -117,6 +118,16 @@ def test_many_protected_path_uses_in_program_text_cost_linear_time(tmp_path: Pat
 )
 def test_reading_quoted_text_costs_linear_time(tmp_path: Path, make: Callable[[int], str]) -> None:
     assert _assert_linear(tmp_path, make, 300) == [None, None, None]
+
+
+def test_many_nested_commands_do_not_each_pay_for_every_rule(tmp_path: Path) -> None:
+    extra = tuple(CommandRule("plugin", (f"tool{n}", "x"), "a rule") for n in range(20_000))
+    surface = GuardrailSurface(commands=extra)
+    code = "import os\n" + "os.system('ls')\n" * 2_000
+    started = time.perf_counter()
+    hit = recognize("execute_code", {"code": code}, surface=surface, cwd=str(tmp_path))
+    assert hit is None
+    assert time.perf_counter() - started < 5
 
 
 def test_the_path_cache_keeps_a_bounded_size(tmp_path: Path) -> None:

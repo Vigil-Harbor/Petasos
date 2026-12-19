@@ -599,7 +599,7 @@ class TestScanParamsCatchAll:
     async def test_scan_params_exception_returns_unsafe(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """_scan_params catch-all: Pipeline.inspect raising returns ((), True, True)."""
+        """_scan_params catch-all: Pipeline.inspect raising returns ((), True, True, ())."""
         cfg = _cfg()
         pipe = Pipeline(config=cfg)
         tracker = FrequencyTracker(cfg)
@@ -612,6 +612,7 @@ class TestScanParamsCatchAll:
         result = await g.evaluate("read", {"path": "/etc/passwd"}, "s1")
         assert result.param_scan_unsafe is True
         assert result.findings == ()
+        assert result.scanner_faults == ()
 
 
 _GUARD_CLOCK = "petasos.guard.guard.time.monotonic"

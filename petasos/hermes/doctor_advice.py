@@ -13,6 +13,7 @@ from petasos.hermes.doctor_model import Check, Status
 from petasos.hermes.doctor_support import join_reasons, paths_summary
 from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
+from petasos.hermes.scanner_paths import scanner_paths
 from petasos.hermes.scanner_setup import host_registry
 from petasos.scanners.presidio_model import MODEL_MISSING
 from petasos.scanners.prompt_guard import _prerequisite_message
@@ -286,9 +287,12 @@ def guardrail_check(paths: tuple[str, ...], *, mode: str = "approve", minutes: i
 
 
 def current_paths() -> tuple[str, ...]:
-    """Protected paths for the home the caller has already selected."""
+    """Protected paths for the home the caller has already selected, and the scanner folders.
+
+    The scanner folders are the ones this process resolves.
+    """
     try:
-        return tuple(sorted(protected_paths()))
+        return tuple(sorted(protected_paths() | scanner_paths()))
     except Exception:
         return ()
 

@@ -46,7 +46,9 @@ from petasos.hermes.host import (
     rule_always_approved,
     subagent_hooks_available,
 )
+from petasos.hermes.invocation import command, fresh_shell_home
 from petasos.hermes.managed import hook_timeout
+from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
 
 if TYPE_CHECKING:
@@ -354,9 +356,33 @@ def guardrail_surface() -> GuardrailSurface:
     """The command and path surface for the resolved Hermes home.
 
     The live plugin and Try it both call this, so a preview uses the same
-    commands, paths and roots the enforcer uses.
+    commands, paths and roots the enforcer uses. The scanner folders are
+    labelled ``package`` paths and roots, not ``protected_paths()``: a write
+    asks, while reading or running from them adds no session score.
     """
-    return hermes_surface(protected_paths(), guardrail_roots())
+    scanner = scanner_paths()
+    return hermes_surface(
+        protected_paths(),
+        guardrail_roots() | scanner,
+        packages=scanner,
+        environments=environment_folders(),
+    )
+
+
+def retry_command(scanner_id: str) -> str:
+    """The command that repairs ``scanner_id``'s model for the resolved home. Never raises.
+
+    ``--home`` is named when a fresh shell would not reach this home. A home
+    that cannot be resolved gives the command without it.
+    """
+    tail = f"scanner add {scanner_id}"
+    try:
+        # Resolved as the CLI resolves ``--home``, so the command means the
+        # same home from any folder and through any link.
+        home = resolve_hermes_config_path().path.parent.resolve()
+        return command(tail, registered=True, home=fresh_shell_home(home) or False)
+    except Exception:
+        return command(tail, registered=True, home=False)
 
 
 def command_checker() -> str | None:
@@ -399,6 +425,7 @@ def host_info() -> HostInfo:
         display_path=display_path,
         protected_paths=protected_paths,
         guardrail_surface=guardrail_surface,
+        retry_command=retry_command,
     )
 
 

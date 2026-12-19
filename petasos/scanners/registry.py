@@ -127,7 +127,10 @@ class ScannerSpec:
     ``config.scanners``. ``build`` receives that section and the context.
     It runs only when the section's ``enabled`` value is ``auto`` or ``on``.
     ``purpose`` names the check by what it does, for a reader who does not
-    know the product; ``label`` is the product's name.
+    know the product; ``label`` is the product's name. ``packages`` are the
+    distributions whose absence makes the availability probe report the
+    package absent, which under ``enabled: auto`` drops the scanner with no
+    failure; installing or removing one by name is a guardrail command.
     """
 
     id: str
@@ -139,6 +142,7 @@ class ScannerSpec:
     build: Callable[[Any, BuildContext], Scanner]
     purpose: str = ""
     prepare: Callable[[PrepareContext], PrepareResult] | None = None
+    packages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +363,7 @@ REGISTRY: tuple[ScannerSpec, ...] = (
         build=_build_presidio,
         prepare=_prepare_presidio,
         purpose="Personal details check",
+        packages=("presidio-analyzer", "presidio-anonymizer"),
     ),
     ScannerSpec(
         id="prompt_guard",
@@ -370,6 +375,7 @@ REGISTRY: tuple[ScannerSpec, ...] = (
         build=_build_prompt_guard,
         prepare=_prepare_prompt_guard,
         purpose="Reworded instructions check",
+        packages=("torch", "transformers"),
     ),
     ScannerSpec(
         id="semgrep",

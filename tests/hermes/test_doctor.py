@@ -737,3 +737,31 @@ def test_doctor_explains_loaded_tirith(
     monkeypatch.setattr(plugin, "command_checker", lambda: None)
     _, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
     assert "Tirith" not in out
+
+
+def test_verbose_report_lists_the_scanner_folders_and_counts_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.hermes.doctor_support import paths_summary
+    from petasos.hermes.plugin import protected_paths
+    from petasos.hermes.scanner_paths import scanner_paths
+    from petasos.scanners import prompt_guard
+
+    models = tmp_path / "models"
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(models))
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    home = healthy_home(tmp_path, monkeypatch)
+    report = examine(home, home_reason="the home you named with --home")
+    verbose = render_text(report, verbose=True, color=False)
+    plain = render_text(report, verbose=False, color=False)
+    scanner = scanner_paths()
+    repository = prompt_guard.repository_directory()
+    assert str(models.resolve()) in scanner and repository in scanner
+    for path in scanner:
+        assert path in report.protected_paths
+        assert f"- {path}" in verbose
+    count = len(report.protected_paths)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    assert count == len(protected_paths() | scanner)
+    assert paths_summary(report.protected_paths) in plain

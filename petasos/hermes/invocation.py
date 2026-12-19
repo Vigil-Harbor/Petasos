@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Literal
 
+from petasos.hermes.home import resolve_hermes_config_path
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
@@ -44,6 +46,26 @@ def advice_home(home: Path | None) -> Iterator[None]:
         yield
     finally:
         _ADVICE_HOME.reset(token)
+
+
+def fresh_shell_home(target: Path) -> Path | None:
+    """``target``, unless a fresh shell provably reaches that same home.
+
+    A plain command is right only when a new shell, with no ``HERMES_HOME``
+    or override, resolves the same home. A default that cannot be resolved
+    cleanly proves nothing, so the home is returned to be named.
+    """
+    try:
+        default = resolve_hermes_config_path(use_override=False, use_environment=False)
+        if default.warning is None and default.path.is_absolute():
+            current = os.path.normcase(str(target.resolve()))
+            plain = os.path.normcase(str(default.path.parent.resolve()))
+            if current == plain:
+                return None
+    except Exception:
+        # Unresolvable: name the home.
+        pass
+    return target
 
 
 def command(

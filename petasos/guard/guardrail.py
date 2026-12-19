@@ -36,9 +36,15 @@ from typing import TYPE_CHECKING
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE
 from petasos.guard.paths import _match_path, _Owned, _owned
 from petasos.guard.program import _is_code_tool
-from petasos.guard.shell import _command_change, _each_command, _index, _judge_code, _quoted_hit
+from petasos.guard.shell import (
+    _command_change,
+    _each_command,
+    _judge_code,
+    _quoted_hit,
+    _rules_for,
+)
 from petasos.guard.shell_parse import _program, _Simple
-from petasos.guard.surface import GuardrailHit, GuardrailSurface, library_rules, package_roots
+from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -195,7 +201,7 @@ def _first_change(
     windows = os.name == "nt"
     for text, written in _command_texts(params):
         if isinstance(text, tuple):
-            rules = _index(library_rules() + host.commands, host)
+            rules = _rules_for(owned, host)
             commands: list[tuple[_Simple, _Simple | None]] = [(_Simple(text, (), ()), None)]
             hit = _each_command(commands, owned, host, rules, env, work, depth=0)
             if hit is None:

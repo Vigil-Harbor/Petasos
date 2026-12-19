@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
@@ -726,3 +726,95 @@ async def test_a_download_that_ends_in_an_exit_is_a_scan_error(
     assert result.findings == ()
     assert result.error is not None
     assert "petasos scanner prepare presidio" in result.error
+
+
+_POSIX_USER = os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0
+
+
+def _copied_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the prepared model under this test's own model directory."""
+    import shutil
+
+    from petasos.scanners import presidio_model
+
+    source = presidio_model.prepared_model()
+    if source is None:
+        # A model installed as a package is a supported setup, but not this one.
+        if os.environ.get("PETASOS_REQUIRE_PRESIDIO"):
+            pytest.fail("run petasos scanner prepare presidio")
+        pytest.skip("no prepared model; run petasos scanner prepare presidio")
+    root = tmp_path / "models"
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(root))
+    target = root / source.relative_to(source.parent.parent)
+    shutil.copytree(source, target, symlinks=True)
+    assert presidio_model.prepared_model() == target
+    return target
+
+
+def _scan(scanner: PresidioScanner, text: str = "Write to jane.doe@example.com today.") -> Any:
+    return asyncio.run(scanner.scan(text))
+
+
+@requires_presidio
+def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.config.layers import resolve
+    from petasos.hermes.scanner_setup import host_registry
+    from petasos.scanners.model_check import fault_of
+    from petasos.scanners.prepare import PrepareContext
+    from petasos.scanners.presidio_model import MODEL_ALTERED, prepare_presidio
+    from petasos.scanners.registry import REGISTRY, BuildContext, compose, is_registered
+
+    model = _copied_model(tmp_path, monkeypatch)
+    first = PresidioScanner(allow_model_download=False)
+    result = _scan(first)
+    assert result.error is None
+    assert result.findings
+
+    # Altered outside the guard, before the next load. A loaded scanner does
+    # not load again, so the next load is a new instance's.
+    with (model / "meta.json").open("ab") as stream:
+        stream.write(b" ")
+    scanner = PresidioScanner(allow_model_download=False)
+    refused = _scan(scanner)
+    assert refused.error == MODEL_ALTERED
+    fault = fault_of(refused)
+    assert fault is not None and (fault.scanner_id, fault.cause) == ("presidio", "altered")
+    assert scanner.availability() == (False, MODEL_ALTERED, None)
+    composition = compose(resolve({}).config, BuildContext(), registry=host_registry(REGISTRY))
+    status = next(s for s in composition.statuses if s.id == "presidio")
+    assert is_registered(status.state)
+
+    repaired = prepare_presidio(PrepareContext(retry_command="petasos scanner prepare presidio"))
+    assert repaired.ready, repaired.sentence
+    # The report clears with the repair, before any scan has loaded the model.
+    assert scanner.availability() == (True, None, None)
+    after = _scan(scanner)
+    assert after.error is None
+    assert after.findings
+    assert scanner.availability() == (True, None, None)
+
+
+@requires_presidio
+@pytest.mark.skipif(not _POSIX_USER, reason="POSIX permissions as an ordinary user")
+def test_an_unreadable_model_file_is_refused_until_access_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _copied_model(tmp_path, monkeypatch)
+    target = model / "meta.json"
+    before = target.stat()
+    scanner = PresidioScanner(allow_model_download=False)
+    target.chmod(0)
+    try:
+        refused = _scan(scanner)
+        assert refused.error is not None
+        assert not refused.findings
+    finally:
+        target.chmod(0o644)
+    after = target.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    # No setup ran: a read error is not remembered.
+    result = _scan(scanner)
+    assert result.error is None
+    assert result.findings

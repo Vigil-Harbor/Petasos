@@ -15,6 +15,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
+
+    from petasos.scanners.model_check import Signature
 
 from petasos.model import (
     AVAILABILITY_CAUSE_ABSENT,
@@ -157,6 +160,9 @@ class PresidioScanner:
         self._loaded = False
         self._load_error: BaseException | None = None
         self._load_error_retryable: bool = False
+        # A prepared model that failed its hash check, with the signature of
+        # its files then. Live while the files keep that signature; never latched.
+        self._model_failure: tuple[Path, Signature] | None = None
         self._load_lock = threading.Lock()
 
     @property
@@ -191,6 +197,15 @@ class PresidioScanner:
 
             if prepared_model() is None:
                 return (False, MODEL_MISSING, None)
+        failure = self._model_failure
+        if failure is not None and not self._loaded:
+            from petasos.scanners.model_check import signature
+            from petasos.scanners.presidio_model import MODEL_ALTERED
+
+            path, remembered = failure
+            if signature(path) == remembered:
+                # Cause None keeps the scanner registered, so fail_mode applies.
+                return (False, MODEL_ALTERED, None)
         return (True, None, None)
 
     @staticmethod
@@ -233,6 +248,37 @@ class PresidioScanner:
                 raise self._load_error
             self._do_load()
 
+    def _check_model(self, path: Path) -> None:
+        """Refuse a prepared model whose files differ from the shipped digest.
+
+        Runs before spaCy reads the folder. A failure found after reading every
+        file is remembered against the files' signature, so an unchanged
+        folder is not hashed again; a read error is not remembered.
+        """
+        from petasos.scanners.model_check import signature
+        from petasos.scanners.presidio_model import (
+            MODEL_ALTERED,
+            MODEL_MISSING,
+            model_matches,
+            prepared_release,
+        )
+
+        found = prepared_release()
+        if found is None:
+            # The folder went between the two looks.
+            raise RuntimeError(MODEL_MISSING)
+        release = found[1]
+        try:
+            current = signature(path)
+            if self._model_failure != (path, current):
+                if model_matches(path, release):
+                    self._model_failure = None
+                    return
+                self._model_failure = (path, current)
+        except Exception:
+            raise RuntimeError(MODEL_ALTERED if path.is_dir() else MODEL_MISSING) from None
+        raise RuntimeError(MODEL_ALTERED)
+
     def _do_load(self) -> None:
         try:
             from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
@@ -240,6 +286,8 @@ class PresidioScanner:
             model = prepared_model()
             if model is None and not self._allow_model_download:
                 raise RuntimeError(MODEL_MISSING)
+            if model is not None:
+                self._check_model(model)
             from presidio_analyzer import AnalyzerEngine
             from presidio_anonymizer import AnonymizerEngine
 
@@ -277,9 +325,11 @@ class PresidioScanner:
             self._loaded = True
         except Exception as exc:
             from petasos.scanners import _is_missing_package
-            from petasos.scanners.presidio_model import MODEL_MISSING
+            from petasos.scanners.presidio_model import MODEL_ALTERED, MODEL_MISSING
 
-            if str(exc) == MODEL_MISSING:
+            # Neither is kept: the next scan looks again, so a repair takes
+            # effect without a restart.
+            if str(exc) in (MODEL_MISSING, MODEL_ALTERED):
                 raise
             if isinstance(exc, ImportError) and _is_missing_package(exc, set(_REQUIRED_PACKAGES)):
                 self._load_error = exc
@@ -329,9 +379,11 @@ class PresidioScanner:
             )
         except Exception as exc:
             elapsed = (time.perf_counter() - start_time) * 1000
-            from petasos.scanners.presidio_model import MODEL_MISSING
+            from petasos.scanners.presidio_model import MODEL_ALTERED, MODEL_MISSING
 
-            msg = MODEL_MISSING if str(exc) == MODEL_MISSING else self._load_error_message(exc)
+            text = str(exc)
+            known = text in (MODEL_MISSING, MODEL_ALTERED)
+            msg = text if known else self._load_error_message(exc)
             return ScanResult(
                 scanner_name=self.name,
                 findings=(),

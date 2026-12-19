@@ -127,6 +127,9 @@ class GuardrailSurface:
     leaves the library's package files and commands in force, and any
     protected paths the caller passes are still checked. ``programs`` names
     equivalent invocations and the global options that consume a value.
+    ``environments`` are Python environment folders: a ``pip`` or ``uv``
+    command aimed at one that is not read-only changes a guardrail (see
+    ``petasos.guard.environments``).
     """
 
     paths: Mapping[str, frozenset[str]] = field(default_factory=dict)
@@ -136,6 +139,7 @@ class GuardrailSurface:
     env: tuple[EnvRule, ...] = ()
     command_tools: frozenset[str] = field(default_factory=lambda: _COMMAND_TOOLS)
     programs: tuple[CommandProgram, ...] = ()
+    environments: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +151,7 @@ class GuardrailHit:
 
 
 def library_rules() -> tuple[CommandRule, ...]:
-    """Commands that change Petasos itself. They are not host-specific."""
+    """Commands that change Petasos or a scanner's packages."""
     settings = (
         ("petasos", "config", "migrate", "petasos config migrate"),
         ("petasos", "config", "set", "petasos config set"),
@@ -182,23 +186,27 @@ def library_rules() -> tuple[CommandRule, ...]:
     for item in plugin:
         *words, label = item
         rules.append(CommandRule("plugin", tuple(words), label))
-    for program in ("pip", "uv"):
-        pip_words = ("uv", "pip", "uninstall") if program == "uv" else ("pip", "uninstall")
-        install = ("uv", "pip", "install") if program == "uv" else ("pip", "install")
-        rules.append(
-            CommandRule("package", pip_words, " ".join(pip_words) + " petasos", name="petasos")
-        )
-        rules.append(
-            CommandRule("package", install, " ".join(install) + " petasos", name="petasos")
-        )
-    for verbs in (
-        ("uv", "add"),
-        ("uv", "remove"),
-        ("uv", "tool", "install"),
-        ("uv", "tool", "uninstall"),
-        ("uv", "tool", "upgrade"),
-    ):
-        rules.append(CommandRule("package", verbs, " ".join(verbs) + " petasos", name="petasos"))
+    from petasos.scanners.registry import REGISTRY
+
+    names = ("petasos", *(package for spec in REGISTRY for package in spec.packages))
+    for name in names:
+        for program in ("pip", "uv"):
+            pip_words = ("uv", "pip", "uninstall") if program == "uv" else ("pip", "uninstall")
+            install = ("uv", "pip", "install") if program == "uv" else ("pip", "install")
+            rules.append(
+                CommandRule("package", pip_words, " ".join(pip_words) + f" {name}", name=name)
+            )
+            rules.append(
+                CommandRule("package", install, " ".join(install) + f" {name}", name=name)
+            )
+        for verbs in (
+            ("uv", "add"),
+            ("uv", "remove"),
+            ("uv", "tool", "install"),
+            ("uv", "tool", "uninstall"),
+            ("uv", "tool", "upgrade"),
+        ):
+            rules.append(CommandRule("package", verbs, " ".join(verbs) + f" {name}", name=name))
     return tuple(rules)
 
 

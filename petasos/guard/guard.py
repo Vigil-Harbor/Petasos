@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from petasos.guard.surface import GuardrailSurface
     from petasos.hermes.home import HermesConfigResolution
     from petasos.pipeline import Pipeline
+    from petasos.scanners.model_check import ModelFault
     from petasos.session.frequency import FrequencyTracker, SessionState
     from petasos.session.lineage import LineageRegistry
 
@@ -54,6 +55,9 @@ class GuardResult:
     selfmod_finding: ScanFinding | None = None
     guardrail_kind: str | None = None
     guardrail_check_failed: bool = False
+    # Scanners whose prepared model was missing or failed its hash check in
+    # the parameter scan. Not serialised by ``to_dict``.
+    scanner_faults: tuple[ModelFault, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -345,12 +349,17 @@ class ToolCallGuard:
                 scanner_name="tool_guard",
             )
 
+        faults: tuple[ModelFault, ...] = ()
+
         def _finish(result: GuardResult) -> GuardResult:
             """Attach the selfmod fields and record the attempt at whichever exit fires.
 
             A tier3 exit skips the frequency-weight update (the session is already
-            terminated); the alert/audit channel still records the attempt.
+            terminated); the alert/audit channel still records the attempt. The
+            parameter scan's model faults, once it has run, go on every result.
             """
+            if faults:
+                result = replace(result, scanner_faults=faults)
             if check_failed:
                 result = replace(result, guardrail_check_failed=True)
                 if result.allowed and self._config.fail_mode != "open":
@@ -400,7 +409,7 @@ class ToolCallGuard:
                         param_scan_unsafe=False,
                     )
                 )
-            findings, param_scan_unsafe, param_scan_degraded = await self._scan_params(
+            findings, param_scan_unsafe, param_scan_degraded, faults = await self._scan_params(
                 tool_params, session_id
             )
             if self._derive_tier(session_id) == "tier3":
@@ -423,7 +432,7 @@ class ToolCallGuard:
                 )
             )
 
-        findings, param_scan_unsafe, param_scan_degraded = await self._scan_params(
+        findings, param_scan_unsafe, param_scan_degraded, faults = await self._scan_params(
             tool_params, session_id
         )
         # Calls already blocked at tier two retain their recorded decision.

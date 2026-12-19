@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from petasos.model import (
@@ -24,6 +25,13 @@ from petasos.model import (
     ScanFinding,
     ScanResult,
     Severity,
+)
+from petasos.scanners.model_check import (
+    SYSTEM_FILES,
+    ModelFile,
+    Signature,
+    file_matches,
+    signature,
 )
 
 _logger = logging.getLogger(__name__)
@@ -42,12 +50,32 @@ _INFER_WAIT_SECONDS = 8.0
 _INFER_POLL_SECONDS = 0.05
 _LOAD_RETRY_SECONDS = 30.0
 
-_SNAPSHOT_FILES: tuple[str, ...] = (
-    "config.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "model.safetensors",
+# Public revision API, checked 2026-12-09; reproduction in deployment/scanners.md.
+# Setup, the completeness check and the load check all read this one list.
+MODEL_FILES: tuple[ModelFile, ...] = (
+    ModelFile("config.json", 871, "523fd77f2094749c94c3cec5f1230508c54d71d5"),
+    ModelFile("tokenizer_config.json", 19674, "58c511edbc1ccdea19453c3a8ecd838fd42bc917"),
+    ModelFile("special_tokens_map.json", 286, "2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd"),
+    ModelFile(
+        "tokenizer.json",
+        16351353,
+        "3e7e96867c2acdd575f0862c74822e05d1d15b93d9d9a4a2144b1ce83ae3339f",
+    ),
+    ModelFile(
+        "model.safetensors",
+        1115268200,
+        "e72017dbbe89c1232dcbc4a74ce0c389db5b468c42afd05850347b2a8c5f6b09",
+    ),
 )
+# Names a snapshot may hold besides the model's files. Another tool fetching
+# the same revision into the shared cache adds the repository's own files, and
+# no loader reads any of these; their bytes are not checked.
+IGNORED_NAMES: frozenset[str] = SYSTEM_FILES | {
+    "README.md",
+    "LICENSE",
+    "USE_POLICY.md",
+    ".gitattributes",
+}
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _WHITESPACE_RUN = re.compile(r"\s+")
 
@@ -57,6 +85,8 @@ class _LoadFailure:
     message: str
     retry_at: float | None
     """Monotonic time a retry is allowed. ``None`` means latched for the process."""
+    signature: Signature | None = None
+    """A failed hash check: live while the snapshot keeps this signature, never latched."""
 
 
 class _ScanRefused(Exception):
@@ -98,20 +128,25 @@ def _cache_dir() -> str:
     return os.path.join(_hf_home(), "hub")
 
 
+def repository_directory() -> str:
+    """The hub-cache folder this scanner loads from, ``snapshots`` and ``blobs`` both."""
+    return os.path.join(_cache_dir(), f"models--{_MODEL_ID.replace('/', '--')}")
+
+
 def _snapshot_dir() -> str:
-    return os.path.join(
-        _cache_dir(),
-        f"models--{_MODEL_ID.replace('/', '--')}",
-        "snapshots",
-        _MODEL_REVISION,
-    )
+    return os.path.join(repository_directory(), "snapshots", _MODEL_REVISION)
 
 
 def _snapshot_complete() -> bool:
     # A killed download leaves a directory that looks cached, because the hub
     # writes small files first. Keying on the files lets a partial snapshot resume.
     snapshot = _snapshot_dir()
-    return all(os.path.isfile(os.path.join(snapshot, name)) for name in _SNAPSHOT_FILES)
+    return all(os.path.isfile(os.path.join(snapshot, file.name)) for file in MODEL_FILES)
+
+
+def _snapshot_signature() -> Signature:
+    # Every entry, ignored names included, so removing an extra one changes it.
+    return signature(Path(_snapshot_dir()), recursive=False)
 
 
 def _has_token() -> bool:
@@ -146,6 +181,15 @@ def _prerequisite_message(*, allow_model_download: bool = True) -> str:
         f"PromptGuard is installed but its model is missing: revision {_MODEL_REVISION}; "
         f"run {retry}."
     )
+
+
+def _altered_message(*, allow_model_download: bool = True) -> str:
+    retry = (
+        "petasos scanner prepare prompt_guard"
+        if allow_model_download
+        else "hermes petasos scanner add prompt_guard"
+    )
+    return f"PromptGuard's model failed its hash check: revision {_MODEL_REVISION}; run {retry}."
 
 
 def _window(text: str) -> str:
@@ -297,13 +341,51 @@ def _availability(
     if not allow_model_download and not _snapshot_complete():
         return (False, _prerequisite_message(allow_model_download=False), None)
     failure = _LOAD_ERROR
-    if failure is not None and (failure.retry_at is None or time.monotonic() < failure.retry_at):
+    if failure is not None and failure.signature is not None:
+        if _snapshot_signature() == failure.signature:
+            # Cause None keeps the scanner registered, so fail_mode applies.
+            return (False, failure.message, None)
+    elif failure is not None and (failure.retry_at is None or time.monotonic() < failure.retry_at):
         return (False, failure.message, AVAILABILITY_CAUSE_LOAD_FAILED)
     if not _snapshot_complete() and (_offline() or not _has_token()):
         # Installed but unusable, not absent: the registry keeps the scanner
         # registered, so its failure reaches the fail mode instead of vanishing.
         return (False, _prerequisite_message(), None)
     return (True, None, None)
+
+
+def extra_names(folder: Path, files: tuple[ModelFile, ...] | None = None) -> set[str]:
+    """Names in a snapshot that are neither the model's nor ignored. Raises ``OSError``.
+
+    The load check refuses a snapshot that has one, and setup uses the same
+    answer before it reports ready.
+    """
+    expected = {file.name for file in (MODEL_FILES if files is None else files)}
+    with os.scandir(folder) as entries:
+        return {entry.name for entry in entries} - expected - IGNORED_NAMES
+
+
+def _check_snapshot(*, allow_model_download: bool) -> None:
+    """Refuse a snapshot whose files differ from ``MODEL_FILES``, before it is read.
+
+    A difference found after reading the files is remembered against the
+    snapshot's signature. A read error is not remembered. Caller holds
+    ``_LOAD_LOCK``.
+    """
+    global _LOAD_ERROR
+    folder = Path(_snapshot_dir())
+    altered = _altered_message(allow_model_download=allow_model_download)
+    try:
+        current = _snapshot_signature()
+        matches = not extra_names(folder) and all(
+            file_matches(folder / file.name, file) for file in MODEL_FILES
+        )
+    except Exception:
+        missing = _prerequisite_message(allow_model_download=allow_model_download)
+        raise _ScanRefused(altered if folder.is_dir() else missing) from None
+    if not matches:
+        _LOAD_ERROR = _LoadFailure(altered, None, current)
+        raise _ScanRefused(altered)
 
 
 def _ensure_model(*, allow_model_download: bool = True) -> None:
@@ -327,6 +409,8 @@ def _ensure_model(*, allow_model_download: bool = True) -> None:
             raise _ScanRefused(reason or "prompt_guard unavailable")
         _LOAD_STARTED = time.monotonic()
         complete = _snapshot_complete()
+        if complete:
+            _check_snapshot(allow_model_download=allow_model_download)
         try:
             loaded = _load(local_files_only=complete or not allow_model_download)
         except Exception as exc:

@@ -26,10 +26,12 @@ from petasos.guard.tools import NON_INGESTING_TOOLS
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.ingest import scan_ingestion_result
+from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
 
 if TYPE_CHECKING:
     from petasos.enforce.types import ToolCall
+    from petasos.scanners.model_check import ModelFault
 
 logger = logging.getLogger("petasos.enforce")
 
@@ -200,6 +202,7 @@ def transform(
         elif scan.errors:
             cause = "sweep_error"
 
+    faults: tuple[ModelFault, ...] = ()
     if cause is not None:
         failed = (
             sorted({item.scanner_name for item in head.scanner_results if item.error is not None})
@@ -207,6 +210,12 @@ def transform(
             else []
         )
         detail = f" scanners={','.join(failed)}" if failed else ""
+        if cause == "scanner_error" and head is not None:
+            faults = tuple(
+                fault
+                for fault in (fault_of(item) for item in head.scanner_results)
+                if fault is not None
+            )
         try:
             if core.book.ingest_unscanned.due(_cadence_key(call, session_id)):
                 logger.warning(
@@ -247,6 +256,8 @@ def transform(
                 tier="none",
                 logger=logger,
                 emit=core.emit,
+                faults=faults,
+                retry_command=core.host.retry_command,
             )
 
     if scan is None:
@@ -269,6 +280,9 @@ def transform(
         tier=evaluate_tier(exact, engine.config),
         logger=logger,
         emit=core.emit,
+        # A finding supplies the banner, but the scanner still needs repair.
+        faults=faults,
+        retry_command=core.host.retry_command,
     )
 
 

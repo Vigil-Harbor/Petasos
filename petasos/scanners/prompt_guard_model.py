@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import errno
 import getpass
-import hashlib
 import importlib.util
 import logging
 import os
+import shutil
 import sys
 import warnings
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.scanners import prompt_guard as pg
+from petasos.scanners.model_check import ModelFile, file_matches
 from petasos.scanners.model_store import HashMismatch, ModelBusyError, model_lock
 from petasos.scanners.prepare import PrepareContext, PrepareResult, terminal_attached
 
@@ -27,50 +27,9 @@ MODEL_PAGE = f"{_HUB}/{pg._MODEL_ID}"
 TOKEN_PAGE = f"{_HUB}/settings/tokens"
 
 
-@dataclass(frozen=True, slots=True)
-class ModelFile:
-    """Publisher size and git-blob SHA-1 or LFS SHA-256, never a cache ETag."""
-
-    name: str
-    size: int
-    digest: str
-
-
-# Public revision API, checked 2026-12-09; reproduction in deployment/scanners.md.
-FILES = (
-    ModelFile("config.json", 871, "523fd77f2094749c94c3cec5f1230508c54d71d5"),
-    ModelFile("tokenizer_config.json", 19674, "58c511edbc1ccdea19453c3a8ecd838fd42bc917"),
-    ModelFile("special_tokens_map.json", 286, "2c9cb07c8fdeeb5ac3ceafb170592e990b204dcd"),
-    ModelFile(
-        "tokenizer.json",
-        16351353,
-        "3e7e96867c2acdd575f0862c74822e05d1d15b93d9d9a4a2144b1ce83ae3339f",
-    ),
-    ModelFile(
-        "model.safetensors",
-        1115268200,
-        "e72017dbbe89c1232dcbc4a74ce0c389db5b468c42afd05850347b2a8c5f6b09",
-    ),
-)
-
-
 def snapshot_directory() -> Path:
     """Use the same cache and immutable revision as the scanner."""
     return Path(pg._snapshot_dir())
-
-
-def _verified(path: Path, file: ModelFile) -> bool:
-    if path.stat().st_size != file.size:
-        return False
-    with path.open("rb") as stream:
-        if len(file.digest) == 64:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        else:
-            blob = hashlib.sha1(f"blob {file.size}\0".encode(), usedforsecurity=False)
-            while chunk := stream.read(1024 * 1024):
-                blob.update(chunk)
-            digest = blob.hexdigest()
-    return digest == file.digest
 
 
 def _remove_bad_file(path: Path, file: ModelFile) -> None:
@@ -83,9 +42,44 @@ def _remove_bad_file(path: Path, file: ModelFile) -> None:
     blob = snapshot_directory().parent.parent / "blobs" / file.digest
     if blob.is_symlink() or blob.is_file():
         bad = path.resolve() == blob.resolve() or not blob.exists()
-        if bad or not _verified(blob, file):
+        if bad or not file_matches(blob, file):
             blob.unlink()
     path.unlink(missing_ok=True)
+
+
+def _redirected(path: Path) -> bool:
+    """Whether a link below the hub cache leads the snapshot folder elsewhere.
+
+    The cache itself may be a link, for one kept on another disk. The model's
+    folder, ``snapshots`` and the revision folder below it are this model's
+    own; reached through a link they hold someone else's files, and setup
+    deletes nothing there.
+    """
+    cache = Path(pg._cache_dir())
+    try:
+        real, own = path.resolve(), cache.resolve() / path.relative_to(cache)
+        return os.path.normcase(real) != os.path.normcase(own)
+    except (OSError, RuntimeError, ValueError):
+        # Not known to be the model's own folder.
+        return True
+
+
+def _remove_extra_entries(path: Path, files: tuple[ModelFile, ...]) -> None:
+    # The loader hands the whole snapshot folder to the backend, which reads
+    # optional files from it. Remove the entry itself, never a link's target.
+    if not path.is_dir():
+        return
+    names = pg.extra_names(path, files)
+    with os.scandir(path) as entries:
+        extra = [entry for entry in entries if entry.name in names]
+    for entry in extra:
+        junction = getattr(entry, "is_junction", None)
+        if callable(junction) and junction():
+            os.rmdir(entry.path)
+        elif entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(entry.path)
+        else:
+            os.unlink(entry.path)
 
 
 def _prompt(endpoint: str | None) -> str:
@@ -171,10 +165,23 @@ def _failure(
     return PrepareResult(state, f"{detail}; {step} {context.retry_command} again.")
 
 
+def _ready(path: Path, files: tuple[ModelFile, ...], context: PrepareContext) -> PrepareResult:
+    # The files are verified and load. The scanner also refuses extra names, so
+    # ask it, or setup could say ready about a snapshot the next scan refuses.
+    if pg.extra_names(path, files):
+        return _failure(
+            "extra_files",
+            "PromptGuard's model folder holds files that are not part of the model "
+            "(if that folder is a link, remove the link)",
+            context,
+        )
+    return PrepareResult("ready", "PromptGuard's verified model is ready.")
+
+
 def prepare_prompt_guard(
     context: PrepareContext,
     *,
-    files: tuple[ModelFile, ...] = FILES,
+    files: tuple[ModelFile, ...] = pg.MODEL_FILES,
     validate: Callable[[Path], None] = _validate_model,
     endpoint: str | None = None,
 ) -> PrepareResult:
@@ -192,18 +199,29 @@ def prepare_prompt_guard(
             return _failure("not_installed", "Install petasos[prompt-guard] first", context)
         path = snapshot_directory()
         with model_lock(path.parent.parent / ".petasos-prepare.lock"):
+            linked = _redirected(path)
+            if not linked:
+                _remove_extra_entries(path, files)
             missing = []
             for file in files:
                 target = path / file.name
                 if target.is_file():
-                    if _verified(target, file):
+                    if file_matches(target, file):
                         continue
+                    if linked:
+                        return _failure(
+                            "linked_folder",
+                            "PromptGuard's model folder is reached through a link and holds "
+                            "a file that failed verification, which setup will not delete "
+                            "(remove the link)",
+                            context,
+                        )
                     _remove_bad_file(target, file)
                 missing.append(file)
             if not missing:
                 with _private_hub():
                     validate(path)
-                return PrepareResult("ready", "PromptGuard's verified model is ready.")
+                return _ready(path, files, context)
             token, source = _credential(context, endpoint)
             if token is None:
                 return PrepareResult(
@@ -241,11 +259,11 @@ def prepare_prompt_guard(
                             endpoint=endpoint,
                         )
                     )
-                    if not _verified(downloaded, file):
+                    if not file_matches(downloaded, file):
                         _remove_bad_file(downloaded, file)
                         raise HashMismatch
                 validate(path)
-            return PrepareResult("ready", "PromptGuard's verified model is ready.")
+            return _ready(path, files, context)
     except KeyboardInterrupt:
         return _failure(
             "interrupted",

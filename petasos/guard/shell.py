@@ -14,6 +14,7 @@ from petasos.guard.bounds import (
     _TOO_LONG,
     _UNREADABLE,
 )
+from petasos.guard.environments import environment_hit
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -131,6 +132,21 @@ def _index(rules: tuple[CommandRule, ...], surface: GuardrailSurface) -> _Rules:
     )
 
 
+def _rules_for(owned: _Owned, surface: GuardrailSurface) -> _Rules:
+    """The library's and ``surface``'s rules, indexed once for one recognition.
+
+    One text can hold thousands of nested commands, each read through
+    ``_command_change``; building the index for each would make the number of
+    rules count against every one of them.
+    """
+    for known, rules in owned.rules:
+        if known is surface:
+            return rules
+    rules = _index(library_rules() + surface.commands, surface)
+    owned.rules.append((surface, rules))
+    return rules
+
+
 def _command_change(
     text: str,
     owned: _Owned,
@@ -148,7 +164,7 @@ def _command_change(
     consults it. ``depth`` is how deep in other text ``text`` was found
     (see ``_MAX_DEPTH``).
     """
-    rules = _index(library_rules() + surface.commands, surface)
+    rules = _rules_for(owned, surface)
     return _shell_change(
         text, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=True
     )
@@ -584,6 +600,9 @@ def _one_command(
     acted = (prepared[0], *module[1:]) if module else prepared
     hit = _mutation(acted, command.redirects, owned, env, cwd)
     hit = hit or _as_written(written, program, owned, env, cwd)
+    if hit is None:
+        values = [value for _name, value in (*command.assignments, *assignments)]
+        hit = environment_hit(written, values, owned, surface, env, cwd)
     if hit is not None:
         return hit
     if checks_only or depth >= _MAX_DEPTH:

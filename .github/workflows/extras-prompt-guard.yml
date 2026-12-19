@@ -12,6 +12,7 @@ on:
       - "petasos/scanners/prompt_guard_model.py"
       - "petasos/scanners/prepare.py"
       - "petasos/scanners/model_store.py"
+      - "petasos/scanners/model_check.py"
       - "petasos/hermes/scanner_setup.py"
       - "petasos/hermes/scanners_cmd.py"
       - "petasos/hermes/doctor_advice.py"

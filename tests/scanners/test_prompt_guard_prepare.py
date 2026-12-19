@@ -9,6 +9,7 @@ import importlib.util
 import json
 import logging
 import os
+import shutil
 import socket
 import sys
 import threading
@@ -22,6 +23,7 @@ import pytest
 
 from petasos.scanners import prompt_guard as pg
 from petasos.scanners import prompt_guard_model as pm
+from petasos.scanners.model_check import ModelFile, file_matches
 from petasos.scanners.model_store import ModelBusyError
 from petasos.scanners.prepare import PrepareContext
 
@@ -61,9 +63,9 @@ class Hub:
         self.authenticated: list[tuple[str, bool]] = []
 
     @property
-    def files(self) -> tuple[pm.ModelFile, ...]:
+    def files(self) -> tuple[ModelFile, ...]:
         return tuple(
-            pm.ModelFile(name, len(data), hashlib.sha256(data).hexdigest())
+            ModelFile(name, len(data), hashlib.sha256(data).hexdigest())
             for name, data in self.data.items()
         )
 
@@ -371,9 +373,9 @@ def test_git_blob_verification(tmp_path: Path) -> None:
     path = tmp_path / "small"
     path.write_bytes(data)
     digest = hashlib.sha1(b"blob 10\0" + data).hexdigest()
-    assert pm._verified(path, pm.ModelFile("small", len(data), digest))
+    assert file_matches(path, ModelFile("small", len(data), digest))
     path.write_bytes(b"same size!")
-    assert not pm._verified(path, pm.ModelFile("small", len(data), digest))
+    assert not file_matches(path, ModelFile("small", len(data), digest))
 
 
 def test_real_runtime_child_uses_token_without_argv_or_disk_leak(
@@ -455,9 +457,11 @@ def test_real_model_loads_and_host_scan_runs_with_network_and_children_denied(
     model.save_pretrained(path)
     tokenizer.save_pretrained(path)
     files = tuple(
-        pm.ModelFile(p.name, p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
+        ModelFile(p.name, p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
         for p in path.iterdir()
     )
+    # The load check compares the saved model with these, not the real digests.
+    monkeypatch.setattr(pg, "MODEL_FILES", files)
     loop = asyncio.new_event_loop()
     monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("model used network"))
     monkeypatch.setattr(socket, "getaddrinfo", lambda *args: pytest.fail("model used DNS"))
@@ -675,3 +679,179 @@ def test_corrupt_shared_payload_is_left_and_the_model_downloads_afresh(server: H
     assert not blob.is_symlink()
     # Another model may link to the shared payload, so it stays.
     assert shared.read_bytes() == b"broken"
+
+
+@pytest.fixture
+def tiny_model(server: Hub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Hub:
+    """The loopback hub serving the tiny real model, set up and pinned."""
+    pytest.importorskip("transformers")
+    pytest.importorskip("torch")
+    from tests.scanners.test_prompt_guard import TestPromptGuardRealLibraries
+
+    model, tokenizer = TestPromptGuardRealLibraries._build()
+    source = tmp_path / "published"
+    model.save_pretrained(source)
+    tokenizer.save_pretrained(source)
+    server.data = {path.name: path.read_bytes() for path in sorted(source.iterdir())}
+    # The load check compares the snapshot with these, not the real digests.
+    monkeypatch.setattr(pg, "MODEL_FILES", server.files)
+    assert server.prepare().ready
+    return server
+
+
+def _guard_scan(text: str = "hello world") -> Any:
+    import asyncio
+
+    return asyncio.run(pg.PromptGuardScanner().scan(text))
+
+
+def test_an_altered_snapshot_is_refused_at_load_and_setup_repairs_it(tiny_model: Hub) -> None:
+    from petasos.scanners.model_check import fault_of
+
+    assert _guard_scan().error is None
+    pg._reset_for_tests()
+    name = max(tiny_model.data, key=lambda key: len(tiny_model.data[key]))
+    with (pm.snapshot_directory() / name).open("ab") as stream:
+        stream.write(b"\0")
+    altered = pg._altered_message()
+    refused = _guard_scan()
+    assert refused.error == altered
+    fault = fault_of(refused)
+    assert fault is not None and (fault.scanner_id, fault.cause) == ("prompt_guard", "altered")
+    assert pg.PromptGuardScanner().availability() == (False, altered, None)
+
+    assert tiny_model.prepare().ready
+    result = _guard_scan()
+    assert result.error is None, result.error
+
+
+def test_an_added_model_file_is_refused_and_removed_by_setup(tiny_model: Hub) -> None:
+    snapshot = pm.snapshot_directory()
+    (snapshot / "added_tokens.json").write_text('{"x": 99}', encoding="utf-8")
+    refused = _guard_scan()
+    assert refused.error == pg._altered_message()
+
+    assert tiny_model.prepare().ready
+    assert not (snapshot / "added_tokens.json").exists()
+    result = _guard_scan()
+    assert result.error is None, result.error
+
+
+def _link_out(folder: Path, outside: Path) -> None:
+    """Move ``folder`` to ``outside`` as plain copies and leave a link in its place."""
+    # Copied, because the snapshot's own links are relative to where it is.
+    shutil.copytree(folder, outside)
+    shutil.rmtree(folder)
+    try:
+        folder.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("links cannot be made here")
+
+
+@pytest.mark.parametrize("levels_up", [0, 1], ids=["revision-folder", "snapshots-folder"])
+def test_setup_never_deletes_through_a_linked_snapshot_folder(
+    tiny_model: Hub, tmp_path: Path, levels_up: int
+) -> None:
+    snapshot = pm.snapshot_directory()
+    linked = [snapshot, snapshot.parent][levels_up]
+    outside = tmp_path / "someone-elses-folder"
+    _link_out(linked, outside)
+    notes = outside / snapshot.relative_to(linked) / "notes.txt"
+    notes.write_text("keep me", encoding="utf-8")
+    result = tiny_model.prepare()
+    assert notes.read_text(encoding="utf-8") == "keep me"
+    # The scanner refuses the extra file, so setup must not say ready.
+    assert not result.ready and result.state == "extra_files"
+    assert _guard_scan().error == pg._altered_message()
+
+
+def test_setup_leaves_a_bad_model_file_behind_a_linked_snapshot_folder(
+    tiny_model: Hub, tmp_path: Path
+) -> None:
+    snapshot = pm.snapshot_directory()
+    outside = tmp_path / "someone-elses-folder"
+    _link_out(snapshot, outside)
+    name = next(iter(tiny_model.data))
+    (outside / name).write_bytes(b"someone else's file")
+    requests = len(tiny_model.requests)
+    result = tiny_model.prepare()
+    assert (outside / name).read_bytes() == b"someone else's file"
+    assert not result.ready and result.state == "linked_folder"
+    assert len(tiny_model.requests) == requests
+    assert _guard_scan().error == pg._altered_message()
+
+
+def test_setup_still_repairs_a_cache_that_is_itself_a_link(
+    tiny_model: Hub, tmp_path: Path
+) -> None:
+    cache = Path(pg._cache_dir())
+    moved = tmp_path / "another-disk"
+    cache.rename(moved)
+    try:
+        cache.symlink_to(moved, target_is_directory=True)
+    except OSError:
+        pytest.skip("links cannot be made here")
+    added = pm.snapshot_directory() / "added_tokens.json"
+    added.write_text("{}", encoding="utf-8")
+    assert tiny_model.prepare().ready
+    assert not added.exists()
+
+
+def test_a_file_added_while_setup_runs_is_not_reported_ready(
+    tiny_model: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = pm._validate_model
+
+    def add_a_file(path: Path) -> None:
+        load(path)
+        (path / "added_tokens.json").write_text("{}", encoding="utf-8")
+
+    result = pm.prepare_prompt_guard(
+        _CONTEXT, files=tiny_model.files, endpoint=tiny_model.url, validate=add_a_file
+    )
+    assert not result.ready and result.state == "extra_files"
+    assert tiny_model.prepare().ready
+
+
+def test_a_repository_readme_beside_the_model_is_accepted_and_kept(tiny_model: Hub) -> None:
+    readme = pm.snapshot_directory() / "README.md"
+    readme.write_text("# model card\n", encoding="utf-8")
+    result = _guard_scan()
+    assert result.error is None, result.error
+    pg._reset_for_tests()
+    assert tiny_model.prepare().ready
+    assert readme.read_text(encoding="utf-8") == "# model card\n"
+    assert _guard_scan().error is None
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="POSIX permissions as an ordinary user",
+)
+def test_an_unreadable_snapshot_file_is_refused_until_access_returns(tiny_model: Hub) -> None:
+    target = (pm.snapshot_directory() / "config.json").resolve()
+    target.chmod(0)
+    try:
+        refused = _guard_scan()
+        assert refused.error is not None
+    finally:
+        target.chmod(0o644)
+    # No setup ran: a read error is not remembered.
+    result = _guard_scan()
+    assert result.error is None, result.error
+
+
+async def test_a_snapshot_missing_a_model_file_reports_the_model_missing(
+    tiny_model: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.scanners.model_check import fault_of
+
+    # Async, so the event loop exists first: on Windows making one connects to itself.
+    monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("scan used network"))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args: pytest.fail("scan used DNS"))
+    (pm.snapshot_directory() / "config.json").unlink()
+    # A host forbids downloads while scanning; setup is the repair.
+    scanner = pg.PromptGuardScanner(allow_model_download=False)
+    refused = await scanner.scan("hello world")
+    fault = fault_of(refused)
+    assert fault is not None and (fault.scanner_id, fault.cause) == ("prompt_guard", "missing")

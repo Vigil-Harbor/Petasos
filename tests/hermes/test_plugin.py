@@ -7,6 +7,8 @@ import sys
 import types
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from petasos.enforce import Allow, Approve, Block, Enforcer
 from petasos.hermes import plugin as plugin_mod
 from petasos.hermes.plugin import close, directive, host_info, register
@@ -14,8 +16,6 @@ from petasos.hermes.plugin import close, directive, host_info, register
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
-
-    import pytest
 
     from petasos.enforce.types import ToolCall
 
@@ -578,3 +578,60 @@ def test_outer_only_host_passes_the_resolved_call_to_enforcement(
         "turn",
         "call",
     )
+
+
+def test_retry_command_names_the_home_only_when_a_fresh_shell_would_miss_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from petasos.hermes.home import resolve_hermes_config_path
+
+    default = resolve_hermes_config_path(use_override=False, use_environment=False).path.parent
+    monkeypatch.setenv("HERMES_HOME", str(default))
+    plain = host_info().retry_command("presidio")
+    assert plain == "hermes petasos scanner add presidio"
+
+    other = tmp_path / "agent-home"
+    other.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(other))
+    named = host_info().retry_command("prompt_guard")
+    assert named.startswith("hermes petasos scanner add prompt_guard --home ")
+    assert str(other) in named
+
+
+def test_retry_command_names_a_relative_home_absolutely(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path.resolve()
+    home = folder / "relative-home"
+    home.mkdir()
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("HERMES_HOME", "relative-home")
+    assert str(home) in plugin_mod.retry_command("presidio")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows steps up before following a link")
+def test_retry_command_names_the_home_a_link_leads_to(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path.resolve()
+    home = folder / "elsewhere" / "home"
+    (folder / "elsewhere" / "deep").mkdir(parents=True)
+    home.mkdir()
+    (folder / "base").mkdir()
+    try:
+        (folder / "base" / "link").symlink_to(folder / "elsewhere" / "deep")
+    except OSError:
+        pytest.skip("links cannot be made here")
+    # The system follows the link before it steps up, so this is elsewhere/home.
+    monkeypatch.setenv("HERMES_HOME", str(folder / "base" / "link" / ".." / "home"))
+    assert str(home) in plugin_mod.retry_command("presidio")
+
+
+def test_retry_command_without_a_home_still_names_the_hermes_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unresolvable(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("home cannot be resolved")
+
+    monkeypatch.setattr(plugin_mod, "resolve_hermes_config_path", unresolvable)
+    assert plugin_mod.retry_command("presidio") == "hermes petasos scanner add presidio"
