@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 HF_TOKEN_ENV = "HF_TOKEN"
+HUB_TOKEN_ENV = "HUGGING_FACE_HUB_TOKEN"
 HF_TOKEN_HELP = (
     "Optional. The same HF_TOKEN as Hermes's Hugging Face provider, so setting or "
     "clearing it here changes that provider key too. Petasos uses it only to "
@@ -26,7 +27,7 @@ HF_TOKEN_HELP = (
 
 def env_token() -> str | None:
     """The token from the environment, or ``None``."""
-    for name in (HF_TOKEN_ENV, "HUGGING_FACE_HUB_TOKEN"):
+    for name in (HF_TOKEN_ENV, HUB_TOKEN_ENV):
         value = os.environ.get(name, "").strip()
         if value:
             return value
@@ -54,4 +55,11 @@ def hf_token() -> str | None:
     return value.strip() or None
 
 
-__all__ = ["HF_TOKEN_ENV", "HF_TOKEN_HELP", "env_token", "hf_token", "install_token_reader"]
+__all__ = [
+    "HF_TOKEN_ENV",
+    "HF_TOKEN_HELP",
+    "HUB_TOKEN_ENV",
+    "env_token",
+    "hf_token",
+    "install_token_reader",
+]

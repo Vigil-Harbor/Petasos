@@ -160,6 +160,42 @@ def test_prepare_child_gets_only_the_named_profiles_token(
     assert seen == [other, other]
 
 
+@pytest.mark.parametrize("endpoint", ["http://mirror.example", "https://mirror.example/"])
+def test_prepare_child_never_sends_the_stored_token_to_a_mirror(
+    tmp_path: Path, secret_scope: Any, monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    """The stored HF_TOKEN goes only to the Hub; a mirror gets a sentence instead."""
+    import json
+    import subprocess
+
+    from petasos.hermes.environment import Runtime
+    from petasos.hermes.scanner_setup import prepare_in_runtime
+    from petasos.scanners.registry import spec_for
+
+    secret_scope.build_profile_secret_scope = _builder({str(tmp_path): {"HF_TOKEN": "t"}}, [])
+    monkeypatch.setattr(
+        "petasos.hermes.scanner_setup.runtime_python", lambda home: Runtime(tmp_path / "py")
+    )
+    envs: list[dict[str, str]] = []
+
+    def child(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        envs.append(dict(kwargs["env"]))
+        state = "ready" if "HF_TOKEN" in kwargs["env"] else "needs_token"
+        return subprocess.CompletedProcess(
+            argv, 0 if state == "ready" else 2, json.dumps({"state": state, "sentence": "x"})
+        )
+
+    monkeypatch.setattr("petasos.hermes.scanner_setup.subprocess.run", child)
+    spec = spec_for("prompt_guard")
+    assert spec is not None
+    result = prepare_in_runtime(tmp_path, spec, env={"HF_ENDPOINT": endpoint})
+    assert "HF_TOKEN" not in envs[-1]
+    assert result.state == "needs_token"
+    assert "mirror.example" in result.sentence and "unset HF_ENDPOINT" in result.sentence
+    hub = prepare_in_runtime(tmp_path, spec, env={"HF_ENDPOINT": "https://huggingface.co/"})
+    assert envs[-1]["HF_TOKEN"] == "t" and hub.ready
+
+
 def test_hf_token_writes_to_its_own_env_name(monkeypatch: pytest.MonkeyPatch) -> None:
     """8. hf_token goes to HF_TOKEN, never to the hash key."""
     written: list[tuple[str, str]] = []

@@ -256,8 +256,9 @@ def test_runtime_prepare_uses_new_python_and_environment(
         assert argv[1:7] == ["-I", "-m", "petasos", "scanner", "prepare", "presidio"]
         assert "profile-private-token" not in argv
         env = kwargs["env"]
-        # The profile's own HF_TOKEN, read through Hermes; the caller's token names are dropped.
-        assert isinstance(env, dict) and env["HF_TOKEN"] == "profile-private-token"
+        # Presidio downloads nothing from the Hub: no token name reaches it, neither
+        # the caller's nor the profile's.
+        assert isinstance(env, dict) and "HF_TOKEN" not in env
         assert "HUGGING_FACE_HUB_TOKEN" not in env
         return subprocess.CompletedProcess(
             argv, 0, json.dumps({"state": "ready", "sentence": "Presidio is ready."})

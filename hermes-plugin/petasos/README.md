@@ -18,7 +18,7 @@ Open the Petasos tab in Hermes's dashboard and choose the agent's job and the st
 
 ### Network calls to third-party services
 
-- `hermes petasos scanner add prompt_guard` downloads Meta's gated PromptGuard model from Hugging Face, using your Hugging Face token.
+- `hermes petasos scanner add prompt_guard` downloads Meta's gated PromptGuard model from Hugging Face, using your Hugging Face token. The token Hermes stores is sent only to `https://huggingface.co`, never to an `HF_ENDPOINT` mirror.
 - `hermes petasos scanner add presidio` downloads a verified spaCy English model from the spaCy project's releases on GitHub.
 - Scans under Hermes never download a model.
 
@@ -36,7 +36,7 @@ Open the Petasos tab in Hermes's dashboard and choose the agent's job and the st
 
 ### Long-running background processes
 
-- The plugin starts one thread that loads the checks and one thread that runs them, inside the Hermes process. They stop when Hermes stops.
+- Inside the Hermes process the plugin starts one thread that loads the checks (`petasos-init`), one that checks tool calls (`petasos-async`) and, the first time a tool result is scanned, one that scans results (`petasos-ingest`). The last two stay until Hermes stops.
 - Semgrep's engine runs only outside Hermes. Under Hermes, Petasos refuses to turn Semgrep on.
 
 ### Stored credentials

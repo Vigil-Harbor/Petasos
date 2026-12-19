@@ -12,8 +12,10 @@ from petasos.hermes.environment import runtime_python
 from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import secret_value
-from petasos.scanners.credentials import HF_TOKEN_ENV
+from petasos.scanners.credentials import HF_TOKEN_ENV, HUB_TOKEN_ENV
 from petasos.scanners.prepare import PrepareResult
+
+_HUB = "https://huggingface.co"
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -41,10 +43,11 @@ def prepare_in_runtime(
 ) -> PrepareResult:
     """Run setup in the newly committed Python; stdin and stderr retain the terminal.
 
-    The child's Hugging Face token is ``home``'s own ``HF_TOKEN``, read through
-    Hermes, or none. Token names inherited from this process are removed, so
-    one profile's token never reaches another profile's setup. The result
-    contains no process output other than the setup sentence.
+    PromptGuard's child gets ``home``'s own ``HF_TOKEN``, read through Hermes,
+    when ``HF_ENDPOINT`` is unset or the Hub; other children get none. Token
+    names inherited from this process are removed, so one profile's token never
+    reaches another profile's setup. The result contains no process output
+    other than the setup sentence.
     """
     retry = command(f"scanner add {spec.id}", home=home)
     if spec.prepare is None:
@@ -57,11 +60,19 @@ def prepare_in_runtime(
     child_env = dict(os.environ if env is None else env)
     child_env.pop("PYTHONPATH", None)
     child_env["PYTHONNOUSERSITE"] = "1"
-    for name in (HF_TOKEN_ENV, "HUGGING_FACE_HUB_TOKEN"):
+    for name in (HF_TOKEN_ENV, HUB_TOKEN_ENV):
         child_env.pop(name, None)
-    token = secret_value(profile_secrets(home), HF_TOKEN_ENV)
-    if token is not None:
-        child_env[HF_TOKEN_ENV] = token
+    # Only PromptGuard downloads, and the stored token goes only to the Hub
+    # itself. For a mirror in HF_ENDPOINT, the child's prompt names the mirror
+    # before a token is typed.
+    endpoint = child_env.get("HF_ENDPOINT", "").strip().rstrip("/")
+    withheld = False
+    if spec.id == "prompt_guard":
+        token = secret_value(profile_secrets(home), HF_TOKEN_ENV)
+        if token is not None and endpoint in ("", _HUB):
+            child_env[HF_TOKEN_ENV] = token
+        else:
+            withheld = token is not None
     try:
         result = subprocess.run(
             [
@@ -91,6 +102,13 @@ def prepare_in_runtime(
             and len(sentence.splitlines()) == 1
             and result.returncode == (0 if state == "ready" else 2)
         ):
+            if withheld and state == "needs_token":
+                sentence = (
+                    f"Petasos did not send Hermes's {HF_TOKEN_ENV} to HF_ENDPOINT "
+                    f"({ascii(endpoint)[1:-1]}), which is not Hugging Face; unset "
+                    f"HF_ENDPOINT, or run {retry} in a terminal and enter a token for "
+                    "that address."
+                )
             return PrepareResult(state, sentence)
     except KeyboardInterrupt:
         return PrepareResult(

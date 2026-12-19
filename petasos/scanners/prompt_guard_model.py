@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.scanners import prompt_guard as pg
-from petasos.scanners.credentials import HF_TOKEN_ENV, hf_token
+from petasos.scanners.credentials import HF_TOKEN_ENV, HUB_TOKEN_ENV, hf_token
 from petasos.scanners.model_check import ModelFile, file_matches
 from petasos.scanners.model_store import HashMismatch, ModelBusyError, model_lock
 from petasos.scanners.prepare import PrepareContext, PrepareResult, terminal_attached
@@ -103,7 +103,13 @@ def _prompt(endpoint: str | None) -> str:
 def _credential(context: PrepareContext, endpoint: str | None = None) -> tuple[str | None, str]:
     # A saved Hub login is never read: the token comes from the seam or the prompt.
     if value := hf_token():
-        return value, f"the {HF_TOKEN_ENV} token"
+        # Name the variable the value came from; a host reader (Hermes) reads HF_TOKEN.
+        name = HF_TOKEN_ENV
+        if os.environ.get(HF_TOKEN_ENV, "").strip() != value and (
+            os.environ.get(HUB_TOKEN_ENV, "").strip() == value
+        ):
+            name = HUB_TOKEN_ENV
+        return value, f"the {name} token"
     if context.interactive and terminal_attached():
         # getpass's fallback can echo. Refuse it before it reads any input.
         with warnings.catch_warnings():

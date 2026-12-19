@@ -154,14 +154,19 @@ cached, which was observed on 2026-12-09 as a lookup of the Hub's host during a
 scan with a complete cache. A load by path makes no request.
 
 A complete verified snapshot needs no token, prompt or network request.
-Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`, then the
-Hub's saved token (`HF_TOKEN_PATH`, otherwise `$HF_HOME/token`). With none of
-those, it asks once through `getpass` only if stdin is a terminal; it refuses
-getpass's echoing fallback. The Hub client sends the token to the address in
-`HF_ENDPOINT`, for a mirror or a private hub; when that is not
-`https://huggingface.co`, the prompt names it. Under Hermes the child inherits stdin and stderr,
-so the prompt runs where the download runs. No parent prompt or credential
-transfer is needed. A supplied token is passed explicitly to the Hub API and
+Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`. It never
+reads the Hub's saved login. With neither, it asks once through `getpass` only
+if stdin is a terminal; it refuses getpass's echoing fallback. The Hub client
+sends the token to the address in `HF_ENDPOINT`, for a mirror or a private hub;
+when that is not `https://huggingface.co`, the prompt names it.
+
+Under Hermes the setup child gets only the selected profile's `HF_TOKEN`, read
+through Hermes; token names exported in the calling shell are removed. The
+token is given only to PromptGuard's child, and only when `HF_ENDPOINT` is
+unset or `https://huggingface.co`. For any other address the stored token is
+withheld and setup says so; in a terminal you can type a token for that
+address at the prompt. The child inherits stdin and stderr, so the prompt runs
+where the download runs. A supplied token is passed explicitly to the Hub API and
 downloader, never to login or a persistence API. Token rejection names its
 source. Hub/HTTP logging and output are suppressed while handling credentials,
 including debug diagnostics and hostile error bodies; hf-xet and the legacy

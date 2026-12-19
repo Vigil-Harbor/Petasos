@@ -329,7 +329,7 @@ def test_credential_sources_named_without_values(
         validate=lambda path: None,
     )
     assert result.state == "token_rejected"
-    assert ("entered token" if source == "prompt" else "HF_TOKEN token") in result.sentence
+    assert ("entered token" if source == "prompt" else f"the {source} token") in result.sentence
     assert _TOKEN not in result.sentence
     # The rejected sentence explains the token Hermes's provider shares.
     assert "Hermes's Hugging Face provider" in result.sentence
