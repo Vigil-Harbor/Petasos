@@ -8,8 +8,9 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - PromptGuard now has explicit, verified model preparation through
   `petasos scanner prepare prompt_guard` and Hermes's `scanner add prompt_guard`.
-  Setup uses the shared Hub cache and a token from the environment, saved Hub
-  credentials, or one no-echo terminal prompt, without saving a supplied token.
+  Setup uses the shared Hub cache and a token from the environment (under
+  Hermes, Hermes's own `HF_TOKEN`) or one no-echo terminal prompt, without
+  saving a supplied token.
   Failures name the missing step and retry command; completed files survive a
   retry. Hermes scans never download PromptGuard weights, and doctor and Checks
   report an installed scanner with a missing model and the add command to fix it.
@@ -20,6 +21,15 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   from the null device is no longer taken for one. When `HF_ENDPOINT` points
   somewhere other than Hugging Face, the prompt names the address the token
   will be sent to.
+
+- The Hermes plugin directory has a README covering what Petasos does, how to
+  install it, and the network calls, outside reads, child processes,
+  background threads and stored credentials it involves.
+- The plugin manifest declares the optional secret `hf_token` (`HF_TOKEN`).
+  It is Hermes's own Hugging Face provider key, so Hermes's settings form can
+  set it, and setting or clearing it there changes that provider key too.
+  Petasos uses it only to download PromptGuard's gated model. Petasos's own
+  settings page refuses to write it.
 
 - `petasos scanner prepare <name>` runs a scanner's explicit setup step, with
   resumable, verified English-model downloads for Presidio. `PETASOS_MODEL_DIR`
@@ -246,6 +256,15 @@ Found by an outside review of the redesign before release.
 
 ### Changed
 
+- Petasos no longer opens a profile's `.env` file or the Hugging Face
+  saved-token file. Under Hermes, secrets are read through Hermes's
+  secret-scope route; when that route is unavailable, the dashboard shows the
+  secrets as not known and doctor warns that the check could not run, instead
+  of reporting them unset. Every Hugging Face download passes its token
+  explicitly, or none, so a saved Hub login is never used. A library user who
+  only ran `hf auth login` must set `HF_TOKEN` or paste the token at the
+  prompt. Try it no longer leaves PromptGuard out when its model is missing:
+  as on the live hook, the check is unavailable and the failure policy decides.
 - The `presidio` extra requires presidio-analyzer and presidio-anonymizer
   2.2.353 or newer. Earlier releases were accepted by the old bound but the
   scanner could not load with them.

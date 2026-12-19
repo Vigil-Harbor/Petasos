@@ -81,23 +81,20 @@ def test_trial_protects_the_same_profile_files_as_the_gateway(
     assert not (tmp_path / name).exists()
 
 
-@pytest.mark.parametrize("name", ["config.yaml", ".env"])
 @pytest.mark.parametrize("shared_readers_guarded", [False, True])
 def test_undecodable_profile_is_reported_without_internal_errors(
     client: TestClient,
     tmp_path: Path,
-    name: str,
     monkeypatch: pytest.MonkeyPatch,
     shared_readers_guarded: bool,
 ) -> None:
     if shared_readers_guarded:
-        from petasos.hermes import doctor_report, doctor_settings
+        from petasos.hermes import doctor_report
         from petasos.hermes.dashboard import scope
         from petasos.hermes.doctor_support import read_config
-        from petasos.hermes.settings import profile_binding, read_profile_env
+        from petasos.hermes.settings import profile_binding
 
         binding = profile_binding
-        env = read_profile_env
         config = read_config
 
         def safe_binding(path: Path) -> Any:
@@ -106,12 +103,6 @@ def test_undecodable_profile_is_reported_without_internal_errors(
             except UnicodeError:
                 return "broken", None
 
-        def safe_env(home: Path, key: str) -> str | None:
-            try:
-                return env(home, key)
-            except UnicodeError:
-                return None
-
         def safe_config(path: Path) -> Any:
             try:
                 return config(path)
@@ -119,28 +110,40 @@ def test_undecodable_profile_is_reported_without_internal_errors(
                 return None, "broken"
 
         monkeypatch.setattr(scope, "profile_binding", safe_binding)
-        monkeypatch.setattr(scope, "read_profile_env", safe_env)
         monkeypatch.setattr(doctor_report, "read_config", safe_config)
-        monkeypatch.setattr(doctor_settings, "read_profile_env", safe_env)
-    (tmp_path / name).write_bytes(b"\xff\xfe")
+    (tmp_path / "config.yaml").write_bytes(b"\xff\xfe")
     state = load_home(tmp_path)
-    if name == "config.yaml":
-        assert state.readable is False
-    else:
-        assert state.spool_key is None
-        assert "cannot" in state.verification.lower()
-        assert state.secrets["session_secret"] == "unknown"
+    assert state.readable is False
     for path in ("/status", "/settings", "/activity"):
         response = client.get(path)
         assert response.status_code < 500
         if response.status_code >= 400:
             assert response.json()["error"]["code"] == "unreadable"
-        elif path == "/status" and name == ".env":
-            assert response.json()["secrets"]["session_secret"] == "unknown"
-            assert response.json()["record_signing"]["signed"] is False
     assert client.get("/activity").status_code == 200
-    if name == ".env":
-        assert client.get("/settings").status_code == 200
+
+
+def test_an_unavailable_secret_route_is_unknown_not_unset(
+    client: TestClient, tmp_path: Path, secret_scope: Any
+) -> None:
+    """Regression for PET-326: secrets Hermes could not answer for are unknown, not unset."""
+
+    def unavailable(hermes_home: object) -> dict[str, str]:
+        raise RuntimeError("route unavailable")
+
+    secret_scope.build_profile_secret_scope = unavailable
+    state = load_home(tmp_path)
+    assert state.spool_key is None
+    assert "through hermes" in state.verification.lower()
+    assert state.secrets == {"session_secret": "unknown", "hash_key": "unknown"}
+    status = client.get("/status").json()
+    assert status["secrets"] == {"session_secret": "unknown", "hash_key": "unknown"}
+    assert status["record_signing"]["signed"] is False
+    checks = {check["id"]: check for check in status["doctor"]["checks"]}
+    for key in ("session_secret", "hash_key"):
+        assert checks[key]["status"] == "warn"
+        assert "through Hermes" in checks[key]["summary"]
+    settings = client.get("/settings").json()
+    assert settings["secrets"] == {"session_secret": "unknown", "hash_key": "unknown"}
 
 
 @pytest.mark.parametrize("after_write", [False, True])

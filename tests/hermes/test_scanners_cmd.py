@@ -254,9 +254,11 @@ def test_runtime_prepare_uses_new_python_and_environment(
     def child(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert argv[0] == str(python)
         assert argv[1:7] == ["-I", "-m", "petasos", "scanner", "prepare", "presidio"]
-        assert "future-private-token" not in argv
+        assert "profile-private-token" not in argv
         env = kwargs["env"]
-        assert isinstance(env, dict) and env["HF_TOKEN"] == "future-private-token"
+        # The profile's own HF_TOKEN, read through Hermes; the caller's token names are dropped.
+        assert isinstance(env, dict) and env["HF_TOKEN"] == "profile-private-token"
+        assert "HUGGING_FACE_HUB_TOKEN" not in env
         return subprocess.CompletedProcess(
             argv, 0, json.dumps({"state": "ready", "sentence": "Presidio is ready."})
         )
@@ -264,4 +266,6 @@ def test_runtime_prepare_uses_new_python_and_environment(
     monkeypatch.setattr("petasos.hermes.scanner_setup.subprocess.run", child)
     spec = spec_for("presidio")
     assert spec is not None
-    assert prepare_in_runtime(tmp_path, spec, env={"HF_TOKEN": "future-private-token"}).ready
+    (tmp_path / ".env").write_text("HF_TOKEN=profile-private-token\n", encoding="utf-8")
+    caller = {"HF_TOKEN": "caller-token", "HUGGING_FACE_HUB_TOKEN": "caller-token"}
+    assert prepare_in_runtime(tmp_path, spec, env=caller).ready

@@ -40,6 +40,7 @@ from petasos.hermes.host import (
     approval_policy_command,
     approve_directive_available,
     command_judge,
+    hermes_token,
     load_redactor,
     managed_config_path,
     resolve_tool_call,
@@ -50,6 +51,7 @@ from petasos.hermes.invocation import command, fresh_shell_home
 from petasos.hermes.managed import hook_timeout
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
+from petasos.scanners.credentials import install_token_reader
 
 if TYPE_CHECKING:
     from petasos.enforce.decisions import Decision
@@ -516,6 +518,8 @@ def register(ctx: PluginContext) -> None:
     copy. A call after Hermes has unloaded those hooks binds them again and
     does not build another enforcer.
     """
+    # Scanners below this layer read the Hugging Face token through Hermes.
+    install_token_reader(hermes_token)
     key = _home_key(ctx)
     created = False
     attached = False

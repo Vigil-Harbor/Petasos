@@ -10,6 +10,8 @@ on:
       - "petasos/scanners/prompt_guard.py"
       - "petasos/scanners/registry.py"
       - "petasos/scanners/prompt_guard_model.py"
+      - "petasos/scanners/credentials.py"
+      - "petasos/hermes/plugin.py"
       - "petasos/scanners/prepare.py"
       - "petasos/scanners/model_store.py"
       - "petasos/scanners/model_check.py"

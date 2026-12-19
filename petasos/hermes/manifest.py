@@ -16,6 +16,7 @@ from petasos.config.layers import LEVEL_NAMES, ROLE_NAMES, SETTING_HELP
 from petasos.config.secrets import HASH_KEY_HELP, SESSION_SECRET_HELP
 from petasos.hermes.plugin import HOOKS
 from petasos.hermes.settings import HASH_ENV, PLUGIN_ID, SESSION_ENV
+from petasos.scanners.credentials import HF_TOKEN_ENV, HF_TOKEN_HELP
 
 DESCRIPTION = "Content security for Hermes agent tool calls and tool results."
 MIN_HERMES = ">=0.23.1"
@@ -95,6 +96,10 @@ def render_manifest() -> str:
             "    type: secret",
             f"    env: {HASH_ENV}",
             f"    description: {_quote(HASH_KEY_HELP)}",
+            "  hf_token:",
+            "    type: secret",
+            f"    env: {HF_TOKEN_ENV}",
+            f"    description: {_quote(HF_TOKEN_HELP)}",
             "",
         ]
     )

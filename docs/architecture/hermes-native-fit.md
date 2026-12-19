@@ -127,7 +127,9 @@ Stable, in the plugin contract or the public import list
 - `agent.redact.redact_sensitive_text` only. The rest of `agent.redact` is
   not on the list.
 - `hermes_constants.get_hermes_home` and `hermes_cli.config` as a module
-  (the env-file reader the redesign already uses).
+  (the env-file writer the redesign already uses). Declared secrets are read
+  through `agent.secret_scope` (`get_secret` and `build_profile_secret_scope`),
+  not the env-file reader.
 - Dashboard manifest keys in `website/docs/user-guide/features/extending-the-dashboard.md`:
   `tab`, `slots`, `entry`, `css`, `api`. Routes mount at `/api/plugins/<name>/`.
 - Desktop `HermesPlugin` and the contribution areas in

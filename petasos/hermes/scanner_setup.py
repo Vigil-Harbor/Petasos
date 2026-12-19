@@ -9,7 +9,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from petasos.hermes.environment import runtime_python
+from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
+from petasos.hermes.settings import secret_value
+from petasos.scanners.credentials import HF_TOKEN_ENV
 from petasos.scanners.prepare import PrepareResult
 
 if TYPE_CHECKING:
@@ -38,8 +41,10 @@ def prepare_in_runtime(
 ) -> PrepareResult:
     """Run setup in the newly committed Python; stdin and stderr retain the terminal.
 
-    An explicit environment seam allows a future credential to reach only this
-    child. The result contains no process output other than the setup sentence.
+    The child's Hugging Face token is ``home``'s own ``HF_TOKEN``, read through
+    Hermes, or none. Token names inherited from this process are removed, so
+    one profile's token never reaches another profile's setup. The result
+    contains no process output other than the setup sentence.
     """
     retry = command(f"scanner add {spec.id}", home=home)
     if spec.prepare is None:
@@ -52,6 +57,11 @@ def prepare_in_runtime(
     child_env = dict(os.environ if env is None else env)
     child_env.pop("PYTHONPATH", None)
     child_env["PYTHONNOUSERSITE"] = "1"
+    for name in (HF_TOKEN_ENV, "HUGGING_FACE_HUB_TOKEN"):
+        child_env.pop(name, None)
+    token = secret_value(profile_secrets(home), HF_TOKEN_ENV)
+    if token is not None:
+        child_env[HF_TOKEN_ENV] = token
     try:
         result = subprocess.run(
             [

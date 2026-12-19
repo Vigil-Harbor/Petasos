@@ -26,6 +26,7 @@ from petasos.model import (
     ScanResult,
     Severity,
 )
+from petasos.scanners.credentials import hf_token
 from petasos.scanners.model_check import (
     SYSTEM_FILES,
     ModelFile,
@@ -150,18 +151,7 @@ def _snapshot_signature() -> Signature:
 
 
 def _has_token() -> bool:
-    if os.environ.get("HF_TOKEN", "").strip():
-        return True
-    if os.environ.get("HUGGING_FACE_HUB_TOKEN", "").strip():
-        return True
-    token_path = os.environ.get("HF_TOKEN_PATH", "") or os.path.join(_hf_home(), "token")
-    try:
-        if os.path.isfile(token_path):
-            with open(token_path, encoding="utf-8") as f:
-                return bool(f.read().strip())
-    except Exception:
-        return False
-    return False
+    return hf_token() is not None
 
 
 def _offline() -> bool:
@@ -287,12 +277,17 @@ def _load(*, local_files_only: bool) -> tuple[Any, Any]:
     if local_files_only:
         # The snapshot directory itself, not the repository id: by id, newer hub
         # clients make a metadata request even when every file is cached.
-        source, where = _snapshot_dir(), {}
+        source, where = _snapshot_dir(), {"token": False}
         if not os.path.isdir(source):
             raise FileNotFoundError("the PromptGuard snapshot is not in the cache")
     else:
         source = _MODEL_ID
-        where = {"revision": _MODEL_REVISION, "cache_dir": _cache_dir()}
+        # False, not None: None lets the hub fall back to a saved login.
+        where = {
+            "revision": _MODEL_REVISION,
+            "cache_dir": _cache_dir(),
+            "token": hf_token() or False,
+        }
     # use_safetensors: no pickle file is ever loaded.
     model = AutoModelForSequenceClassification.from_pretrained(
         source, local_files_only=local_files_only, use_safetensors=True, **where
@@ -300,28 +295,6 @@ def _load(*, local_files_only: bool) -> tuple[Any, Any]:
     tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=local_files_only, **where)
     model.eval()
     return model, tokenizer
-
-
-def would_download() -> bool:
-    """Return whether model loading could require a download.
-
-    This conservative check ignores cached load failures, so callers that must
-    avoid downloads remain protected if a retry cooldown expires before scanning.
-    It imports no backend and uses no network. Loaded or cached weights, offline
-    mode, a missing token, or a missing package return False.
-    """
-    if _MODEL is not None or _snapshot_complete():
-        return False
-    if _offline() or not _has_token():
-        return False
-    for pkg in _REQUIRED_PACKAGES:
-        try:
-            spec = importlib.util.find_spec(pkg)
-        except Exception:
-            return False
-        if spec is None or spec.origin is None:
-            return False
-    return True
 
 
 def _availability(

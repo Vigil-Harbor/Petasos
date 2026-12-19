@@ -246,8 +246,10 @@ def read_settings(
 ) -> dict[str, Any]:
     """The settings screen for one stored document.
 
-    ``secrets`` maps ``session_secret`` and ``hash_key`` to ``set`` or
-    ``unset``. The values themselves are not accepted. ``managed`` is the set
+    ``secrets`` maps ``session_secret`` and ``hash_key`` to ``set``, ``unset``,
+    or ``unknown`` (could not be checked through Hermes), passed through
+    unchanged. The values themselves are not accepted. The Hugging Face token
+    is Hermes's own key and is not a row here. ``managed`` is the set
     of keys Hermes's managed config pins, or None when it cannot be read.
     ``chosen`` names which of the job and the strictness the document itself
     holds; ``stored`` fills the default for the other.

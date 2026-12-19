@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.scanners import prompt_guard as pg
+from petasos.scanners.credentials import HF_TOKEN_ENV, hf_token
 from petasos.scanners.model_check import ModelFile, file_matches
 from petasos.scanners.model_store import HashMismatch, ModelBusyError, model_lock
 from petasos.scanners.prepare import PrepareContext, PrepareResult, terminal_attached
@@ -25,6 +26,12 @@ if TYPE_CHECKING:
 _HUB = "https://huggingface.co"
 MODEL_PAGE = f"{_HUB}/{pg._MODEL_ID}"
 TOKEN_PAGE = f"{_HUB}/settings/tokens"
+# Hermes's Hugging Face provider uses the same key, so one token serves both.
+_SHARED = "the same token as Hermes's Hugging Face provider"
+_NEEDS = (
+    f"Under Hermes the token is {HF_TOKEN_ENV}, {_SHARED}; it needs read access to "
+    "PromptGuard's gated model, and its account must have accepted the model's license"
+)
 
 
 def snapshot_directory() -> Path:
@@ -94,17 +101,9 @@ def _prompt(endpoint: str | None) -> str:
 
 
 def _credential(context: PrepareContext, endpoint: str | None = None) -> tuple[str | None, str]:
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
-        if value := os.environ.get(name, "").strip():
-            return value, name
-    token_path = os.environ.get("HF_TOKEN_PATH") or os.path.join(pg._hf_home(), "token")
-    try:
-        value = Path(token_path).expanduser().read_text(encoding="utf-8").strip()
-        if value:
-            return value, "the saved token"
-    except (OSError, UnicodeError):
-        # No saved token, or one that cannot be read: ask instead.
-        pass
+    # A saved Hub login is never read: the token comes from the seam or the prompt.
+    if value := hf_token():
+        return value, f"the {HF_TOKEN_ENV} token"
     if context.interactive and terminal_attached():
         # getpass's fallback can echo. Refuse it before it reads any input.
         with warnings.catch_warnings():
@@ -226,9 +225,10 @@ def prepare_prompt_guard(
             if token is None:
                 return PrepareResult(
                     "needs_token",
-                    "PromptGuard's model download needs a Hugging Face token; create a read "
-                    f"token at {TOKEN_PAGE}, then run {context.retry_command} in a terminal, "
-                    "which asks for it, or with HF_TOKEN set.",
+                    "PromptGuard's model download needs a Hugging Face read token; create one "
+                    f"at {TOKEN_PAGE}. Under Hermes, set Hermes's {HF_TOKEN_ENV}, {_SHARED}; "
+                    f"outside Hermes, set {HF_TOKEN_ENV}. Then run {context.retry_command} "
+                    "again, or run it in a terminal, which asks for the token.",
                 )
             if pg._offline():
                 return _failure(
@@ -311,7 +311,8 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
         return _failure(
             "terms_required",
             "The token's account has no access to PromptGuard's model yet (submit Meta's "
-            "access form on the model page; a submitted request may still await approval)",
+            "access form on the model page; a submitted request may still await approval). "
+            f"{_NEEDS}",
             context,
             MODEL_PAGE,
         )
@@ -325,7 +326,7 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
     ):
         return _failure(
             "token_rejected",
-            f"Hugging Face rejected {source} (replace it with a read token)",
+            f"Hugging Face rejected {source} (replace it with a read token). {_NEEDS}",
             context,
             TOKEN_PAGE,
         )

@@ -40,3 +40,36 @@ def test_generated_versions_and_wheel_range_follow_the_package(
     project = tomllib.loads(render_plugin_project())["project"]
     assert manifest["version"] == project["version"] == "7.8.9"
     assert project["dependencies"] == ["petasos>=7.8,<7.9"]
+
+
+def test_manifest_declares_hermes_hf_token_as_an_optional_secret() -> None:
+    """Regression for PET-326: hf_token is Hermes's own HF_TOKEN, in config_schema only."""
+    manifest = yaml.safe_load(render_manifest())
+    declared = manifest["config_schema"]["hf_token"]
+    assert declared["type"] == "secret"
+    assert declared["env"] == "HF_TOKEN"
+    assert "Hermes's Hugging Face provider" in declared["description"]
+    assert "requires_env" not in manifest
+    assert "optional_env" not in manifest
+
+
+def test_plugin_readme_discloses_and_quotes_no_attack() -> None:
+    """Regression for PET-326: the rule 13 disclosures, and no text the scanner flags."""
+    import asyncio
+
+    from petasos.scanners.minimal import MinimalScanner
+
+    text = (_PLUGIN / "README.md").read_text(encoding="utf-8")
+    for heading in (
+        "Network calls to third-party services",
+        "Reads outside the plugin's own data",
+        "Shell commands",
+        "Long-running background processes",
+        "Stored credentials",
+    ):
+        assert f"### {heading}" in text
+    assert "\u2014" not in text
+    scanner = MinimalScanner()
+    for direction in ("inbound", "outbound"):
+        result = asyncio.run(scanner.scan(text, direction=direction))
+        assert result.findings == (), result.findings
