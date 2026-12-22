@@ -7,10 +7,17 @@ module returns ``None``; callers treat that as "this fact is unavailable".
 from __future__ import annotations
 
 import importlib
+import logging
 import os
-from typing import Protocol, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _MODES = frozenset({"off", "smart", "manual"})
@@ -34,11 +41,17 @@ class _Approval(Protocol):
 
 
 class _Config(Protocol):
-    def get_env_value(self, name: str) -> str | None: ...
-
     def save_env_value(self, name: str, value: str) -> None: ...
 
     def load_config(self) -> dict[str, object]: ...
+
+
+class _SecretScope(Protocol):
+    def get_secret(self, name: str) -> object: ...
+
+    def build_profile_secret_scope(self, hermes_home: Path) -> object: ...
+
+    def is_multiplex_active(self) -> object: ...
 
 
 class _PluginSettings(Protocol):
@@ -375,18 +388,74 @@ def rule_always_approved(rule_key: str) -> bool:
     return bool(module.is_approved("", "plugin_rule:" + rule_key))
 
 
-def read_env(name: str) -> str | None:
-    """The profile env value, via Hermes's reader. ``None`` when it is absent."""
-    module = _config()
+def _secret_scope() -> _SecretScope | None:
+    module = load_module("agent.secret_scope")
+    if module is None:
+        return None
+    return cast("_SecretScope", module)
+
+
+def read_secret(name: str) -> str | None:
+    """The active profile's declared secret, via Hermes's ``get_secret``.
+
+    A stripped non-empty value, or ``None``. Hermes's ``UnscopedSecretError``
+    (multiplexing on, no scope bound) is raised for the caller to handle. Any
+    other failure is ``None``.
+    """
+    module = _secret_scope()
     if module is None:
         return None
     try:
-        value = module.get_env_value(name)
+        value = module.get_secret(name)
+    except Exception as exc:
+        unscoped = getattr(module, "UnscopedSecretError", None)
+        if isinstance(unscoped, type) and isinstance(exc, unscoped):
+            raise
+        logger.debug("Hermes secret read failed (%s)", type(exc).__name__)
+        return None
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def profile_secrets(home: Path) -> Mapping[str, str] | None:
+    """A named profile's secrets, via Hermes's ``build_profile_secret_scope``.
+
+    ``None`` means the route could not run, so nothing could be checked. A
+    mapping, possibly empty, means Hermes answered.
+    """
+    module = _secret_scope()
+    if module is None:
+        return None
+    try:
+        found = module.build_profile_secret_scope(home)
+    except Exception as exc:
+        logger.debug("Hermes profile secret read failed (%s)", type(exc).__name__)
+        return None
+    if not isinstance(found, Mapping):
+        return None
+    return {key: value for key, value in found.items() if isinstance(value, str)}
+
+
+def hermes_token() -> str | None:
+    """The token reader a Hermes process installs: Hermes's own ``HF_TOKEN`` only.
+
+    ``HUGGING_FACE_HUB_TOKEN`` is not declared in the manifest, so it is not read.
+    """
+    from petasos.scanners.credentials import HF_TOKEN_ENV
+
+    return read_secret(HF_TOKEN_ENV)
+
+
+def multiplex_active() -> bool:
+    """Whether Hermes is serving more than one profile from this process."""
+    module = _secret_scope()
+    if module is None:
+        return False
+    try:
+        return module.is_multiplex_active() is True
     except Exception:
-        return None
-    if not isinstance(value, str) or value.strip() == "":
-        return None
-    return value
+        return False
 
 
 def save_env(name: str, value: str) -> None:

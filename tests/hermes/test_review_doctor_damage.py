@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 @pytest.mark.parametrize(
     ("relative", "check_id"),
     [
+        # No ``.env`` case: Petasos does not open it; Hermes decodes it (PET-326).
         ("config.yaml", "settings"),
-        (".env", "session_secret"),
         ("plugins/petasos/pyproject.toml", "plugin_files"),
         ("plugins/petasos/__init__.py", "plugin_files"),
         ("plugins/petasos/plugin.yaml", "plugin_manifest"),

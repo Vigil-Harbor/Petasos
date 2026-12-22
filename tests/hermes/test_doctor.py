@@ -301,7 +301,7 @@ def test_hash_key_is_required_when_hiding_uses_a_hash(
     assert code == 1
     assert "hash key is not set" in out
     assert "PETASOS_HASH_KEY" in out
-    assert str(home / ".env") in out
+    assert "settings form" in out
 
 
 def test_unavailable_scanner_is_named(

@@ -38,6 +38,7 @@ _ISOLATED_ENV = (
 _HOST_MODULES = (
     "agent",
     "agent.redact",
+    "agent.secret_scope",
     "hermes_cli",
     "hermes_cli.config",
     "hermes_cli.plugins",
@@ -70,8 +71,10 @@ class _LogCapture(logging.Handler):
 class _Ctx:
     """The Hermes context methods ``register`` calls, over an in-memory store."""
 
-    def __init__(self, *, subagent: bool) -> None:
+    def __init__(self, *, subagent: bool, home: Path) -> None:
         self.subagent = subagent
+        # Hermes keeps the home a manager was built for on the manager.
+        self._manager = types.SimpleNamespace(home_path=home)
         self.values: dict[str, Any] = {}
         self.hooks: dict[str, list[Any]] = {}
         self.broken = False
@@ -239,7 +242,7 @@ class _Runner:
         self.config_path = self.home / "config.yaml"
         self.spool_path = self.home / "petasos-enforcement.jsonl"
         self.host = _host_view(scenario)
-        self.ctx = _Ctx(subagent=bool(self.host["subagent_hooks"]))
+        self.ctx = _Ctx(subagent=bool(self.host["subagent_hooks"]), home=self.home)
         self.homes: list[str] = []
         self.configs: list[str] = []
         self._offset = 0
@@ -324,18 +327,18 @@ class _Runner:
         cli = types.ModuleType("hermes_cli")
         cli.plugins = plugins  # type: ignore[attr-defined]
         config = types.ModuleType("hermes_cli.config")
-
-        def get_env_value(name: str) -> str | None:
-            value = self._env.get(name)
-            return value if value else None
-
-        config.get_env_value = get_env_value  # type: ignore[attr-defined]
         config.load_config = lambda: {"approvals": {"mode": "smart"}}  # type: ignore[attr-defined]
         config.save_env_value = lambda name, value: self._env.__setitem__(name, value)  # type: ignore[attr-defined]
         cli.config = config  # type: ignore[attr-defined]
         sys.modules["hermes_cli"] = cli
         sys.modules["hermes_cli.plugins"] = plugins
         sys.modules["hermes_cli.config"] = config
+        # Hermes's secret-scope route over the scenario's env: one profile, no multiplexing.
+        scope = types.ModuleType("agent.secret_scope")
+        scope.get_secret = lambda name, default=None: self._env.get(name) or default  # type: ignore[attr-defined]
+        scope.build_profile_secret_scope = lambda hermes_home: dict(self._env)  # type: ignore[attr-defined]
+        scope.is_multiplex_active = lambda: False  # type: ignore[attr-defined]
+        sys.modules["agent.secret_scope"] = scope
 
         always = {f"plugin_rule:{rule}" for rule in self.host["always_approved"]}
         approval = types.ModuleType("tools.approval")

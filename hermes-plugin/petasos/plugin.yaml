@@ -46,3 +46,7 @@ config_schema:
     type: secret
     env: PETASOS_HASH_KEY
     description: "Key for hash-mode anonymization. The profile env file holds it, not config."
+  hf_token:
+    type: secret
+    env: HF_TOKEN
+    description: "Optional. The same HF_TOKEN as Hermes's Hugging Face provider, so setting or clearing it here changes that provider key too. Petasos uses it only to download PromptGuard's gated model."

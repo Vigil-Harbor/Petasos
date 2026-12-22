@@ -1113,7 +1113,7 @@ function Settings(props) {
           !props.detailsCurrent
             ? "The current signing state could not be confirmed. Check the protection state again."
             : sessionSecret !== "set" && sessionSecret !== "unset"
-              ? "Not known. The profile's secrets could not be read."
+              ? "Not known. The secrets could not be checked through Hermes."
               : sessionSecret === "unset"
                 ? "Not set. Activity records are not signed."
                 : props.status.record_signing && props.status.record_signing.signed
@@ -1122,10 +1122,10 @@ function Settings(props) {
                   ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
                   : "Set. Petasos has not confirmed whether it can sign new activity records.",
         ],
-        ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The profile’s secrets could not be read."],
+        ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The secrets could not be checked through Hermes."],
       ],
     }),
-    h("p", { className: "petasos-help" }, "The session secret and hash key live in the profile's .env file and are never shown here."),
+    h("p", { className: "petasos-help" }, "Hermes holds the session secret and hash key. Set them in Hermes's settings form for Petasos. They are never shown here."),
     overrideCount && !lockedAll
       ? h(
           "div",

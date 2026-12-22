@@ -25,13 +25,11 @@ from petasos.hermes.dashboard.catalog import (
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.values import copy_tree, has_path, hermes_merge, without_path
 from petasos.hermes.dashboard.words import saved_effect
-from petasos.hermes.settings import pinned_refusal, pinned_settings
+from petasos.hermes.settings import SECRET_KEYS, pinned_refusal, pinned_settings
 
 logger = logging.getLogger("petasos.hermes.dashboard")
 
 Writer = Callable[[Mapping[str, object], Path], None]
-
-_SECRET_KEYS = frozenset({"session_secret", "hash_key"})
 
 
 def save_settings(
@@ -196,12 +194,19 @@ def _refuse_semgrep(before: Any, after: Any) -> None:
 
 
 def _reject_secrets(candidate: Mapping[str, Any]) -> None:
-    found = sorted(key for key in candidate if key in _SECRET_KEYS)
+    found = sorted(key for key in candidate if key in SECRET_KEYS)
+    if "hf_token" in found:
+        raise ApiError(
+            "secret",
+            "The Hugging Face token is Hermes's HF_TOKEN, the key of Hermes's Hugging Face "
+            "provider. Set it in Hermes, not on this page.",
+            path="hf_token",
+        )
     if found:
         raise ApiError(
             "secret",
-            "The session secret and the hash key live in the profile's .env file, "
-            "and cannot be set from this page.",
+            "The session secret and the hash key are set in Hermes's settings form for "
+            "Petasos, and cannot be set from this page.",
             path=found[0],
         )
 

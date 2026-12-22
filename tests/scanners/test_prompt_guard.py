@@ -402,12 +402,19 @@ class TestPromptGuardAvailability:
         monkeypatch.setenv("HF_HUB_OFFLINE", "0")
         assert pg.PromptGuardScanner().availability() == (True, None, None)
 
-    def test_token_file_counts(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def test_saved_token_file_is_ignored(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Regression for PET-326: a saved Hub token file is not a credential."""
         _fake_packages(monkeypatch)
         token = tmp_path / "token-file"
         token.write_text("hf_x\n", encoding="utf-8")
         monkeypatch.setenv("HF_TOKEN_PATH", str(token))
-        assert pg.PromptGuardScanner().availability() == (True, None, None)
+        (tmp_path / "hf").mkdir(exist_ok=True)
+        (tmp_path / "hf" / "token").write_text("hf_x\n", encoding="utf-8")
+        assert pg._has_token() is False
+        ok, _reason, cause = pg.PromptGuardScanner().availability()
+        assert (ok, cause) == (False, None)
 
     async def test_no_token_and_no_snapshot_reads_no_stdin(
         self, monkeypatch: pytest.MonkeyPatch
@@ -751,16 +758,22 @@ class TestPromptGuardSharing:
         monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
 
         # A load that may download names the pinned revision and the cache.
+        # With no token it passes token=False, so a saved Hub login is not used.
         pg._load(local_files_only=False)
         cache = str(tmp_path / "hf" / "hub")
         common: dict[str, Any] = {
             "revision": pg._MODEL_REVISION,
             "cache_dir": cache,
             "local_files_only": False,
+            "token": False,
         }
         assert recorded["model"] == ((pg._MODEL_ID,), {**common, "use_safetensors": True})
         assert recorded["tokenizer"] == ((pg._MODEL_ID,), common)
         assert _Model.evaluated is True
+        monkeypatch.setenv("HF_TOKEN", "hf_x")
+        pg._load(local_files_only=False)
+        assert recorded["model"][1]["token"] == "hf_x"
+        assert recorded["tokenizer"][1]["token"] == "hf_x"
 
         # A local-only load reads the snapshot directory and never names the
         # repository, so the hub client has nothing to look up.
@@ -769,7 +782,7 @@ class TestPromptGuardSharing:
         snapshot = _snapshot_dir(tmp_path / "hf" / "hub")
         snapshot.mkdir(parents=True)
         pg._load(local_files_only=True)
-        local = {"local_files_only": True}
+        local = {"local_files_only": True, "token": False}
         assert recorded["model"] == ((str(snapshot),), {**local, "use_safetensors": True})
         assert recorded["tokenizer"] == ((str(snapshot),), local)
 

@@ -152,17 +152,40 @@ def test_a_slow_scanner_does_not_hold_the_request() -> None:
     assert "no decision" in body["message"]
 
 
-def test_weights_that_are_not_cached_are_not_downloaded(monkeypatch: Any) -> None:
-    """PromptGuard is left out, with a reason, when a scan would download weights."""
+def test_an_incomplete_model_is_unavailable_and_the_fail_mode_decides(
+    monkeypatch: Any,
+) -> None:
+    """Regression for PET-326: Try it keeps PromptGuard, as the live hook does.
 
-    def _refuse() -> bool:
-        return True
+    With the model not downloaded, the check is unavailable, the profile's
+    fail mode decides, and no Hugging Face token is read.
+    """
+    from petasos.scanners import credentials
+    from petasos.scanners import prompt_guard as pg
+    from petasos.scanners.registry import REGISTRY
 
-    monkeypatch.setattr("petasos.scanners.prompt_guard.would_download", _refuse)
-    body = _run(text="hello")
+    def no_read() -> str | None:
+        pytest.fail("the token reader was called")
+
+    monkeypatch.setattr(credentials, "_reader", no_read)
+    monkeypatch.setattr(pg, "_REQUIRED_PACKAGES", ())
+    monkeypatch.setattr(pg, "_snapshot_complete", lambda: False)
+    pg._reset_for_tests()
+    registry = tuple(spec for spec in REGISTRY if spec.id == "prompt_guard")
+    body = _run(text="hello", direction="outbound", registry=registry)
     prompt = next(row for row in body["scanners"] if row["id"] == "prompt_guard")
     assert prompt["participated"] is False
-    assert "download" in prompt["reason"].lower()
+    assert prompt["state"] == "unavailable"
+    assert "hermes petasos scanner add prompt_guard" in prompt["reason"]
+    # Degraded, the default fail mode, blocks outgoing text a configured check cannot read.
+    assert body["decision"] == "block"
+    open_mode = _run(
+        text="hello",
+        direction="outbound",
+        registry=registry,
+        candidate={"overrides": {"fail_mode": "open"}},
+    )
+    assert open_mode["decision"] == "allow"
 
 
 def test_input_over_the_limit_is_refused() -> None:

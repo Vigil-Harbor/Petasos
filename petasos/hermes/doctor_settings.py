@@ -18,8 +18,9 @@ from petasos.hermes.doctor_support import (
     sentence,
     settings_mapping,
 )
+from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
-from petasos.hermes.settings import HASH_ENV, PLUGIN_ID, SESSION_ENV, read_profile_env
+from petasos.hermes.settings import HASH_ENV, PLUGIN_ID, SESSION_ENV, secret_value
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -216,24 +217,22 @@ def settings_check(
 
 
 def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, dict[str, str]]:
-    """The session secret and the hash key. Values are never included."""
-    try:
-        # Check readability here: the runtime reader treats an absent file as unset.
-        if (home / ".env").exists():
-            (home / ".env").read_text(encoding="utf-8")
-        session_raw = read_profile_env(home, SESSION_ENV)
-        hash_raw = read_profile_env(home, HASH_ENV)
-    except (OSError, UnicodeDecodeError):
+    """The session secret and the hash key, read through Hermes. Values are never included."""
+    found = profile_secrets(home)
+    if found is None:
         checks = tuple(
             Check(
                 id=key,
-                status="fail",
-                summary="The profile's secret file could not be read. Values are not shown.",
-                next_step=f"Repair {home / '.env'} and run {command('doctor')} again.",
+                status="warn",
+                summary="This check could not run: Hermes could not be asked for the secrets.",
+                meaning="Petasos reads its secrets only through Hermes. Values are not shown.",
+                next_step=f"Run {command('doctor', registered=True)} so Hermes can answer.",
             )
             for key in ("session_secret", "hash_key")
         )
         return checks[0], checks[1], {"session_secret": "unknown", "hash_key": "unknown"}
+    session_raw = secret_value(found, SESSION_ENV)
+    hash_raw = secret_value(found, HASH_ENV)
     session = _session_check(session_raw)
     needed = resolved is not None and resolved.config.anonymization.mode == "hash"
     if hash_raw:
@@ -248,10 +247,13 @@ def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, 
             status="warn",
             summary="Hashed hiding of personal information is on, and the hash key is not set.",
             meaning=(
-                f"Set {HASH_ENV} in the profile's env file. "
+                f"Set the hash key ({HASH_ENV}) in Hermes's settings form for Petasos. "
                 "The value is not stored in the config file."
             ),
-            next_step=f"Add {HASH_ENV} to {home / '.env'} and run {command('doctor')} again.",
+            next_step=(
+                f"Set {HASH_ENV} in Hermes's settings form for Petasos "
+                f"and run {command('doctor')} again."
+            ),
         )
     else:
         hashed = Check(
@@ -350,7 +352,9 @@ def _session_check(raw: str | None) -> Check:
             status="warn",
             summary="The session secret is set, but Petasos cannot read it.",
             meaning=f"{SESSION_ENV} has to be base64. The value is not shown.",
-            next_step=f"Replace {SESSION_ENV} in the profile env file with a base64 value.",
+            next_step=(
+                f"Replace {SESSION_ENV} in Hermes's settings form for Petasos with a base64 value."
+            ),
         )
     return Check(
         id="session_secret",
