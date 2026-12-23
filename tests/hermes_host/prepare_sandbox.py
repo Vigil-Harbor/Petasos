@@ -358,10 +358,15 @@ def copy_sandbox(source: Path, dest: Path) -> None:
         raise SystemExit(f"not a prepared sandbox: {source}")
     if dest.exists() or source in dest.parents or dest in source.parents:
         raise SystemExit("copy destination must be new and outside the source")
+    caches = shutil.ignore_patterns("__pycache__", "*.pyc")
+
+    def skipped(directory: str, names: list[str]) -> set[str]:
+        # The source's test homes and scratch files are large and mean nothing in a copy.
+        own = {"homes", "homes.lock", "tmp"} if Path(directory) == source else set()
+        return caches(directory, names) | own
+
     # No shared hardlinks; never follow links back into the original.
-    shutil.copytree(
-        source, dest, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-    )
+    shutil.copytree(source, dest, symlinks=True, ignore=skipped)
     old, new = os.fsencode(source), os.fsencode(dest)
     for base, directories, files in os.walk(dest, followlinks=False):
         for name in directories + files:

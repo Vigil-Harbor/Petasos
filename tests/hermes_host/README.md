@@ -64,7 +64,7 @@ All Hermes imports and build commands run through the wrapper.
 
 Rerun the same prepare command to resume or rebuild a partly cleaned sandbox.
 It restores the pinned tracked checkout, syncs missing Python packages,
-reinstalls Node and pnpm and rebuilds the bundle. Homes are preserved.
+reinstalls Node and pnpm and rebuilds the bundle. Homes are left alone.
 A nonempty unrecognized destination or a changed Hermes tag/commit is refused;
 use a new directory for a different tag. Do not prepare while tests use that
 sandbox. Preparation needs network access.
@@ -86,9 +86,9 @@ Stop processes in the source sandbox before copying it:
 ```
 
 The destination must be new and outside the source. The copy has independent
-files and homes. The command rewrites editable-install metadata, environment
-launchers and internal absolute links, including the Python interpreter and
-Node/npm/npx/pnpm links. It confirms that Hermes imports from the copy and
+files and starts with no homes and no scratch files. The command rewrites
+editable-install metadata, environment launchers and internal absolute links,
+including the Python interpreter and Node/npm/npx/pnpm links. It confirms that Hermes imports from the copy and
 that the toolchain runs. The original can then be renamed or removed without
 breaking the copy. A raw filesystem copy does not perform these repairs.
 
@@ -98,6 +98,24 @@ The sandbox checkout and its virtualenv are shared. Each test gets a new
 Hermes home under `<sandbox>/homes/<label>-<id>`. Hermes stores a home's
 package-manager environments in `<home>/installs/`, so a new home is a new
 set of those environments too. Nothing in one home is visible to another.
+
+A home that installs anything is over a gigabyte, so the run that makes a home
+removes it (`homes.py`):
+
+- A test's homes go when it passes. A module fixture's homes go when the
+  module's last test ends, if every test in the module passed.
+- A failed or interrupted test keeps its homes. The end of the pytest output
+  lists each one, under "Hermes homes".
+- `PETASOS_HERMES_KEEP_HOMES=1` keeps every home and removes none.
+- A new run first removes all but the five newest homes left by earlier runs.
+  It leaves them all when another run is using the same sandbox.
+- `capture_round.py` removes its homes unless the capture failed.
+  `demo_home.py` leaves its home for you; the five-home limit applies to it.
+
+Only a direct child of `<sandbox>/homes` is ever deleted, never through a link,
+and never while a running process names it. Hermes 1.x installs its default
+plugins from a detached process that can outlive a test, so a run waits up to a
+minute at its end for such homes to come free.
 
 `bin/with-sandbox` is what selects the home. It reads
 `PETASOS_HERMES_HOME`, resolves it, and refuses to run when that path is

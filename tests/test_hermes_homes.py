@@ -1,0 +1,213 @@
+"""Which Hermes test homes a harness run removes, and what it refuses to delete."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fcntl", reason="the Hermes harness requires POSIX")
+
+from tests.hermes_host import homes  # noqa: E402
+from tests.hermes_host import prepare_sandbox as prep  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_SUITE = """
+import pytest
+from tests.hermes_host.client import fresh_home
+
+@pytest.fixture(scope="module")
+def shared(hermes_sandbox):
+    home = fresh_home(hermes_sandbox, "shared")
+    yield home
+    assert home.is_dir(), "removed while its module still used it"
+
+@pytest.fixture
+def own(hermes_sandbox):
+    return fresh_home(hermes_sandbox, "own")
+
+def test_first(shared, own):
+    (own / "installs").mkdir()
+
+def test_second(shared, own, hermes_sandbox):
+    assert shared.is_dir()
+    assert len(list((hermes_sandbox / "homes").glob("own-*"))) == 1
+    fresh_home(hermes_sandbox, "in-the-test")
+"""
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path) -> Path:
+    """The files the harness looks for, with no Hermes behind them."""
+    root = tmp_path.resolve() / "sandbox"
+    for name in ("bin/with-sandbox", "venv/bin/python"):
+        (root / name).parent.mkdir(parents=True)
+        (root / name).touch()
+    (root / "homes").mkdir()
+    return root
+
+
+def _run(sandbox: Path, body: str, **extra: str) -> tuple[int, list[str], str]:
+    """Run ``body`` as a harness test file. Returns the homes left, without their ids."""
+    suite = sandbox.parent / "test_suite.py"
+    suite.write_text(body, encoding="utf-8")
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    command += ["-p", "tests.hermes_host.conftest", "--rootdir", str(sandbox.parent), str(suite)]
+    done = subprocess.run(
+        command,
+        cwd=ROOT,
+        env=os.environ | {"PETASOS_HERMES_SANDBOX": str(sandbox)} | extra,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    left = sorted(path.name.rpartition("-")[0] for path in (sandbox / "homes").iterdir())
+    return done.returncode, left, done.stdout
+
+
+def test_a_passing_run_leaves_no_home(sandbox: Path) -> None:
+    code, left, output = _run(sandbox, _SUITE)
+    assert code == 0, output
+    assert left == []
+
+
+def test_a_failing_test_keeps_its_home_and_the_run_says_where(sandbox: Path) -> None:
+    body = _SUITE + "\ndef test_third(own):\n    raise AssertionError\n"
+    code, left, output = _run(sandbox, body)
+    assert code == 1, output
+    # The module's shared home may be what the failure is about, so it stays too.
+    assert left == ["own", "shared"]
+    for home in (sandbox / "homes").iterdir():
+        assert str(home) in output
+
+
+def test_a_run_that_stops_at_its_first_failure_keeps_only_what_failed(sandbox: Path) -> None:
+    body = (
+        "from tests.hermes_host.client import fresh_home\n"
+        "def test_passes(hermes_sandbox):\n    fresh_home(hermes_sandbox, 'passed')\n"
+        "def test_stops(hermes_sandbox):\n"
+        "    fresh_home(hermes_sandbox, 'stopped')\n    raise KeyboardInterrupt\n"
+        "def test_never_runs(hermes_sandbox):\n    fresh_home(hermes_sandbox, 'never')\n"
+    )
+    _code, left, output = _run(sandbox, body)
+    assert left == ["stopped"], output
+
+
+def test_homes_are_kept_on_request(sandbox: Path) -> None:
+    body = (
+        "from tests.hermes_host.client import fresh_home\n"
+        "def test_passes(hermes_sandbox):\n    fresh_home(hermes_sandbox, 'passed')\n"
+    )
+    for number in range(homes.KEPT_FROM_EARLIER + 1):
+        (sandbox / "homes" / f"earlier-{number}").mkdir()
+    code, left, output = _run(sandbox, body, **{homes.KEEP_ENV: "1"})
+    assert code == 0, output
+    assert left == ["earlier"] * (homes.KEPT_FROM_EARLIER + 1) + ["passed"]
+
+
+def test_repeated_failures_do_not_pile_up(sandbox: Path) -> None:
+    body = (
+        "from tests.hermes_host.client import fresh_home\n"
+        "def test_fails(hermes_sandbox):\n"
+        "    fresh_home(hermes_sandbox, 'failed')\n    raise AssertionError\n"
+    )
+    for age in range(homes.KEPT_FROM_EARLIER + 3):
+        old = sandbox / "homes" / f"old{age}-0"
+        old.mkdir()
+        os.utime(old, (1_000_000 - age, 1_000_000 - age))
+    _code, left, output = _run(sandbox, body)
+    newest = [f"old{age}" for age in range(homes.KEPT_FROM_EARLIER)]
+    assert left == ["failed", *newest], output
+
+
+def test_a_run_does_not_prune_a_sandbox_another_run_is_using(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(homes, "_locks", {})
+    monkeypatch.setattr(homes, "_created", [])
+    for number in range(homes.KEPT_FROM_EARLIER + 3):
+        (sandbox / "homes" / f"other{number}-0").mkdir()
+    homes.record(sandbox, sandbox / "homes" / "other0-0")
+    code, left, output = _run(sandbox, _SUITE)
+    homes._locks[sandbox].close()
+    assert code == 0, output
+    assert len(left) == homes.KEPT_FROM_EARLIER + 3
+
+
+def test_a_home_in_use_after_its_test_goes_when_the_process_ends(sandbox: Path) -> None:
+    body = (
+        "import os, subprocess, sys\n"
+        "from tests.hermes_host.client import fresh_home\n"
+        "def test_leaves_a_process(hermes_sandbox):\n"
+        "    home = fresh_home(hermes_sandbox, 'busy')\n"
+        "    subprocess.Popen(\n"
+        "        [sys.executable, '-c', 'import time; print(flush=True); time.sleep(2)'],\n"
+        "        env=os.environ | {'HERMES_HOME': str(home)}, stdout=subprocess.PIPE\n"
+        "    ).stdout.readline()\n"
+    )
+    code, left, output = _run(sandbox, body)
+    assert code == 0, output
+    assert left == [], output
+
+
+def test_a_home_a_process_still_names_is_kept(sandbox: Path) -> None:
+    home = sandbox / "homes" / "busy-0"
+    home.mkdir()
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"],
+        env=os.environ | {"HERMES_HOME": str(home)},
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert process.stdout is not None
+        process.stdout.readline()
+        assert homes.remove(sandbox, home)
+        assert home.is_dir()
+    finally:
+        process.kill()
+        process.communicate()
+    assert homes.remove(sandbox, home) == ""
+    assert not home.exists()
+
+
+def test_deletion_stays_directly_inside_the_sandbox_homes(sandbox: Path, tmp_path: Path) -> None:
+    outside = tmp_path.resolve() / "outside"
+    (outside / "one").mkdir(parents=True)
+    link = sandbox / "homes" / "link"
+    link.symlink_to(outside)
+    nested = sandbox / "homes" / "home" / "profiles"
+    nested.mkdir(parents=True)
+    for path in (outside, link, link / "one", nested, sandbox / "homes", sandbox / "homes" / ".."):
+        with pytest.raises(RuntimeError, match="refusing"):
+            homes.remove(sandbox, path)
+    # A link inside a home goes with the home; what it points at does not.
+    (nested / "elsewhere").symlink_to(outside)
+    assert homes.remove(sandbox, nested.parent) == ""
+    assert (outside / "one").is_dir()
+    # So does a sandbox whose homes directory is itself a link.
+    (sandbox / "homes" / "link").unlink()
+    (sandbox / "homes").rmdir()
+    (sandbox / "homes").symlink_to(outside)
+    with pytest.raises(RuntimeError, match="refusing"):
+        homes.remove(sandbox, sandbox / "homes" / "one")
+    assert (outside / "one").is_dir()
+
+
+def test_a_copied_sandbox_starts_without_the_source_homes(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prep._write_manifest(sandbox, {"tag": prep.DEFAULT_TAG})
+    (sandbox / "homes" / "old-0" / "installs").mkdir(parents=True)
+    # Only the sandbox's own directory of that name is left out.
+    (sandbox / "src" / "homes").mkdir(parents=True)
+    monkeypatch.setattr(prep, "_confirm", lambda _dest: None)
+    monkeypatch.setattr(prep, "shutil_which", lambda _name: sys.executable)
+    dest = sandbox.parent / "copy"
+    prep.copy_sandbox(sandbox, dest)
+    assert not (dest / "homes").exists()
+    assert (dest / "src" / "homes").is_dir()
