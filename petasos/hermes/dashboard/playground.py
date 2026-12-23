@@ -3,7 +3,8 @@
 
 The dashboard is a different process from the gateway. Each call builds a
 pipeline from the resolved settings and throws it away. It does not write
-the enforcement spool, and it does not download a model.
+the enforcement spool, and it does not download a model. A scanner that has
+loaded is kept for the next call, because loading one can take many seconds.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import threading
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -42,22 +42,35 @@ from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
 from petasos.model import Direction, PipelineResult, ScanFinding, Severity
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
-from petasos.scanners.registry import REGISTRY, BuildContext, ScannerSpec, ScannerStatus, compose
+from petasos.scanners.registry import (
+    REGISTRY,
+    BuildContext,
+    Composition,
+    ScannerSpec,
+    ScannerStatus,
+    compose,
+)
 from petasos.session.frequency import FrequencyTracker
 
 if TYPE_CHECKING:
     from petasos.config.sections import PetasosConfig
     from petasos.guard.surface import GuardrailSurface
+    from petasos.model import Scanner
 
 logger = logging.getLogger("petasos.hermes.dashboard")
 
 MAX_CHARS = 20_000
-COMPOSE_BUDGET_S = 2.0
+# How long one call waits for the scanners to load. The load goes on after it,
+# and the caller is told to ask again.
+START_WAIT_S = 5.0
 SCAN_BUDGET_S = 2.0
-# A timed-out awaiter cannot stop a model build. Retain its slot until done,
-# and keep that work out of Hermes's shared executor.
-_COMPOSE_SLOT = threading.Lock()
-_COMPOSE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
+# One worker, outside Hermes's shared executor: a load cannot be stopped, so
+# calls that arrive during it wait their turn and find its scanner loaded.
+_STARTER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
+# Loaded scanners by what built them. Only the worker above touches this. Live
+# and trial settings can differ, so two are kept for each scanner.
+_LOADED: dict[tuple[str, object, object], Scanner] = {}
+_KEEP_EACH = 2
 _SESSION = "petasos-playground"
 _DISPLAY_LIMIT = 500
 # A tool's name in a message when the input was text, not a tool call.
@@ -91,6 +104,10 @@ _OUTCOMES: dict[str, dict[str, str]] = {
     "none": {
         "label": "No decision",
         "sentence": "The check did not finish in time, so this preview has no decision.",
+    },
+    "starting": {
+        "label": "Still starting",
+        "sentence": "The checks are still starting, so nothing has been checked yet.",
     },
 }
 
@@ -215,6 +232,67 @@ def _mark(body: dict[str, Any], *, paused: bool) -> dict[str, Any]:
     return body
 
 
+def _load_engine(scanner: Scanner) -> None:
+    """Load what this scanner's first scan would, outside that scan's time limit."""
+    from petasos.scanners.prompt_guard import PromptGuardScanner, _ensure_model
+
+    if isinstance(scanner, PromptGuardScanner):
+        _ensure_model(allow_model_download=False)
+        return
+    load = getattr(scanner, "_ensure_loaded", None)
+    if callable(load):
+        load()
+
+
+def _start(
+    config: PetasosConfig, specs: tuple[ScannerSpec, ...], built_by: Mapping[str, object]
+) -> Composition:
+    """Compose for one trial on the worker thread, loading each new scanner once.
+
+    Composition runs every time, so each status is current. A scanner that
+    failed to load is not kept: this check reports it and the next tries again.
+    """
+
+    def key(spec: ScannerSpec) -> tuple[str, object, object]:
+        # Whether a scanner is required changes its status, not what is loaded.
+        section = replace(getattr(config.scanners, spec.section), enabled="auto")
+        return spec.id, built_by[spec.id], section
+
+    def reusing(spec: ScannerSpec) -> ScannerSpec:
+        def build(section: Any, context: BuildContext) -> Scanner:
+            kept = _LOADED.get(key(spec))
+            return spec.build(section, context) if kept is None else kept
+
+        return replace(spec, build=build)
+
+    composition = compose(config, BuildContext(), registry=tuple(map(reusing, specs)))
+    active = {status.id for status in composition.statuses if status.state == "active"}
+    scanners = {scanner.name: scanner for scanner in composition.scanners}
+    for spec in specs:
+        if spec.id not in active or key(spec) in _LOADED or spec.id not in scanners:
+            continue
+        try:
+            _load_engine(scanners[spec.id])
+        except Exception:
+            logger.warning("playground could not load %s", spec.id, exc_info=True)
+            continue
+        same = [held for held in _LOADED if held[0] == spec.id]
+        for old in same[: len(same) - _KEEP_EACH + 1]:
+            del _LOADED[old]
+        _LOADED[key(spec)] = scanners[spec.id]
+    return composition
+
+
+def _not_started(resolved: Any, redactor: _Redactor | None) -> dict[str, Any]:
+    """Nothing was checked: the scanners are still loading for this input."""
+    config = resolved.config
+    body = _body(resolved, "starting", "", (), "", [], False, redactor)
+    body["checks_incomplete"] = True
+    body.update(_hidden_text(config, None, (), True, redactor))
+    body["risk"] = _risk(config, FrequencyTracker(config, secrets=Secrets()), True)
+    return body
+
+
 async def _try(
     document: Mapping[str, Any],
     *,
@@ -247,45 +325,24 @@ async def _try(
 
     # The live hook's no-download policy: a check whose model is not ready is
     # unavailable and the fail mode decides, as it does on the hook.
-    specs = host_registry(REGISTRY if registry is None else registry)
+    chosen = REGISTRY if registry is None else registry
+    specs = host_registry(chosen)
+    # The host's wrapper is a new function each time; the builder under it is not.
+    built_by = {spec.id: spec.build for spec in chosen}
     paths = protected_paths if protected_paths is not None else (lambda: ())
-    composition = None
-    reason = "Another Try it check is still starting. Using basic checks for this trial."
-    if _COMPOSE_SLOT.acquire(blocking=False):
-        try:
-            worker = _COMPOSE_EXECUTOR.submit(
-                compose, resolved.config, BuildContext(), registry=specs
-            )
-        except BaseException:
-            _COMPOSE_SLOT.release()
-            raise
-        worker.add_done_callback(lambda _done: _COMPOSE_SLOT.release())
-        pending = asyncio.wrap_future(worker)
-        pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-        try:
-            composition = await asyncio.wait_for(asyncio.shield(pending), timeout=COMPOSE_BUDGET_S)
-        except TimeoutError:
-            logger.warning("playground scanner composition exceeded %ss", COMPOSE_BUDGET_S)
-            reason = "Did not finish starting within Try it's time limit."
-    if composition is None:
-        return await _syntactic_only(
-            resolved,
-            text=text,
-            direction=direction,
-            tool=tool,
-            arguments=arguments,
-            redactor=redactor,
-            protected_paths=paths,
-            guardrail_surface=guardrail_surface,
-            time_budget=time_budget,
-            reason=reason,
-        )
+    pending = asyncio.wrap_future(_STARTER.submit(_start, resolved.config, specs, built_by))
+    try:
+        # On timeout a queued start is dropped; one that is running finishes
+        # and its scanners are there for the next call.
+        composition = await asyncio.wait_for(pending, timeout=START_WAIT_S)
+    except TimeoutError:
+        logger.info("playground scanners still starting after %ss", START_WAIT_S)
+        return _not_started(resolved, redactor)
     if text is not None:
         return await _text(
             resolved,
             composition.scanners,
             composition.statuses,
-            [],
             text,
             direction,
             redactor,
@@ -295,7 +352,6 @@ async def _try(
         resolved,
         composition.scanners,
         composition.statuses,
-        [],
         tool or "",
         arguments or {},
         redactor,
@@ -324,61 +380,10 @@ def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars
             )
 
 
-async def _syntactic_only(
-    resolved: Any,
-    *,
-    text: str | None,
-    direction: str | None,
-    tool: str | None,
-    arguments: Mapping[str, Any] | None,
-    redactor: _Redactor | None,
-    protected_paths: Callable[[], Iterable[str]],
-    guardrail_surface: Callable[[], GuardrailSurface] | None,
-    time_budget: float,
-    reason: str,
-) -> dict[str, Any]:
-    # An empty registry still builds the syntactic scanner, inside compose.
-    composition = compose(resolved.config, BuildContext(), registry=())
-    notes: list[dict[str, Any]] = [
-        {
-            "id": spec.id,
-            "label": spec.label,
-            "participated": False,
-            "state": "unavailable",
-            "reason": reason,
-        }
-        for spec in REGISTRY
-    ]
-    if text is not None:
-        return await _text(
-            resolved,
-            composition.scanners,
-            composition.statuses,
-            notes,
-            text,
-            direction,
-            redactor,
-            time_budget,
-        )
-    return await _tool(
-        resolved,
-        composition.scanners,
-        composition.statuses,
-        notes,
-        tool or "",
-        arguments or {},
-        redactor,
-        protected_paths,
-        guardrail_surface,
-        time_budget,
-    )
-
-
 async def _text(
     resolved: Any,
     scanners: tuple[Any, ...],
     statuses: tuple[ScannerStatus, ...],
-    skipped: list[dict[str, Any]],
     text: str,
     direction: str | None,
     redactor: _Redactor | None,
@@ -433,7 +438,7 @@ async def _text(
         message,
         findings,
         text,
-        _scanner_rows(statuses, skipped, timed_out, result),
+        _scanner_rows(statuses, timed_out, result),
         timed_out,
         redactor,
         subject="text_out" if way == "outbound" else "text_in",
@@ -467,7 +472,6 @@ async def _tool(
     resolved: Any,
     scanners: tuple[Any, ...],
     statuses: tuple[ScannerStatus, ...],
-    skipped: list[dict[str, Any]],
     tool: str,
     arguments: Mapping[str, Any],
     redactor: _Redactor | None,
@@ -596,7 +600,7 @@ async def _tool(
         message,
         findings,
         rendered,
-        _scanner_rows(statuses, skipped, timed_out, pipeline.result),
+        _scanner_rows(statuses, timed_out, pipeline.result),
         timed_out,
         redactor,
     )
@@ -788,7 +792,6 @@ def _errored(result: PipelineResult | None) -> bool:
 
 def _scanner_rows(
     statuses: tuple[ScannerStatus, ...],
-    skipped: list[dict[str, Any]],
     timed_out: bool,
     result: PipelineResult | None,
 ) -> list[dict[str, Any]]:
@@ -836,10 +839,6 @@ def _scanner_rows(
             row["unconfirmed"] = True
             row["reason"] = _RUN_ERROR
         rows.append(row)
-    for row in skipped:
-        if "link" not in row:
-            row["link"] = _link(str(row.get("state") or ""), str(row.get("id") or ""))
-    rows.extend(skipped)
     return rows
 
 

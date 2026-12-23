@@ -316,10 +316,10 @@ def test_a_run_that_reported_an_error_does_not_call_an_optional_check_checked() 
     result = PipelineResult(
         safe=True, findings=(), scanner_results=(ScanResult(scanner_name="presidio", findings=()),)
     )
-    clean = _mark({"scanners": _scanner_rows((status,), [], False, result)}, paused=False)
+    clean = _mark({"scanners": _scanner_rows((status,), False, result)}, paused=False)
     assert clean["scanners"][1]["operating"] == {"code": "checked", "label": "Checked"}
     errored = _mark(
-        {"scanners": _scanner_rows((status,), [], False, replace(result, errors=("failed",)))},
+        {"scanners": _scanner_rows((status,), False, replace(result, errors=("failed",)))},
         paused=False,
     )
     row = errored["scanners"][1]

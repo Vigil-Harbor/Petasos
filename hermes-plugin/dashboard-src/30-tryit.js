@@ -261,6 +261,32 @@ function trialNames(candidate, catalog) {
   return names;
 }
 
+// The first check after Hermes starts loads the extra checks, which can take a minute.
+// Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
+var START_ATTEMPTS = 24;
+
+function isStarting(answer) {
+  return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
+}
+
+function askTrial(request, wanted, onStarting) {
+  var left = START_ATTEMPTS;
+  function ask() {
+    return call("/playground", { method: "POST", body: request }).then(function (answer) {
+      left -= 1;
+      if (!isStarting(answer) || !wanted()) return answer;
+      onStarting();
+      if (left <= 0) return answer;
+      return new Promise(function (resolve) {
+        window.setTimeout(resolve, 500);
+      }).then(function () {
+        return wanted() ? ask() : answer;
+      });
+    });
+  }
+  return ask();
+}
+
 function OutcomeHead(props) {
   var outcome = props.outcome || {};
   return h(
@@ -316,6 +342,7 @@ function TryIt(props) {
   var resultState = useState(null);
   var baselineState = useState(null);
   var runningState = useState(false);
+  var startingState = useState(false); // the last request found the checks still loading
   var failureState = useState(null);
   var inputErrorState = useState("");
   var ranState = useState(null); // what was checked, for marking and staleness
@@ -330,6 +357,13 @@ function TryIt(props) {
   var showResult = useRef(false);
   var interacted = useRef(false);
   var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
+
+  // Leaving the view ends a run that is still waiting for the checks to start.
+  useEffect(function () {
+    return function () {
+      beginRun();
+    };
+  }, []);
 
   function current() {
     return { mode: mode, text: textState[0], direction: directionState[0], tool: toolState[0], args: argsState[0] };
@@ -422,6 +456,7 @@ function TryIt(props) {
     if ((using && (trialKeyProblem(using) || trialProblem(using.overrides || {}, knownPaths(catalog && catalog.settings)))) || (trialOpenState[0] && advancedError && nextCandidate === undefined)) {
       beginRun();
       runningState[1](false);
+      startingState[1](false);
       resultState[1](null);
       baselineState[1](null);
       failureState[1](null);
@@ -440,13 +475,26 @@ function TryIt(props) {
     runningState[1](true);
     var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
     var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
-    var jobs = [call("/playground", { method: "POST", body: withSettings })];
-    if (using) jobs.push(call("/playground", { method: "POST", body: request }));
     var stamp = signature(input, using);
     var latest = beginRun();
+    startingState[1](false);
+    function waiting() {
+      if (!latest()) return;
+      startingState[1](true);
+      announceState[1]("The checks are still starting. This page keeps trying.");
+    }
+    var jobs = [askTrial(withSettings, latest, waiting)];
+    if (using) jobs.push(askTrial(request, latest, waiting));
     Promise.all(jobs)
       .then(function (answers) {
         if (!latest()) return;
+        if (answers.some(isStarting)) {
+          resultState[1](null);
+          baselineState[1](null);
+          announceState[1]("The checks did not finish starting. Nothing was checked.");
+          return;
+        }
+        startingState[1](false);
         resultState[1](answers[0]);
         baselineState[1](answers[1] || null);
         ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
@@ -456,6 +504,7 @@ function TryIt(props) {
       })
       .catch(function (failure) {
         if (!latest()) return;
+        startingState[1](false);
         failureState[1](failure);
         resultState[1](null);
         baselineState[1](null);
@@ -745,6 +794,7 @@ function TryIt(props) {
           if (!candidate) return;
           beginRun();
           runningState[1](false);
+          startingState[1](false);
           // The live result for the same input was already computed beside the trial.
           var live = baselineState[0];
           var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
@@ -781,6 +831,27 @@ function TryIt(props) {
         h("p", null, failure.message),
         failedPath ? h("p", null, "Setting: ", rowLabel(byPath[failedPath] || { path: failedPath }), " ", h(Mono, { className: "petasos-faint" }, failedPath)) : null
       )
+    );
+  } else if (startingState[0] && (running || !result)) {
+    output = h(
+      Panel,
+      { title: "Result", id: "petasos-try-result" },
+      live,
+      running
+        ? h(
+            Notice,
+            { tone: "info", title: "The checks are starting" },
+            "The first check after Hermes starts loads the extra checks, which can take a minute or two. This page keeps trying and shows the result when it is ready."
+          )
+        : h(
+            Notice,
+            {
+              tone: "warning",
+              title: "The checks did not finish starting",
+              action: h(Btn, { onClick: check, disabled: trialInvalid }, "Try again"),
+            },
+            "Nothing was checked. This is about Try it only: Overview shows whether protection is on."
+          )
     );
   } else if (!result) {
     output = h(
@@ -954,6 +1025,7 @@ function TryIt(props) {
                   onClick: function () {
                     beginRun();
                     runningState[1](false);
+                    startingState[1](false);
                     setCandidate(null);
                     advancedState[1]("");
                     advancedErrorState[1]("");
