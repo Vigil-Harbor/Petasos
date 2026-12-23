@@ -58,7 +58,9 @@ def _install(mode: str) -> None:
     config.save_config(loaded)
 
     real_pre = plugins._dispatch_pre_tool_call_hooks
-    real_post = model_tools._emit_post_tool_call_hook
+    # Hermes 1.0 moved the dispatcher out of ``model_tools``, which still exports it.
+    dispatcher: Any = sys.modules[model_tools.handle_function_call.__module__]
+    real_post = dispatcher._emit_post_tool_call_hook
     real_execute = base.BaseEnvironment.execute
 
     def pre(*args: Any, **kwargs: Any) -> Any:
@@ -78,7 +80,7 @@ def _install(mode: str) -> None:
         return real_execute(self, command, *args, **kwargs)
 
     plugins._dispatch_pre_tool_call_hooks = pre
-    model_tools._emit_post_tool_call_hook = post
+    dispatcher._emit_post_tool_call_hook = post
     base.BaseEnvironment.execute = execute
 
     approval = _load("tools.approval")
