@@ -1779,7 +1779,9 @@ does). They differ only for `admin` and `research`. After B4a every
 `plugin:` arrangement, and every arrangement of the other profiles, must
 replay with no change to the record; the `admin` and `research`
 guard-with-profile entries become equal to their `plugin:` twins and are
-re-recorded in the same commit.
+re-recorded in the same commit. (That re-record has since been undone: the
+original record is back, and these entries are the rows of
+`tests/parity/differences.json`.)
 
 **B4c is done.** The flat config, the bridge, `session/profiles/`, and the old
 bootstrap are gone. `PetasosConfig` is the tree. The parity adapter builds each

@@ -3,11 +3,12 @@
 This directory is a replayable record of today's syntactic verdicts. The
 redesign replaces `PetasosConfig`, the five built-in profiles and the
 scanner bootstrap. Those replacements are checked by replaying this corpus
-through `adapter.py` and diffing the result against `verdicts.json`.
+through `adapter.py` and diffing the result against `verdicts.json`, with the
+deliberate changes listed in `differences.json`.
 
 `adapter.py` is the only file here that imports Petasos. A cutover
-re-points that file at the new interfaces and leaves the corpus, the
-recorded verdicts and `test_parity.py` untouched.
+re-points that file at the new interfaces and leaves the corpus and the
+recorded verdicts untouched.
 
 The record is syntactic only. Every case runs on the zero-dependency
 `MinimalScanner` under default config, once for each built-in profile
@@ -38,22 +39,19 @@ owned path and a `petasos.selfmod.config_ref` finding is reported.
 a platform. Every other verdict is compared as recorded on every platform.
 `verdicts.json` is not changed for this.
 
-## Re-record
+## The record is frozen
 
-From the repository root, with the dev environment:
+`verdicts.json` is the file that was written before the redesign, and a test
+holds its digest. Nothing in the tree writes it. It was re-recorded once
+during the redesign; that file has been replaced by the original.
 
-```bash
-.venv/bin/python -m tests.parity.record
-```
-
-That rewrites `verdicts.json` from `corpus.json`. Run it twice and the
-file must be byte-identical.
-
-Re-recording is only legitimate for a deliberate, listed behaviour change.
-A diff in `verdicts.json` is a behaviour change, and it has to be named in
-the change that produces it. Do not refresh the file to make a failing
+A deliberate behaviour change is a row in `differences.json`, in the change
+that produces it. A row names the kind, profile and case, the step and field
+that changed with the recorded value and the new one, and a reason from the
+list at the top of the file. A difference that is not listed fails. A listed
+one that no longer happens fails too. Do not add a row to make a failing
 replay pass.
 
 `harvest.py` rebuilds `corpus.json` from the test suites and the checked-in
 corpora. It is not part of a normal test run. Changing the corpus is a
-separate decision from re-recording verdicts.
+separate decision, and a new case cannot be added to the frozen record.
