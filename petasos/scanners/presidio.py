@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -139,6 +140,129 @@ def _make_hmac_operator_class() -> type:
     return _HmacSha256Operator
 
 
+@dataclass(frozen=True)
+class _SharedEngine:
+    """The loaded analyzer, and the prepared model folder it was read from."""
+
+    model: Path | None
+    """``None`` when Presidio found the model itself, as a plain library may allow."""
+    files: Signature | None
+    """The folder's signature when its files last matched the shipped digest."""
+    engine: Any
+
+
+# One analyzer for the process. It holds the English model, several hundred
+# megabytes, and one process builds several scanners: one for each Hermes profile
+# and one for each Try it request. Entities, language and score threshold are
+# arguments of each call, so they stay with the scanner. So does a load failure,
+# except an altered model, which is a fact about the folder and is kept here.
+_SHARED: _SharedEngine | None = None
+# A prepared model that failed its hash check, with the signature of its files
+# then. Live while the files keep that signature; never latched.
+_ALTERED: tuple[Path, Signature] | None = None
+_SHARED_LOCK = threading.Lock()
+
+
+def _reset_for_tests() -> None:
+    global _SHARED, _ALTERED
+    _SHARED = None
+    _ALTERED = None
+
+
+def _check_model(path: Path) -> Signature:
+    """The signature of a prepared model whose files match the shipped digest.
+
+    Runs before spaCy reads the folder, and raises when the files differ. A
+    failure found after reading every file is remembered against the files'
+    signature, so an unchanged folder is not hashed again; a read error is
+    not remembered. Caller holds ``_SHARED_LOCK``.
+    """
+    global _ALTERED
+    from petasos.scanners.model_check import signature
+    from petasos.scanners.presidio_model import (
+        MODEL_ALTERED,
+        MODEL_MISSING,
+        model_matches,
+        prepared_release,
+    )
+
+    found = prepared_release()
+    if found is None:
+        # The folder went between the two looks.
+        raise RuntimeError(MODEL_MISSING)
+    release = found[1]
+    try:
+        current = signature(path)
+        if _ALTERED != (path, current):
+            if model_matches(path, release):
+                _ALTERED = None
+                return current
+            _ALTERED = (path, current)
+    except Exception:
+        raise RuntimeError(MODEL_ALTERED if path.is_dir() else MODEL_MISSING) from None
+    raise RuntimeError(MODEL_ALTERED)
+
+
+def _engine_from_folder(model: Path) -> Any:
+    from presidio_analyzer import AnalyzerEngine
+    from presidio_analyzer.nlp_engine import SpacyNlpEngine
+
+    from petasos.scanners.presidio_model import MODEL_MISSING
+
+    class PreparedNlpEngine(SpacyNlpEngine):
+        # The whole load is replaced, not Presidio's private download
+        # hook: whatever a Presidio release does for a model that is
+        # not an installed package, a directory is only ever read.
+        def load(self) -> None:
+            import spacy
+
+            if not model.is_dir():
+                raise RuntimeError(MODEL_MISSING)
+            enable_gpu = getattr(self, "_enable_gpu", None)
+            if callable(enable_gpu):
+                enable_gpu()
+            self.nlp = {"en": spacy.load(str(model))}
+
+    nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": str(model)}])
+    return AnalyzerEngine(nlp_engine=nlp)
+
+
+def _engine_with_fallback() -> Any:
+    from presidio_analyzer import AnalyzerEngine
+
+    try:
+        return AnalyzerEngine()
+    except SystemExit as exc:
+        # spaCy's downloader ends the process when its installer fails.
+        raise RuntimeError("spaCy model download did not complete") from exc
+
+
+def _shared_engine(*, allow_model_download: bool) -> Any:
+    """This process's analyzer, loaded on first use.
+
+    A scanner that loads after another still sees the folder as it is now: a
+    model that is gone or was altered is refused, as it would be by a load of
+    its own. Files that changed and still match are the model already in memory.
+    """
+    global _SHARED
+    from petasos.scanners.model_check import signature
+    from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
+
+    with _SHARED_LOCK:
+        model = prepared_model()
+        if model is None and not allow_model_download:
+            raise RuntimeError(MODEL_MISSING)
+        held = _SHARED if _SHARED is not None and _SHARED.model == model else None
+        if model is None:
+            held = held or _SharedEngine(None, None, _engine_with_fallback())
+        elif held is None or held.files != signature(model):
+            files = _check_model(model)
+            engine = _engine_from_folder(model) if held is None else held.engine
+            held = _SharedEngine(model, files, engine)
+        _SHARED = held
+        return held.engine
+
+
 class PresidioScanner:
     """Detect configured personal-information entities without mutating per-scan scope."""
 
@@ -156,13 +280,9 @@ class PresidioScanner:
         self._allow_model_download = allow_model_download
         self._score_threshold = score_threshold
         self._analyzer: Any = None
-        self._anonymizer: Any = None
         self._loaded = False
         self._load_error: BaseException | None = None
         self._load_error_retryable: bool = False
-        # A prepared model that failed its hash check, with the signature of
-        # its files then. Live while the files keep that signature; never latched.
-        self._model_failure: tuple[Path, Signature] | None = None
         self._load_lock = threading.Lock()
 
     @property
@@ -192,18 +312,19 @@ class PresidioScanner:
                 return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
             if spec is None or spec.origin is None:
                 return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
-        if not self._allow_model_download and not self._loaded:
-            from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
-
-            if prepared_model() is None:
-                return (False, MODEL_MISSING, None)
-        failure = self._model_failure
-        if failure is not None and not self._loaded:
+        if not self._loaded:
             from petasos.scanners.model_check import signature
-            from petasos.scanners.presidio_model import MODEL_ALTERED
+            from petasos.scanners.presidio_model import (
+                MODEL_ALTERED,
+                MODEL_MISSING,
+                prepared_model,
+            )
 
-            path, remembered = failure
-            if signature(path) == remembered:
+            model = prepared_model()
+            if model is None:
+                if not self._allow_model_download:
+                    return (False, MODEL_MISSING, None)
+            elif _ALTERED is not None and _ALTERED == (model, signature(model)):
                 # Cause None keeps the scanner registered, so fail_mode applies.
                 return (False, MODEL_ALTERED, None)
         return (True, None, None)
@@ -248,80 +369,12 @@ class PresidioScanner:
                 raise self._load_error
             self._do_load()
 
-    def _check_model(self, path: Path) -> None:
-        """Refuse a prepared model whose files differ from the shipped digest.
-
-        Runs before spaCy reads the folder. A failure found after reading every
-        file is remembered against the files' signature, so an unchanged
-        folder is not hashed again; a read error is not remembered.
-        """
-        from petasos.scanners.model_check import signature
-        from petasos.scanners.presidio_model import (
-            MODEL_ALTERED,
-            MODEL_MISSING,
-            model_matches,
-            prepared_release,
-        )
-
-        found = prepared_release()
-        if found is None:
-            # The folder went between the two looks.
-            raise RuntimeError(MODEL_MISSING)
-        release = found[1]
-        try:
-            current = signature(path)
-            if self._model_failure != (path, current):
-                if model_matches(path, release):
-                    self._model_failure = None
-                    return
-                self._model_failure = (path, current)
-        except Exception:
-            raise RuntimeError(MODEL_ALTERED if path.is_dir() else MODEL_MISSING) from None
-        raise RuntimeError(MODEL_ALTERED)
-
     def _do_load(self) -> None:
         try:
-            from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
-
-            model = prepared_model()
-            if model is None and not self._allow_model_download:
-                raise RuntimeError(MODEL_MISSING)
-            if model is not None:
-                self._check_model(model)
-            from presidio_analyzer import AnalyzerEngine
-            from presidio_anonymizer import AnonymizerEngine
-
-            if model is not None:
-                from pathlib import Path
-
-                from presidio_analyzer.nlp_engine import SpacyNlpEngine
-
-                directory = str(model)
-
-                class PreparedNlpEngine(SpacyNlpEngine):
-                    # The whole load is replaced, not Presidio's private download
-                    # hook: whatever a Presidio release does for a model that is
-                    # not an installed package, a directory is only ever read.
-                    def load(self) -> None:
-                        import spacy
-
-                        if not Path(directory).is_dir():
-                            raise RuntimeError(MODEL_MISSING)
-                        enable_gpu = getattr(self, "_enable_gpu", None)
-                        if callable(enable_gpu):
-                            enable_gpu()
-                        self.nlp = {"en": spacy.load(directory)}
-
-                nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": directory}])
-                self._analyzer = AnalyzerEngine(nlp_engine=nlp)
-            else:
-                try:
-                    self._analyzer = AnalyzerEngine()
-                except SystemExit as exc:
-                    # spaCy's downloader ends the process when its installer fails.
-                    raise RuntimeError("spaCy model download did not complete") from exc
-            self._anonymizer = AnonymizerEngine()  # type: ignore[no-untyped-call]
-            self._anonymizer.add_anonymizer(_make_hmac_operator_class())
+            self._analyzer = _shared_engine(allow_model_download=self._allow_model_download)
+            # Loaded here, so a Presidio too old for the operator hook fails the
+            # scan and not the later anonymization.
+            _get_module_anonymizer()
             self._loaded = True
         except Exception as exc:
             from petasos.scanners import _is_missing_package

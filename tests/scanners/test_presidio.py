@@ -19,6 +19,7 @@ from petasos.model import (
     Scanner,
     Severity,
 )
+from petasos.scanners import presidio
 from petasos.scanners.presidio import (
     _SEVERITY_MAP,
     PresidioScanner,
@@ -167,12 +168,9 @@ class TestScannerProtocol:
 
 class TestLazyLoadFailure:
     async def test_import_error_returns_errored_result(self) -> None:
+        presidio._reset_for_tests()
         scanner = PresidioScanner()
         with patch.dict("sys.modules", {"presidio_analyzer": None}):
-            scanner._loaded = False
-            scanner._load_error = None
-            scanner._analyzer = None
-            scanner._anonymizer = None
             result = await scanner.scan("test")
             assert result.error is not None
             assert "presidio not installed" in result.error
@@ -794,6 +792,107 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
     assert after.error is None
     assert after.findings
     assert scanner.availability() == (True, None, None)
+
+
+def _seen(scanner: PresidioScanner, text: str) -> list[tuple[str, Position | None, float]]:
+    result = _scan(scanner, text)
+    assert result.error is None, result.error
+    return [(f.rule_id, f.position, f.confidence) for f in result.findings]
+
+
+@requires_presidio
+def test_scanners_share_one_engine_and_keep_their_own_settings() -> None:
+    text = "Dr. Alice Johnson wrote to jane.doe@example.com from 10.0.0.12 today."
+    default = PresidioScanner()
+    people = PresidioScanner(entities=["PERSON"])
+    strict = PresidioScanner(entities=["EMAIL_ADDRESS", "IP_ADDRESS"], score_threshold=0.99)
+
+    assert {rule for rule, _, _ in _seen(default, text)} == {
+        "petasos.presidio.email_address",
+        "petasos.presidio.ip_address",
+    }
+    assert {rule for rule, _, _ in _seen(people, text)} == {"petasos.presidio.person"}
+    assert {rule for rule, _, _ in _seen(strict, text)} == {"petasos.presidio.email_address"}
+    assert default._analyzer is people._analyzer is strict._analyzer
+
+
+@requires_presidio
+def test_scanners_sharing_an_engine_agree_with_one_scan_at_a_time() -> None:
+    """Different scopes at once, from several threads, over the one engine."""
+    texts = [
+        f"Customer name: Dr. Alice Johnson{i}, mail user{i}@example.com, host 10.0.{i}.7, "
+        f"card 4111-1111-1111-1111, call 212-555-{1000 + i}."
+        for i in range(12)
+    ]
+    scanners = [
+        PresidioScanner(),
+        PresidioScanner(entities=["PERSON", "EMAIL_ADDRESS"]),
+        PresidioScanner(entities=["IP_ADDRESS"], score_threshold=0.5),
+    ]
+    jobs = [(scanner, text) for text in texts for scanner in scanners]
+    alone = [_seen(scanner, text) for scanner, text in jobs]
+    assert all(alone)
+
+    async def together() -> list[Any]:
+        return await asyncio.gather(*(scanner.scan(text) for scanner, text in jobs))
+
+    for _ in range(3):
+        results = asyncio.run(together())
+        assert [r.error for r in results] == [None] * len(jobs)
+        assert [
+            [(f.rule_id, f.position, f.confidence) for f in r.findings] for r in results
+        ] == alone
+
+
+@requires_presidio
+def test_a_load_that_outlives_its_caller_serves_the_next_scanner() -> None:
+    """Try it builds a scanner per request, with less time than a cold load takes."""
+    presidio._reset_for_tests()
+
+    async def give_up() -> None:
+        await asyncio.wait_for(PresidioScanner().scan("mail a@example.com"), timeout=0.01)
+
+    # asyncio.run joins the worker thread, so the abandoned load has finished.
+    with pytest.raises(TimeoutError):
+        asyncio.run(give_up())
+    held = presidio._SHARED
+    assert held is not None
+    following = PresidioScanner()
+    assert _seen(following, "mail jane.doe@example.com")
+    assert following._analyzer is held.engine
+
+
+@requires_presidio
+def test_a_loaded_engine_does_not_hide_an_altered_or_removed_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.scanners.presidio_model import MODEL_ALTERED, MODEL_MISSING
+
+    model = _copied_model(tmp_path, monkeypatch)
+    running = PresidioScanner(allow_model_download=False)
+    text = "Write to jane.doe@example.com today."
+    before = _seen(running, text)
+
+    config = (model / "config.cfg").read_bytes()
+    (model / "config.cfg").write_bytes(config + b"\n")
+    assert _scan(PresidioScanner(allow_model_download=False)).error == MODEL_ALTERED
+    # Every scanner built while the folder is as it is reports it, unscanned.
+    assert PresidioScanner(allow_model_download=False).availability() == (
+        False,
+        MODEL_ALTERED,
+        None,
+    )
+    # The scanner that loaded the verified files keeps working.
+    assert _seen(running, text) == before
+
+    (model / "config.cfg").write_bytes(config)
+    restored = PresidioScanner(allow_model_download=False)
+    assert _seen(restored, text) == before
+    # The same bytes as the engine in memory: nothing is loaded a second time.
+    assert restored._analyzer is running._analyzer
+
+    model.rename(model.with_name("moved"))
+    assert _scan(PresidioScanner(allow_model_download=False)).error == MODEL_MISSING
 
 
 @requires_presidio
