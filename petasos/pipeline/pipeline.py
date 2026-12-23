@@ -111,7 +111,10 @@ class Pipeline:
         else:
             self._frequency_tracker = FrequencyTracker(self._config, secrets=self._secrets)
         self._audit_emitter = AuditEmitter(self._config, on_audit=on_audit)
-        self._alert_manager = AlertManager(self._config, on_alert=on_alert)
+        # Alert windows and risk scores describe one conversation, so they share a clock.
+        self._alert_manager = AlertManager(
+            self._config, on_alert=on_alert, monotonic=self._frequency_tracker.monotonic
+        )
 
         # Per-scanner circuit-breaker state. Single-threaded asyncio access only.
         self._breaker_consecutive_timeouts: dict[str | int, int] = {}

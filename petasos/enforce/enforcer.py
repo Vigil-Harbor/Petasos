@@ -66,11 +66,12 @@ class Enforcer:
     ``source`` returns the current settings snapshot. ``host`` says what that
     host can do. ``events`` receives enforcement events; omit it and pass
     ``spool_path`` to use a signed spool at that path. ``clock`` supplies
-    monotonic time for deadlines and log windows. ``scanners`` are added
-    after the registry's own scanners. ``registry`` defaults to the built-in
-    registry. ``limits`` are this object's deadlines. ``init`` holds or fails
-    background initialisation. ``evaluation`` replaces the guard when a test
-    needs the failure arms.
+    monotonic time for the startup wait, log windows, grants, risk scores,
+    lineage and alerts. ``scanners`` are added after the registry's own
+    scanners. ``registry`` defaults to the built-in registry. ``limits``
+    are this object's deadlines. ``init`` holds or fails background
+    initialisation. ``evaluation`` replaces the guard when a test needs the
+    failure arms.
 
     ``start`` is non-blocking. ``close`` stops the background threads.
     """
