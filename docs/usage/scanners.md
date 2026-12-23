@@ -15,6 +15,8 @@ Then run the add command in a terminal: it asks for the token without echo and u
 
 Presidio needs no account or key: its verified model is fetched during setup, never during a Hermes scan. Hermes scans never download either model, even when a token is present. Run the same add command again after an interruption to resume setup; completed verified files are reused, while partial-file resume depends on the Hub version. Check doctor again after restarting.
 
+Between installing a check's packages and finishing its model, Petasos cannot run that check. Under the default failure policy it then asks a person before every tool call that changes something, or blocks the call, depending on the job. Doctor says which. Reading tools still run. Finish the setup, or remove the check with `hermes petasos scanner remove prompt_guard`.
+
 A check configured to run when installed is left out when its backend reports that it is absent. A required check that is absent, or an installed check that fails to load, remains an erroring participant: the configured failure policy applies. Disabling a check leaves it out deliberately. Use Settings to change enablement; removing packages and changing enablement are separate actions.
 
 Semgrep cannot run inside Hermes because the adapter does not own its engine lifecycle. The form and commands refuse to turn it on or add it. A hand-written request for it still produces an unavailable check. Follow doctor's repair command, `hermes petasos config set scanners.semgrep.enabled off`.

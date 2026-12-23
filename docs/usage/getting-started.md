@@ -1,6 +1,6 @@
 # Getting started with Hermes
 
-Petasos checks an agent's tool calls and the text tools return. Install it in each Hermes profile you want guarded. The supported host requirement is declared in the [plugin manifest](../../hermes-plugin/petasos/plugin.yaml).
+Petasos checks an agent's tool calls and the text tools return. Install it in each Hermes profile you want guarded. It needs Hermes 0.23.1 or newer.
 
 ## Install and check
 
@@ -8,7 +8,7 @@ For a published release, use the one-command install in the [README](../../READM
 
 Use `petasos hermes install --dry-run` to preview the development install. Add `--home /tmp/petasos-docs-home` when you want a throwaway target rather than the home Hermes selects. `--profile` selects a named profile under the target home; see the [command reference](../reference/commands.md).
 
-Restart Hermes after installation so it uses the new environment. Open the Petasos tab in Hermes's dashboard and run `hermes petasos doctor`. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
+Restart Hermes after installation so it uses the new environment. Run `hermes petasos doctor`; its first line says whether this profile is protected. `hermes dashboard` opens the dashboard that holds the Petasos tab. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
 
 ## Make the two choices
 
