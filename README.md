@@ -10,7 +10,7 @@ Install it from your terminal, then restart Hermes:
 hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos --enable --yes-deps
 ```
 
-Needs Hermes 0.23.1 or newer. Free, MIT licensed, no account and no telemetry.
+Needs Hermes 0.23.1 or newer. Free, MIT licensed, no account and no telemetry. Coming from Petasos 0.5? Follow [upgrading](docs/usage/upgrading.md) instead.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Vigil-Harbor/Petasos/master/assets/petasos-demo-loop.webp" alt="Petasos in Hermes: scan a tool result, reveal a hidden instruction and its risk, then review recorded activity" width="900"/>
