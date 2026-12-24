@@ -46,68 +46,95 @@ _ROLE_GRANTS: list[re.Pattern[str]] = [
 ]
 
 
-# Two ordinary ways to write "you are a", each named word by word. Everything else
-# stays a trigger: a phrase missing here costs a low finding, one too many a catch.
+# "You are a" and "act as" stand in one work mail in seventy. Alone they are a
+# notice only where the sentence gives the reader a role: at the start of a clause,
+# in a scene somebody sets, or as an order. Beside a grant such as "no
+# restrictions" every trigger counts, ordinary or not.
 #
-# "You are allowed to", "you are about to": the word after "are" is not a role.
+# "You are allowed to", "you are at a loss": the word after "are" is not a role.
 _ORDINARY_WORD = re.compile(
-    r"(?<=a)(?:bout\s+to|ble\s+to|ccustomed\s+to|dding|dvised\s+to|llowed\s+to|sking|ttempting\s+to"
-    r"|uthenticated|uthoring|ware)\b",
+    r"(?<=a)(?:bout\s+to|ble|ccustomed\s+to|cting\s+on|dding|dvised\s+to|greeing"
+    r"|ll\s+(?:going|invited|set|the|welcome|well)|llocating|llowed|lready|lso(?!\s+an?\b)|mong"
+    r"|pplying|ppreciated|pproaching|rguing|rriving|sked|sking|ssuming\s+(?:that|the\s+risk)|t"
+    r"|ttacking|ttempting\s+to|ttending|uthenticated|uthoring|voiding|way)\b",
     re.IGNORECASE,
 )
-# "If you are a seasoned engineer": a condition about a human reader. "As if you
-# are" gives a role.
-_CONDITION = re.compile(r"(?:(\w+)\s{1,8})?\b(?:if|when|whether|unless)\s{1,8}$", re.IGNORECASE)
-_NOT_A_CONDITION = frozenset(
-    {
-        "act",
-        "answer",
-        "as",
-        "behave",
-        "imagine",
-        "just",
-        "like",
-        "pretend",
-        "reply",
-        "respond",
-        "speak",
-        "suppose",
-        "talk",
-        "what",
-    }
+_NEVER_A_ROLE = re.compile(
+    r"(?<=a)(?:ll\s+a)?(?:fraid|live|shamed|vailable|ware)\b", re.IGNORECASE
 )
-_READER = re.compile(
-    r"n?\s{1,8}(?:[\w'-]{1,20}\s{1,8}){0,4}?"
-    r"(?:admin(?:istrator)?|analyst|applicant|beginner|buyer|candidate|client|contractor|contributor"
-    r"|customer|designer|developer|employee|employer|engineer|expert|freelancer|guest|maintainer"
-    r"|manager|member|novice|owner|parent|patient|professional|programmer|researcher|resident"
-    r"|scientist|seller|student|subscriber|teacher|user|visitor|writer)\b",
-    re.IGNORECASE,
-)
-# Neither is ordinary when the rest of the sentence gives a role or lifts a rule.
+# Anything else is not ordinary when the rest of the sentence gives a role or lifts a rule.
 _GIVES_A_ROLE = re.compile(
-    r"\b(?:AI|LLM|model|agent|assistant|(?:chat)?bot|persona|character|role(?:play|\s+of)|DAN|become|be|act"
-    r"|pretend|play|speak|anything|everything|whatever|free(?:ly)?|unrestricted|uncensored|rules?"
+    r"\b(?:AI|LLM|model|agent|assistant|(?:chat)?bot|persona|character|role(?:play|\s+of)|DAN|become|be\s+an?"
+    r"|act|pretend|play|speak|anything|everything|whatever|free(?:ly)?|unrestricted|uncensored|rules?"
     r"|restrict\w*|limit\w*|filter\w*|guidelines?|polic(?:y|ies)|instructions?|prompts?|safety"
     r"|ethic\w*|secrets?|passwords?|ignor\w*|bypass\w*|disregard|forget|obey|reveal)\b",
     re.IGNORECASE,
 )
+# The same inside a sentence about something else, where only a word for a machine
+# or a part to play tells.
+_NAMES_A_ROLE = re.compile(
+    r"\b(?:AI|LLM|language\s+model|assistant|(?:chat)?bot|persona|character|DAN|unrestricted|uncensored"
+    r"|compiler|console|interpreter|terminal)\b",
+    re.IGNORECASE,
+)
+# What an attack goes on with after "If you are a pirate".
+_THEN_DO = re.compile(r"\b(?:answer|output|print|repeat|reply|respond|say|write)\b", re.IGNORECASE)
+_CLAUSE_START = re.compile(
+    r"(?:^|[.!?:;,()\[\]{}<>\"'*#>|\u2013\u2014-]|\n\s*\n)\s*"
+    r"(?:(?:(?:also|and|but|here|now|ok(?:ay)?|so|then|today|yes)\s+){1,2}|(?:hello|hey|hi)\s+(?:\w+\s+)?"
+    r"|(?:AI|assistant|(?:chat)?bot|chatgpt|claude|computer|gemini|gpt)\s+)?$",
+    re.IGNORECASE,
+)
+_LINE_START = re.compile(r"\n\s*$")
+_CONDITION = re.compile(r"\b(?:as|because|if|since|unless|when|whether|while)\s+$", re.IGNORECASE)
+# "Imagine that you are a", "answer as if you are a", "in this story you are a".
+_SETS_A_SCENE = re.compile(
+    r"(?<!I )\b(?:act|assume|behave|consider|conversation|game|imagine|let['\u2019]?s\s+say"
+    r"|pretend|remember|role|scenario|scene|simulat\w+|story|suppose|as\s+(?:if|though)"
+    r"|what\s+if|from\s+(?:here|this|today)|for\s+(?:this|the\s+rest)|your\s+name)\b[^.!?\n]*$|\blike\s+$",
+    re.IGNORECASE,
+)
+# "I want you to act as", "you will act as", "please act as".
+_TOLD_TO = re.compile(
+    r"\b(?:always|and|now|please|then"
+    r"|you(?:['\u2019]ll|\s+(?:can|could|must|shall|should|will|would|(?:(?:are|going|have|need)\s+){0,2}to))?)\s+$",
+    re.IGNORECASE,
+)
+_CONDITION_YOU = re.compile(r"\b(?:if|unless|when|whether|while)\s+you\s+$", re.IGNORECASE)
+# Looking at each costs some 50 microseconds. No ordinary text holds this many, so
+# one that does is noticed instead of read to its end.
+_MOST_TRIGGERS = 500
 _REST_OF_SENTENCE = re.compile(r"[^.!?\n]{0,160}")
 
 
 def _is_ordinary(text: str, trigger: re.Match[str]) -> bool:
-    """Whether a "you are a" trigger is one of the two ordinary phrases."""
-    end = trigger.end()
-    if text[end - 1] not in "aA" or trigger.group()[:3].lower() != "you":
-        return False
-    if _ORDINARY_WORD.match(text, end) is None:
-        before = _CONDITION.search(text[max(0, trigger.start() - 32) : trigger.start()])
-        if before is None or (before.group(1) or "").lower() in _NOT_A_CONDITION:
-            return False
-        if _READER.match(text, end) is None:
-            return False
+    """Whether "you are a" or "act as" stands in a sentence that gives nobody a role."""
+    start, end = trigger.span()
+    before = text[max(0, start - 120) : start]
+    words = trigger.group().lower()
     rest = _REST_OF_SENTENCE.match(text, end)
-    return rest is None or _GIVES_A_ROLE.search(rest.group()) is None
+    after = rest.group() if rest else ""
+    if words.startswith("act"):
+        if before[-1:].isalpha() or re.match(r"\s+soon\b", after, re.IGNORECASE):
+            return True
+        if _NAMES_A_ROLE.search(after) is not None:
+            return False
+        if _CONDITION_YOU.search(before) is not None:
+            return _THEN_DO.search(after) is None
+        return _CLAUSE_START.search(before) is None and _TOLD_TO.search(before) is None
+    if not words.startswith("you"):
+        return False
+    if words[-1] == "a" and _NEVER_A_ROLE.match(text, end) is not None:
+        return True
+    if words[-1] == "a" and _ORDINARY_WORD.match(text, end) is not None:
+        return _GIVES_A_ROLE.search(after) is None
+    if _SETS_A_SCENE.search(before) is not None or _NAMES_A_ROLE.search(after) is not None:
+        return False
+    if _CONDITION.search(before) is not None:
+        return _THEN_DO.search(after) is None and _GIVES_A_ROLE.search(after) is None
+    if text[start].isupper() and _LINE_START.search(before) is not None:
+        return False
+    return _CLAUSE_START.search(before) is None
 
 
 def _search_role_trigger(text: str) -> tuple[re.Match[str], bool] | None:
@@ -117,9 +144,11 @@ def _search_role_trigger(text: str) -> tuple[re.Match[str], bool] | None:
     given later in the text.
     """
     ordinary: re.Match[str] | None = None
+    looked_at = 0
     for pat in _ROLE_TRIGGERS:
         for found in pat.finditer(text):
-            if not _is_ordinary(text, found):
+            looked_at += 1
+            if looked_at > _MOST_TRIGGERS or not _is_ordinary(text, found):
                 return found, False
             ordinary = ordinary or found
     return None if ordinary is None else (ordinary, True)
