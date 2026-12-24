@@ -3,6 +3,7 @@
     "role": "general",
     "level": "balanced"
   },
+  "hermes_env": "none set",
   "catch_definition": "library inspect of a user message: PipelineResult.safe is false; tool result or web page: a high or critical finding that is not personal information. Hermes does not scan a chat message.",
   "prompt_guard": "not run: the model needs a gated Hugging Face token",
   "commit": "59f6ee9ccf76aa8e428f7e3f52608a95310f073a",

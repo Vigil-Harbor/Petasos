@@ -31,6 +31,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 ## Method
 
 - Petasos is the checkout under test, default settings: job `general`, strictness `balanced`. The recorded commit is in `results.json`.
+- The runner drops every `HERMES_*` variable before it scores, and `results.json` records `hermes_env`. The recorded run had none set.
 - Base column: syntactic scanner only. `results.json` records `base_scanners`.
 - Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
