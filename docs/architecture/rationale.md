@@ -762,6 +762,59 @@ is no longer held, could run again. An absent registry uses own-tier only.
 Any failure during token minting, state lookup or tier combination returns tier
 three so it cannot reach a host adapter failure path that would allow the call.
 
+## Stops that outlast the process
+
+A stop held in memory only would end with a restart, and the same conversation, with
+the same poisoned history, would go on with a clean score. So a host can give the
+enforcer a path, and each stop is kept there. Hermes's is `petasos-stops.jsonl`, beside
+the profile's settings. A person lifts a stop with a command, and that is the only way
+to lift one: a file that was removed or cut short does not lift a stop in a process that
+already knew of it.
+
+A line holds the conversation's id, the time, and what happened: `stopped`, or `lifted`
+with the account that lifted it. It holds no text, no rule and no score. Hermes finds a
+conversation's id in its session store, from the session of the call. After a compaction
+the two differ, and when the first session was deleted or the store cannot be read,
+Hermes gives another id. So the file also holds each session a stopped conversation was
+seen in, on the `stopped` line or on a `named` line after it, and a stop holds when any of
+them matches.
+
+Several processes use one profile. Each looks at the file before a call is decided, and
+every write waits for one lock, `petasos-stops.jsonl.lock`, and starts from what the file
+says then. A lift is final: no process writes a `stopped` line for a stop it already knew,
+and one whose time is not later than the lift counts for nothing.
+
+A file with more lines than `sessions.max_tombstones` is rewritten with one line for each
+conversation, and lifted ones go first, the oldest before the others. A stop that nobody
+lifted never goes, so the file can hold more stops than the setting says, and doctor then
+says so. The new file keeps the owner and the mode of the old one. The first is made
+readable by its owner only.
+
+The model reads the message of a stopped call. So that message names the command that
+lists the stops, and neither the conversation's id nor a folder. The list has both.
+
+The `stops lift` command refuses when Hermes ran it for an agent. It sees that by the
+session or script variables Hermes gives such a command, on 0.23.4 and 1.1.0. An agent
+that clears them is not seen, so this comes on top of the guard's question.
+
+Three things are not kept:
+
+- Scores. A conversation one step from a stop starts clean after a restart.
+- The stops of helpers. A helper ends with the process that launched it.
+- A conversation the host does not name. Petasos makes up a new id for it each time.
+
+| What is wrong with the file | What happens |
+|---|---|
+| It is missing | There are no kept stops |
+| One line cannot be read | A stop on that line does not hold. The others do, and the file is not rewritten |
+| The file cannot be read | Petasos starts, and stops made since the start hold |
+| A stop cannot be written | It holds until the process ends |
+| Somebody deleted a line | Nothing notices, as with any file this account can write |
+
+Activity and doctor say so in the second and third case. In the fourth Activity does, and
+doctor does when it cannot write to the file either. Lines are not signed: a signature
+would not show that one is gone.
+
 ## Guard overflow attribution
 
 Depth overflow means argument traversal is incomplete, not that a specific owned

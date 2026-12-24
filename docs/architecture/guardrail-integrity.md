@@ -62,6 +62,8 @@ happened:
 - Hermes's permanent approval list where an entry would pre-approve a Petasos
   rule, and Hermes's approval settings (`approvals`).
 - The evidence: the event spool and scan history.
+- The conversations Petasos stopped: the file that holds them, and the command that
+  lifts such a stop.
 
 Reading settings is not a change. Reading the secrets is a separate concern,
 covered by credential protection.
@@ -192,6 +194,7 @@ be surprised that the yes also covered another.
 | `restart` | Restarting or updating Hermes |
 | `package` | What is installed for Petasos and its scanners |
 | `record` | The Petasos event record |
+| `stops` | The conversations Petasos stopped, and lifting such a stop |
 | `whole` | A whole Hermes home, with its settings, its plugins and its event record |
 | `upload` | Nothing beyond the one call: the next command may send another file, or this one somewhere else |
 
@@ -208,6 +211,7 @@ rules, so a rule without a row fails the suite.
 | `petasos config edit`, `petasos config migrate`, `hermes petasos config edit`, `hermes petasos config migrate` | The stored settings as a whole | `files` |
 | `petasos hermes pin`, `petasos hermes unpin`, `hermes petasos pin`, `hermes petasos unpin` | The machine-level file that fixes every setting and both plugin lists | `files` |
 | `petasos scanner add`, `petasos scanner remove`, `hermes petasos scanner add`, `hermes petasos scanner remove` | The plugin's dependency list and the installed packages | `package` |
+| `petasos stops lift`, `hermes petasos stops lift` | A stopped conversation, which could go on | `stops` |
 | `petasos hermes install`, `hermes petasos install` | The plugin's files in a profile | `plugin` |
 | `pip install <package>`, `pip uninstall <package>`, `uv pip install <package>`, `uv pip uninstall <package>`, `uv add <package>`, `uv remove <package>`, `uv tool install <package>`, `uv tool uninstall <package>`, `uv tool upgrade <package>` | Installed packages, when the command names Petasos or a scanner's package | `package` |
 | `hermes plugins` | A menu that changes both plugin lists | `plugin` |
@@ -232,6 +236,7 @@ rules, so a rule without a row fails the suite.
 | `plugins/petasos` | The plugin's folder | `plugin` |
 | `active_profile` | Which profile is active | `profile` |
 | `petasos-enforcement.jsonl`, `petasos-enforcement.jsonl.rot` | The event record and its rotation | `record` |
+| `petasos-stops.jsonl` | Which conversations are stopped | `stops` |
 | `petasos-wheels` | The wheel a development install gives every profile | `package` |
 | The scanner folders, the package folder and the Python environments | What Petasos and its scanners load | `package` |
 | Any other path a host protects | Unknown, so it is read as a settings file | `files` |

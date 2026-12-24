@@ -132,10 +132,11 @@ def _raw_protected_entries(self: ToolCallGuard) -> list[str]:
         resolve_hermes_config_path,
         spool_path,
         spool_rot_path,
+        stops_path,
     )
 
     def _beside(res: HermesConfigResolution) -> list[str]:
-        return [str(res.path), spool_path(res), spool_rot_path(res)]
+        return [str(res.path), spool_path(res), spool_rot_path(res), stops_path(res)]
 
     raw_entries: list[str] = []
     if self._selfmod_home is not None:
@@ -155,6 +156,7 @@ def _raw_protected_entries(self: ToolCallGuard) -> list[str]:
         raw_entries.append(str(resolve_hermes_config_path().path))
         raw_entries.append(spool_path())
         raw_entries.append(spool_rot_path())
+        raw_entries.append(stops_path())
     return raw_entries
 
 

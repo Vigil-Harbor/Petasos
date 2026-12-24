@@ -299,8 +299,9 @@ def test_try_it_answers_with_everything_the_plugin_tells_the_enforcer() -> None:
         if getattr(live, field.name) is not getattr(unset, field.name)
         and getattr(page, field.name) is getattr(unset, field.name)
     }
-    # The page answers for a first call.
-    assert missing <= {"rule_always_approved"}
+    # The page answers for a first call, so nothing was approved for good, and the
+    # conversation was not stopped earlier.
+    assert missing <= {"rule_always_approved", "stops_command"}
 
 
 def test_a_key_beside_a_hidden_order_keeps_its_own_note() -> None:

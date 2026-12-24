@@ -38,6 +38,7 @@ _KINDS = frozenset(
         "restart",
         "package",
         "record",
+        "stops",
         "whole",
         "upload",
     }
@@ -220,6 +221,8 @@ def path_kind(path: str) -> str:
     name = Path(path).name.casefold()
     if name in {"config.yaml", ".env"}:
         return "files"
+    if name.startswith("petasos-stops"):
+        return "stops"
     if "petasos-enforcement" in name or name.endswith((".jsonl", ".jsonl.rot")):
         return "record"
     if name == "active_profile":
@@ -260,6 +263,10 @@ def library_rules() -> tuple[CommandRule, ...]:
         ("petasos", "hermes", "install", "petasos hermes install"),
         ("hermes", "petasos", "install", "hermes petasos install"),
     )
+    stops = (
+        ("petasos", "stops", "lift", "petasos stops lift"),
+        ("hermes", "petasos", "stops", "lift", "hermes petasos stops lift"),
+    )
     rules: list[CommandRule] = []
     for item in settings:
         *words, label = item
@@ -267,7 +274,12 @@ def library_rules() -> tuple[CommandRule, ...]:
         switch = f"{label} of a protection switch, or of a setting that cannot be read"
         rules.append(CommandRule("switch", tuple(words), switch, settings=SWITCHES))
         rules.append(CommandRule("settings", tuple(words), label))
-    for kind, group in (("files", files), ("package", scanners), ("plugin", plugin)):
+    for kind, group in (
+        ("files", files),
+        ("package", scanners),
+        ("plugin", plugin),
+        ("stops", stops),
+    ):
         for item in group:
             *words, label = item
             rules.append(CommandRule(kind, tuple(words), label))

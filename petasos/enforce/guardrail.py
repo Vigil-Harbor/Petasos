@@ -63,6 +63,7 @@ _KIND_WORDS = MappingProxyType(
         "restart": "restarting or updating Hermes",
         "package": "what is installed for Petasos and its scanners",
         "record": "the Petasos event record",
+        "stops": "conversations Petasos stopped, and lifting such a stop",
         "whole": "a whole Hermes home, with its settings, its plugins and its event record",
     }
 )

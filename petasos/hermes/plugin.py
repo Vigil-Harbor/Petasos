@@ -28,11 +28,13 @@ from petasos.enforce import Allow, Approve, Block, Enforcer
 from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 from petasos.hermes.guardrail import hermes_surface
 from petasos.hermes.home import (
+    STOPS_NAME,
     display_path,
     profile_directories,
     resolve_hermes_config_path,
     spool_path,
     spool_rot_path,
+    stops_path,
 )
 from petasos.hermes.host import (
     GUARDIAN_NAME,
@@ -375,8 +377,9 @@ def protected_paths() -> frozenset[str]:
 
     The set is the profile config and env file, the plugin directory, the
     wheel a development install gives every profile, the event spool and its
-    rotation, the profile pointer, and the same entries in every directory
-    Hermes could load as a profile.
+    rotation, the file of stopped conversations, the profile pointer, and the
+    same entries in every directory Hermes could load as a profile. Of the
+    root home's records, a named profile protects the stops and not the events.
     Resolution follows ``HERMES_HOME`` when it is set, so a caller that has not pointed the
     process at a home is the one that falls through to the account default.
     """
@@ -389,6 +392,8 @@ def protected_paths() -> frozenset[str]:
         home / "plugins" / PLUGIN_ID,
         Path(spool_path(res)),
         Path(spool_rot_path(res)),
+        home / STOPS_NAME,
+        root / STOPS_NAME,
         root / "active_profile",
         root / "config.yaml",
         root / ".env",
@@ -410,6 +415,7 @@ def protected_paths() -> frozenset[str]:
                 child / "plugins" / PLUGIN_ID,
                 child / "petasos-enforcement.jsonl",
                 child / "petasos-enforcement.jsonl.rot",
+                child / STOPS_NAME,
             )
         )
     return frozenset(str(path) for path in paths)
@@ -549,6 +555,7 @@ def host_info() -> HostInfo:
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
         sends=sends,
+        stops_command=command("stops", registered=True, home=False),
     )
 
 
@@ -653,7 +660,11 @@ def register(ctx: PluginContext) -> None:
             from petasos.scanners.registry import REGISTRY
 
             enforcer = Enforcer(
-                source, host=host_info(), spool_path=spool_path(), registry=host_registry(REGISTRY)
+                source,
+                host=host_info(),
+                spool_path=spool_path(),
+                stops_path=stops_path(),
+                registry=host_registry(REGISTRY),
             )
             reg = _Registration(key, enforcer, source, ctx)
             _registrations[key] = reg

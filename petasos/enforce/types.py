@@ -203,6 +203,8 @@ class HostInfo:
     repairs that scanner's model; the default is the library's.
     ``sends`` takes a tool's name and its arguments, and says whether that call to
     one of the host's own tools reaches a person or another agent.
+    ``stops_command`` lists the stopped conversations, and how a person lifts a stop.
+    ``""`` when there is none. The model reads it, so it holds no path.
     """
 
     host_id: str = "petasos"
@@ -222,6 +224,7 @@ class HostInfo:
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
     sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
+    stops_command: str = ""
 
 
 @dataclass(frozen=True, slots=True)

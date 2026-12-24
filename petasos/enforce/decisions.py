@@ -499,18 +499,19 @@ def guard_denial(
     *,
     logger: logging.Logger,
     emit: _Emit,
+    ways_on: str = "",
 ) -> Block | None:
     """Block a tier-3 or otherwise disallowed guard result.
 
     ``None`` when the guard allowed the call. Tier 3 is logged and emitted
-    ahead of any other denial.
+    ahead of any other denial, and its message ends in ``ways_on``.
     """
     if result.tier == "tier3":
         logger.critical(
             "PETASOS_TIER3 tool=%s session=%s — all tool calls blocked", tool_name, session_id
         )
         emit(session_id=session_id, tool=tool_name, event_type="tier3", tier="tier3")
-        return Block(format_block_message(result, tool_name))
+        return Block(format_block_message(result, tool_name) + ways_on)
 
     if not result.allowed:
         logger.warning(

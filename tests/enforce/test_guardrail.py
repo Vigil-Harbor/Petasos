@@ -932,6 +932,7 @@ _KINDS = (
     "restart",
     "package",
     "record",
+    "stops",
     "whole",
 )
 _QUESTIONS = ("unread", "too deep", "too long", "refused path")
@@ -947,6 +948,7 @@ def _calls(tmp_path: Path) -> tuple[GuardrailSurface, dict[str, ToolCall]]:
         "plugin": "hermes plugins disable petasos",
         "profile": "hermes profile use work",
         "restart": "hermes gateway restart",
+        "stops": "hermes petasos stops lift 20261223_101500_ab12cd",
         "whole": "hermes profile delete work",
         "package": "pip uninstall petasos",
         "unread": "$FORMATTER",

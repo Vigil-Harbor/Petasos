@@ -113,6 +113,8 @@ _KIND_LABELS = MappingProxyType(
         "unread_text": "Could not read a command",
         "guardrail": "Guardrail change",
         "settings_changed": "Settings change",
+        "stop_lifted": "Stop lifted by a person",
+        "stops_problem": "Stopped conversations not saved or read",
         "ingest_flagged": "Tool result flagged",
         "ingest_unscanned": "Tool result not fully checked",
         "noticed_in_call": "Noticed in the agent's text",
@@ -367,6 +369,17 @@ def describe_event(
         return _guardrail_sentence(event)
     if kind == "settings_changed":
         return _settings_sentence(event)
+    if kind == "stop_lifted":
+        who = _text(event.get("by"))
+        return (
+            f"A stopped conversation can go on. {who or 'Somebody'} lifted the stop with a "
+            "command in a terminal. Its risk score starts at zero."
+        )
+    if kind == "stops_problem":
+        return (
+            "Could not save or read the list of stopped conversations. "
+            "A stop may not hold after Hermes restarts."
+        )
     if kind == "ingest_flagged":
         source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
         found = family or "something that matched a rule"
@@ -529,6 +542,10 @@ _CHANGES = MappingProxyType(
             "changing what is installed for Petasos and its checks",
         ),
         "record": ("change the Petasos event record", "changing the Petasos event record"),
+        "stops": (
+            "change which conversations Petasos keeps stopped, or lift such a stop",
+            "changing which conversations Petasos keeps stopped, or lifting such a stop",
+        ),
         "whole": (
             "change a whole Hermes home, with its settings, plugins and event record",
             "changing a whole Hermes home, with its settings, plugins and event record",

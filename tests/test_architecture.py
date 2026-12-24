@@ -414,6 +414,7 @@ def test_imports_follow_the_package_layers() -> None:
                 "petasos.hermes.home.resolve_hermes_config_path",
                 "petasos.hermes.home.spool_path",
                 "petasos.hermes.home.spool_rot_path",
+                "petasos.hermes.home.stops_path",
             }:
                 continue
             if target not in _LAYER or _LAYER[target] > _LAYER[source]:

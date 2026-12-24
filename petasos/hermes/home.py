@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-_SPOOL_FILENAME = "petasos-enforcement.jsonl"
+EVENTS_NAME = "petasos-enforcement.jsonl"
+# The conversations Petasos stopped. See ``petasos/enforce/stops.py``.
+STOPS_NAME = "petasos-stops.jsonl"
 _ROT_SUFFIX = ".rot"
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _PROFILE_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
@@ -365,12 +367,18 @@ def spool_path(res: HermesConfigResolution | None = None, *, use_override: bool 
     if _SPOOL_PATH_OVERRIDE is not None:
         return _SPOOL_PATH_OVERRIDE
     r = res if res is not None else resolve_hermes_config_path(use_override=use_override)
-    return os.path.join(str(r.path.parent), _SPOOL_FILENAME)
+    return os.path.join(str(r.path.parent), EVENTS_NAME)
 
 
 def spool_rot_path(res: HermesConfigResolution | None = None, *, use_override: bool = True) -> str:
     """The ``.rot`` sibling of the resolved spool path."""
     return spool_path(res, use_override=use_override) + _ROT_SUFFIX
+
+
+def stops_path(res: HermesConfigResolution | None = None) -> str:
+    """The file of stopped conversations beside the resolved config."""
+    r = res if res is not None else resolve_hermes_config_path()
+    return os.path.join(str(r.path.parent), STOPS_NAME)
 
 
 def display_path(path: Path | str) -> str:

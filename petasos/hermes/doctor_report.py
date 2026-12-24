@@ -40,6 +40,7 @@ from petasos.hermes.doctor_support import (
 )
 from petasos.hermes.manifest import MIN_HERMES
 from petasos.hermes.settings import PLUGIN_ID
+from petasos.hermes.stops_cmd import stops_check
 from petasos.scanners.registry import REGISTRY, ScannerSpec
 
 if TYPE_CHECKING:
@@ -217,6 +218,9 @@ def _build(
             )
         )
     checks.extend(pin_checks)
+    limit = None if resolved is None else resolved.config.sessions.max_tombstones
+    if (stops := stops_check(home, limit)) is not None:
+        checks.append(stops)
     checks.extend(other_profiles_checks(home))
     detail = _detail(
         home,

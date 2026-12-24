@@ -34,7 +34,7 @@ Run `hermes petasos pin` to preview the values and scope. With `--write`, the co
 
 ## Read the limits
 
-A pin does not protect plugin files, the Python environment or the event record. Run `hermes petasos doctor` after any change to plugins, pinned or not. A pin does not install Petasos in a profile that lacks it, and it does not stop safe mode, which starts Hermes without Petasos. An account that can redirect `HERMES_MANAGED_DIR` can bypass the managed directory. Keep those surfaces outside the agent's control with operating-system permissions and isolation.
+A pin does not protect plugin files, the Python environment, the event record or the list of stopped conversations. Run `hermes petasos doctor` after any change to plugins, pinned or not. A pin does not install Petasos in a profile that lacks it, and it does not stop safe mode, which starts Hermes without Petasos. An account that can redirect `HERMES_MANAGED_DIR` can bypass the managed directory. Keep those surfaces outside the agent's control with operating-system permissions and isolation.
 
 Doctor distinguishes a full pin from a partial pin, a writable pin, a pin not in force and a changed profile. A writable pin does not protect settings from the same account. A manually written managed file without Petasos's pin record can leave mapping entries and unset values open. Do not treat those states as pinned protection.
 
