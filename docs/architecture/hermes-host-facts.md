@@ -353,6 +353,11 @@ plus `telemetry_schema_version`.
 plus `telemetry_schema_version`. This hook is on the caller thread
 (`plugins_dispatch.py` line 62), so it is not under the callback timeout.
 
+A helper's tool calls reach `pre_tool_call` with `task_id` set to its
+`child_subagent_id`, not its `child_session_id`. Ran on v0.23.1, v1.0.7 and
+v1.1.0, for a helper and for a helper's own helper, with Hermes's agents and a
+scripted model server on 127.0.0.1 (`tests/hermes_host/test_helpers.py`).
+
 `pre_approval_request` kwargs: `command`, `description`, `pattern_key`,
 `pattern_keys`, `session_key`, `surface`, `turn_id`, `tool_call_id`,
 `telemetry_schema_version`. `post_approval_response` adds `choice`.
@@ -1639,12 +1644,63 @@ with Hugging Face offline flags and empty token variables, successfully
 imported torch 2.14.1 and transformers 5.20.2. This is only a package-install
 observation; PromptGuard inference, weights and gated access were not tested.
 
+## 23. Hermes v1.0.7, 2026-12-23
+
+Tag `v1.0.7`, commit `364f6582`, run in a sandbox with the harness on Linux.
+"First seen" compares the source of tags v0.23.5, v0.23.6, v1.0.0 and v1.0.7.
+Nothing here stopped Petasos from working; each item changed what the harness
+had to do or expect.
+
+| What Hermes now does | First seen | Effect |
+|---|---|---|
+| The tool dispatcher lives in `tools/calls.py`. `model_tools` still exports it, and old module paths are served by `hermes_agent/compat`. | v0.23.6 | Patch the module the function came from, not the one it was imported from. |
+| The message for a hook that timed out names the plugin and says to disable or fix it. | v1.0.0 | The call is still blocked. |
+| `hermes dashboard` makes sure a gateway is running. See "The dashboard and the gateway" below. | v1.0.0 | `dashboard.sessions: legacy` in the home's `config.yaml` prevents it. |
+| The dashboard calls itself deprecated, in favour of `hermes webapp` and Hermes Desktop. | v1.0.0 | The Petasos tab still loads in the dashboard. It was not looked for in the other two. |
+| Dashboard pages no longer carry the session token. A one-use link from `POST /api/webapp/window-ticket` signs in one browser tab, and the token is kept in that tab's session storage. | after v1.0.0 | Clearing session storage signs the tab out. |
+| A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. |
+| In one run, `torch` kept PyPI as its source in the lock file when an extra index offering it was set only for a later `scanner add`. | seen on v1.0.7 | `torch` is already in the lock Hermes ships. The scanner test now sets the index for every step and passes; that does not show what decides the source. The same test passed on v0.23.1 with the index set only for the later step. |
+
+The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
+asks for `petasos` from PyPI gets the published release on the next rebuild, even
+if a newer wheel was put into the interpreter by hand. `petasos hermes install`
+does not have this problem: it records the wheel it installs from.
+
+### The dashboard and the gateway
+
+**Read** in `hermes_cli/gateway_runtime.py` and `web_server_session_relay.py`.
+With the default `dashboard.sessions: gateway`, a starting dashboard looks for
+a running gateway. If there is none and a gateway service is installed for the
+home, it starts that service: the full gateway, which can connect messaging
+platforms and run scheduled jobs. If no service is installed, it starts an
+unmanaged gateway for sessions only, with no messaging and no scheduled jobs,
+which exits after ten idle minutes.
+
+**Ran.** Before the harness changed its settings, dashboards in homes with no
+service left detached unmanaged gateways running after they stopped. With
+`dashboard.sessions: legacy` set before the start, no gateway appeared, on
+v1.0.7 and v1.1.0. The harness always sets it, so it covers neither default
+path. A home with an installed service was not run.
+
+### A single query runs in a gateway
+
+**Ran** on v0.23.1, by mistake: `hermes -q` and `-Q` run their turns in a
+gateway and start an unmanaged one if none is running. It outlives the query and
+exits after ten idle minutes. `HermesCLI._init_agent` builds a `GatewayAgent` in
+v0.23.1, v1.0.7 and v1.1.0. `dashboard.sessions` is about the dashboard. No
+setting that keeps a single query out of a gateway was looked for, so do not run
+one here.
+
+**Read, not confirmed:** the gateway passes its session id as the `task_id` of
+every turn (`gateway/run_turn_runner.py`). Confirming it needs a gateway.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.
 
-- No Hermes gateway, no messaging platform, no model provider, and no
-  model API call.
+- No Hermes gateway was started on purpose. Dashboards on v1.0.7 and single
+  queries on v0.23.1 started unmanaged ones by themselves (section 23).
+- No messaging platform, no model provider, and no model API call.
 - No Desktop UI, so the settings form was exercised through
   `plugin_settings_fields` and `save_plugin_settings`, not through a
   window.

@@ -72,3 +72,6 @@ docs/console/*.zip
 
 # Reference screenshots for interface work. Third-party images; never committed.
 .ux-reference/
+
+# Public bench downloads. The fetch script writes here; never commit corpora or models.
+.bench-cache/

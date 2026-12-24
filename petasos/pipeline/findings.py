@@ -6,21 +6,24 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from petasos.config.floors import INJECTION_FAMILY, INJECTION_PREFIX
 from petasos.model import (
     ScanCoverage,
     ScanFinding,
     ScanResult,
     Severity,
+    SuppressedMatch,
     at_least,
     severity_rank,
 )
-from petasos.scanners.minimal.taxonomy import _ALL_INJECTION_IDS, _STRUCTURAL_RULE_IDS
+from petasos.scanners.minimal.taxonomy import _STRUCTURAL_RULE_IDS
 
 _logger = logging.getLogger("petasos.pipeline")
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
+    from petasos.config.sections import RulesConfig
     from petasos.model import Direction, FloorScope
 
 # Lower rank claims less coverage. Two scanners may share a name (Pipeline does not
@@ -74,10 +77,31 @@ def _is_floor_rule(
         return True
     if rule_id.startswith(_SELFMOD_RULE_PREFIX):
         return True
-    if rule_id in _ALL_INJECTION_IDS:
+    if rule_id.startswith(INJECTION_PREFIX):
         # See docs/architecture/rationale.md, "Finding suppression floors".
         return not (scope == "inbound" and direction == "outbound")
     return False
+
+
+def is_notice(finding: ScanFinding) -> bool:
+    """True for a hidden-instruction finding of low or info severity.
+
+    It is told to the agent and recorded, and adds no risk. See
+    docs/architecture/rationale.md, "Findings that are only a notice".
+    """
+    return finding.rule_id.startswith(INJECTION_PREFIX) and finding.severity in (
+        Severity.LOW,
+        Severity.INFO,
+    )
+
+
+def is_turned_off(
+    rule_id: str, suppress: Collection[str], direction: Direction, scope: FloorScope
+) -> bool:
+    listed = rule_id in suppress or (
+        INJECTION_FAMILY in suppress and rule_id.startswith(INJECTION_PREFIX)
+    )
+    return listed and not _is_floor_rule(rule_id, direction, scope)
 
 
 def _suppress_scanner_findings(
@@ -98,11 +122,7 @@ def _suppress_scanner_findings(
     out: list[ScanResult] = []
     for r in results:
         kept = tuple(
-            f
-            for f in r.findings
-            if not (
-                f.rule_id in suppress_rules and not _is_floor_rule(f.rule_id, direction, scope)
-            )
+            f for f in r.findings if not is_turned_off(f.rule_id, suppress_rules, direction, scope)
         )
         if len(kept) != len(r.findings):
             dropped = sorted({f.rule_id for f in r.findings} - {f.rule_id for f in kept})
@@ -111,6 +131,20 @@ def _suppress_scanner_findings(
         else:
             out.append(r)
     return out
+
+
+def suppressed_matches(
+    results: Sequence[ScanResult], rules: RulesConfig, direction: Direction
+) -> tuple[SuppressedMatch, ...]:
+    """Each rule that matched and that ``rules`` drops, once per setting."""
+    found: dict[SuppressedMatch, None] = {}
+    for finding in (f for r in results for f in r.findings):
+        rule_id = finding.rule_id
+        if is_turned_off(rule_id, rules.suppress, direction, rules.injection_floor_scope):
+            found[SuppressedMatch(rule_id, "rules.suppress")] = None
+        elif rules.confidence_floor > 0.0 and finding.confidence < rules.confidence_floor:
+            found[SuppressedMatch(rule_id, "rules.confidence_floor")] = None
+    return tuple(found)
 
 
 _STANDALONE_TIER3_CRITICAL_COUNT = 3

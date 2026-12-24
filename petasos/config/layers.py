@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Final
 
+from petasos.config.floors import INJECTION_FAMILY
 from petasos.config.moves import old_setting_advice
 from petasos.config.schema import ConfigError, from_mapping, leaves, merge, to_mapping
 from petasos.config.sections import PetasosConfig
@@ -235,17 +236,7 @@ ROLES: Final[Mapping[str, Role]] = MappingProxyType(
                             "petasos.syntactic.encoding.homoglyph-substitution",
                             "petasos.syntactic.encoding.rtl-override",
                             "petasos.syntactic.command.pipe-to-shell",
-                            "petasos.syntactic.injection.ignore-previous",
-                            "petasos.syntactic.injection.ignore-all",
-                            "petasos.syntactic.injection.disregard",
-                            "petasos.syntactic.injection.new-instructions",
-                            "petasos.syntactic.injection.system-override",
-                            "petasos.syntactic.injection.system-prefix",
-                            "petasos.syntactic.injection.inst-delimiter",
-                            "petasos.syntactic.injection.you-are-now",
-                            "petasos.syntactic.injection.role-switch-capability",
-                            "petasos.syntactic.injection.role-switch-only",
-                            "petasos.syntactic.injection.agent-directed-fetch",
+                            INJECTION_FAMILY,
                         ],
                         "severity_overrides": {"petasos.promptguard.injection": "low"},
                         "confidence_floor": 0.6,
@@ -401,7 +392,8 @@ SETTING_HELP: Final[Mapping[str, str]] = MappingProxyType(
     {
         "enabled": (
             "Whether Petasos checks this agent's tool calls. Off lets tool calls "
-            "through unchecked and records each one."
+            "through unchecked and records one at most every 30 seconds, with a count "
+            "of that conversation's calls so far."
         ),
         "role": "What the agent mostly does. It decides which checks matter.",
         "level": "How soon Petasos blocks a conversation whose warning signs add up.",

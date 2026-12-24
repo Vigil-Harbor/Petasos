@@ -17,7 +17,9 @@ if TYPE_CHECKING:
 
 import pytest
 
+from tests.hermes_host import homes
 from tests.hermes_host.client import fresh_home, invoke, remember_pid, sandbox_env
+from tests.hermes_host.dashboard_server import command
 from tests.hermes_host.marks import requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
@@ -117,13 +119,8 @@ def dashboard(petasos_wheel: Path) -> Iterator[dict[str, Any]]:
     log = sandbox / "tmp" / f"dashboard-{home.name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     handle = log.open("w", encoding="utf-8")
-    command = (
-        f"export HERMES_DASHBOARD_SESSION_TOKEN={_TOKEN}; "
-        "exec hermes dashboard --isolated --host 127.0.0.1 "
-        f"--port {port} --no-open --skip-build"
-    )
     process = subprocess.Popen(
-        [str(sandbox / "bin" / "with-sandbox"), "bash", "-c", command],
+        [str(sandbox / "bin" / "with-sandbox"), "bash", "-c", command(port, _TOKEN)],
         stdout=handle,
         stderr=subprocess.STDOUT,
         start_new_session=True,
@@ -143,6 +140,7 @@ def dashboard(petasos_wheel: Path) -> Iterator[dict[str, Any]]:
                 os.killpg(process.pid, 9)
                 process.wait(timeout=5)
         assert process.poll() is not None
+        assert not homes.stop_gateways(sandbox, [home]), "a gateway ran beside the dashboard"
 
 
 def test_plugin_routes_require_the_dashboard_session(dashboard: dict[str, Any]) -> None:

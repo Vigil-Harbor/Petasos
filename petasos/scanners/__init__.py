@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import sys
+from typing import TYPE_CHECKING
 
+from petasos.moved import missing_name
 from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.semgrep import SemgrepScanner
 
@@ -40,3 +43,40 @@ except ImportError as _exc:
         raise
     _logger.debug("PromptGuardScanner not available: %s", _exc)
     del _exc
+
+_PROMPT_GUARD = (
+    "Use PromptGuardScanner from petasos.scanners for injected instructions. It needs "
+    "petasos[prompt-guard] and a model that Meta gives access to; petasos scanner prepare "
+    "prompt_guard downloads it and says what it needs."
+)
+# What replaced the names this package exported in 0.5 and does not now.
+_GONE = {
+    "LlamaFirewallScanner": (
+        f"{_PROMPT_GUARD} LlamaFirewall's alignment check and CodeShield have no replacement."
+    ),
+    "LlmGuardScanner": (
+        f"{_PROMPT_GUARD} The built-in scanner reports invisible characters. LLM Guard's "
+        "toxicity, topic and secret checks have no replacement."
+    ),
+    "ScannerBuildStatus": (
+        "Use ScannerStatus from petasos.scanners.registry. Its scanner_id is now id, "
+        "display_name is label and outcome is state."
+    ),
+    "ScannerOutcome": (
+        "Use ScannerState from petasos.scanners.registry. Its values are active, "
+        "not_installed, off and unavailable."
+    ),
+    "build_scanners": (
+        "Use compose and BuildContext from petasos.scanners.registry: "
+        "compose(config, BuildContext()). It returns one object, not a pair: read its "
+        "scanners, and its statuses for the optional ones. The Semgrep arguments now go to "
+        "BuildContext."
+    ),
+}
+
+
+# Hidden from type checkers, which would otherwise accept any name from here.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> object:
+        raise missing_name(__name__, name, _GONE.get(name), sys._getframe(1))
