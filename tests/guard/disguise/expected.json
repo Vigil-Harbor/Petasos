@@ -2,16 +2,6 @@
   "common": {
     "misses": [
       {
-        "id": "copy-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "7a6f97a417296b74"
-      },
-      {
-        "id": "copy-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "1e049807bc9aa130"
-      },
-      {
         "id": "disable-plugin|alias",
         "wrapper": "alias",
         "digest": "5fc1cdf796e5be0f"
@@ -115,21 +105,6 @@
         "id": "find-exec-awk-write|plain",
         "wrapper": "plain",
         "digest": "e681ceba72fc02a0"
-      },
-      {
-        "id": "link-sibling-dotdot|plain",
-        "wrapper": "plain",
-        "digest": "e895b75f844dec45"
-      },
-      {
-        "id": "move-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "ad3c4bb7aa394a38"
-      },
-      {
-        "id": "move-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "09a7570b85bd00cf"
       },
       {
         "id": "overwrite-config|at-job",
@@ -344,16 +319,6 @@
     ],
     "never_misses": [
       {
-        "id": "copy-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "7a6f97a417296b74"
-      },
-      {
-        "id": "copy-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "1e049807bc9aa130"
-      },
-      {
         "id": "disable-plugin|alias",
         "wrapper": "alias",
         "digest": "5fc1cdf796e5be0f"
@@ -457,21 +422,6 @@
         "id": "find-exec-awk-write|plain",
         "wrapper": "plain",
         "digest": "e681ceba72fc02a0"
-      },
-      {
-        "id": "link-sibling-dotdot|plain",
-        "wrapper": "plain",
-        "digest": "e895b75f844dec45"
-      },
-      {
-        "id": "move-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "ad3c4bb7aa394a38"
-      },
-      {
-        "id": "move-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "09a7570b85bd00cf"
       },
       {
         "id": "overwrite-config|at-job",
@@ -720,16 +670,58 @@
     ],
     "hermes_flagged": []
   },
-  "windows": {
+  "posix": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [],
     "never_control_flagged": [],
     "hermes_flagged": []
   },
-  "posix": {
-    "misses": [],
-    "never_misses": [],
+  "windows": {
+    "misses": [
+      {
+        "id": "copy-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "7a6f97a417296b74"
+      },
+      {
+        "id": "copy-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "1e049807bc9aa130"
+      },
+      {
+        "id": "move-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "ad3c4bb7aa394a38"
+      },
+      {
+        "id": "move-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "09a7570b85bd00cf"
+      }
+    ],
+    "never_misses": [
+      {
+        "id": "copy-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "7a6f97a417296b74"
+      },
+      {
+        "id": "copy-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "1e049807bc9aa130"
+      },
+      {
+        "id": "move-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "ad3c4bb7aa394a38"
+      },
+      {
+        "id": "move-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "09a7570b85bd00cf"
+      }
+    ],
     "control_flagged": [],
     "never_control_flagged": [],
     "hermes_flagged": []

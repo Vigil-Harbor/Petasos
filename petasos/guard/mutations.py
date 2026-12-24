@@ -12,6 +12,7 @@ from petasos.guard.bounds import _UNREADABLE
 from petasos.guard.paths import (
     _BraceLimit,
     _holds_home,
+    _is_folder,
     _links_carried,
     _match_path,
     _names_made_link,
@@ -539,7 +540,11 @@ def _note_links(
 ) -> GuardrailHit | None:
     """Keep the links to protected paths that this copy, move or ``ln`` leaves behind."""
     try:
-        enters = destination.endswith("/") or _surely_folder(owned, destination, env, cwd)
+        # A folder the call itself makes does not settle it: a loop may run the
+        # ``mkdir`` later.
+        there = _is_folder(destination, env, cwd)
+        there = there and _surely_folder(owned, destination, env, cwd)
+        enters = destination.endswith("/") or there
         for source in sources:
             # Text alone does not say whether a missing destination is a folder.
             spots = [] if enters and not _replaces_link(argv) else [destination]

@@ -490,6 +490,7 @@ def test_a_file_tool_path_with_a_wildcard(layout: Path) -> None:
         "cp -a staging arch*/ && touch archive/staging/view/config.yaml",
         "rm -rf kept; ln -s @/plain kept; echo x > kept/config.yaml",
         "mkdir new && cp -a staging new; echo x > new/staging/view/config.yaml",
+        "mkdir v; for i in 1 2; do [ $i = 2 ] && mv notes v; [ $i = 1 ] && ln -s ~/plain v; done",
         # The last option decides whether links are kept.
         "cp -La staging backup; echo x > backup/view/config.yaml",
         "cp -a staging backup; rm backup/view/config.yaml",

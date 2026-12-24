@@ -556,6 +556,10 @@ def _links_carried(
     return found
 
 
+def _is_folder(raw: str, env: Mapping[str, str], cwd: str) -> bool:
+    return any(os.path.isdir(item) for item in _written_paths(raw, env, cwd, hedge=False))
+
+
 def _native_drive(text: str) -> str:
     """``/c/Users/x`` as ``c:/Users/x``. Anything else is returned unchanged.
 
