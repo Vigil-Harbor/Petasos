@@ -116,6 +116,28 @@ parameter truncation diagnostic exposes incomplete examination. Shell continuati
 whitespace crosses newlines after a pipe. Strong-rule bodies stop at a newline to
 bound table false positives, leaving multiline multistage pipelines outside detection.
 
+## Credentials in text
+
+The credential family matches what an issuer hands out: its prefix, its length and
+its alphabet. An unlisted issuer counts only when a word such as `token`,
+`api_key`, `secret` or `Bearer` stands directly before the value, because ids of
+ordinary objects have the same shape: `toolu_`, `call_`, `chatcmpl-` and `price_`
+are each followed by a long random run. Nothing is found for looking random alone.
+Hashes, UUIDs, JWTs, publishable keys, Stripe test keys and values that are plainly
+examples are left out. A private key needs its body, since a header alone is
+documentation. A database password needs two kinds of character and none of the
+words examples use, so a weak real password is missed on purpose.
+
+A finding names the kind and the position. Its value is in no field, and this family
+runs last so that it can take the value out of what the other rules quoted: the
+encoding rule used to keep the first 50 characters of any key body. That happens
+when the credential rules are turned off too. A finding by another scanner, such
+as Presidio, still holds the text it matched, as anonymization needs it.
+
+The findings are `low`, carry no risk weight and block nothing. Reading a key is
+ordinary work. Whether one may leave is for the host's rule about tools that send
+data out, not for this scanner.
+
 ## Injection pattern precision
 
 Ignore-previous requires an adjective and allows a determiner stack so phrases
