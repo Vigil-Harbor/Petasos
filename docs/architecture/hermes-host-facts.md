@@ -362,7 +362,9 @@ A kanban worker's turns share a `session_id` and a `conversation_id`, and each
 has a new `task_id`. Ran on the same three versions for a goal card
 (`tests/hermes_host/test_turns.py`). **Read** in `agent/prompt_cache_scope.py`:
 `conversation_id` also outlasts a compaction that rotates the session id, `/new`
-and `/branch` start a new one, and a helper reports its parent's. On v0.23.1 a
+and `/branch` start a new one, and a helper reports its parent's. No hook names
+the conversation a branch came from: `pre_llm_call` has a `parent_session_id`,
+which the command line's `/branch` leaves empty. On v0.23.1 a
 tool called from inside `execute_code` sends its `task_id` and no session or
 conversation id (`tools/code_execution_rpc.py`, `tools/code_kernel.py`); from
 v1.0.7 it can send all three.
