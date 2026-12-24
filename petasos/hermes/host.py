@@ -10,7 +10,7 @@ import importlib
 import logging
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
 
@@ -378,6 +378,44 @@ def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:
     except Exception:
         pass
     return tool, args
+
+
+def call_folder(task_id: str) -> str:
+    """The folder a relative path in a tool call counts from. ``""`` when it cannot be read.
+
+    Hermes keeps the folder each session's last terminal command ended in, and starts
+    the next call there. Which session is asking stands in the context of the hook.
+    """
+    try:
+        terminal: Any = load_module("tools.terminal_tool")
+        key = _folder_key(terminal, task_id)
+        folder = terminal.get_session_cwd(key) if key else ""
+        if folder is None:
+            # No command has ended yet, so it starts in the configured folder. A
+            # managed Modal session never says where it is.
+            config = terminal._get_env_config()
+            if config["env_type"] == "modal":
+                return ""
+            folder = terminal.resolve_task_overrides(task_id).get("cwd") or config["cwd"]
+        folder = os.path.expanduser(folder)
+        return folder if os.path.isabs(folder) or folder.startswith("/") else ""
+    except Exception:
+        logger.debug("the folder of the terminal session could not be read", exc_info=True)
+        return ""
+
+
+def _folder_key(terminal: Any, task_id: str) -> str:
+    """The name Hermes keeps the calling session's folder under."""
+    key_of = getattr(terminal, "session_cwd_key", None)
+    if key_of is not None:
+        return str(key_of(task_id))
+    # Hermes 0.23 works it out where it runs the command.
+    approval: Any = load_module("tools.approval")
+    delegation: Any = load_module("agent.delegation_context")
+    session = approval.get_current_session_key(default="")
+    if delegation.is_delegated_child_context():
+        return str(task_id or session)
+    return str(session or task_id)
 
 
 def _terminal_backend() -> tuple[str, bool]:

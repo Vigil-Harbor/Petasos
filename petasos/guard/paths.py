@@ -174,8 +174,29 @@ class _Owned:
 UNSEEN = os.path.join(os.path.abspath(os.sep), "petasos-unseen", *["-"] * 16)
 
 
+# A part of a folder's name that only the shell can work out, ``%X%`` in cmd.
+_WORKED_OUT = re.compile(r"[$`]|%[^%/\\]+%")
+
+
+def _unknown_folder(raw: str, env: Mapping[str, str]) -> tuple[str, ...]:
+    """Where ``raw`` may lead when the shell works a part of it out, else nothing.
+
+    What stands after that part is kept, so ``$X/.hermes`` is still a ``.hermes``.
+    """
+    text = _expand_vars(raw, env)
+    if not _WORKED_OUT.search(text):
+        return ()
+    rest = re.split(r"[$`)}%]", text.replace("\\", "/"))[-1].partition("/")[2]
+    below = [part for part in posixpath.normpath(rest).split("/") if part not in {".", ".."}]
+    return tuple(dict.fromkeys((os.path.join(UNSEEN, *below), UNSEEN)))
+
+
 def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
-    """Each protected path, and each folder above it in the host's home, by its last name."""
+    """Protected paths, and folders above them in the host's home, by their last name.
+
+    ``config.yaml``, ``.env``, a profile's name and a model's folder are left out: they
+    may stand in any project.
+    """
     found: dict[str, dict[str, None]] = {}
     places = (*owned.paths.items(), *owned.links.items())
     # The plugin first: the package has the same name, and the plugin is the one a
@@ -186,20 +207,30 @@ def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
         while kind != "package" and root is not None and path != root:
             path = os.path.dirname(path)
             found.setdefault(os.path.basename(path), {})[path] = None
-    return {name: tuple(places) for name, places in found.items()}
+    return {
+        name: tuple(places)
+        for name, places in found.items()
+        if name in {"plugins", "profiles"}
+        or re.search("hermes|petasos", name, re.IGNORECASE)
+        or (
+            name not in {"config.yaml", ".env"}
+            and any(owned.paths.get(place, "package") != "package" for place in places)
+        )
+    }
 
 
 def _from_unseen(written: str, owned: _Owned, *, removed: bool) -> list[str]:
     """Where ``written`` may stand, when it starts from a folder that is not known.
 
-    ``hermes`` alone is the program, unless the command removes or moves it.
+    ``hermes`` alone is the program, unless the command removes or moves it, and
+    ``profiles`` alone may be any project's.
     """
     start = os.path.normcase(os.path.join(os.path.abspath(os.sep), "petasos-unseen"))
     parts = _parts(os.path.normpath(written))
-    if not owned.near or parts[: len(_parts(start))] != _parts(start):
+    if parts[: len(_parts(start))] != _parts(start):
         return []
     rest = [part for part in parts[len(_parts(start)) :] if part != "-"]
-    if not rest or (rest == ["hermes"] and not removed):
+    if not rest or rest == ["profiles"] or (rest == ["hermes"] and not removed):
         return []
     return [os.path.join(place, *rest[1:]) for place in owned.near.get(rest[0], ())]
 

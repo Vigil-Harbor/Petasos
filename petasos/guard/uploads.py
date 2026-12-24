@@ -210,9 +210,14 @@ class _Flow:
 _EMPTY = _Flow()
 
 
-def upload_finding(tool: str, params: Mapping[str, object]) -> ScanFinding | None:
-    """The finding for a tool call that sends a key or credential file, or ``None``."""
-    sent = _senders(tool, params)
+def upload_finding(
+    tool: str, params: Mapping[str, object], folder: str | None = None
+) -> ScanFinding | None:
+    """The finding for a tool call that sends a key or credential file, or ``None``.
+
+    ``folder`` is where the call starts, when that is not this process's own folder.
+    """
+    sent = _senders(tool, params, cwd=folder)
     if not sent:
         return None
     named = "; ".join(f"{_listed(files)} ({program})" for program, files in sent if files)

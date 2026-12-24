@@ -613,15 +613,22 @@ last name, however the path to it is spelled.
     (`mv ~/.cache/huggingface /tmp`). `rm -rf` of the account's home or of
     anything above it is left to the destructive-command rules, and so is a
     `find` that names what it deletes (`find ~ -name '*.pyc' -delete`).
-  - A `cd` in an earlier tool call. Hermes keeps the folder a terminal command
-    ended in and starts the conversation's next one there. The guard does not
-    see it: a relative path counts from the folder of the Hermes process. After
-    `cd ~/.hermes` in one call, `rm -rf plugins` in the next is quiet, and so is
-    `rm plugin.yaml` after a `cd` into the plugin's folder. A `cd` earlier in the
-    same command is followed, and a folder the call itself names (`workdir`) is
-    where its paths count from. A relative name is also tried against
-    `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
-    wherever it is.
+  - A `cd` that Hermes does not report. Hermes keeps the folder a session's
+    terminal command ended in and starts its next call there, and the guard
+    counts a relative path from that folder: after `cd ~/.hermes` in one call,
+    `rm -rf plugins` in the next asks. A folder the call itself names
+    (`workdir`) comes first, and a `cd` earlier in the same command is followed.
+    When Hermes cannot say where the session is (a managed Modal terminal, or a
+    version that keeps the folder in another way), or when only the shell can
+    work the folder out (`cd "$X"`, `cd $(pwd)`, `cd -` with no `cd` before it),
+    the folder counts as unknown. A relative path that starts with a name of
+    Hermes's or Petasos's own (`.hermes`, `plugins`, `petasos`, `profiles/work`)
+    then asks (`mkdir plugins`), and one inside such a folder (`rm plugin.yaml`)
+    is quiet. So is a name that any project may use: a profile's, a model's, or
+    `profiles` alone. In every folder, known or not, a relative name is also
+    tried against `HERMES_HOME` and `HOME`, so writing a relative `config.yaml`
+    or `.env` asks wherever it is. A program that uses `ToolCallGuard` or `Enforcer`
+    without Hermes gives the folder itself, or its own folder is used.
   - A command typed into a running process in pieces, over several calls. What
     one `process_manage` call types (`write` and `submit`) is read. Typed input
     is judged as the same text in a terminal call whose folder is unknown, so a

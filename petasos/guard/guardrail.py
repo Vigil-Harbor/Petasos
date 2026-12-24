@@ -49,6 +49,7 @@ from petasos.guard.paths import (
     _match_path,
     _Owned,
     _owned,
+    _unknown_folder,
     _Unreadable,
     _written_paths,
     folders_near,
@@ -190,6 +191,9 @@ def recognize(
     that met a path the system could not work out is reported as such,
     whatever the tool.
 
+    ``cwd`` is the folder the call starts in: this process's own when it is ``None``,
+    and ``""`` when the host cannot say. A relative path is then judged by its name.
+
     When ``also`` is given, the first change of each other kind is added to it, so
     that a person who allowed one kind is still asked about another in the same call.
     """
@@ -197,17 +201,15 @@ def recognize(
         return None
     typed = typed_text(tool, params)
     if typed is not None:
-        tool, params, cwd = "terminal", {"command": typed}, UNSEEN
+        tool, params, cwd = "terminal", {"command": typed}, ""
     host = surface if surface is not None else GuardrailSurface()
     env = os.environ if environ is None else environ
     try:
-        work = _named_folder(params, env, os.getcwd() if cwd is None else cwd)
+        work = _named_folder(params, env, os.getcwd() if cwd is None else cwd or UNSEEN)
     except _Unreadable:
         return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())
-    owned = replace(owned, straight=_runs_straight(params))
-    if work.startswith(UNSEEN):
-        owned = replace(owned, near=folders_near(owned))
+    owned = replace(owned, straight=_runs_straight(params), near=folders_near(owned))
     hit = _read(tool, params, owned, host, env, work)
     if typed is not None and hit is None and _typed_change(typed, owned, host, env, work):
         hit = GuardrailHit("settings", _UNREAD)
@@ -224,7 +226,8 @@ def _typed_change(
     It names something protected, and has keys that edit the line or is Python for
     a Python prompt.
     """
-    names = (*owned.near, *map(os.path.basename, owned.roots), "hermes", "petasos")
+    places = map(os.path.basename, (*owned.paths, *owned.roots))
+    names = (*owned.near, *places, "hermes", "petasos")
     if not any(name.lower() in text.lower() for name in names):
         return False
     return bool(EDITS.search(text)) or (
@@ -238,7 +241,8 @@ def _named_folder(params: Mapping[str, object], env: Mapping[str, str], cwd: str
         folder = params.get(name)
         if isinstance(folder, str) and folder.strip():
             # The last reading is the shell's own.
-            return _written_paths(folder, env, cwd, hedge=False)[-1]
+            unknown = _unknown_folder(folder, env)
+            return unknown[-1] if unknown else _written_paths(folder, env, cwd, hedge=False)[-1]
     return cwd
 
 

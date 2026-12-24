@@ -450,7 +450,7 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threadin
         if engine is None:
             raise RuntimeError("pipeline is not ready")
         args = dict(call.args)
-        return await engine.guard.evaluate(call.tool, args, session_id)
+        return await engine.guard.evaluate(call.tool, args, session_id, call.starts_in())
     finally:
         if acquired:
             core.runtime.inspect.release()

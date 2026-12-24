@@ -574,6 +574,7 @@ def hit_for(
             call.args,
             protected=protected,
             surface=surface,
+            cwd=call.starts_in(),
             also=also,
         )
 
