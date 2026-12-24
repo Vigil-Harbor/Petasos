@@ -86,7 +86,9 @@ class Grants:
                 except Exception:
                     auto = True
                 if not auto:
-                    asked = self._asked.setdefault(session_id, set())
+                    # The session that asked last is the last to be dropped.
+                    asked = self._asked.pop(session_id, set())
+                    self._asked[session_id] = asked
                     if len(self._asked) > _MAX_ASKING_SESSIONS:
                         # An answer to a dropped ask starts no grant, so the
                         # next change asks again.

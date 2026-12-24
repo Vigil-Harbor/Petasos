@@ -760,9 +760,14 @@ No host-facing method raises. `tool_call` turns an internal failure into
 `Allow` or `Block` under `fail_mode`, with an event and a log line. Under
 `open` a failure after the scan made a blocking finding still blocks on that
 finding (PET-299). A block always has a message. The event for a call that
-`open` let through this way is `passed_unchecked`. Settings that are read but
-not applied are a `settings_rejected` event, once per distinct failure, beside
-the rate-limited `PETASOS_RELOAD_FAILED` line. `tool_result` returns `None` when the text is unchanged
+`open` let through this way is `passed_unchecked`. So is the event for a
+read-only call that runs with no scan, which every mode allows: on each failed
+check, and once per session while the scanners are starting or after they
+failed to. `cold_start_degraded` and `init_failed` mark only calls that had the
+syntactic scan. Settings that are read but not applied are a
+`settings_rejected` event, once per distinct failure, beside the rate-limited
+`PETASOS_RELOAD_FAILED` line. Settings that stop the pipeline from being built
+at startup are recorded the same way. `tool_result` returns `None` when the text is unchanged
 or the scan fails, which is the host's signal to keep the original string. A
 value that is not text is not scanned.
 
@@ -1676,6 +1681,13 @@ __version__
 
 A test pins the list. Everything else is importable from its submodule and
 carries no stability promise.
+
+A name that 0.5 exported from `petasos` or `petasos.session` and that only
+moved still works from there with a `DeprecationWarning` naming the new import.
+A name that was removed raises `ImportError` and says what replaced it.
+`petasos.normalize` is now the module and not the function, so the module can
+be called like the function, with the same kind of warning.
+`petasos/moved.py` holds both lists. Old submodule paths have no shims.
 
 ## 10. Style
 
