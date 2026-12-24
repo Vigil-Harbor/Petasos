@@ -100,7 +100,7 @@ def _stop_sandbox_processes() -> Iterator[None]:
     raw = os.environ.get("PETASOS_HERMES_SANDBOX", "")
     if not raw:
         return
-    gateways = homes.stop_gateways(Path(raw).resolve(), homes.unreleased())
+    gateways = homes.stop_gateways(Path(raw).resolve(), homes.made)
     still = reap(Path(raw))
     if gateways:
         pytest.fail(f"a test started a Hermes gateway; stopped {gateways}")

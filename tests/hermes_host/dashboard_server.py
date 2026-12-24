@@ -177,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dump({"url": board.url, "pid": board.pid, "log": str(board.log)}, sys.stdout)
         sys.stdout.write("\n")
         return 0
+    if _group_alive(args.pid) and args.pid not in dict(homes.scan(args.sandbox)):
+        parser.error(f"{args.pid} is not a process of {args.sandbox}")
     stopped = stop(args.pid)
     json.dump({"stopped": stopped}, sys.stdout)
     sys.stdout.write("\n")

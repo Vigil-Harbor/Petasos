@@ -6,6 +6,7 @@ These run in the default suite, so the list of running processes is always made 
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 
 pytest.importorskip("fcntl", reason="the Hermes harness requires POSIX")
 
-from tests.hermes_host import homes  # noqa: E402
+from tests.hermes_host import dashboard_server, homes  # noqa: E402
 from tests.hermes_host import prepare_sandbox as prep  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -199,37 +200,97 @@ def test_the_scan_reports_only_processes_of_the_sandbox(
     assert seen[0].endswith(b"\0PROCESS=1")
 
 
-def test_only_a_gateway_on_the_named_home_is_stopped(
-    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+class _Processes:
+    """A process table of its own. A signal ends the process and reaches no real one."""
+
+    def __init__(self, sandbox: Path, proc: Path) -> None:
+        self.program = os.fsencode(sandbox / "venv/bin/python")
+        self.proc = proc
+        self.signalled: list[int] = []
+        self.next: dict[int, tuple[int, bytes, Path]] = {}
+
+    def start(self, pid: int, command: bytes, home: Path) -> None:
+        entry = self.proc / str(pid)
+        entry.mkdir(parents=True, exist_ok=True)
+        (entry / "cmdline").write_bytes(self.program + b"\0hermes\0" + command + b"\0")
+        (entry / "environ").write_bytes(b"A=1\0HERMES_HOME=" + os.fsencode(home) + b"\0B=2\0")
+
+    def kill(self, pid: int, _signal: int) -> None:
+        self.signalled.append(pid)
+        shutil.rmtree(self.proc / str(pid))
+        if pid in self.next:
+            self.start(*self.next.pop(pid))
+
+
+@pytest.fixture
+def table(sandbox: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Processes:
+    table = _Processes(sandbox, tmp_path / "proc")
+    monkeypatch.setattr(homes, "_PROC", table.proc)
+    monkeypatch.setattr(os, "kill", table.kill)
+    return table
+
+
+def test_only_a_gateway_on_the_named_home_is_stopped(sandbox: Path, table: _Processes) -> None:
+    home = sandbox / "homes" / "dashboard-1"
+    table.start(1, b"gateway\0run\0--quiet", home)
+    table.start(2, b"gateway\0run", home / "profiles" / "work")
+    table.start(3, b"gateway\0run", home.with_name("dashboard-1-debug"))
+    table.start(4, b"gateway\0run\0" + os.fsencode(home), home.with_name("dashboard-2"))
+    table.start(5, b"dashboard", home)
+    assert sorted(homes.stop_gateways(sandbox, [home], wait=0)) == [1, 2]
+    assert sorted(table.signalled) == [1, 2]
+
+
+def test_a_gateway_found_only_while_stopping_is_reported(sandbox: Path, table: _Processes) -> None:
+    home = sandbox / "homes" / "dashboard-1"
+    table.start(1, b"gateway\0run", home)
+    table.next[1] = (2, b"gateway\0run", home)
+    assert homes.stop_gateways(sandbox, [home], wait=0) == [1, 2]
+    assert table.signalled == [1, 2]
+
+
+def test_a_process_id_reused_since_the_scan_is_not_signalled(
+    sandbox: Path, table: _Processes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    home = os.fsencode(sandbox / "homes" / "dashboard-1")
-    listed = {
-        "gateway": b"hermes\0gateway\0run\0--quiet\0HERMES_HOME=" + home,
-        "elsewhere": b"hermes\0gateway\0run\0HERMES_HOME=" + home[:-1] + b"2",
-        "dashboard": b"hermes\0dashboard\0HERMES_HOME=" + home,
-    }
-    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
-    started = {name: subprocess.Popen(sleeper) for name in listed}
-    monkeypatch.setattr(
-        homes,
-        "scan",
-        lambda _sandbox: [
-            (process.pid, listed[name])
-            for name, process in started.items()
-            if process.poll() is None
-        ],
+    home = sandbox / "homes" / "dashboard-1"
+    table.start(1, b"gateway\0run", home)
+    listed = list(homes.scan(sandbox))
+    table.start(1, b"dashboard", home)
+    monkeypatch.setattr(homes, "scan", lambda _sandbox: listed)
+    assert homes.stop_gateways(sandbox, [home], wait=0) == [1]
+    assert table.signalled == []
+
+
+def test_a_kept_home_is_still_searched_for_gateways(sandbox: Path) -> None:
+    body = (
+        "from tests.hermes_host import homes\n"
+        "from tests.hermes_host.client import fresh_home\n"
+        "def test_fails(hermes_sandbox):\n"
+        "    fresh_home(hermes_sandbox, 'failed')\n"
+        "    raise AssertionError\n"
+        "def test_later(hermes_sandbox):\n"
+        "    assert [home.name[:6] for home in homes.made] == ['failed']\n"
     )
-    try:
-        found = homes.stop_gateways(sandbox, [Path(os.fsdecode(home))])
-        assert found == [started["gateway"].pid]
-        assert [name for name, process in started.items() if process.poll() is None] == [
-            "elsewhere",
-            "dashboard",
-        ]
-    finally:
-        for process in started.values():
-            process.kill()
-            process.wait()
+    code, left, output = _run(sandbox, body)
+    assert "1 failed, 1 passed" in output, (code, left, output)
+
+
+def test_the_stop_command_refuses_a_process_of_another_sandbox(
+    sandbox: Path, table: _Processes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table.start(1, b"dashboard", sandbox / "homes" / "dashboard-1")
+    monkeypatch.setattr(dashboard_server, "_group_alive", lambda _pid: True)
+
+    def stop(pid: int) -> bool:
+        table.signalled.append(pid)
+        return True
+
+    monkeypatch.setattr(dashboard_server, "stop", stop)
+    with pytest.raises(SystemExit):
+        dashboard_server.main(["stop", "--sandbox", str(sandbox.parent / "other"), "--pid", "1"])
+    assert table.signalled == []
+    assert dashboard_server.main(["stop", "--sandbox", str(sandbox), "--pid", "1"]) == 0
+    assert table.signalled == [1]
 
 
 def test_homes_behind_a_link_are_refused(sandbox: Path) -> None:
