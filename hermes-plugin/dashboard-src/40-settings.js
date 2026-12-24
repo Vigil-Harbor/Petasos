@@ -440,9 +440,9 @@ function ruleState(rows, rule, props) {
     words: quiet
       ? isInjection(rule)
         ? "Turned off for text the agent writes. A match there is recorded in Activity, does not block and adds no risk. It stays on for text the agent reads. " + originText(suppress.origin, props.stored, props.catalog) + "."
-        : "Turned off (" + originText(suppress.origin, props.stored, props.catalog).toLowerCase() + "). It does not block, is not recorded, and adds no risk."
+        : "Turned off (" + originWords(suppress.origin, props.stored, props.catalog) + "). It does not block, is not recorded, and adds no risk."
       : lowered
-        ? "Counts as " + lowered + " (" + originText(severity.origin, props.stored, props.catalog).toLowerCase() + ")."
+        ? "Counts as " + lowered + " (" + originWords(severity.origin, props.stored, props.catalog) + ")."
         : "On, at its usual severity.",
   };
 }
@@ -1497,13 +1497,13 @@ function Settings(props) {
                 ? "stays " +
                   showValue(resetRow.value, resetRow) +
                   " for now, and from then on follows " +
-                  originText(resetRow.reset_to.origin, stored, catalog).toLowerCase() +
+                  originWords(resetRow.reset_to.origin, stored, catalog) +
                   " instead of your setting"
                 : showValue(resetRow.value, resetRow) +
                   " becomes " +
                   showValue(resetRow.reset_to.value, resetRow) +
                   " (" +
-                  originText(resetRow.reset_to.origin, stored, catalog).toLowerCase() +
+                  originWords(resetRow.reset_to.origin, stored, catalog) +
                   ")") +
               ". This saves now. " +
               (resetRow.restart

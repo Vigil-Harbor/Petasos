@@ -233,7 +233,7 @@ function ChangeList(props) {
           { className: "petasos-provenance" },
           originText(change.origin_after, props.after || props.stored, props.catalog),
           change.origin_before !== change.origin_after
-            ? " · was " + originText(change.origin_before, props.stored, props.catalog).toLowerCase()
+            ? " · was " + originWords(change.origin_before, props.stored, props.catalog)
             : "",
           change.applies && change.applies !== props.sharedApplies ? " · " + change.applies : "",
           " · ",

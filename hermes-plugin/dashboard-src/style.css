@@ -2371,6 +2371,10 @@
   max-width: 46rem;
 }
 
+.petasos-field-help > span {
+  display: block;
+}
+
 @media (max-width: 560px) {
   .petasos-trial-grid {
     grid-template-columns: minmax(0, 1fr);

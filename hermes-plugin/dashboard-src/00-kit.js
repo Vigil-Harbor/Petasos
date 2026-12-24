@@ -232,11 +232,23 @@ function rowLabel(row) {
 }
 
 function originText(origin, stored, catalog) {
-  if (origin === "role") return "From the job (" + roleLabel(catalog, stored && stored.role) + ")";
-  if (origin === "level") return "From strictness (" + levelLabel(catalog, stored && stored.level) + ")";
+  if (origin === "role") return "From the " + roleLabel(catalog, stored && stored.role) + " job";
+  if (origin === "level") return "From " + levelLabel(catalog, stored && stored.level) + " strictness";
   if (origin === "override") return "Your setting";
   if (origin === "default") return "Default";
   return "Unknown";
+}
+
+// The same words inside a sentence. Names of jobs and levels keep their capital.
+function originWords(origin, stored, catalog) {
+  var words = originText(origin, stored, catalog);
+  return words.charAt(0).toLowerCase() + words.slice(1);
+}
+
+// Help of several sentences gets a line for each, so an exception does not hide in a paragraph.
+function helpLines(help) {
+  var text = String(help);
+  return text.length > 180 ? text.replace(/\.\s+(?=[A-Z])/g, ".\n").split("\n") : [text];
 }
 
 function showValue(value, row) {
@@ -769,7 +781,13 @@ function Field(props) {
         { className: "petasos-field-text" },
         h(C.Label, { className: "petasos-field-label", htmlFor: props.inline ? undefined : props.id, id: labelId }, props.label),
         props.path ? h("span", { className: "petasos-field-key" }, props.path) : null,
-        props.help ? h("p", { className: "petasos-field-help", id: helpId }, props.help) : null
+        props.help ? h(
+              "p",
+              { className: "petasos-field-help", id: helpId },
+              helpLines(props.help).map(function (line, index) {
+                return h("span", { key: index }, line + " ");
+              })
+            ) : null
       ),
     ),
     // A switch sits beside the line that says what it is set to.
