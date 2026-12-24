@@ -11,26 +11,58 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from petasos.guard.paths import _look, _Owned, _within
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
+
+    from petasos.guard.bounds import _Work
 
 # What can stand for dots the text does not show: a variable, a substitution, a
 # wildcard, a brace group, an escape.
 _HIDES = re.compile(r"[$`*?\[{%\\]")
 
 
-def most_climbs(text: str) -> int:
+def most_climbs(text: str, around: int = 0) -> int:
     """At least as many ``..`` as the words of ``text`` can hold between them.
 
     Quotes and escapes may stand between the two dots, so every dot counts. Each
-    sign that can hide some may repeat all that the text shows, and two more.
+    sign that can hide some may repeat all that the text shows, all that the text
+    around it shows (``around``), and two more.
     """
-    shown = text.count(".") // 2
-    return shown + len(_HIDES.findall(text)) * (shown + 2)
+    shown = _shown(text)
+    return shown + len(_HIDES.findall(text)) * (shown + around + 2)
+
+
+def _shown(text: str) -> int:
+    return text.count(".") // 2
+
+
+def note_climbs(text: str, work: _Work) -> None:
+    """Count ``text`` among what is read."""
+    work.climbs = max(work.climbs, most_climbs(text, work.dots))
+    work.dots = max(work.dots, _shown(text))
+
+
+@contextmanager
+def folders_for(
+    script: str, reached: Iterable[str], owned: _Owned, start: str
+) -> Iterator[tuple[str, ...]]:
+    """The folders of ``reached`` that may lead ``script`` to a protected path.
+
+    Only the climbs of the script count, and of the text read inside the block. When
+    that text climbs out of a folder left out here, the whole call is read again
+    with every folder (see ``_read`` in ``guardrail``).
+    """
+    work = owned.work
+    around, nearest = work.climbs, work.unfollowed
+    work.climbs, work.unfollowed = most_climbs(script, work.dots), None
+    yield followed(reached, owned, start)
+    beyond = work.unfollowed is not None and work.climbs >= work.unfollowed
+    work.climbs, work.unfollowed = max(around, work.climbs), 0 if beyond else nearest
 
 
 def followed(directories: Iterable[str], owned: _Owned, start: str) -> tuple[str, ...]:
@@ -61,6 +93,7 @@ def followed(directories: Iterable[str], owned: _Owned, start: str) -> tuple[str
         elif down > climbs:
             nearest = owned.work.unfollowed
             owned.work.unfollowed = down if nearest is None else min(down, nearest)
+            owned.work.left_out = True
             continue
         kept.setdefault((here, down), directory)
     return tuple(kept.values())

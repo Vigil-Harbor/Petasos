@@ -196,8 +196,9 @@ def _read(
     """One reading of the call: its first change, else a question, else ``None``."""
     try:
         hit = _first_change(tool, params, owned, host, env, work)
-        left_out = owned.work.unfollowed
-        if hit is None and left_out is not None and (owned.made or owned.work.climbs >= left_out):
+        nearest = owned.work.unfollowed
+        beyond = nearest is not None and owned.work.climbs >= nearest
+        if hit is None and (beyond or (owned.made and owned.work.left_out)):
             # A link may stand in a folder that was left out, or text read after it
             # was climbs out of it. Follow each one.
             owned.work.follow_all = True
@@ -307,12 +308,12 @@ def _first_change(
         if isinstance(text, tuple):
             rules = _rules_for(owned, host)
             commands: list[tuple[_Simple, _Simple | None]] = [(_Simple(text, (), ()), None)]
-            hit = _each_command(commands, owned, host, rules, env, work, depth=0)
+            hit = _each_command(commands, owned, host, rules, env, (work,), depth=0)
             if hit is None:
                 hit = _quoted_hit(commands, owned, host, rules, depth=0, plain=None)
             if hit is None:
                 hit = _unread_change(
-                    shlex.join(text), owned, host, rules, env, work, depth=0, reached=(work,)
+                    shlex.join(text), owned, host, rules, env, (work,), depth=0, reached=(work,)
                 )
                 hit = owned.work.set_aside(hit)
             if hit is not None:

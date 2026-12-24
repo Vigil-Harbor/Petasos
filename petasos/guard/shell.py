@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import (
@@ -20,7 +20,7 @@ from petasos.guard.bounds import (
 )
 from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
-from petasos.guard.directories import followed, most_climbs
+from petasos.guard.directories import folders_for, followed, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
@@ -70,7 +70,7 @@ from petasos.guard.unread import unread_hit
 from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -197,6 +197,7 @@ def _shell_change(
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
     written_out: bool = False,
+    also_in: Iterable[str] = (),
 ) -> GuardrailHit | None:
     """Judge ``text`` as written, then without its carriage returns.
 
@@ -207,11 +208,13 @@ def _shell_change(
     A substitution inside double quotes is one word to these readings, so
     what it runs is judged on its own, one level deeper.
     Last comes the text it puts together as it runs (see ``unread``), unless
-    ``written_out`` says this text is the result of that.
+    ``written_out`` says this text is the result of that. The text may start in
+    ``cwd`` or in a folder of ``also_in``. What it runs may start in any it reaches.
     """
     owned.work.named |= assigned_names(text)
-    owned.work.climbs = max(owned.work.climbs, most_climbs(text))
-    reached: dict[str, None] = {cwd: None}
+    note_climbs(text, owned.work)
+    starts = tuple(dict.fromkeys((cwd, *also_in)))
+    reached = dict.fromkeys(starts)
     for reading in dict.fromkeys((text, text.replace("\r", ""))):
         hit = _shell_readings(
             reading,
@@ -219,7 +222,7 @@ def _shell_change(
             surface,
             rules,
             env,
-            cwd,
+            starts,
             depth=depth,
             plain=plain,
             quoted=quoted,
@@ -232,36 +235,18 @@ def _shell_change(
             if depth > _MAX_DEPTH:
                 hit = owned.work.set_aside(GuardrailHit("settings", _TOO_DEEP))
                 break
-            hit = _in_each(
-                reached,
-                script,
-                owned,
-                partial(_nested, script, owned, surface, rules, env, depth=depth),
-            )
+            with folders_for(script, reached, owned, cwd) as folders:
+                hit = _shell_change(
+                    script, owned, surface, rules, env, cwd, depth=depth + 1, also_in=folders
+                )
             hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
         if hit is None and not written_out:
             hit = _unread_change(
-                reading, owned, surface, rules, env, cwd, depth=depth, reached=reached
+                reading, owned, surface, rules, env, starts, depth=depth, reached=reached
             )
             hit = owned.work.set_aside(hit)
-        if hit is not None:
-            return hit
-    return None
-
-
-def _in_each(
-    folders: Iterable[str],
-    script: str,
-    owned: _Owned,
-    judge: Callable[[str], GuardrailHit | None],
-) -> GuardrailHit | None:
-    """The first change ``script`` makes in one of ``folders``. Each but the first costs work."""
-    for index, folder in enumerate(folders):
-        if index and not owned.work.spend_words(_FOLDER_COST * (len(script.split()) + 1)):
-            return GuardrailHit("settings", _TOO_LONG)
-        hit = judge(folder)
         if hit is not None:
             return hit
     return None
@@ -273,36 +258,40 @@ def _unread_change(
     surface: GuardrailSurface,
     rules: _Rules,
     env: Mapping[str, str],
-    cwd: str,
+    starts: tuple[str, ...],
     *,
     depth: int,
     reached: Iterable[str],
 ) -> GuardrailHit | None:
     """A change behind text that ``text`` runs and the plain reading cannot see whole.
 
-    A script it runs may run in any folder of ``reached``, where ``text`` goes.
+    ``text`` starts in one of ``starts``. A script it runs may run in any folder of
+    ``reached``.
     """
 
     def judge(script: str, level: int) -> GuardrailHit | None:
         same = level == depth
 
-        def run(folder: str) -> GuardrailHit | None:
+        with (
+            nullcontext(starts)
+            if same
+            else folders_for(script, reached, owned, starts[0]) as folders
+        ):
             return _shell_change(
                 script,
                 owned,
                 surface,
                 rules,
                 env,
-                folder,
+                starts[0],
                 depth=level,
                 quoted=True,
                 written_out=same,
+                also_in=folders,
             )
 
-        return _in_each((cwd,) if same else reached, script, owned, run)
-
     every = tuple(rule for found in rules.by_program.values() for rule in found)
-    return unread_hit(text, owned, surface, every, env, cwd, depth=depth, judge=judge)
+    return unread_hit(text, owned, surface, every, env, starts[0], depth=depth, judge=judge)
 
 
 def _shell_readings(
@@ -311,14 +300,14 @@ def _shell_readings(
     surface: GuardrailSurface,
     rules: _Rules,
     env: Mapping[str, str],
-    cwd: str,
+    starts: tuple[str, ...],
     *,
     depth: int,
     plain: tuple[str, ...] | None,
     quoted: bool,
     reached: dict[str, None],
 ) -> GuardrailHit | None:
-    """Judge each whole-text reading, each with its own directory history.
+    """Judge each whole-text reading, each with its own directory history from ``starts``.
 
     The folders it goes to are added to ``reached``.
 
@@ -336,7 +325,7 @@ def _shell_readings(
             continue
         previous = commands
         hit = _each_command(
-            commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+            commands, owned, surface, rules, env, starts, depth=depth, plain=plain, reached=reached
         )
         if hit is None:
             # A document's program runs in whichever directory its line reached.
@@ -487,7 +476,7 @@ def _each_command(
     surface: GuardrailSurface,
     rules: _Rules,
     env: Mapping[str, str],
-    cwd: str,
+    starts: tuple[str, ...],
     *,
     depth: int,
     plain: tuple[str, ...] | None = None,
@@ -497,9 +486,9 @@ def _each_command(
 
     A command's Windows-path spelling (see ``_spelled``) is checked for what
     it names, not for what it runs, so it adds no nested work. ``reached``
-    collects every directory a command may have run in.
+    collects every directory a command may have run in, beginning with ``starts``.
     """
-    directories: tuple[str, ...] = (cwd,)
+    directories = starts
     chain: tuple[str, ...] | None = None
     scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
@@ -564,7 +553,7 @@ def _each_command(
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
         kept = (
-            followed(moved_directories, owned, cwd)
+            followed(moved_directories, owned, starts[0])
             if len(moved_directories) > 1
             else (*moved_directories,)
         )

@@ -143,9 +143,31 @@ def test_a_chain_of_three_thousand_folders_is_read_and_quiet(tmp_path: Path) -> 
     assert hit is not None and hit.target.startswith("hermes plugins disable")
 
 
-def test_a_script_over_sixteen_projects_is_read_and_quiet(tmp_path: Path) -> None:
-    for form in ("cd p{0}; npm test; cd ..", "cd pkgs/p{0} && make && cd ../.."):
-        assert _hit(tmp_path, "; ".join(form.format(index) for index in range(16))) is None
+@pytest.mark.parametrize("real", [False, True], ids=["missing", "real"])
+@pytest.mark.parametrize(
+    "step",
+    [
+        "cd p{0}; npm test; cd ..",
+        "cd pkgs/p{0} && make && cd ../..",
+        "(cd p{0} && npm test)",
+        'cd p{0}; echo "$(git -C src log -{0})"; cd ..',
+        "cd p{0}; echo 'make {0}' | sh; cd ..",
+    ],
+    ids=["plain", "and", "subshell", "substitution", "piped"],
+)
+def test_a_script_over_sixteen_projects_is_read_and_quiet(
+    tmp_path: Path, work: dict[str, int], step: str, real: bool
+) -> None:
+    if real:
+        for index in range(16):
+            (tmp_path / "work" / f"p{index}" / "src").mkdir(parents=True)
+            (tmp_path / "work" / "pkgs" / f"p{index}").mkdir(parents=True)
+    script = "; ".join(step.format(index) for index in range(16))
+    assert _hit(tmp_path, script) is None
+    # Each script is judged in the folders that can lead it somewhere, not in all.
+    assert work["judged"] <= 8_000
+    hit = _hit(tmp_path, f"{script}; {_CHANGE}")
+    assert hit is not None and hit.target.startswith("hermes plugins disable")
 
 
 @pytest.mark.parametrize(
