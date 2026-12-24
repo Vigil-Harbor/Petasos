@@ -358,6 +358,11 @@ A helper's tool calls reach `pre_tool_call` with `task_id` set to its
 v1.1.0, for a helper and for a helper's own helper, with Hermes's agents and a
 scripted model server on 127.0.0.1 (`tests/hermes_host/test_helpers.py`).
 
+**Read**: a helper that is continued keeps its `child_subagent_id` and starts with
+its newest session (`agent/subagents/continuation.py`, from v0.23.4). v0.23.1
+cannot continue one. Each hook call carries the ids of one agent. No call site
+sends a parent's `session_id` with a helper's `task_id`.
+
 Two limits of the link from a helper to its parent. Both are **read**, not run:
 
 - A helper sent to another Hermes profile starts in one profile and runs its

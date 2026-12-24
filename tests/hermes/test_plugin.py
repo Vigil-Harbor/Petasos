@@ -713,6 +713,30 @@ def test_helpers_whose_start_was_not_seen_do_not_share_a_stop(
         close()
 
 
+def test_a_helpers_task_id_does_not_make_its_parent_a_helper(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hermes sends no such call today. One would tie the two together from then on."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    _install_host(monkeypatch, approve=True, subagent=True, yolo=False)
+    try:
+        register(_Ctx())
+        reg = next(iter(plugin_mod._registrations.values()))
+        # The parent has compacted once.
+        assert reg.conversation("s2", root="s1", task_id="t1") == "s1"
+        assert reg.conversation("c1", task_id="sa-1", helper=True) == "c1"
+        for session in ("s1", "s2"):
+            for task in ("sa-1", "sa-2", "subagent-0-aa"):
+                assert reg.conversation(session, root="s1", task_id=task) == "s1"
+            assert reg.conversation(session, root="s1", task_id="t2") == "s1"
+        assert reg.conversation("c1", root="s1", task_id="sa-1") == "c1"
+        assert reg.conversation("", task_id="sa-1") == "c1"
+        # Hermes's other form of a helper's id, from a helper whose start was not seen.
+        assert reg.conversation("c9", root="s1", task_id="subagent-1-bb") == "c9"
+    finally:
+        close()
+
+
 def test_the_id_map_is_bounded_and_forgets_stopped_ids_last(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

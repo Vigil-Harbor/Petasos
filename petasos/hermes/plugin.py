@@ -82,8 +82,8 @@ _registration_lock = threading.Lock()
 # Ids one registration remembers, as many as the links to helpers a session store keeps by
 # default. The one unused for longest goes first.
 _MAX_IDS = 10_000
-# How the ``task_id`` of every helper Hermes starts begins.
-_HELPER_TASK = "sa-"
+# How the ``task_id`` of every helper Hermes starts begins. The second is Hermes's fallback.
+_HELPER_TASK = ("sa-", "subagent-")
 
 
 class PluginContext(Protocol):
@@ -185,10 +185,15 @@ class _Registration:
         """
         name = session_id or task_id
         with self._ids_lock:
-            known = self._ids.get(name, "")
-            own = next((k for k in (known, self._ids.get(task_id, "")) if self._is_helper(k)), "")
-            # A helper sent to another profile starts in the first one, so its start is not seen.
-            if not own and (helper or task_id.startswith(_HELPER_TASK)):
+            known, by_task = self._ids.get(name, ""), self._ids.get(task_id, "")
+            own = known if self._is_helper(known) else ""
+            if not own and not helper and session_id and (known or session_id == root):
+                # A conversation's own session. A helper's ``task_id`` must not change whose it is.
+                task_id = "" if self._is_helper(by_task) else task_id
+            elif not own and self._is_helper(by_task):
+                own = by_task
+            elif not own and (helper or task_id.startswith(_HELPER_TASK)):
+                # A helper sent to another profile starts in the first, so its start is not seen.
                 own = name
             key = own or root or known or name
             # The key goes last: it must not be forgotten before the ids that lead to it.
