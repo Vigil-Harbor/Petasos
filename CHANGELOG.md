@@ -42,6 +42,13 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   download Presidio's model, and removing its extra keeps the cached model.
   A download announces itself before it starts. Preparation load-tests a
   model that is already present and fetches a new copy when it no longer loads.
+- `scanner add` puts the plugin's dependency list back when Hermes cannot build
+  the new environment or you press Ctrl-C, and says that nothing changed.
+  `scanner add presidio` checks the free disk space before it downloads, shows
+  progress and says when it resumes. `scanner add prompt_guard` says which
+  access and token it needs before it installs a package, and takes the
+  packages out again when it has to wait for either. For a scanner set to
+  Required, add and remove name the setting that lets it go.
 
 - The event record says when settings were refused, at start-up or later
   (`settings_rejected`, with the reason, and not again while the reason stays
@@ -49,8 +56,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   (`passed_unchecked`): a read-only call whose check did not run, did not
   finish or had a scanner fail, a call with no arguments to scan while the
   scanners are starting or failed to start, or a call that `fail_mode: open` let
-  through after an internal failure. Under `open`, a scanner that fails inside a
-  check still leaves no event.
+  through after an internal failure. A call that goes ahead after a scanner
+  failed inside its check is recorded too, under `open` and when an earlier
+  approval let it through. Calls that read and calls that act are recorded
+  apart, once each per conversation.
 
 - The README says what the built-in check finds, what it misses, who decides
   about a flagged terminal command under Hermes's default approval setting, and
