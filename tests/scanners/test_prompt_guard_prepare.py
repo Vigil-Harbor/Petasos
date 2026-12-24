@@ -248,6 +248,28 @@ def test_interrupted_setup_reuses_complete_files(
     assert any("model.safetensors" in url for _, url, _ in server.requests)
 
 
+def test_stopping_the_check_of_a_working_model_does_not_call_it_missing(server: Hub) -> None:
+    assert server.prepare().ready
+
+    def stop(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    result = pm.prepare_prompt_guard(
+        _CONTEXT, files=server.files, endpoint=server.url, validate=stop
+    )
+    assert result.state == "check_stopped"
+    assert "in place" in result.sentence
+
+
+def test_ctrl_c_at_the_token_prompt_is_no_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stop(text: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pm, "terminal_attached", lambda: True)
+    monkeypatch.setattr(getpass, "getpass", stop)
+    assert pm.prepare_prompt_guard(replace(_CONTEXT, interactive=True)).state == "needs_token"
+
+
 def test_saved_token_file_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression for PET-326: a saved Hub login is not a credential for setup."""
     token_path = Path(os.environ["HF_TOKEN_PATH"])
