@@ -2,7 +2,7 @@
 
 Petasos is a safety check for a Hermes agent. The install below does three things:
 
-- Before a tool call runs, it looks for commands such as deleting your home folder, overwriting a disk, running a downloaded or encoded script, or sending a key or credential file to another machine. A match needs approval first or is blocked.
+- Before a tool call runs, it looks for commands such as deleting your home folder, overwriting a disk, running a downloaded or encoded script, or sending a well-known key or credential file, such as `.env`, to another machine. A match needs approval first or is blocked.
 - It looks for the agent changing its own protection. A change it recognises needs approval or is refused.
 - It looks for well-known attack phrases in the web pages and files that tools return, and puts a warning above the text before the agent reads it.
 
