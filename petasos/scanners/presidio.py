@@ -161,6 +161,12 @@ _SHARED: _SharedEngine | None = None
 # then. Live while the files keep that signature; never latched.
 _ALTERED: tuple[Path, Signature] | None = None
 _SHARED_LOCK = threading.Lock()
+# How many texts the analyzer reads at once. Analysis is mostly Python, so more
+# threads only contend for the interpreter: eight 2,000-character scans together
+# took 5 to 27 seconds unbounded and under 2 with three slots. One slot would be
+# quickest, but then a single long text holds up every other agent's scan.
+_ANALYZE_SLOTS = threading.BoundedSemaphore(3)
+_SLOT_POLL_SECONDS = 0.25
 
 
 def _reset_for_tests() -> None:
@@ -193,7 +199,7 @@ def _check_model(path: Path) -> Signature:
     release = found[1]
     try:
         current = signature(path)
-        if _ALTERED != (path, current):
+        if (path, current) != _ALTERED:
             if model_matches(path, release):
                 _ALTERED = None
                 return current
@@ -324,7 +330,7 @@ class PresidioScanner:
             if model is None:
                 if not self._allow_model_download:
                     return (False, MODEL_MISSING, None)
-            elif _ALTERED is not None and _ALTERED == (model, signature(model)):
+            elif _ALTERED is not None and (model, signature(model)) == _ALTERED:
                 # Cause None keeps the scanner registered, so fail_mode applies.
                 return (False, MODEL_ALTERED, None)
         return (True, None, None)
@@ -409,13 +415,14 @@ class PresidioScanner:
 
         Per-call entity additions preserve the scanner base and concurrent scope.
         Loading and analysis run off the event loop. Cancellation propagates;
-        a cancelled load does not analyze abandoned text, while an in-flight
-        analysis thread runs to completion."""
+        a scan cancelled while loading or waiting for a slot does not analyze its
+        abandoned text, while an in-flight analysis thread runs to completion."""
         start_time = time.perf_counter()
+        abandoned = threading.Event()
         try:
             await asyncio.to_thread(self._ensure_loaded)
             effective = self._effective_entities(extra_entities)
-            findings = await asyncio.to_thread(self._scan_sync, text, effective)
+            findings = await asyncio.to_thread(self._scan_in_slot, text, effective, abandoned)
             elapsed = (time.perf_counter() - start_time) * 1000
             return ScanResult(
                 scanner_name=self.name,
@@ -443,6 +450,19 @@ class PresidioScanner:
                 duration_ms=elapsed,
                 error=msg,
             )
+        finally:
+            abandoned.set()
+
+    def _scan_in_slot(
+        self, text: str, entities: list[str], abandoned: threading.Event
+    ) -> list[ScanFinding]:
+        while not _ANALYZE_SLOTS.acquire(timeout=_SLOT_POLL_SECONDS):
+            if abandoned.is_set():
+                return []
+        try:
+            return [] if abandoned.is_set() else self._scan_sync(text, entities)
+        finally:
+            _ANALYZE_SLOTS.release()
 
     def _effective_entities(self, extra_entities: Sequence[str] | None) -> list[str]:
         """Return the base entities plus per-call additions without mutating the base."""

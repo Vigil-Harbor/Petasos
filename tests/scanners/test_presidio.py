@@ -116,6 +116,43 @@ async def test_cold_load_does_not_block_timeout_or_analyze_cancelled_text(
     assert seen == ["next caller"]
 
 
+async def test_a_scan_abandoned_in_the_queue_is_never_analyzed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scans beyond the slots wait; one that gives up does not run later for nobody."""
+    monkeypatch.setattr(presidio, "_ANALYZE_SLOTS", threading.BoundedSemaphore(2))
+    release = threading.Event()
+    seen: list[str] = []
+
+    def scanner() -> PresidioScanner:
+        made = PresidioScanner()
+        made._loaded = True
+
+        def analyze(text: str, entities: list[str] | None = None) -> list[ScanFinding]:
+            seen.append(text)
+            assert release.wait(10)
+            return []
+
+        monkeypatch.setattr(made, "_scan_sync", analyze)
+        return made
+
+    try:
+        # Different scanners, because the slots belong to the process.
+        running = [asyncio.create_task(scanner().scan(f"running {i}")) for i in range(2)]
+        while len(seen) < 2:
+            await asyncio.sleep(0.01)
+        waiting = asyncio.create_task(scanner().scan("waiting"))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(scanner().scan("abandoned"), timeout=0.1)
+        assert sorted(seen) == ["running 0", "running 1"]
+    finally:
+        release.set()
+    assert [r.error for r in await asyncio.gather(*running, waiting)] == [None] * 3
+    # A slot freed after the abandoned scan would have had its turn.
+    assert (await scanner().scan("last")).error is None
+    assert sorted(seen) == ["last", "running 0", "running 1", "waiting"]
+
+
 class TestSeverityMapping:
     def test_critical_entities(self) -> None:
         for et in ("CREDIT_CARD", "IBAN_CODE", "US_SSN", "US_BANK_NUMBER", "CRYPTO"):
