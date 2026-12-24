@@ -489,7 +489,7 @@ def host_info() -> HostInfo:
 def _tool_call(
     tool_name: object,
     args: object,
-    session: object,
+    session: str,
     kwargs: Mapping[str, object],
 ) -> ToolCall:
     """Hook arguments as a tool call. The mapping is copied, not reused."""
@@ -503,7 +503,7 @@ def _tool_call(
     return ToolCall(
         tool=tool_name if isinstance(tool_name, str) else "",
         args=copied,
-        session=session if isinstance(session, str) else "",
+        session=session,
         turn_id=turn if isinstance(turn, str) else None,
         tool_call_id=call_id if isinstance(call_id, str) else None,
         host_session=host_session if isinstance(host_session, str) else None,

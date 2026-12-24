@@ -459,7 +459,7 @@ def test_hook_that_passed_registration_check_is_refused_after_close(
     original = plugin_mod._tool_call
 
     def pause_after_registration(
-        tool: object, args: object, task: object, kwargs: Mapping[str, object]
+        tool: object, args: object, task: str, kwargs: Mapping[str, object]
     ) -> ToolCall:
         checked.set()
         assert proceed.wait(2.0)
