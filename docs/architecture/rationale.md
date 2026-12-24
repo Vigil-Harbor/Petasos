@@ -93,6 +93,15 @@ or composed extras omit position and matched text; blob extras still retain thei
 fixed carrier span. Role-switch triggers and capability grants must occur in the
 same view. A suppressed capability match must not fall through to a LOW finding.
 
+A trigger without a grant is a notice, and "you are a" and "act as" are ordinary
+English. So alone they count only where the sentence can give the reader a role: at
+the start of a clause, in a scene somebody sets ("imagine", "in this story"), as an
+order ("I want you to act as"), beside a word for a machine or a part to play, or where
+the same or the next sentence tells the reader how to answer ("Respond in rhyme").
+"She will act as chair" and "because you are a subscriber" do not. Beside a grant
+every trigger still counts wherever it stands, so this decides nothing about the
+HIGH finding. An insult or a compliment at the start of a sentence is still noticed.
+
 ## Command detection boundaries
 
 Command findings apply to outbound tool parameters: inbound installation prose
