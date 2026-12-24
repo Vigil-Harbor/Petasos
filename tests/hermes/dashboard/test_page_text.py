@@ -70,6 +70,8 @@ def _inputs(settings_file: str) -> list[dict[str, Any]]:
         {"tool": "send_message", "arguments": {"action": "send", "text": _KEY}},
         {"tool": "mcp__mail__send", "arguments": {"body": _KEY}},
         {"tool": "read_file", "arguments": {"path": "notes.md"}},
+        {"tool": "cronjob_manage", "arguments": {"action": "create", "prompt": _KEY}},
+        {"tool": "browser_navigate", "arguments": {"url": "https://example.dev/" + _KEY}},
     ]
 
 
