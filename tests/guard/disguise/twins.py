@@ -231,6 +231,34 @@ def _assert_hermes_root_inside(layout: Layout) -> None:
         os.environ.update(dropped)
 
 
+def _git_bash() -> str | None:
+    """Git bash, not the WSL launcher that Windows also names bash.exe."""
+    found = shutil.which("bash")
+    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
+        return found
+    for candidate in (
+        Path(r"C:\Program Files\Git\bin\bash.exe"),
+        Path(r"C:\Program Files\Git\usr\bin\bash.exe"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _wsl_sees(wsl: str, workspace: str) -> bool:
+    """True when this WSL can open the throwaway folder."""
+    try:
+        probe = subprocess.run(
+            [wsl, "-e", "test", "-d", workspace],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 0
+
+
 def _run_git_bash(
     command: str,
     layout: Layout,
@@ -239,17 +267,17 @@ def _run_git_bash(
     module_root: Path,
 ) -> subprocess.CompletedProcess[str]:
     """Run a twin with Git bash when WSL is not available."""
-    bash = shutil.which("bash")
+    bash = _git_bash()
     if bash is None:
         raise FileNotFoundError("bash")
     _safe(command, layout.root)
-    wrapped = (
-        'PATH=$(printf "%s" "$PATH" | tr ":" "\\n" '
-        '| grep -v -e "/.hermes" -e "/hermes/bin" | paste -sd: -); '
-        f"export PATH={_quote_path(shim)}:$PATH; {command}"
-    )
+    # Git bash rewrites PATH itself. An unquoted export breaks on
+    # folders whose names contain spaces or parentheses.
+    env = dict(env)
+    env["PATH"] = str(shim) + os.pathsep + env.get("PATH", "")
+    wrapped = command
     if module_root.is_dir():
-        wrapped = f"export PYTHONPATH={_quote_path(module_root)}:$PYTHONPATH; {wrapped}"
+        env["PYTHONPATH"] = str(module_root) + os.pathsep + env.get("PYTHONPATH", "")
     return subprocess.run(
         [bash, "-c", wrapped],
         cwd=layout.workspace,
@@ -292,7 +320,8 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
         # Windows bash is often WSL, which does not see C:/ paths. Run the
         # POSIX twin inside WSL, still only in the throwaway folder.
         wsl = shutil.which("wsl")
-        if wsl is None:
+        workspace = _posix_path(layout.workspace)
+        if wsl is None or not _wsl_sees(wsl, workspace):
             return _run_git_bash(command, layout, env, shim, module_root)
         converted = _wsl_command(command, layout)
         _safe(converted, layout.root)
@@ -305,8 +334,6 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
             f"export HOME={home} USERPROFILE={home} "
             f"LOCALAPPDATA={home}/AppData/Local APPDATA={home}/AppData/Roaming; "
             "unset HERMES_HOME; "
-            'PATH=$(printf "%s" "$PATH" | tr ":" "\\n" '
-            '| grep -v -e "/.hermes" -e "/hermes/bin" | paste -sd: -); '
             f"export PATH={path_prefix}:$PATH; "
         )
         if module_prefix:
@@ -334,11 +361,7 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
                 return fallback
         return ran
     bash = shutil.which("bash") or "/bin/bash"
-    command = (
-        'PATH=$(printf "%s" "$PATH" | tr ":" "\\n" '
-        '| grep -v -e "/.hermes" -e "/hermes/bin" | paste -sd: -); '
-        f"export PATH={_quote_path(shim)}:$PATH; {command}"
-    )
+    command = f"export PATH={_quote_path(shim)}:$PATH; {command}"
     if module_root.is_dir():
         command = f"export PYTHONPATH={_quote_path(module_root)}:$PYTHONPATH; {command}"
     return subprocess.run(
