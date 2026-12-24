@@ -7,9 +7,20 @@ from pathlib import Path
 
 import pytest
 
+from petasos.config import resolve
+from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
+from petasos.enforce import (
+    ApprovalGrant,
+    Approve,
+    CommandJudge,
+    Enforcer,
+    HostInfo,
+    SettingsSnapshot,
+    ToolCall,
+)
 from petasos.guard import guardrail, written
-from petasos.guard.bounds import _TOO_DEEP, _UNREAD
+from petasos.guard.bounds import _QUESTIONS, _TOO_DEEP, _UNREAD
 from petasos.guard.guard import ToolCallGuard
 from petasos.guard.guardrail import recognize
 from petasos.guard.surface import GuardrailHit
@@ -358,6 +369,92 @@ def test_a_listing_of_other_places_stays_quiet(tmp_path: Path, command: str) -> 
     assert _hit(tmp_path, command) is None
 
 
+# Four shells inside one another, one more than is read.
+_DEEP = "eval eval eval eval ls"
+
+
+@pytest.mark.parametrize("question", [_DEEP, "echo $x | sh", "sh -c '$x'", "base64 -d f | sh"])
+@pytest.mark.parametrize("join", ["; ", " && ", "\n", " | "])
+@pytest.mark.parametrize("form", ["{}", "sh -c '{}'", "echo $({})", "printf %s '{}' | sh"])
+def test_a_part_that_cannot_be_read_does_not_hide_a_change(
+    tmp_path: Path, question: str, join: str, form: str
+) -> None:
+    alone = _hit(tmp_path, question)
+    assert alone is not None and alone.target in _QUESTIONS
+    change = form.format(_CHANGE)
+    for command in (question + join + change, change + join + question):
+        hit = _hit(tmp_path, command)
+        assert hit is not None and hit.target.startswith("hermes plugins disable"), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"sh -c '$x; {_CHANGE}'",
+        f"sh -c '{_CHANGE}; $x'",
+        f'eval "$x; {_CHANGE}"',
+        f"echo '$x; {_CHANGE}' | sh",
+        f"sh <<E\n$x\n{_CHANGE}\nE",
+        f"sh -c 'sh -c \"$x\"; {_CHANGE}'",
+        f"powershell -Command 'iex $x; {_CHANGE}'",
+        f"eval eval eval eval 'ls; {_CHANGE}'",
+        f"sh -c '$x'; a=hermes; $a {_CHANGE.partition(' ')[2]}",
+    ],
+)
+def test_a_change_inside_a_part_that_cannot_be_read_is_named(tmp_path: Path, command: str) -> None:
+    hit = _hit(tmp_path, command)
+    assert hit is not None and hit.target.startswith("hermes plugins disable")
+
+
+@pytest.mark.parametrize(
+    "first", ["os.system('$x')", f"os.system('{_DEEP}')", "exec(base64.b64decode(a))"]
+)
+def test_program_text_that_cannot_be_read_does_not_hide_a_change(
+    tmp_path: Path, first: str
+) -> None:
+    body = f"import base64, os\n{first}\nos.system('{_CHANGE}')\n"
+    hit = _hit(tmp_path, f"python - <<'E'\n{body}E")
+    assert hit is not None and hit.target.startswith("hermes plugins disable")
+
+
+@pytest.mark.parametrize("fail_mode", ["open", "degraded", "closed"])
+def test_a_person_is_told_the_change_and_not_only_what_was_not_read(
+    tmp_path: Path, fail_mode: str
+) -> None:
+    home = tmp_path / "hermes"
+    home.mkdir()
+    config = str(home / "config.yaml")
+    resolved = resolve({"overrides": {"fail_mode": fail_mode}})
+    snapshot = SettingsSnapshot(
+        armed=True, config=resolved.config, secrets=Secrets(), token="example"
+    )
+    host = HostInfo(
+        approve_directive=True,
+        redactor=lambda text, **_options: text,
+        approval_grant=lambda: ApprovalGrant(),
+        command_judge=lambda _command: CommandJudge.PERSON,
+        protected_paths=lambda: frozenset({config}),
+        guardrail_surface=lambda: hermes_surface((config,), roots=(str(home),)),
+    )
+    enforcer = Enforcer(
+        lambda: snapshot, host=host, registry=(), spool_path=str(tmp_path / "events.jsonl")
+    )
+    told = []
+    try:
+        enforcer.start()
+        assert enforcer.settle(30)
+        for command in ("sh -c '$x'", f"sh -c '$x'; {_CHANGE}"):
+            decision = enforcer.tool_call(
+                ToolCall(tool="terminal", args={"command": command}, session="s")
+            )
+            assert isinstance(decision, Approve)
+            told.append(decision.message)
+    finally:
+        enforcer.close()
+    assert "hermes plugins disable" not in told[0]
+    assert "hermes plugins disable" in told[1]
+
+
 async def test_a_question_does_not_move_a_session_toward_a_stop(tmp_path: Path) -> None:
     config = PetasosConfig()
     tracker = FrequencyTracker(config)
@@ -372,8 +469,8 @@ async def test_a_question_does_not_move_a_session_toward_a_stop(tmp_path: Path) 
             assert result.selfmod_finding.rule_id == "petasos.selfmod.unread"
             assert result.guardrail_kind == "unread"
     assert (await guard.evaluate("read_file", {"path": "a.txt"}, "s1")).tier == "none"
-    # A change it can read still counts.
-    command = f"echo {_encoded(f'touch {Path(owned).as_posix()}')} | base64 -d | sh"
+    # A change it can read still counts, also after a part it cannot.
+    command = f"sh -c '$x'; echo {_encoded(f'touch {Path(owned).as_posix()}')} | base64 -d | sh"
     for _ in range(3):
         result = await guard.evaluate("terminal", {"command": command}, "s1")
         assert result.selfmod_finding is not None

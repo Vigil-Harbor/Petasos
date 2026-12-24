@@ -102,6 +102,10 @@ class _Lines:
         return starts[at] if at < len(starts) else -1
 
 
+class _TooManyLevels(ValueError):
+    """Substitutions inside one another, deeper than ``_MOST_LEVELS``."""
+
+
 @dataclass(slots=True)
 class _Text:
     """One text, its variables, and the marks that stand for what is not known."""
@@ -113,9 +117,8 @@ class _Text:
     values: dict[str, dict[str, None]] = field(default_factory=dict)
     elsewhere: Counter[str] = field(default_factory=Counter)
     settled: bool = False
-    # How many substitutions the text being read is inside, and the most met.
+    # How many substitutions the text being read is inside.
     level: int = 0
-    deepest: int = 0
     drawn: dict[tuple[str, int], _Source] = field(default_factory=dict)
     # The mark each source already has. Equal sources share one.
     marks: dict[_Source, str] = field(default_factory=dict)
@@ -159,11 +162,10 @@ class _Text:
         """The text of a substitution or a here-document, written out.
 
         This is the one way down into nested text, so nothing goes deeper than
-        ``_MOST_LEVELS``. A text that would is reported by ``deepest``.
+        ``_MOST_LEVELS``. A text that would is not read further.
         """
-        self.deepest = max(self.deepest, self.level + 1)
         if self.level >= _MOST_LEVELS:
-            return ""
+            raise _TooManyLevels
         self.level += 1
         body = self._read(text, current, latest=latest)
         self.level -= 1

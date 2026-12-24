@@ -374,6 +374,13 @@ choice out, so Petasos counts that answer as "once", and the question says so.
 A session approval for a guardrail change does not cover these commands either:
 the person agreed to a change they could see.
 
+A part that cannot be read does not hide the rest. Any answer that only says so
+(such text, a command too long or too deep to inspect, a path the system
+refuses to work out) is set aside while the reading goes on, and a change found
+in the rest is the one that is named and counted. Two things still end the
+reading: a work budget that runs out, and, for text put together as it runs,
+nesting past the limit below.
+
 The programs that run text are the shells, `eval`, `source`, `xargs`,
 `find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
 `parallel`, `script`, `su`, `trap`, `watch`, a `git` alias or `git -c` value,
