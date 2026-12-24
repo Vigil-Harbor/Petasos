@@ -12,7 +12,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from petasos.enforce.asking import HostLate
 from petasos.enforce.messages import (
     RetryCommand,
     failure_sentences,
@@ -22,6 +21,7 @@ from petasos.enforce.messages import (
     many_notices_sentence,
 )
 from petasos.enforce.sending import name_was_shortened
+from petasos.enforce.timed_host import HostLate
 from petasos.enforce.types import CommandJudge
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank

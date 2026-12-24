@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
 from petasos.enforce.approvals import command_excerpt, degraded_pending_key
-from petasos.enforce.asking import HostLate, timed_host
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import (
     Allow,
@@ -49,6 +48,7 @@ from petasos.enforce.messages import (
     format_content_block,
     shorten_rule_id,
 )
+from petasos.enforce.timed_host import HostLate, timed_host
 from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text

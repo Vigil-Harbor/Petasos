@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.asking import HostLate, timed_host
 from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
+from petasos.enforce.timed_host import HostLate, timed_host
 from petasos.enforce.types import CommandJudge
 from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize

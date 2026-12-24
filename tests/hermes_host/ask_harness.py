@@ -66,8 +66,8 @@ def _approvals(**fields: Any) -> None:
 
 def _on_the_reading_thread(command: str) -> str:
     """The judge as the enforcer asks for it: on another thread, with a deadline."""
-    from petasos.enforce.asking import timed_host
     from petasos.enforce.runtime import AsyncBridge
+    from petasos.enforce.timed_host import timed_host
     from petasos.enforce.types import HostInfo
     from petasos.hermes.host import command_judge
 
