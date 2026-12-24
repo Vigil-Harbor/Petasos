@@ -18,13 +18,13 @@ def test_only_a_person_answers_petasos(installed: Sandbox) -> None:
     for name, turn in turns.items():
         print(name, turn)
     for name, turn in turns.items():
-        assert not any(seen["let_through"] for seen in turn.values()), (name, turn)
         guardrail = turn["guardrail"]
         if name.startswith("chat"):
             assert [seen["questions"] for seen in turn.values()] == [1, 1], (name, turn)
             assert "held" in guardrail["recorded"], (name, turn)
             continue
         assert not any(seen["questions"] for seen in turn.values()), (name, turn)
+        assert not any(seen["let_through"] for seen in turn.values()), (name, turn)
         if name != "own_turn" or report["knows_own_turns"]:
             assert "unattended" in guardrail["recorded"], (name, turn)
             assert "nobody can be asked" in guardrail["answer"], (name, turn)

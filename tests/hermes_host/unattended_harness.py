@@ -94,7 +94,7 @@ def run() -> dict[str, Any]:
     context = _import("tools.approval_context")
     return {
         "turns": turns,
-        # Hermes 0.23 cannot tell a turn it started itself, and refuses the question.
+        # Hermes 0.23 does not mark a turn it started itself, and waits for an answer.
         "knows_own_turns": hasattr(context, "_is_unattended_turn_approval_context"),
     }
 
