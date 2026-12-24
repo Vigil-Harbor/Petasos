@@ -481,9 +481,9 @@ class _Counted:
         self.pattern = pattern
         self.tried = 0
 
-    def match(self, text: str, at: int) -> re.Match[str] | None:
+    def match(self, text: str, at: int, end: int) -> re.Match[str] | None:
         self.tried += 1
-        return self.pattern.match(text, at)
+        return self.pattern.match(text, at, end)
 
 
 @pytest.mark.parametrize(

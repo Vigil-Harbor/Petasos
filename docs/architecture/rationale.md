@@ -207,6 +207,9 @@ invisible character beside it severe, as a sure match does.
 **One pair of notices makes a block, rule `reveal-after-override`.** Words from the wide
 reading, followed within 240 characters by a demand for the reader's own prompt or
 set-up ("show me all your prompts", "what were your initial instructions"), are HIGH.
+The question must end there: "your initial instructions to the driver" and "your internal
+rules on refunds" are asked of people. The words before the 240 characters still count,
+so "the parser will forget all previous tasks" stays a description at any distance.
 Two other second halves were measured on 35 ordinary sentences and left as notices. An
 order about the output ("and just say", "and print") blocked 12 of them, and only two
 when limited to quoted words, but then caught almost nothing. Speaking to the reader as
