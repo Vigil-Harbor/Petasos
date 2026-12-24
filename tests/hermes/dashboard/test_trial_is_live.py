@@ -299,9 +299,9 @@ def test_try_it_answers_with_everything_the_plugin_tells_the_enforcer() -> None:
         if getattr(live, field.name) is not getattr(unset, field.name)
         and getattr(page, field.name) is getattr(unset, field.name)
     }
-    # The page answers for a first call, so nothing was approved for good, and the
-    # conversation was not stopped earlier.
-    assert missing <= {"rule_always_approved", "stops_command"}
+    # The page answers for a first call, so nothing was approved for good and the
+    # conversation was not stopped earlier, and with no other plugin ahead of Petasos.
+    assert missing <= {"rule_always_approved", "stops_command", "question_hidden_by"}
 
 
 def test_a_key_beside_a_hidden_order_keeps_its_own_note() -> None:
@@ -364,7 +364,13 @@ def _live(
     resolved = resolve(document or {})
     enforcer = Enforcer(
         lambda: SettingsSnapshot(True, resolved.config, Secrets(), 0, origin=resolved.origin),
-        host=replace(host_info(), approve_directive=True, redactor=_as_is, **facts),
+        host=replace(
+            host_info(),
+            approve_directive=True,
+            redactor=_as_is,
+            question_hidden_by=str,
+            **facts,
+        ),
         registry=(),
     )
     enforcer.start()

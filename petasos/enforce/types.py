@@ -181,6 +181,10 @@ def library_retry_command(scanner_id: str) -> str:
     return f"petasos scanner prepare {scanner_id}"
 
 
+def _nothing_ahead() -> str:
+    return ""
+
+
 def _sends_nothing(_tool: str, _args: Mapping[str, object]) -> bool:
     return False
 
@@ -205,6 +209,10 @@ class HostInfo:
     one of the host's own tools reaches a person or another agent.
     ``stops_command`` lists the stopped conversations, and how a person lifts a stop.
     ``""`` when there is none. The model reads it, so it holds no path.
+    ``question_hidden_by`` says in words whose question a person could see instead of
+    Petasos's own, and is empty when there is none. When that cannot be told, answer
+    ``another plugin``: a guardrail change or an upload is then refused. The record for
+    the person has the answer as it is; the agent reads only a plain plugin name of it.
     """
 
     host_id: str = "petasos"
@@ -225,6 +233,7 @@ class HostInfo:
     retry_command: Callable[[str], str] = library_retry_command
     sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
     stops_command: str = ""
+    question_hidden_by: Callable[[], str] = _nothing_ahead
 
 
 @dataclass(frozen=True, slots=True)

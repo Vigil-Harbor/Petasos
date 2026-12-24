@@ -16,7 +16,7 @@ Run `hermes petasos config set enabled false` to pause protection and `hermes pe
 
 When a conversation reaches the last limit, Petasos stops it. The stop holds after Hermes restarts. The usual way on is a new conversation, because what stopped the old one is still in its history.
 
-`hermes petasos stops` lists the stopped conversations with their ids, the time of the stop, and where and when each began if Hermes can say. `hermes petasos stops lift <id>` lets one go on from a risk score of zero, with no restart. Activity then shows who lifted the stop and when. Run it yourself, in a terminal that Hermes did not open: when the agent tries to, Petasos treats it as a change to its protection, and the command refuses when it sees that Hermes ran it for an agent.
+`hermes petasos stops` lists the stopped conversations with their ids, the time of the stop, and where and when each began if Hermes can say. `hermes petasos stops lift <id>` lets one go on from a risk score of zero, with no restart. Activity then shows who lifted the stop and when. Run it yourself, in a terminal that Hermes did not open: when the agent tries to, Petasos treats it as a change to its protection, and asks you or refuses. That is the main barrier. As a second one, the command itself refuses when it sees that Hermes ran it for an agent, which an agent can hide.
 
 If a line of the list is damaged, a stop on that line does not hold. `hermes petasos doctor` says so.
 

@@ -243,6 +243,13 @@ rules, so a rule without a row fails the suite.
 | A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
 | Any protected file in a command that only sends it (`petasos.syntactic.command.credential-upload`) | Nothing here: the file leaves the machine | `upload` |
 
+A command of Petasos or Hermes counts however its options are written: shortened,
+joined with `=`, or before, between or after the other words. So does a `--` before any
+word. Of the supported Python versions, 3.12, 3.13 and 3.14 accept `--` before a command
+word, as in `petasos config -- set`, and 3.11 refuses it. Petasos cannot tell which one
+will run a command, so it reads all of these as the plain form. A test takes the
+spellings from the parsers themselves.
+
 The protection switches are the single settings one value of which can end a
 protection by itself:
 

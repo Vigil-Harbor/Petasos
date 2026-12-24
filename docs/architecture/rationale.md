@@ -793,9 +793,11 @@ readable by its owner only.
 The model reads the message of a stopped call. So that message names the command that
 lists the stops, and neither the conversation's id nor a folder. The list has both.
 
-The `stops lift` command refuses when Hermes ran it for an agent. It sees that by the
-session or script variables Hermes gives such a command, on 0.23.4 and 1.1.0. An agent
-that clears them is not seen, so this comes on top of the guard's question.
+What keeps an agent from lifting its own stop is the guard: the command and the file are
+a change to a guardrail, so a person is asked, or the call is refused. The command has a
+second barrier. It refuses when Hermes ran it for an agent, which it sees by the session
+or script variables Hermes gives such a command, on 0.23.4 and 1.1.0. An agent that
+clears them is not seen, so this barrier does not replace the question.
 
 Three things are not kept:
 
