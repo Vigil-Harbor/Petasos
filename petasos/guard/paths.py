@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 _MAX_BRACES = 64
 # Links followed on the way to one path, the most Linux follows too.
 _MAX_LINKS = 40
+# The longest text a link can hold on Linux. A link that would lead further is not read.
+_MAX_LINK_TEXT = 4096
 # The tag Windows gives a junction.
 _JUNCTION = 0xA0000003
 _GLOB = re.compile(r"[*?\[]")
@@ -117,6 +119,18 @@ class _Owned:
     rules: list[tuple[GuardrailSurface, _Rules]] = field(
         default_factory=list, compare=False, repr=False
     )
+    # Where paths lead on the disk, which does not change while a call is read.
+    # A link that leads through itself brings the same paths round many times.
+    places: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+
+    def place(self, written: str) -> str:
+        """``_resolved(written)``, looked up on the disk once."""
+        place = self.places.get(written)
+        if place is None:
+            place = _resolved(written)
+            if len(self.places) < 1000 and len(written) <= 1000:
+                self.places[written] = place
+        return place
 
     def relinked(self, maker: tuple[str, ...] | None = None) -> None:
         """Note that paths lead somewhere else now: earlier answers no longer hold.
@@ -239,7 +253,8 @@ def _note_link(
     kept: a link to anything else leads nowhere the guard looks. A link's text
     is read against the folder the link stands in, and ``ln -r`` reads it
     against the working directory, so both are kept. False when the link
-    leads to a protected path from a place a wildcard names, which is unread.
+    leads to a protected path from a place a wildcard names, or further than
+    a link's text can be long: neither is read.
     """
     for written in _written_paths(place, env, cwd, hedge=False):
         folder, name = os.path.split(written.rstrip(os.sep))
@@ -247,16 +262,22 @@ def _note_link(
             for item in _written_paths(source, env, base, hedge=False):
                 if not owned.work.spend_path(len(written) + len(item)):
                     return True
-                for target in (_resolved(item), *_through_made(item, owned)):
+                stands = os.path.join(owned.place(folder), name)
+                through = _through_made(item, owned, made=stands)
+                if any(len(target) > _MAX_LINK_TEXT for target in through):
+                    return False
+                for target in (owned.place(item), *through):
                     reaching = _reaching(target, owned)
                     if not reaching and not _GLOB.search(written):
-                        owned.others[os.path.join(_resolved(folder), name)] = target
-                        owned.relinked()
+                        # A link that led there already changes no earlier answer.
+                        if owned.others.get(stands) != target:
+                            owned.others[stands] = target
+                            owned.relinked()
                     for reached in reaching:
                         # A link made from a wildcard is named for what it matched.
                         matched = target != reached and _GLOB.search(name) is not None
                         named = os.path.basename(reached) if matched else name
-                        spot = os.path.join(_resolved(folder), named)
+                        spot = os.path.join(owned.place(folder), named)
                         if _GLOB.search(spot):
                             return False
                         if spot != reached and owned.made.get(spot) != reached:
@@ -450,32 +471,45 @@ def _parts(path: str) -> tuple[str, ...]:
 
 
 def _through_made(
-    written: str, owned: _Owned, *, unlinks: bool = False, reader: _Argv = ()
+    written: str, owned: _Owned, *, unlinks: bool = False, reader: _Argv = (), made: str = ""
 ) -> list[str]:
     """Where ``written`` leads through the links this call makes.
 
     Each part is read in turn, as the system does, so a ``..`` after a link
     leaves its target. A wildcard is compared with every link made.
+
+    ``written`` can be the text of a link that is being made at ``made``. It
+    may start at the link that stood there before, but a way that comes back
+    to ``made`` goes round in a circle. It is left out: kept as the link's
+    text, it would be followed again at the next reading and only grow.
     """
     known = owned.made or owned.others or owned.carried or owned.carried_wild
     if not known or not os.path.isabs(written):
         return []
-    pending = [written, _resolved(written)]
+    pending = [written, owned.place(written)]
     pending += [
         item
         for spelled in tuple(pending)
         for item in _from_copies(spelled, owned, unlinks=unlinks, reader=reader)
     ]
+    starts = frozenset(pending)
     found: dict[str, None] = dict.fromkeys(pending[2:])
     for _ in range(_MAX_LINKS):
         if not pending:
             break
-        path = Path(pending.pop())
+        item = pending.pop()
+        path = Path(item)
         here = path.anchor
+        onward: list[str] = []
         for index, part in enumerate(path.parts[1:], start=2):
             here = os.path.dirname(here) if part == ".." else os.path.join(here, part)
+            if here == made and item not in starts:
+                found.pop(item, None)
+                break
             wild = _GLOB.search(here) is not None
-            if not owned.work.spend_path(len(owned.made) * len(here) if wild else 1):
+            # A long path costs what it takes to copy it.
+            cost = len(owned.made) * len(here) if wild else 1 + len(here) // 256
+            if not owned.work.spend_path(cost):
                 return list(found)
             reached = [links[here] for links in (owned.made, owned.others) if here in links]
             if wild:
@@ -486,11 +520,11 @@ def _through_made(
                     if len(_parts(place)) == len(wanted)
                     and _covers(wanted, _parts(place), whole=True)
                 ]
-            for target in reached:
-                item = os.path.join(target, *path.parts[index:])
-                if item not in found:
-                    found[item] = None
-                    pending.append(item)
+            onward += [os.path.join(target, *path.parts[index:]) for target in reached]
+        else:
+            fresh = [spelled for spelled in dict.fromkeys(onward) if spelled not in found]
+            found.update(dict.fromkeys(fresh))
+            pending += fresh
     return list(found)
 
 
@@ -822,7 +856,7 @@ def _find_variant(
         here += [found for item in tuple(here) for found in _wild_links(item, owned)]
     elsewhere = _written_paths(variant, env, cwd, hedge=True) if hedge else []
     for written in dict.fromkeys((*here, *elsewhere)):
-        candidate = _resolved(written)
+        candidate = owned.place(written)
         located = _kind_of(candidate, owned)
         if located is not None:
             return GuardrailHit(*located)
@@ -840,7 +874,7 @@ def _find_variant(
                 located = owned.links[place], place
             if located is not None:
                 return GuardrailHit(*located)
-    for candidate in (_resolved(written) for written in here) if above or glob or tree else ():
+    for candidate in map(owned.place, here) if above or glob or tree else ():
         kind = _holds(candidate, owned, links) if above else None
         if kind is None and glob:
             kind = _glob_kind(candidate, owned, links, whole=not above)
