@@ -284,20 +284,16 @@ function FieldControl(props) {
     });
   }
   if (row.choices && row.choices.length) {
-    return h(
-      C.Select,
-      {
-        id: id,
-        value: String(props.value),
-        disabled: props.disabled,
-        onValueChange: function (value) {
-          props.onValue(value);
-        },
-      },
-      row.choices.map(function (choice) {
-        return h(C.SelectOption, { key: String(choice), value: String(choice) }, showValue(choice, row));
-      })
-    );
+    return h(Pick, {
+      id: id,
+      value: String(props.value),
+      disabled: props.disabled,
+      describedBy: described,
+      onChange: props.onValue,
+      options: row.choices.map(function (choice) {
+        return { value: String(choice), label: showValue(choice, row) };
+      }),
+    });
   }
   if (isMapping(row)) {
     return h(MappingRows, {
@@ -857,7 +853,7 @@ function Settings(props) {
     localErrorsState[1](errors);
   }
   function discard() {
-    discardedState[1]({ draft: draft, count: staged });
+    discardedState[1]({ draft: draft, texts: texts, errors: localErrorsState[0] });
     setDraft(EMPTY_DRAFT);
     setTexts({});
     localErrorsState[1]({});
@@ -1092,20 +1088,18 @@ function Settings(props) {
       control: h(
         Fragment,
         null,
-        h(
-          C.Select,
-          {
-            id: "petasos-basic-role",
-            value: roleNow,
-            disabled: props.locked || lockedStored.indexOf("role") >= 0,
-            onValueChange: function (value) {
-              stageTop("role", value);
-            },
+        h(Pick, {
+          id: "petasos-basic-role",
+          value: roleNow,
+          disabled: props.locked || lockedStored.indexOf("role") >= 0,
+          describedBy: "petasos-basic-role-help",
+          onChange: function (value) {
+            stageTop("role", value);
           },
-          (catalog.roles || []).map(function (role) {
-            return h(C.SelectOption, { key: role.name, value: role.name }, role.label || role.name);
-          })
-        ),
+          options: (catalog.roles || []).map(function (role) {
+            return { value: role.name, label: role.label || role.name };
+          }),
+        }),
         h("p", { className: "petasos-help petasos-gap-above" }, (roleOf(catalog, roleNow) || {}).description)
       ),
     }),
@@ -1117,20 +1111,18 @@ function Settings(props) {
       control: h(
         Fragment,
         null,
-        h(
-          C.Select,
-          {
-            id: "petasos-basic-level",
-            value: levelNow,
-            disabled: props.locked || lockedStored.indexOf("level") >= 0,
-            onValueChange: function (value) {
-              stageTop("level", value);
-            },
+        h(Pick, {
+          id: "petasos-basic-level",
+          value: levelNow,
+          disabled: props.locked || lockedStored.indexOf("level") >= 0,
+          describedBy: "petasos-basic-level-help",
+          onChange: function (value) {
+            stageTop("level", value);
           },
-          (catalog.levels || []).map(function (level) {
-            return h(C.SelectOption, { key: level.name, value: level.name }, level.label || level.name);
-          })
-        ),
+          options: (catalog.levels || []).map(function (level) {
+            return { value: level.name, label: level.label || level.name };
+          }),
+        }),
         h("p", { className: "petasos-help petasos-gap-above" }, (levelOf(catalog, levelNow) || {}).description)
       ),
     }),
@@ -1255,7 +1247,7 @@ function Settings(props) {
               onClick: discard,
               disabled: props.saving,
               title: props.saving ? "Wait for the save in progress to finish" : undefined,
-              "aria-label": "Discard all " + plural(staged, "unsaved change"),
+              "aria-label": "Discard all unsaved changes",
             },
             "Discard all"
           ),
@@ -1322,13 +1314,15 @@ function Settings(props) {
           Notice,
           {
             tone: "info",
-            title: "Discarded " + plural(discardedState[0].count, "unsaved change"),
+            title: "Unsaved changes discarded",
             action: h(
               Btn,
               {
                 outlined: true,
                 onClick: function () {
                   setDraft(discardedState[0].draft);
+                  setTexts(discardedState[0].texts);
+                  localErrorsState[1](discardedState[0].errors);
                   discardedState[1](null);
                 },
               },

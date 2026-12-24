@@ -323,6 +323,33 @@ function OutcomeHead(props) {
   );
 }
 
+// One run of a comparison. Both sides are drawn here, so both say as much.
+function CompareCell(props) {
+  var run = props.run;
+  var found = (run.findings || []).length ? run.findings : ignoredIn(run);
+  return h(
+    "div",
+    { className: "petasos-compare-cell", "data-petasos-run": props.which },
+    h("p", { className: "petasos-label" }, props.label),
+    h(Status, { tone: outcomeTone(run.outcome.code), large: true, state: run.outcome.code }, run.outcome.label || ""),
+    props.brief ? null : h("p", { className: "petasos-decision-text" }, run.outcome.sentence),
+    h(
+      "p",
+      { className: "petasos-compare-note" },
+      sentenceCase(matchWords(run)) +
+        (found.length
+          ? ": " +
+            found
+              .map(function (item) {
+                return item.sentence;
+              })
+              .join(" ")
+          : ".")
+    ),
+    props.paused ? h("p", { className: "petasos-compare-note" }, props.paused) : null
+  );
+}
+
 function RuleFocus(props) {
   return h(
     Notice,
@@ -522,7 +549,7 @@ function TryIt(props) {
         startingState[1](false);
         resultState[1](answers[0]);
         baselineState[1](answers[1] || null);
-        ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
+        ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using), paused: Boolean(using && using.enabled === false) });
         var outcome = answers[0].outcome || {};
         announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
         if (readStart().begun) writeStart({ tried: true });
@@ -828,7 +855,7 @@ function TryIt(props) {
           var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
           if (live && same) {
             resultState[1](live);
-            ranState[1](Object.assign({}, ran, { signature: signature(current(), null), trial: false }));
+            ranState[1](Object.assign({}, ran, { signature: signature(current(), null), trial: false, paused: false }));
             announceState[1]("Showing the result with live settings: " + ((live.outcome && live.outcome.label) || "") + ".");
           } else {
             resultState[1](null);
@@ -915,13 +942,22 @@ function TryIt(props) {
     else if (focus && ignoredIn(result).some(function (item) { return item.rule === focus.rule; }))
       focusLine = "This rule recognises this text, but is turned off here.";
     else if (focus) focusLine = "This rule did not match this text.";
-    var trialPaused = Boolean(active && active.enabled === false);
+    // Paused by the trial that ran, or paused now for the agent. The second is true only while both still hold.
+    var trialPaused = Boolean(ran && ran.paused);
+    var pausedNow = !stale && props.detailsCurrent && props.verdict.code === "paused";
+    function pausedWords(run, byTrial) {
+      if (!run.paused_note || !(byTrial || pausedNow)) return "";
+      return byTrial
+        ? "The trial settings pause protection, so in use they would block nothing. This shows what Petasos would do without the pause."
+        : run.paused_note;
+    }
+    var liveIncomplete = Boolean(baseline && (baseline.timed_out || baseline.checks_incomplete));
     var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
     output = h(
       Panel,
       { title: ran && ran.trial ? "Trial result" : "Result", className: "petasos-result", id: "petasos-try-result" },
       live,
-      result.paused_note && !baseline && !stale && (trialPaused || (props.detailsCurrent && props.verdict.code === "paused"))
+      result.paused_note && !baseline && (trialPaused || pausedNow)
         ? h(Notice, { tone: "warning", title: trialPaused ? "Protection is paused in these trial settings" : "Protection is paused" }, result.paused_note)
         : null,
       stale
@@ -931,51 +967,41 @@ function TryIt(props) {
         ? h(
             "div",
             { className: "petasos-compare", role: "group", "aria-label": "Trial and live results" },
-            h(
-              "div",
-              { className: "petasos-compare-cell", "data-petasos-run": "trial" },
-              h("p", { className: "petasos-label" }, "With trial settings (not saved)"),
-              h(Status, { tone: outcomeTone(result.outcome.code), large: true, state: result.outcome.code }, result.outcome.label || ""),
-              sameWords ? null : h("p", { className: "petasos-decision-text" }, result.outcome.sentence),
-              h("p", { className: "petasos-compare-note" }, sentenceCase(matchWords(result)) + "."),
-              result.paused_note ? h("p", { className: "petasos-compare-note" }, "Protection is paused in the trial settings. " + result.paused_note) : null
-            ),
-            h(
-              "div",
-              { className: "petasos-compare-cell", "data-petasos-run": "live" },
-              h("p", { className: "petasos-label" }, "With your live settings"),
-              h(Status, { tone: outcomeTone(baseline.outcome.code), large: true, state: baseline.outcome.code }, baseline.outcome.label || ""),
-              sameWords ? null : h("p", { className: "petasos-decision-text" }, baseline.outcome.sentence),
-              h(
-                "p",
-                { className: "petasos-compare-note" },
-                sentenceCase(matchWords(baseline)) +
-                  ((baseline.findings || []).length
-                    ? ": " +
-                      baseline.findings
-                        .map(function (finding) {
-                          return finding.sentence;
-                        })
-                        .join(" ")
-                    : ".")
-              ),
-              baseline.paused_note && !stale && props.detailsCurrent && props.verdict.code === "paused" ? h("p", { className: "petasos-compare-note" }, "Protection is paused now. " + baseline.paused_note) : null
-            )
+            h(CompareCell, {
+              run: result,
+              which: "trial",
+              label: "With trial settings (not saved)",
+              brief: sameWords,
+              paused: pausedWords(result, ran && ran.paused),
+            }),
+            h(CompareCell, {
+              run: baseline,
+              which: "live",
+              label: "With your live settings",
+              brief: sameWords,
+              paused: pausedWords(baseline, false),
+            })
           )
         : h(OutcomeHead, { outcome: result.outcome }),
       baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
-      incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
+      incomplete || liveIncomplete
         ? h(
             Notice,
             { tone: "warning", title: "This result is incomplete" },
-            (incomplete && baseline && (baseline.timed_out || baseline.checks_incomplete)
+            (incomplete && liveIncomplete
               ? "Neither run completed every check"
               : incomplete
                 ? baseline
                   ? why + " in the run with trial settings"
                   : why
                 : "The run with your live settings did not complete every check") +
-              ", so matches may be missing. “Checks in this run” shows which checks are confirmed."
+              ", so matches may be missing. " +
+              (!liveIncomplete
+                ? "“Checks in this run” shows"
+                : incomplete
+                  ? "“Checks in this run” and “Checks with your live settings” show"
+                  : "“Checks with your live settings” shows") +
+              " which checks are confirmed."
           )
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
@@ -1012,6 +1038,14 @@ function TryIt(props) {
       ),
       h("h4", { className: "petasos-subhead" }, "Checks in this run"),
       h(ScannerTakePart, { scanners: result.scanners }),
+      liveIncomplete
+        ? h(
+            Fragment,
+            null,
+            h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
+            h(ScannerTakePart, { scanners: baseline.scanners })
+          )
+        : null,
       h(
         Disclosure,
         { label: "Technical detail", openLabel: "Hide technical detail", remember: "tryit-technical" },

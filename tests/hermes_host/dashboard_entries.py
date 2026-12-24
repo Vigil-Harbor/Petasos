@@ -13,6 +13,7 @@ from tests.hermes_host.capture_browser import (
     _named,
     _open,
     _playwright,
+    _scroll_to,
     _settle,
     _shot,
     _theme,
@@ -38,7 +39,8 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
         watch = Watch(page)
         _theme(page, base, dict(THEMES)[prefix])
         path = "rules.severity_overrides"
-        group = page.locator(f'[aria-labelledby="petasos-field-{path.replace(".", "-")}-label"]')
+        named = f'[aria-labelledby="petasos-field-{path.replace(".", "-")}-label"]'
+        group = page.locator(named)
 
         def stored() -> dict[str, str]:
             body = page.evaluate(
@@ -58,7 +60,7 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
         def picture(name: str) -> None:
             if out is not None:
                 _settle(page, 300)
-                group.evaluate("e => e.scrollIntoView({block: 'center'})")
+                _scroll_to(page, named, "center")
                 _shot(page, out, f"{prefix}-entries-{name}", report["shots"])
 
         def save() -> dict[str, str]:

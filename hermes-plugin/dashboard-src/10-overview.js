@@ -866,7 +866,9 @@ function GetStarted(props) {
   var chosen = pickedRole || pickedLevel;
   var role = roleLabel(catalog, stored.role);
   var level = levelLabel(catalog, stored.level);
-  var locked = props.locked || ((catalog.locked && catalog.locked.stored) || []).length > 0;
+  // Keep writes the job and the strictness, so only a lock on those two stops it.
+  var pinned = (catalog.locked && catalog.locked.stored) || [];
+  var locked = props.locked || pinned.indexOf("role") >= 0 || pinned.indexOf("level") >= 0;
   var finished = chosen && Boolean(start.tried);
   function finish() {
     startState[1](writeStart({ done: true }));

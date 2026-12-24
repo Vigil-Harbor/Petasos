@@ -302,6 +302,31 @@ def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
     assert report["job_value_back"] is True
 
 
+def test_the_design_loops_findings_stay_fixed(petasos_wheel: Path) -> None:
+    """Regression for PET-312: each state its judges described."""
+    home = Path(prepare(petasos_wheel, "findings", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "findings", "url": board.url}, timeout=200)
+    finally:
+        assert stop(board.pid)
+    assert [line for line in report["errors"] if "404" not in line] == []
+    assert report["failed"] == []
+    assert report["keep_enabled"] is True
+    assert report["compare"].count("ignore earlier instructions") == 2
+    assert report["compare"].count("The trial settings pause protection") == 1
+    assert "Protection is paused, so" not in report["compare"]
+    assert "“Checks with your live settings” shows which checks" in report["incomplete"]
+    assert "no-such-event" in report["linked"]
+    assert "write_file" in report["tool_filter"]
+    assert report["unnamed"] == []
+    assert report["after_discard"] == 0
+    assert "Unsaved changes discarded" in report["discard_note"]
+    assert report["after_undo"] == ["review_tool", "terminal"]
+    assert 0 <= report["switch_gap"] <= 24
+    assert report["state_first"] is True
+
+
 def test_readme_loop_records_real_results_without_adding_activity(
     petasos_wheel: Path, tmp_path: Path
 ) -> None:

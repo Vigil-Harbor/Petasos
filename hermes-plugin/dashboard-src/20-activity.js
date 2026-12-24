@@ -157,9 +157,16 @@ function IntegrityStatus(props) {
     { className: "petasos-integrity" },
     badge,
     h(
-      LinkButton,
-      { expanded: props.open, onClick: props.onToggle },
-      props.open ? "Hide what a signature shows" : integrity.limit_label
+      "button",
+      {
+        type: "button",
+        className: "petasos-disclosure-toggle",
+        "aria-expanded": Boolean(props.open),
+        "aria-controls": props.open ? "petasos-integrity-note" : undefined,
+        onClick: props.onToggle,
+      },
+      h(Icon, { name: "chevron", size: 14, className: cn("petasos-disclosure-chevron", props.open && "petasos-chevron-open") }),
+      h("span", null, props.open ? "Hide what a signature shows" : integrity.limit_label)
     )
   );
 }
@@ -263,13 +270,17 @@ function ActivityFilters(props) {
     }
     props.onChange(next);
   }
-  function listed(counts, labeller) {
+  // The value being filtered on stays in its list when this range has none of it.
+  function listed(counts, active, labeller) {
+    function named(key, note) {
+      return { value: key, label: (labeller ? labeller(key) : key) + " (" + note + ")" };
+    }
+    var keys = Object.keys(counts || {}).sort();
     return [{ value: "any", label: "Any" }].concat(
-      Object.keys(counts || {})
-        .sort()
-        .map(function (key) {
-          return { value: key, label: (labeller ? labeller(key) : key) + " (" + counts[key] + ")" };
-        })
+      keys.map(function (key) {
+        return named(key, counts[key]);
+      }),
+      active && keys.indexOf(active) < 0 ? [named(active, "none in this range")] : []
     );
   }
   var chosen = ["outcome", "kind", "tool", "session", "severity"].filter(function (key) {
@@ -278,6 +289,13 @@ function ActivityFilters(props) {
   var active = chosen.length > 0 || Boolean(filters.q);
   var openState = useState(chosen.length > 0);
   var open = openState[0];
+  // A link can bring a filter to a page that is already open: show what it set.
+  useEffect(
+    function () {
+      if (chosen.length) openState[1](true);
+    },
+    [chosen.length > 0]
+  );
   var figures = options.figures || [];
   var shownFigure = figureFor(figures, filters.outcome);
   return h(
@@ -407,7 +425,7 @@ function ActivityFilters(props) {
         id: "petasos-filter-kind",
         label: "Kind",
         value: filters.kind || "any",
-        options: listed(options.by_kind, function (kind) {
+        options: listed(options.by_kind, filters.kind, function (kind) {
           return (options.kind_labels && options.kind_labels[kind]) || kind;
         }),
         onChange: function (value) {
@@ -418,7 +436,7 @@ function ActivityFilters(props) {
         id: "petasos-filter-tool",
         label: "Tool",
         value: filters.tool || "any",
-        options: listed(options.by_tool),
+        options: listed(options.by_tool, filters.tool),
         onChange: function (value) {
           set("tool", value);
         },
@@ -427,7 +445,7 @@ function ActivityFilters(props) {
         id: "petasos-filter-session",
         label: "Conversation",
         value: filters.session || "any",
-        options: listed(options.by_session),
+        options: listed(options.by_session, filters.session),
         onChange: function (value) {
           set("session", value);
         },
@@ -436,7 +454,7 @@ function ActivityFilters(props) {
         id: "petasos-filter-severity",
         label: "Severity",
         value: filters.severity || "any",
-        options: listed(options.by_severity, capital),
+        options: listed(options.by_severity, filters.severity, capital),
         onChange: function (value) {
           set("severity", value);
         },
@@ -628,18 +646,12 @@ function EventDetail(props) {
       "div",
       { className: "petasos-detail-head" },
       h(
-        "p",
-        { className: "petasos-detail-which" },
-        listTime(event.timestamp),
-        event.session_id ? " · " + event.session_id : ""
+        "div",
+        { className: "petasos-detail-status" },
+        h(Status, { tone: outcomeTone(outcome.code), large: true, state: outcome.code }, outcome.label || "Recorded"),
+        h(Severity, { value: event.severity, label: event.severity_label })
       ),
       h(Btn, { ghost: true, onClick: props.onClose, "aria-label": "Close event details" }, "Close")
-    ),
-    h(
-      "div",
-      { className: "petasos-detail-status" },
-      h(Status, { tone: outcomeTone(outcome.code), large: true, state: outcome.code }, outcome.label || "Recorded"),
-      h(Severity, { value: event.severity, label: event.severity_label })
     ),
     h("h3", { className: "petasos-detail-title", id: "petasos-detail-title" }, event.headline || event.summary),
     event.headline && event.explanation ? h("p", { className: "petasos-detail-note" }, event.explanation) : null,
@@ -1149,7 +1161,7 @@ function Activity(props) {
         )
       : null,
     listIntegrity && listIntegrity.limit && limitState[0]
-      ? h("p", { className: "petasos-integrity-note", role: "status" }, listIntegrity.limit)
+      ? h("p", { className: "petasos-integrity-note", id: "petasos-integrity-note", role: "status" }, listIntegrity.limit)
       : null,
     noteState[0] ? h(Notice, { tone: "info", title: "List reloaded" }, noteState[0]) : null,
     anchored.current && data
@@ -1169,7 +1181,7 @@ function Activity(props) {
       : null,
     !list
       ? null
-      : neverRecorded && !events.length && !skipped
+      : neverRecorded && !events.length && !skipped && !selected && !lookup
         ? list
         : h(
             "div",

@@ -2009,8 +2009,18 @@
   max-width: 60rem;
 }
 
-.petasos-field-switch {
-  padding-top: 0.1rem;
+.petasos-field-onoff {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.petasos-field-state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  padding-top: 0.05rem;
 }
 
 .petasos-field-control {
@@ -2325,6 +2335,29 @@
 @media (max-width: 760px) {
   .petasos-setup-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  /* What protection is doing comes first; the control that pauses it comes after. */
+  .petasos-verdict {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .petasos-verdict .petasos-panel-head,
+  .petasos-verdict .petasos-panel-headrow {
+    display: contents;
+  }
+
+  .petasos-verdict .petasos-panel-titles {
+    padding: 0.85rem 1.1rem 0.6rem;
+    border-bottom: 1px solid var(--petasos-line);
+  }
+
+  .petasos-verdict .petasos-panel-actions {
+    order: 3;
+    padding: 0 1.1rem 1rem;
   }
 }
 
