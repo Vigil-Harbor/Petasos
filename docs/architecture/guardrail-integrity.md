@@ -636,7 +636,10 @@ last name, however the path to it is spelled.
     length does. A chain that does climb back (`cd a; cd ..; ...`) is
     followed, at a price for each folder that ends it early. A reading also
     stops after five seconds, a third of the enforcer's limit for one
-    evaluation, and is then asked about as too long. The slow part of working
+    evaluation, and is then asked about as too long. The clock is read
+    before every look at the disk and whenever budget is spent. A reading that
+    comes to its end before it finds the time is up keeps its answer, however
+    late that is: the call was read in full. The slow part of working
     out a path is looking at the disk. What a look found is kept for the
     whole call, and nothing is looked up beneath a folder that is not there,
     so a path costs at most one look for each part of it that exists and one

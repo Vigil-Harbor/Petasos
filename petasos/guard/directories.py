@@ -135,6 +135,8 @@ def at_and_below(folders: list[str], words: tuple[str, ...]) -> list[str] | None
 def _stands(place: str, owned: _Owned) -> bool:
     """Whether ``place`` is on the disk, or a protected path is at or beneath it."""
     if place not in owned.places:
+        if owned.work.late():
+            return True
         owned.places[place] = _look(place)
     if owned.places[place] is not None:
         return True

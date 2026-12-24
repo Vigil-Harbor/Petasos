@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from petasos.guard import bounds, directories, paths, shell
+from petasos.guard import bounds, directories, guardrail, paths, shell
 from petasos.guard.bounds import _TOO_LONG
 from petasos.guard.directories import most_climbs
 from petasos.guard.guardrail import recognize
@@ -110,6 +110,51 @@ def test_a_reading_that_takes_too_long_stops_and_asks(
     assert work["judged"] <= 2
     named = _hit(tmp_path, "rm aa; " * 400 + _CHANGE)
     assert named is not None and named.target.startswith("hermes plugins disable")
+
+
+@pytest.mark.parametrize("command", ["touch aa/bb", "cd aa; cat bb", "ls ../aa/bb/cc"])
+def test_a_look_at_the_disk_that_returns_late_ends_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    looks = [0]
+    late = [0]
+    clock = [0.0]
+    look = paths._look
+
+    def slow(path: str) -> str | None:
+        looks[0] += 1
+        clock[0] += 6.0 if looks[0] == late[0] else 0.0
+        return look(path)
+
+    monkeypatch.setattr(paths, "_look", slow)
+    monkeypatch.setattr(directories, "_look", slow)
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    assert _hit(tmp_path, command) is None
+    for at in range(1, looks[0]):
+        looks[0], late[0] = 0, at
+        hit = _hit(tmp_path, command)
+        assert hit is not None and hit.target == _TOO_LONG
+        # It did not look again.
+        assert looks[0] == at
+
+
+def test_a_reading_that_ends_late_keeps_its_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    read = guardrail._first_change
+
+    def slow(*args: object) -> object:
+        found = read(*args)  # type: ignore[arg-type]
+        clock[0] += 6.0
+        return found
+
+    monkeypatch.setattr(guardrail, "_first_change", slow)
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    assert _hit(tmp_path, "touch aa") is None
+    assert _hit(tmp_path, _CHANGE) is not None
 
 
 @pytest.mark.parametrize(

@@ -109,6 +109,11 @@ class _Work:
         if time.monotonic() > self.until:
             self.words = self.path_chars = -1
 
+    def late(self) -> bool:
+        """Whether to stop here. Asked before each look at the disk, which can take long."""
+        self._watch()
+        return self.spent
+
     def set_aside(self, hit: GuardrailHit | None) -> GuardrailHit | None:
         """``hit`` when it ends the reading, or ``None`` when the reading goes on.
 
