@@ -219,9 +219,8 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
                     raise
                 if tried == _PROPOSALS:
                     return False, (
-                        "Hermes did not rebuild the environment: its own settings changed during "
-                        f"each of {tried} tries. In a new home Hermes changes them itself for a "
-                        "minute or so. Wait a minute, then run the same command again."
+                        f"Hermes refused the rebuild {tried} times, because something in its own "
+                        "setup changed while Petasos was rebuilding. Wait a minute and try again."
                     )
                 time.sleep(_PROPOSAL_WAIT_SECONDS)
     except SystemExit as exc:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 from typing import TYPE_CHECKING, Any
@@ -68,6 +69,21 @@ def test_a_command_from_one_profile_works_where_another_is_the_default(
         again = _paste(petasos_wheel, root, printed)
         assert f"Home: {home} " in again.stdout, printed + again.stdout + again.stderr
         assert again.returncode == first.returncode
+
+
+def test_a_command_for_later_works_after_a_move_to_a_profile_without_petasos(
+    petasos_wheel: Path, root: Path
+) -> None:
+    remove = ["-p", "work", "petasos", "scanner", "remove", "presidio"]
+    with (root / "petasos-scanners.lock").open("a+") as other_change:
+        fcntl.flock(other_change, fcntl.LOCK_EX)
+        busy = _hermes(petasos_wheel, root, remove)
+    assert busy.returncode == 2, busy.stdout + busy.stderr
+    later = busy.stdout.rstrip().rpartition("then run ")[2]
+    assert "petasos scanner remove presidio" in later, busy.stdout
+    # The default profile, where this shell is now, has no Petasos.
+    done = _paste(petasos_wheel, root, later)
+    assert done.returncode == 0, later + done.stdout + done.stderr
 
 
 def test_nothing_is_written_through_a_profile_linked_out_of_the_named_home(

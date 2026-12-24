@@ -302,33 +302,57 @@ def test_profiles_of_one_hermes_name_the_same_wheel(
 
 
 @pytest.mark.parametrize("linked", ["one profile", "every profile"])
-def test_a_profile_linked_from_another_home_stops_the_install(
+def test_a_link_to_another_home_stops_the_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
 ) -> None:
-    """Hermes builds from every profile it lists, and each home names its own wheel."""
+    """Petasos says what it saw and leaves the link to the person."""
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
-    home, elsewhere = tmp_path / "home", tmp_path / "elsewhere"
-    dev = elsewhere / "dev"
-    _install(dev)
-    (dev / "config.yaml").write_text("plugins:\n  enabled: [petasos]\n", encoding="utf-8")
-    profile = home / "profiles" / "dev"
-    link = profile if linked == "one profile" else profile.parent
+    home, other, third = tmp_path / "home", tmp_path / "other", tmp_path / "third"
+    dev = other / "profiles" / "dev"
+    if linked == "one profile":
+        _install(dev)
+        link, there = home / "profiles" / "dev", dev
+    else:
+        # The other home has a link of its own. Naming it as one of this home would be wrong.
+        _install(third / "profiles" / "dev")
+        dev.parent.mkdir(parents=True)
+        _link(dev, third / "profiles" / "dev")
+        link, there = home / "profiles", other
     link.parent.mkdir(parents=True)
-    _link(link, dev if linked == "one profile" else elsewhere)
-    before = _contents(elsewhere)
+    _link(link, dev if linked == "one profile" else dev.parent)
+    before = _contents(tmp_path)
 
     refused = _install(home)
     assert refused.exit_code == 2 and refused.text.startswith("Nothing was written.")
-    # The link and not a profile behind it, which would be the other home's folder.
+    assert refused.text.count("a link to") == 1
     assert f"  {link}, a link to {link.resolve()}\n" in refused.text
-    assert command("hermes install", home=home, always_named=True) in refused.text
-    assert _contents(elsewhere) == before and not (home / "plugins").exists()
+    assert command("hermes install", home=there, always_named=True) in refused.text
+    assert "remove" not in refused.text.lower()
+    assert _contents(tmp_path) == before and not (home / "plugins").exists()
 
-    # A plugin that is off is no part of the environment.
-    (dev / "config.yaml").write_text("plugins:\n  disabled: [petasos]\n", encoding="utf-8")
-    before = _contents(elsewhere)
-    _install(home)
-    assert _contents(elsewhere) == before and (home / "plugins" / "petasos").is_dir()
+
+def test_no_build_is_removed_that_another_profile_can_need(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, other = tmp_path / "home", tmp_path / "other"
+    builds = [shared_wheels(home) / name / wheel_module.wheel_filename() for name in "abc"]
+    for build in builds:
+        build.parent.mkdir(parents=True)
+        build.touch()
+    current, named, old = builds
+    # Not a plugin folder Petasos wrote, and it still names a build.
+    project = home / "profiles" / "work" / "plugins" / "petasos" / "pyproject.toml"
+    project.parent.mkdir(parents=True)
+    project.write_text(install.render_project(str(named)), encoding="utf-8")
+    (other / "dev").mkdir(parents=True)
+    link = home / "profiles" / "dev"
+    _link(link, other / "dev")
+    install._prune(home, current)
+    assert all(build.exists() for build in builds)
+
+    os.rmdir(link) if sys.platform == "win32" else link.unlink()
+    install._prune(home, current)
+    assert [build.exists() for build in builds] == [True, True, False]
 
 
 def test_two_installs_do_not_change_one_hermes_at_once(

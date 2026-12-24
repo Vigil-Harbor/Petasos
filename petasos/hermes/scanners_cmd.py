@@ -150,7 +150,8 @@ def _not_built(
     except OSError as exc:
         detail = " ".join(str(exc).splitlines())
         kept = f"The plugin's dependency list could not be put back ({detail})."
-    again = command(f"scanner {'add' if present else 'remove'} {spec.id}", home=home)
+    action = f"scanner {'add' if present else 'remove'} {spec.id}"
+    again = command(action, home=home, always_named=True)
     done = "added" if present else "removed"
     if not reason:
         return f"Stopped, so {spec.label} was not {done}. {kept}\nTo try again: {again}\n"

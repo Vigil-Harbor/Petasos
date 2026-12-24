@@ -9,8 +9,10 @@ route writes ``config.yaml`` itself.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import petasos
@@ -43,7 +45,6 @@ from petasos.hermes.wheel import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 _NAME_LINE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
 
@@ -140,35 +141,57 @@ def _told(lines: list[str], tell: Callable[[str], None] | None) -> list[str]:
     return []
 
 
-def _sharing_plugins(home: Path) -> tuple[list[Path], list[Path]]:
+def _links_out(home: Path) -> list[Path]:
+    """The links that bring profiles from outside this Hermes home into it.
+
+    When the folder of all profiles is one, a profile in it can be a link of the
+    other home, so it alone is named.
+    """
+    base = profile_home(home, "default")
+    folder = base / "profiles"
+    if leads_outside(base, folder):
+        return [folder]
+    return [each for each in profile_directories(base) if leads_outside(base, each)]
+
+
+def _sharing_plugins(home: Path) -> list[Path]:
     """The plugin directories of the other profiles that run a local Petasos wheel.
 
-    The second list has the profiles that are links out of this home. A command
-    that was given this home does not write to them.
+    A profile that is a link out of this home is left out. A command that was
+    given this home does not write to it.
     """
     base = profile_home(home, "default")
     found: list[Path] = []
-    linked: list[Path] = []
     for other in (base, *profile_directories(base)):
         target = plugin_dir(other)
         if (
             other.resolve() != home.resolve()
+            and not leads_outside(base, other)
             and target.resolve().is_relative_to(other.resolve())
             and _owned(target)[0]
             and wheel_source(target / "pyproject.toml") is not None
         ):
-            (linked if leads_outside(base, other) else found).append(target)
-    return found, linked
+            found.append(target)
+    return found
 
 
 def _prune(home: Path, wheel: Path) -> None:
-    others, linked = _sharing_plugins(home)
-    sources = [wheel_source(other / "pyproject.toml") for other in (*others, *linked)]
+    """Remove the builds no plugin names. With a link out of this home, remove none.
+
+    What is behind the link can name a build kept here, and not all of it is seen.
+    """
+    if _links_out(home):
+        return
+    base = profile_home(home, "default")
+    sources = [
+        wheel_source(plugin_dir(each) / "pyproject.toml")
+        for each in (base, *profile_directories(base))
+    ]
     prune_wheels(
         wheel,
         directories=[
             shared_wheels(home),
-            *(target / "wheels" for target in (plugin_dir(home), *others)),
+            *(target / "wheels" for target in (plugin_dir(home), *_sharing_plugins(home))),
         ],
         keep=[source for source in sources if source is not None],
     )
@@ -215,10 +238,10 @@ def _development(
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=2, report=report)
     owned, why = _owned(target)
-    others, linked = _sharing_plugins(home)
-    linked = [each for each in linked if _turned_on(each.parent.parent)]
-    if linked:
-        return InstallResult(_second_source(home, linked), 2)
+    links = _links_out(home)
+    if links:
+        return InstallResult(_other_home(home, links), 2)
+    others = _sharing_plugins(home)
     sharing = [
         "Hermes gives every profile here one environment, so these profiles move to "
         "this build as well:",
@@ -273,35 +296,21 @@ def _development(
         return InstallResult(f"{exc} {again}\n", 2)
 
 
-def _turned_on(home: Path) -> bool:
-    """Whether Hermes runs the plugin of this profile. Yes, when that cannot be read."""
-    document, problem = _effective_selection(home)
-    on, off = plugin_lists(document)
-    return problem is not None or (PLUGIN_ID in on and PLUGIN_ID not in off)
-
-
-def _second_source(home: Path, linked: list[Path]) -> str:
-    """Why this home cannot take a development build while it has these linked profiles.
-
-    Each home keeps its builds in its own folder, and a linked profile belongs to
-    the home it leads to. So the two never name the same file.
-    """
-    links = set()
-    for profile in (plugin.parent.parent for plugin in linked):
-        # The link can be the profile, or the folder that holds all of them.
-        itself = profile.resolve() != profile.parent.resolve() / profile.name
-        links.add(profile if itself else profile.parent)
-    return "\n".join(
-        [
-            f"Nothing was written. Hermes builds one environment for {home} and all its "
-            "profiles, and refuses to build it from two Petasos wheels. Here a link brings in "
-            "a profile of another home, which names a wheel of its own:",
-            *(f"  {link}, a link to {link.resolve()}" for link in sorted(links)),
-            "Remove the link itself, not the folder it leads to. Then run: "
-            f"{command('hermes install', home=home, always_named=True)}",
-            "",
-        ]
-    )
+def _other_home(home: Path, links: list[Path]) -> str:
+    """What the links are and where they lead. What to do about them is not Petasos's to say."""
+    lines = [
+        "Nothing was written. Petasos installs into one home at a time, and "
+        f"{profile_home(home, 'default')} has a link that leads outside it:"
+    ]
+    for link in links:
+        there = Path(os.path.realpath(link))
+        lines.append(f"  {link}, a link to {there}")
+        if link.name == "profiles" and there.name == "profiles":
+            there = there.parent
+        again = command("hermes install", home=there, always_named=True)
+        lines.append(f"  To install Petasos there instead, run: {again}")
+    lines.append("Whether a link stays is for you to decide. Nothing behind it was changed.")
+    return "\n".join(lines) + "\n"
 
 
 def _write_build(
@@ -309,7 +318,7 @@ def _write_build(
 ) -> InstallResult:
     """Place the wheel, point every profile at it, and let Hermes build its environment."""
     target = plugin_dir(home)
-    others, _linked = _sharing_plugins(home)
+    others = _sharing_plugins(home)
     try:
         wheel, problem = place_wheel(shared_wheels(home))
     except OSError as exc:
@@ -438,6 +447,7 @@ def _refresh_build(
     ):
         _prune(home, wheel)
         return True, ["Hermes already runs the build declared by the plugin directory."]
+    again = command("hermes refresh", registered=True, home=home, always_named=True)
     broken = probe is None or not probe.ok
     ok, message = republish()
     messages = [message]
@@ -459,7 +469,7 @@ def _refresh_build(
                 [
                     "Hermes rebuilt its environment, but the check afterwards could not "
                     "confirm that it holds the saved build. All wheel files were kept.",
-                    f"Next: {refresh_command(home)}",
+                    f"Next: {again}",
                 ]
             )
             return False, messages
@@ -467,7 +477,7 @@ def _refresh_build(
         [
             "Hermes did not switch to the saved build. The earlier build is still the one "
             "running. All wheel files were kept.",
-            f"Next: {refresh_command(home)}",
+            f"Next: {again}",
         ]
     )
     return False, messages

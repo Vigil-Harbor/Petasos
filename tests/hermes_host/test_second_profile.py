@@ -171,8 +171,13 @@ def test_a_profile_linked_from_another_home_stops_a_development_install(
         state = _enforcing(petasos_wheel, each)
         assert state["error"] is None and state["block"] and state["clean"] is None, state
 
+    # The command it gives is for the other home. This one waits for the person.
+    there = re.search(r"instead, run: (.+)", refused.stdout)
+    assert there is not None and "remove" not in refused.stdout.lower(), refused.stdout
+    done = _run(petasos_wheel, home, ["bash", "-c", there.group(1)])
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     link.unlink()
-    again = refused.stdout.rstrip().rpartition("Then run: ")[2]
+    again = f"petasos hermes install --home {home}"
     done = _run(petasos_wheel, home, ["bash", "-c", again])
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     assert _process(petasos_wheel, home, _REBUILD)["ok"] is True
