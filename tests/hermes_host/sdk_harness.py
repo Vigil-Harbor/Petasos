@@ -74,7 +74,10 @@ def _petasos(*words: str) -> tuple[int, str]:
     command["setup_fn"](parser)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        status = command["handler_fn"](parser.parse_args(words))
+        try:
+            status = command["handler_fn"](parser.parse_args(words))
+        except SystemExit as exc:
+            status = exc.code
     return int(status or 0), out.getvalue()
 
 
