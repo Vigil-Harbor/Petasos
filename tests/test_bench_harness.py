@@ -370,6 +370,8 @@ def test_published_pages_name_the_recorded_commits() -> None:
         == jobs["code"]["petasos_commit"]
     )
     prompt = results["prompt_guard_code"]
+    combined = results["minimal_prompt_guard_code"]
+    assert combined == prompt
     assert _hash_after(readme, "These PromptGuard figures were run on commit") == prompt["head"]
     assert (
         _hash_after(readme, "`results.json` records PromptGuard bench commit")
@@ -384,6 +386,22 @@ def test_published_pages_name_the_recorded_commits() -> None:
         )
         == prompt["petasos_commit"]
     )
+    assert (
+        _hash_after(readme, "names the commit that measured it: bench commit")
+        == combined["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "names the commit that measured it: bench commit `"
+            + combined["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == combined["petasos_commit"]
+    )
+    assert jobs["code"]["bench_dirty"] is True
+    assert calls["code"]["bench_dirty"] is True
+    assert "the only uncommitted change under `bench/` was `bench/results.json`" in false_alarms
     assert "1,469 ordinary texts" in root
     assert "noticed 8 of those texts" in root
     assert results["base"]["flag_only_count"] == 8

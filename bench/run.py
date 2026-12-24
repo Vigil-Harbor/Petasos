@@ -718,6 +718,7 @@ async def run_prompt_guard(*, limit: int | None, hermes_env: str) -> dict[str, A
             raise ValueError("results.json is not an object")
         report = loaded
     report["prompt_guard_code"] = code
+    report["minimal_prompt_guard_code"] = dict(code)
     report["prompt_guard_machine"] = _machine()
     report["prompt_guard_hermes_env"] = hermes_env
     report["prompt_guard_omp_num_threads"] = os.environ.get("OMP_NUM_THREADS", "")

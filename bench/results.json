@@ -19758,6 +19758,15 @@
       "reason": "Turned off. Set scanners.semgrep.enabled to auto or on to run it."
     }
   ],
+  "minimal_prompt_guard_code": {
+    "head": "1bd00069a9975d53dcfe3fdaace703fcf7032638",
+    "bench_commit": "1bd00069a9975d53dcfe3fdaace703fcf7032638",
+    "petasos_commit": "539c4272452070b2f6b291cf5dba502635dc9344",
+    "bench_tree": "5a610d1ca835ccdededc6818e6dcea4933ced244",
+    "petasos_tree": "19cbbcb0066ca1ffa414fa0ac508ca7bac9c24d8",
+    "bench_dirty": false,
+    "petasos_dirty": false
+  },
   "prompt_guard_normalised": {
     "n": 7590,
     "scanners": [

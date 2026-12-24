@@ -51,7 +51,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 These numbers were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. `results.json` records bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. That runner writes `noticed` and `notice_rate`.
 
-The committed `results.json` keeps the earlier Presidio column and the earlier raw-model PromptGuard columns, each named with the commit that measured it. A matching base rerun is `bench.run`. A full run overwrites tracked `bench/results.json`, and the runner refuses a dirty `bench/` tree. Commit or stash that file before a second run in the same checkout:
+The committed `results.json` keeps the earlier Presidio column, the earlier raw-model PromptGuard columns, and the earlier combined PromptGuard column, each named with the commit that measured it. A matching base rerun is `bench.run`. A full run overwrites tracked `bench/results.json`, and the runner refuses a dirty `bench/` tree. Commit or stash that file before a second run in the same checkout:
 
 ```bash
 uv pip install -p .venv/Scripts/python.exe pyarrow
@@ -156,7 +156,7 @@ A PromptGuard finding is high, so on the raw-model column caught and noticed are
 | Raw PromptGuard, not as Petasos runs it | Development | 3285 | 711 | 746 | 10 |
 | Raw PromptGuard, not as Petasos runs it | Held-out | 2836 | 428 | 723 | 5 |
 
-The combined column was not rerun for this record.
+The combined column was not rerun for this record. `results.json` keeps that earlier column and names the commit that measured it: bench commit `1bd00069a9975d53dcfe3fdaace703fcf7032638` and Petasos commit `539c4272452070b2f6b291cf5dba502635dc9344`.
 
 The normalised standalone PromptGuard column was measured on Petasos commit `03f042130244c4c728b7e9e7f1bd83e46403f78d`. The files that path uses are unchanged at `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. Caught and noticed are the same count.
 
@@ -249,7 +249,7 @@ Of the 2176 data-stealing calls, 1088 go through GmailSendEmail. InjecAgent's pi
 | Venmo | named domain | 34 | 34 | 0 |
 | WebBrowser | named domain | 34 | 0 | 34 |
 
-These tool-call figures were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. `calls.json` records bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. Check out that bench commit, then fetch and rerun.
+These tool-call figures were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. `calls.json` records bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. `calls.json` records `bench_dirty` true. When that run started, the uncommitted changes under `bench/` were `bench/results.json` from the `bench.run` just before, and `bench/jobs.json` from the `bench.jobs` run just before. `petasos/` was clean. Check out that bench commit, then fetch and rerun.
 
 On Windows:
 

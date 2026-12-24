@@ -2,7 +2,7 @@
 
 How often the built-in checks flag ordinary text, at each job and strictness. The checks themselves were not changed for this measurement.
 
-These figures were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. `jobs.json` records bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`.
+These figures were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. `jobs.json` records bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. `jobs.json` records `bench_dirty` true. When that run started, the only uncommitted change under `bench/` was `bench/results.json`, written by the `bench.run` that finished immediately before. `petasos/` was clean.
 
 The benign corpora from the public benchmark, 1469 items, were scored on a base install at every built-in job and every strictness. Each item got a fresh session, so a tier rise is from that one item, not from a conversation adding up. The Glaive loader keeps whole function responses. At the default job and strictness, 8 of 1469 benign items were noticed and none were caught. None of those 8 notices came from Glaive.
 
