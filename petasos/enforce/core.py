@@ -305,6 +305,7 @@ class Core:
                 config,
                 secrets,
                 host=self.host,
+                clock=self.clock,
                 scanners=self.scanners,
                 registry=self.registry,
                 logger=logger,
