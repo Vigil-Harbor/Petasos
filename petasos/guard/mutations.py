@@ -593,18 +593,24 @@ def _copy_hit(
         models, places = list(dict.fromkeys(models)), dict.fromkeys((*sources, destination or ""))
         beneath = (os.path.join(place, model) for model in models for place in places)
         doubled = chain(doubled, models, beneath)
+    # A plain ``mv`` renames a link and leaves what it leads to.
+    renames = moves and owned.straight and _copies_plainly(argv) and "{" not in argv[-1]
     for source in doubled:
-        hit = _match_path(source, owned, env, cwd, above=True, tree=True)
+        unlinks = renames and _plain_name(source)
+        hit = _match_path(source, owned, env, cwd, above=True, tree=True, unlinks=unlinks)
         if hit is not None:
             return hit
     if destination is None:
         return None
     # A line can be read more than once. The link a command made the first
     # time is not something it then writes through.
-    made = argv not in owned.makers
+    number = owned.number(argv)
+    made = number not in owned.makers
     replaces = _replaces_link(argv)
     links: _Links = "replaced" if replaces else "entered"
-    hit = _match_path(destination, owned, env, cwd, links=links, wild=True, made=made, reader=argv)
+    hit = _match_path(
+        destination, owned, env, cwd, links=links, wild=True, made=made, reader=number
+    )
     if hit is not None:
         return hit
     # ``rsync --delete`` removes what the source does not have.
@@ -613,13 +619,24 @@ def _copy_hit(
         and any(word.startswith("--del") for word in argv)
         and not _dry_run(argv)
     )
+    keeps_name = any(not os.path.basename(source) for source in sources) and _keeps_name(
+        argv, destination, owned, env, cwd
+    )
     for source in sources:
         name = os.path.basename(source)
-        if not name and _keeps_name(argv, destination, source, owned, env, cwd):
+        if not name and keeps_name and _plain_name(_unslashed(source)):
             name = os.path.basename(_unslashed(source))
         landed = os.path.join(destination, name)
         hit = _match_path(
-            landed, owned, env, cwd, above=True, hedge=False, made=made, tree=mirrors, reader=argv
+            landed,
+            owned,
+            env,
+            cwd,
+            above=True,
+            hedge=False,
+            made=made,
+            tree=mirrors,
+            reader=number,
         )
         if hit is not None:
             return hit
@@ -629,30 +646,29 @@ def _copy_hit(
 
 
 def _keeps_name(
-    argv: tuple[str, ...],
-    destination: str,
-    source: str,
-    owned: _Owned,
-    env: Mapping[str, str],
-    cwd: str,
+    argv: tuple[str, ...], destination: str, owned: _Owned, env: Mapping[str, str], cwd: str
 ) -> bool:
-    """Whether ``source``, written with a slash at its end, lands under its own name.
+    """Whether a folder written with a slash at its end lands under its own name.
 
     ``cp -r notes/ x`` makes ``x/notes`` when ``x`` is a folder. The ``cp`` of
     BSD and macOS copies what ``notes`` holds instead, as ``-T`` and ``rsync``
     do. Anything but the plain form of ``cp`` or ``mv`` says no, and so does
     a protected root itself, where the contents would land on the settings.
     """
-    if not owned.straight or argv[0] not in {"cp", "mv"} or sys.platform not in _GNU:
-        return False
-    flags = [word for word in argv[1:] if word.startswith("-")]
     return (
-        all(_PLAIN_COPY.fullmatch(flag) for flag in flags)
-        and _plain_name(_unslashed(source))
+        owned.straight
+        and sys.platform in _GNU
+        and _copies_plainly(argv)
         and not _MORE.search(destination)
         and _surely_folder(owned, destination, env, cwd)
         and not _is_root(owned, destination, env, cwd)
     )
+
+
+def _copies_plainly(argv: tuple[str, ...]) -> bool:
+    """``cp`` or ``mv`` with only the common short options."""
+    flags = [word for word in argv[1:] if word.startswith("-")]
+    return argv[0] in {"cp", "mv"} and all(_PLAIN_COPY.fullmatch(flag) for flag in flags)
 
 
 def _unslashed(source: str) -> str:
@@ -680,25 +696,37 @@ def _note_links(
         there = _is_folder(destination, env, cwd)
         there = there and _surely_folder(owned, destination, env, cwd)
         enters = destination.endswith("/") or there
+        # Read once: a command can name thousands of files.
+        number, replaces = owned.number(argv), _replaces_link(argv)
+        takes = _takes_links(argv, linking)
         for source in sources:
             # Text alone does not say whether a missing destination is a folder.
-            spots = [] if enters and not _replaces_link(argv) else [destination]
-            if not _replaces_link(argv):
+            spots = [] if enters and not replaces else [destination]
+            if not replaces:
                 spots.append(os.path.join(destination, os.path.basename(source.rstrip("/"))))
             carried = [(source, "")]
             if linking != "symbolic":
                 carried = _links_carried(source, owned, env, cwd, itself=linking == "kept")
             for target, beneath in carried:
                 for spot in spots:
-                    if not _note_link(owned, spot + beneath, target, env, cwd, maker=argv):
+                    if not _note_link(owned, spot + beneath, target, env, cwd, maker=number):
                         return GuardrailHit("settings", _UNREADABLE)
-            places = [source] if _takes_links(argv, linking) else []
+            places = [source] if takes else []
             if linking == "symbolic" and (_GLOB.search(source) or _GLOB.search(destination)):
                 # A link that a wildcard names is looked up as a copy is. Its
                 # text is read from the folder it stands in.
                 places = [source, os.path.join(destination, source)]
             for place in places:
-                within, itself = _lands(argv, destination, source, len(sources), owned, env, cwd)
+                within, itself = _lands(
+                    _program(argv[0]),
+                    destination,
+                    source,
+                    owned,
+                    env,
+                    cwd,
+                    replaces=replaces,
+                    many=len(sources) > 1,
+                )
                 _note_carried(
                     owned,
                     destination,
@@ -707,7 +735,7 @@ def _note_links(
                     cwd,
                     within=within,
                     itself=itself,
-                    maker=argv,
+                    maker=number,
                 )
         if linking is None:
             for source in sources:
@@ -747,13 +775,15 @@ def _takes_links(argv: tuple[str, ...], linking: str | None) -> bool:
 
 
 def _lands(
-    argv: tuple[str, ...],
+    program: str,
     destination: str,
     source: str,
-    count: int,
     owned: _Owned,
     env: Mapping[str, str],
     cwd: str,
+    *,
+    replaces: bool,
+    many: bool,
 ) -> tuple[bool, bool]:
     """Whether ``source`` lands in ``destination`` under its name, and whether as it.
 
@@ -761,13 +791,13 @@ def _lands(
     """
     slash = source.endswith(("/", "\\"))
     contents = os.path.basename(source.rstrip("/\\")) in {"", ".", ".."}
-    if _program(argv[0]) == "rsync":
+    if program == "rsync":
         return not (slash or contents), slash or contents
-    if contents or _replaces_link(argv):
+    if contents or replaces:
         return False, True
-    if count > 1 or _surely_folder(owned, destination, env, cwd):
+    if many or _surely_folder(owned, destination, env, cwd):
         # The ``cp`` of BSD and macOS copies what a source with a slash holds.
-        return True, slash and _program(argv[0]) == "cp" and sys.platform not in _GNU
+        return True, slash and program == "cp" and sys.platform not in _GNU
     return True, True
 
 

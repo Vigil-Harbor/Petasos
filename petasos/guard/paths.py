@@ -54,7 +54,7 @@ _SeenKey = tuple[
     bool,
     bool,
     bool,
-    tuple[str, ...],
+    int,
 ]
 
 # The words of one command.
@@ -92,19 +92,22 @@ class _Owned:
     # only add a reading: they never enter ``makers``, which sets one aside.
     # Each is kept with the command that did it. Read again in a loop, that
     # command puts the same links there and does not write through them.
-    carried: dict[str, tuple[tuple[str, _Argv], ...]] = field(
+    carried: dict[str, tuple[tuple[str, int], ...]] = field(
         default_factory=dict, compare=False, repr=False
     )
     # The same for a name or place written with a wildcard: the folder the
     # names land in, the wildcard they match, and the folder they come from.
-    carried_wild: dict[tuple[str, str, str, _Argv], None] = field(
+    carried_wild: dict[tuple[str, str, str, int], None] = field(
         default_factory=dict, compare=False, repr=False
     )
     # What the call moves away or removes, where the disk no longer tells what
     # is there, and the folders it makes.
     gone: set[str] = field(default_factory=set, compare=False, repr=False)
     born: set[str] = field(default_factory=set, compare=False, repr=False)
-    makers: set[tuple[str, ...]] = field(default_factory=set, compare=False, repr=False)
+    makers: set[int] = field(default_factory=set, compare=False, repr=False)
+    # Each copy, move or ``ln`` by its words. The number stands for the command
+    # above, so its words are not hashed again for every file it names.
+    numbers: dict[_Argv, int] = field(default_factory=dict, compare=False, repr=False)
     # Whether the call's commands run once, in the order written, with nothing
     # filled in by another command. Only then may a form that is known to be
     # harmless be left alone.
@@ -124,7 +127,11 @@ class _Owned:
         default_factory=list, compare=False, repr=False
     )
 
-    def relinked(self, maker: tuple[str, ...] | None = None) -> None:
+    def number(self, argv: _Argv) -> int:
+        """The number of the command with these words, from 1. The same words have the same one."""
+        return self.numbers.setdefault(argv, len(self.numbers) + 1)
+
+    def relinked(self, maker: int | None = None) -> None:
         """Note that paths lead somewhere else now: earlier answers no longer hold.
 
         ``maker`` made the link itself, so when it is read again it does not
@@ -237,7 +244,7 @@ def _note_link(
     env: Mapping[str, str],
     cwd: str,
     *,
-    maker: tuple[str, ...],
+    maker: int,
 ) -> bool:
     """Remember that ``place`` will lead to ``source`` once this command has run.
 
@@ -311,7 +318,7 @@ def _note_carried(
     *,
     within: bool,
     itself: bool,
-    maker: _Argv,
+    maker: int,
 ) -> None:
     """Remember that this command puts the folder ``source`` in ``destination``.
 
@@ -323,14 +330,15 @@ def _note_carried(
     noted = False
     for written in _written_paths(source, env, cwd, hedge=False):
         folder, name = os.path.split(written.rstrip(os.sep))
-        if not owned.work.spend_path(len(written)):
-            return
         wild = _GLOB.search(written) is not None
         named = folder if wild else written
         # A folder this call moved or linked before is read where it was.
         origins = [named, *_origins(named, owned), *_through_made(named, owned)]
         if not wild:
-            origins = [item for item in origins if os.path.isdir(item)]
+            origins = [item for item in origins if os.path.isdir(item) or os.path.islink(item)]
+        # A plain file is one look at the disk. Only a folder or a link is followed.
+        if not owned.work.spend_path(len(written) if origins else 8):
+            return
         for spot in _written_paths(destination, env, cwd, hedge=False) if origins else ():
             place = _resolved(spot)
             for origin in dict.fromkeys(map(os.path.normpath, origins)):
@@ -360,7 +368,7 @@ def _origins(written: str, owned: _Owned) -> list[str]:
 
 
 def _moved_from(
-    written: str, owned: _Owned, reader: _Argv = ()
+    written: str, owned: _Owned, reader: int = 0
 ) -> list[tuple[str, str, tuple[str, ...]]]:
     """Each folder on the way to ``written`` that this call puts there, but not ``reader`` itself.
 
@@ -391,7 +399,7 @@ def _moved_from(
 
 
 def _from_copies(
-    written: str, owned: _Owned, *, unlinks: bool = False, reader: _Argv = ()
+    written: str, owned: _Owned, *, unlinks: bool = False, reader: int = 0
 ) -> list[str]:
     """Where ``written`` leads through a link that a copied or moved folder holds.
 
@@ -401,24 +409,41 @@ def _from_copies(
     found: list[str] = []
     for new, old, rest in _moved_from(written, owned, reader):
         whole = os.path.join(old, *rest)
-        if _GLOB.search(whole):
-            found += _wild_links(whole, owned)
+        if not _GLOB.search(whole):
+            found += _rebased(new, old, rest, unlinks=unlinks)
             continue
-        for index, part in enumerate(rest):
-            old, new = os.path.join(old, part), os.path.join(new, part)
-            if part == "..":
-                break
-            target = _link_target(old)
-            if target is None:
-                continue
-            if not (unlinks and index == len(rest) - 1):
-                start = os.path.dirname(old if os.path.isabs(target) else new)
-                found.append(os.path.join(start, target, *rest[index + 1 :]))
+        for item in _wild_links(whole, owned):
+            if _GLOB.search(old) or _GLOB.search(new) or ".." in rest:
+                found.append(item)
+            else:
+                # A link it matched is read from its new place too.
+                found += _rebased(new, old, _parts(item)[len(_parts(old)) :], unlinks=False)
+    return found
+
+
+def _rebased(new: str, old: str, rest: tuple[str, ...], *, unlinks: bool) -> list[str]:
+    """Where ``rest`` leads from ``new``, through the first link that ``old`` holds on the way."""
+    found: list[str] = []
+    whole = os.path.join(old, *rest)
+    itself = _link_target(old)
+    if itself is not None and not os.path.isabs(itself) and (rest or not unlinks):
+        found.append(os.path.join(os.path.dirname(new), itself, *rest))
+    for index, part in enumerate(rest):
+        old, new = os.path.join(old, part), os.path.join(new, part)
+        if part == "..":
             break
-        else:
-            if _resolved(whole) != os.path.normpath(whole) and not unlinks:
-                # The folder it was in is itself reached through a link.
-                found.append(whole)
+        target = _link_target(old)
+        if target is None:
+            continue
+        if not (unlinks and index == len(rest) - 1):
+            start = os.path.dirname(old if os.path.isabs(target) else new)
+            found.append(os.path.join(start, target, *rest[index + 1 :]))
+        break
+    else:
+        # The folder it was in is a link, or is itself reached through one.
+        follows = not unlinks or (itself is not None and bool(rest))
+        if follows and _resolved(whole) != os.path.normpath(whole):
+            found.append(whole)
     return found
 
 
@@ -456,7 +481,7 @@ def _parts(path: str) -> tuple[str, ...]:
 
 
 def _through_made(
-    written: str, owned: _Owned, *, unlinks: bool = False, reader: _Argv = ()
+    written: str, owned: _Owned, *, unlinks: bool = False, reader: int = 0
 ) -> list[str]:
     """Where ``written`` leads through the links this call makes.
 
@@ -677,7 +702,7 @@ def _match_path(
     made: bool = True,
     tree: bool = False,
     unlinks: bool = False,
-    reader: _Argv = (),
+    reader: int = 0,
 ) -> GuardrailHit | None:
     """``raw`` as a protected path, or as something inside one.
 
@@ -791,7 +816,7 @@ def _find_path(
     made: bool,
     tree: bool,
     unlinks: bool,
-    reader: _Argv,
+    reader: int,
 ) -> GuardrailHit | None:
     for written in variants:
         stripped = written.strip()
@@ -833,7 +858,7 @@ def _find_variant(
     made: bool,
     tree: bool,
     unlinks: bool,
-    reader: _Argv,
+    reader: int,
 ) -> GuardrailHit | None:
     glob = (above or wild or tree) and _GLOB.search(variant) is not None
     here = _written_paths(variant, env, cwd, hedge=False)

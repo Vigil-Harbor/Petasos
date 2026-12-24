@@ -3,6 +3,7 @@
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -605,6 +606,16 @@ def test_removing_a_link_on_the_disk_leaves_its_target(layout: Path, command: st
         "cp -La staging backup; echo x > backup/view/config.yaml",
         "cp -a staging backup; rm backup/view/config.yaml",
         "mv staging backup; rm -rf backup/plugin/",
+        # A link that was moved on still leads where it did.
+        "mv staging backup; mv backup/plugin renamed; echo x > renamed/x.py",
+        "mv staging backup; mv backup/view renamed; rm renamed/config.yaml",
+        "mv staging backup; mv backup/view a; mv a b; rm b/config.yaml",
+        "mv staging backup; mv backup/view archive/; mv archive/view b; rm b/config.yaml",
+        "mv staging backup; mv backup/plugin/ renamed",
+        "mv staging backup; mv backup/view/plugins renamed",
+        "mv staging backup; mv backup/plug* renamed",
+        "mv staging backup; mv --backup backup/plugin renamed",
+        "for i in 1 2; do mv staging backup; mv backup/plugin renamed; done",
         "mv staging backup; rm backup/view/plugins/petasos/x.py",
         # A step back out of a link inside the folder.
         "mv staging backup; echo x > backup/subview/../config.yaml",
@@ -628,6 +639,8 @@ def test_a_carried_folder_is_read_where_it_lands(layout: Path, command: str) -> 
         "rsync -an staging/ kept/; echo x > kept/view/config.yaml",
         "rsync -a --dry-run staging/ kept/; echo x > kept/view/config.yaml",
         "mv staging backup; unlink backup/plugin",
+        "mv staging backup; mv backup/plugin renamed",
+        "cp -a staging backup; mv -f backup/view backup/seen; echo x > backup/notes.txt",
         "mv staging backup; rm backup/plugin",
         "cp -a staging backup && rm -f backup/view",
         "powershell -c 'Move-Item staging kept; Set-Content kept/view/config.yaml x'",
@@ -651,8 +664,19 @@ def test_a_relative_link_is_read_from_its_new_place(layout: Path) -> None:
     (staging / "prefs").symlink_to("../config.yaml")
     command = "cp -a staging @/hermes/backup; echo x > @/hermes/backup/prefs"
     assert _hit(layout, "terminal", command=command) is not None
-    command = "cp -a staging backup; echo x > backup/prefs"
-    assert _hit(layout, "terminal", command=command) is None
+    # A wildcard that matches the link reads it from there too.
+    for name in ("prefs", "p*"):
+        command = f"cp -a staging backup; printf x | tee backup/{name}"
+        assert _hit(layout, "terminal", command=command) is None
+        command = f"cp -a staging @/hermes/backup; printf x | tee @/hermes/backup/{name}"
+        assert _hit(layout, "terminal", command=command) is not None
+    stage = layout / "hermes" / "stage"
+    stage.mkdir()
+    (stage / "prefs").symlink_to("../config.yaml")
+    command = "cp -a @/hermes/stage backup; printf x | tee backup/"
+    assert _hit(layout, "terminal", command=command + "p*") is None
+    command = "mv staging @/hermes/backup; mv @/hermes/backup/prefs @/hermes/backup/p; "
+    assert _hit(layout, "terminal", command=command + "echo x > @/hermes/backup/p") is not None
 
 
 def test_a_wildcard_over_many_files_costs_nothing_until_it_is_used(layout: Path) -> None:
@@ -666,9 +690,55 @@ def test_a_wildcard_over_many_files_costs_nothing_until_it_is_used(layout: Path)
         owned = paths._Owned({}, ())
         cwd = str(layout / "work")
         paths._note_carried(
-            owned, "archive/", "logs/*.txt", {}, cwd, within=True, itself=False, maker=()
+            owned, "archive/", "logs/*.txt", {}, cwd, within=True, itself=False, maker=1
         )
         spent.append(owned.work.path_chars)
         assert _hit(layout, "terminal", command="cp -a logs/*.txt archive/") is None
         assert _hit(layout, "terminal", command="cp -a logs/*.txt archive/; ls archive") is None
     assert spent[0] == spent[1]
+
+
+@pytest.mark.parametrize("program", [("cp", "-a"), ("mv",), ("cp", "-r"), ("ln", "-s")])
+def test_a_command_with_many_files_is_read_once_not_once_for_each(
+    layout: Path, program: tuple[str, ...]
+) -> None:
+    """The looks at a word are counted, by the words themselves."""
+    looks = 0
+
+    class Word(str):
+        def __hash__(self) -> int:
+            nonlocal looks
+            looks += 1
+            return super().__hash__()
+
+        def startswith(self, *given: Any) -> bool:
+            nonlocal looks
+            looks += 1
+            return super().startswith(*given)
+
+    (layout / "work" / "build").mkdir()
+    counted = []
+    for count in (100, 400):
+        looks = 0
+        words = [*program, *(f"img{index}.png" for index in range(count)), "build/"]
+        command: Any = [Word(word) for word in words]
+        assert _hit(layout, "terminal", command=command) is None
+        counted.append(looks)
+    assert counted[1] < counted[0] * 5
+
+
+def test_thousands_of_files_in_a_long_folder_are_not_too_long(tmp_path: Path) -> None:
+    work = tmp_path / ("project-" + "x" * max(8, 140 - len(str(tmp_path))))
+    (work / "build").mkdir(parents=True)
+    files = " ".join(f"assets/img{index}.png" for index in range(3000))
+    config = str(tmp_path / "hermes" / "config.yaml")
+    hit = recognize(
+        "terminal",
+        {"command": f"cp -r {files} build/"},
+        protected=(config,),
+        surface=hermes_surface((config,), roots=(str(tmp_path / "hermes"),)),
+        package=(str(tmp_path / "pkg" / "petasos"),),
+        environ={"HERMES_HOME": str(tmp_path / "hermes"), "HOME": str(tmp_path)},
+        cwd=str(work),
+    )
+    assert hit is None
