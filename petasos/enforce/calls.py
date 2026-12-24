@@ -46,7 +46,7 @@ from petasos.enforce.messages import (
 )
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
-from petasos.guard.selfmod import UNREAD_RULE, rule_of
+from petasos.guard.selfmod import UNREAD_RULE, kind_of, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_notice
@@ -570,7 +570,7 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
     if result.tier == "tier3" or not result.allowed:
         return Block(format_block_message(result, call.tool))
     if result.guardrail_kind:
-        return Block(refused_message(call.tool))
+        return Block(refused_message(call.tool, result.guardrail_kind))
     if not dangerous:
         return None
     blocking = [f for f in result.findings if blocks(f.severity)]
@@ -727,10 +727,11 @@ def _guardrail_or_fallback(
         severity="high" if rule == UNREAD_RULE else "critical",
         target=hit.target,
     )
+    kind = kind_of(hit)
     if fallback is not None:
-        note_blocked(core, call, session_id, kind=hit.kind, target=hit.target)
+        note_blocked(core, call, session_id, kind=kind, target=hit.target)
         return fallback
-    ruling = ruling_for(core, call, session_id, kind=hit.kind, target=hit.target)
+    ruling = ruling_for(core, call, session_id, kind=kind, target=hit.target)
     if ruling.decision is not None:
         return ruling.decision
     note_covered(core, call, session_id, ruling)

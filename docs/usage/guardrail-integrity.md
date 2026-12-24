@@ -8,7 +8,9 @@ Doctor and Overview report the state. The setting is `tools.self_change`; its ch
 
 ## Open
 
-This is the default. A change Petasos recognizes needs a fresh approval from a person. When nobody can answer, it is refused. A one-call approval covers that call. A session approval expires after the configured duration or when the session ends. It does not carry into another conversation. A standing Hermes approval does not grant future guardrail changes: Petasos gives later requests new keys. If the host would approve without asking a person, Petasos blocks the change.
+This is the default. A change Petasos recognizes needs a fresh approval from a person. When nobody can answer, it is refused. A one-call approval covers that call. A session approval covers later changes of the same kind: settings, the plugin, the event record, or installed packages. It expires after the configured duration or when the session ends. It does not carry into another conversation. A standing Hermes approval does not grant future guardrail changes: Petasos gives later requests new keys. If the host would approve without asking a person, Petasos blocks the change.
+
+Petasos also asks about a command it cannot read, such as text run from a variable. An answer to that covers the one call, even when you choose "for this session". Hermes shows that choice on every question, and Petasos cannot remove it.
 
 ## Blocked
 

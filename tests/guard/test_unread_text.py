@@ -370,7 +370,7 @@ async def test_a_question_does_not_move_a_session_toward_a_stop(tmp_path: Path) 
             result = await guard.evaluate("terminal", {"command": command}, "s1")
             assert result.selfmod_finding is not None
             assert result.selfmod_finding.rule_id == "petasos.selfmod.unread"
-            assert result.guardrail_kind == "settings"
+            assert result.guardrail_kind == "unread"
     assert (await guard.evaluate("read_file", {"path": "a.txt"}, "s1")).tier == "none"
     # A change it can read still counts.
     command = f"echo {_encoded(f'touch {Path(owned).as_posix()}')} | base64 -d | sh"

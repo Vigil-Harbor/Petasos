@@ -597,7 +597,7 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
             if record.get("decision") == "held" and isinstance(session, str):
                 record = answers.get((session, rule), record)
         key = _call_key(item.record)
-        if kind == "selfmod_attempt":
+        if kind in {"selfmod_attempt", "unread_text"}:
             follower = calls.get(key) if key is not None else None
             if key is None and index > 0:
                 newer = located[index - 1]
@@ -713,7 +713,7 @@ def _event(
     # earlier warnings in the same conversation built up, not by one rule.
     then = follower.get("event_type") if follower is not None else None
     shown["risk_block"] = kind in _RISK_KINDS or (
-        kind == "selfmod_attempt" and then in _RISK_KINDS
+        kind in {"selfmod_attempt", "unread_text"} and then in _RISK_KINDS
     )
     if kind == "selfmod_attempt":
         target = selfmod_target(record)

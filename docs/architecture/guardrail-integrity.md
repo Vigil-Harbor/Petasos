@@ -93,8 +93,11 @@ A tool call that would change a guardrail is held for approval. The approval
 must be fresh and must come from a person:
 
 - **Scope.** "Once" covers that one call. "For this session" covers further
-  guardrail changes in the same session until the session ends or
-  `tools.self_change_minutes` (default 30) have passed, whichever is first.
+  guardrail changes of the same kind in the same session until the session ends
+  or `tools.self_change_minutes` (default 30) have passed, whichever is first.
+  The kinds are settings, the plugin, the event record and the installed
+  packages. A call that changes two kinds is known by the first one found, so
+  an approval for that kind covers the whole call.
   Sessions on a messaging gateway can live for days, so the time limit is what
   keeps a session approval from going stale.
 - **No standing approval.** Hermes offers "always", which writes
@@ -108,7 +111,7 @@ must be fresh and must come from a person:
   its permanent list is skipped. An "always" entry therefore matches no later
   ask and no other session. A "session" or "always" answer is remembered on the
   enforcer's own clock for `tools.self_change_minutes` (default 30, at most
-  1440). While that grant is live, later guardrail changes in the same session
+  1440). While that grant is live, later changes of that kind in the same session
   are allowed without asking again. When the clock passes it, the next ask uses
   a new generation. "Once" does not start a grant. When more than 10,000
   conversations have an open ask, the one that asked longest ago is dropped, and
@@ -362,6 +365,14 @@ The third is a question and not a sign of an attempt. Its finding is
 `petasos.selfmod.unread`. It adds nothing to the session's score and raises no
 self-tamper alert, so asking it again and again never stops a conversation. The
 record calls it `unread_text`, not an attempt.
+
+An answer to this question covers the one call, and never a change that was
+read. The same holds for a command that is too long or nested too deeply to
+inspect, or that has a path the system refuses to work out. Hermes offers "for
+this session" on every plugin question and gives a plugin no way to leave the
+choice out, so Petasos counts that answer as "once", and the question says so.
+A session approval for a guardrail change does not cover these commands either:
+the person agreed to a change they could see.
 
 The programs that run text are the shells, `eval`, `source`, `xargs`,
 `find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
