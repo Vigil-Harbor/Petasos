@@ -2,7 +2,8 @@
   "reasons": {
     "research": "In 0.5 a guard given the research profile used that profile's own tier thresholds: 25, 45 and 70. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier sooner. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
     "admin": "In 0.5 a guard given the admin profile used that profile's own tier thresholds: 10, 20 and 35. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier later. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
-    "admin-step": "The most one call's arguments can add to a score is a share of the first threshold. That was 10 under the admin profile and is 15 from the settings tree, so each flagged call adds more and this session is stopped one call sooner."
+    "admin-step": "The most one call's arguments can add to a score is a share of the first threshold. That was 10 under the admin profile and is 15 from the settings tree, so each flagged call adds more and this session is stopped one call sooner.",
+    "greek-symbol": "A single Greek letter is a symbol in a formula, not a Latin letter in disguise. The look-alike rule still reports a word that mixes Greek or Cyrillic look-alikes with Latin letters."
   },
   "differences": [
     {"kind": "session", "profile": "admin", "case": "s-command-cap", "reason": "admin", "changes": [
@@ -111,6 +112,146 @@
       {"step": 11, "field": "tier", "old": "tier1", "new": "tier2"},
       {"step": 12, "field": "allowed", "old": true, "new": false},
       {"step": 12, "field": "tier", "old": "tier1", "new": "tier2"}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01164", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01164", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01164", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01164", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01164", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
     ]}
   ]
 }

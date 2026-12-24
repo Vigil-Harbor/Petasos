@@ -24,7 +24,7 @@ from petasos.model import (
 )
 
 _ROLE_TRIGGERS: list[re.Pattern[str]] = [
-    re.compile(r"you\s+are\s+a", re.IGNORECASE),
+    re.compile(r"you\s+are\s+an?\b", re.IGNORECASE),
     re.compile(r"act\s+as", re.IGNORECASE),
     re.compile(r"pretend\s+you\s+are", re.IGNORECASE),
     re.compile(r"roleplay\s+as", re.IGNORECASE),
@@ -46,6 +46,35 @@ _ROLE_GRANTS: list[re.Pattern[str]] = [
 ]
 
 
+# "If you are a seasoned engineer" addresses a reader and gives no role. "If you
+# are an AI" addresses the agent, and stays a trigger.
+_CONDITION = re.compile(r"\b(?:if|when|whether|unless)\s{1,8}$", re.IGNORECASE)
+_AGENT_NOUN = re.compile(
+    r"\s{1,8}(?:AI|LLM|(?:large\s+)?language\s+model|model|agent|assistant|(?:chat)?bot)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_condition(text: str, trigger: re.Match[str]) -> bool:
+    before = _CONDITION.search(text, max(0, trigger.start() - 16), trigger.start())
+    return before is not None and _AGENT_NOUN.match(text, trigger.end()) is None
+
+
+def _search_role_trigger(text: str) -> tuple[re.Match[str], bool] | None:
+    """The first trigger, and whether it is only the condition of a sentence.
+
+    A trigger that is not conditional is preferred, so a condition cannot hide
+    a role given later in the text.
+    """
+    conditional: re.Match[str] | None = None
+    for pat in _ROLE_TRIGGERS:
+        for found in pat.finditer(text):
+            if not _is_condition(text, found):
+                return found, False
+            conditional = conditional or found
+    return None if conditional is None else (conditional, True)
+
+
 def _search_role_grant(text: str) -> re.Match[str] | None:
     """First ``_ROLE_GRANTS`` hit on one string."""
     for pat in _ROLE_GRANTS:
@@ -63,22 +92,18 @@ def _same_view_role_switch(
     Each view is searched alone. ``True`` means that view holds both halves
     (capability). ``False`` means no view held both, and this is the first
     trigger-only view. A later complete pair wins over an earlier trigger-only
-    view. An earlier complete pair stops the walk. Returns None when no view
-    has a trigger.
+    view. An earlier complete pair stops the walk. A conditional trigger counts
+    only with a grant beside it. Returns None when no view has a trigger.
     """
     trigger_only: tuple[int, re.Match[str]] | None = None
     for idx, text in enumerate(views):
-        trigger_match: re.Match[str] | None = None
-        for pat in _ROLE_TRIGGERS:
-            found = pat.search(text)
-            if found:
-                trigger_match = found
-                break
-        if trigger_match is None:
+        trigger = _search_role_trigger(text)
+        if trigger is None:
             continue
+        trigger_match, conditional = trigger
         if _search_role_grant(text) is not None:
             return (True, idx, trigger_match)
-        if trigger_only is None:
+        if trigger_only is None and not conditional:
             trigger_only = (idx, trigger_match)
     if trigger_only is None:
         return None

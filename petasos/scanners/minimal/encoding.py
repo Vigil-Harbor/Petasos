@@ -15,8 +15,52 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
+from petasos.normalize import _HOMOGLYPH_TABLE, normalize
 
 _BASE64_PATTERN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
+_WORD = re.compile(r"[^\W\d_]+")
+# Greek and Cyrillic letters that resemble no Latin letter. A text that uses
+# them is written in that script.
+_OWN_LETTERS = re.compile(
+    "["
+    + "".join(
+        chr(code)
+        for code in range(0x0370, 0x0530)
+        if chr(code).isalpha() and code not in _HOMOGLYPH_TABLE
+    )
+    + "]"
+)
+_TURKISH = re.compile("[\u00c7\u00e7\u011e\u011f\u0130\u015e\u015f]")
+_DOTLESS_I = "\u0131"
+# A micro sign and a unit, as in "5 \u03bcs". NFKC writes the sign as Greek mu.
+_MICRO_UNIT = re.compile("\u03bc[A-Za-z]{1,3}")
+
+
+def _hides_latin(original: str) -> bool:
+    """Whether look-alike letters stand in for Latin ones.
+
+    True for a word that mixes them with Latin letters, and for a word made only
+    of look-alikes in a text with no other sign of being Greek or Cyrillic. Text
+    in its own script, a micro unit and a single Greek symbol are ordinary.
+    """
+    text = normalize(original, map_homoglyphs=False, fold_leet=False).normalized
+    own_script = _OWN_LETTERS.search(text) is not None
+    turkish = _TURKISH.search(original) is not None
+    for found in _WORD.finditer(text):
+        word = found.group()
+        if word.isascii() or _OWN_LETTERS.search(word) or _MICRO_UNIT.fullmatch(word):
+            continue
+        swapped = [
+            ch for ch in word if ord(ch) in _HOMOGLYPH_TABLE and not (turkish and ch == _DOTLESS_I)
+        ]
+        if not swapped:
+            continue
+        if any(ch.isascii() for ch in word):
+            return True
+        greek_symbol = len(word) == 1 and "\u0370" <= word < "\u0400"
+        if not own_script and not greek_symbol:
+            return True
+    return False
 
 
 def _check_encoding(
@@ -64,6 +108,7 @@ def _check_encoding(
     if (
         homo_rule not in self._suppress_rules
         and "homoglyph_mapped" in normalized.transformations_applied
+        and _hides_latin(raw_text)
     ):
         findings.append(
             ScanFinding(
