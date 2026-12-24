@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
+
+import pytest
 
 from petasos.cli import main
 from petasos.hermes.doctor import examine, render_text
@@ -18,11 +20,6 @@ from tests.hermes.conftest import (
     write_config,
     write_plugin,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
 
 
 def _text(home: Path) -> str:
@@ -89,21 +86,76 @@ def test_a_guarded_profile_is_not_reported_and_a_paused_one_is(
     assert "not turned on in profile default" in _text(coder)
 
 
-def test_a_profile_still_on_0_5_is_named_as_unchecked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _plain(home: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    """``petasos doctor`` as the upgrade guide has a person run it."""
+    capsys.readouterr()
+    code = main(["doctor", "--home", str(home)])
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("protected", [True, False])
+def test_plain_doctor_is_no_all_clear_while_another_profile_goes_unchecked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    protected: bool,
 ) -> None:
     """Upgrading one profile gives all of them the new package, which the old entry cannot use."""
-    home = healthy_home(tmp_path, monkeypatch)
+    monkeypatch.setattr("petasos.hermes.dashboard.manifest.tab_source", lambda: None)
+    home = healthy_home(tmp_path / "separate", monkeypatch)
+    project = home / "plugins" / "petasos" / "pyproject.toml"
+    project.write_text(render_plugin_project(), encoding="utf-8")
+    if not protected:
+        write_config(home, enabled_config().replace("enabled: true", "enabled: false"))
     work = home / "profiles" / "work"
     entry = write_plugin(work) / "__init__.py"
     write_config(work, enabled_config())
-    assert "Other profiles" not in _text(home)
+    (work / "plugins" / "petasos" / "pyproject.toml").write_text(render_plugin_project(), "utf-8")
+    before, text = _plain(home, capsys)
+    assert "Profile work" not in text
+
     entry.write_text("from petasos._types import Severity\n", encoding="utf-8")
-    text = _text(home)
-    assert "Profile work still has the plugin from Petasos 0.5" in text
-    assert "nothing checks tool calls there until it is upgraded too" in text
-    after = text.partition("Other profiles")[2]
-    assert str(work) in next(row for row in after.splitlines() if row.startswith("Next: "))
+    code, text = _plain(home, capsys)
+    lines = text.splitlines()
+    told = next(
+        row for row in lines if "Profile work still has the plugin from Petasos 0.5" in row
+    )
+    assert "nothing checks tool calls there" in told
+    step = next(row for row in lines[lines.index(told) :] if "Next: " in row)
+    assert str(work) in step and RELEASED_COMMAND in step and "--force" in step
+    # 1 is "something needs a look", and a home that is not protected stays at 2.
+    assert (before, code) == ((0, 1) if protected else (2, 2))
+    assert not text.startswith("Protected. ")
+
+    # Someone who turned the old plugin off there chose that, so it is only mentioned.
+    write_config(work, "plugins:\n  enabled: []\n")
+    code, text = _plain(home, capsys)
+    assert code == before and "Petasos is not turned on in profile work" in text
+
+    # Doctor cannot say anything about a profile it does not read.
+    own = tmp_path / "own" / "profiles" / "side"
+    write_plugin(own)
+    write_config(own, enabled_config())
+    link_directory(home / "profiles" / "side", own)
+    code, text = _plain(home, capsys)
+    assert "Profile side is a link to a folder outside this Hermes home" in text
+    assert "cannot say whether anything checks it" in text
+    assert code == (1 if protected else 2)
+    step = next(row for row in text.splitlines() if "Next: petasos doctor" in row)
+    code, text = _plain(Path(step.rpartition("--home ")[2].strip("'\"")), capsys)
+    assert "Profile: side" in text and code == 0
+
+
+def test_plain_doctor_says_when_the_administrator_s_settings_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+
+    def damaged() -> None:
+        raise ValueError("The managed file is damaged or unreadable.")
+
+    monkeypatch.setattr("petasos.hermes.doctor_pin.read_managed", damaged)
+    assert "The managed file is damaged or unreadable." in _plain(home, capsys)[1]
 
 
 def test_a_linked_profile_is_named_and_not_read(
@@ -124,8 +176,9 @@ def test_a_linked_profile_is_named_and_not_read(
     # An audit hook cannot be removed, so it only records during this run.
     watching = True
     sys.addaudithook(watch)
-    main(["doctor"])
+    code = main(["doctor"])
     watching = False
     link = str(home / "profiles" / "work")
     assert opened and not [path for path in opened if path.startswith((str(own), link))]
     assert "Profile work is a link to a folder outside this Hermes home" in capsys.readouterr().out
+    assert code == 1

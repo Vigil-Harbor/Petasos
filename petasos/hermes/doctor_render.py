@@ -75,11 +75,13 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
             if check.id == "settings" or (check.id == "pin" and check.status == "ok")
         )
         lines.append(f"Checks in use: {', '.join(_running(report))}.")
+    if not verbose:
+        # Neither changes the verdict, and a person has to know both whatever it is.
         for check in report.checks:
+            if check.id == "pin" and check.status == "info":
+                lines.extend(("", "Administrator's settings", check.summary))
             if check.id == "other_profiles":
-                lines.extend(("", "Other profiles", check.summary))
-                if check.next_step:
-                    lines.append(f"Next: {check.next_step}")
+                lines.extend(("", "Other profiles", check.summary, f"Next: {check.next_step}"))
     if report.suggestions and (protected or verbose):
         lines.extend(("", "Suggestions"))
         lines.extend(f"- {suggestion}" for suggestion in report.suggestions)

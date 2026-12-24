@@ -6,8 +6,8 @@ next. A person who reads "Protected" must not take it for the whole Hermes.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from petasos.hermes.doctor_install import from_0_5
 from petasos.hermes.doctor_model import Check
@@ -20,11 +20,9 @@ from petasos.hermes.doctor_support import (
 )
 from petasos.hermes.home import leads_outside, list_hermes_profiles, read_active_profile
 from petasos.hermes.host import managed_overlay
+from petasos.hermes.invocation import command
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.target import profile_home
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
 
 
 def profile_name(home: Path) -> str:
@@ -32,81 +30,94 @@ def profile_name(home: Path) -> str:
     return home.name if home.parent.name == "profiles" else "default"
 
 
-def other_profiles_check(home: Path) -> Check | None:
-    """The other profiles of this Hermes that run without Petasos, or None.
+def other_profiles_checks(home: Path) -> tuple[Check, ...]:
+    """The other profiles of this Hermes that nobody checks, or that were not read.
 
-    It does not change the verdict, which is about one profile, and a person
-    may leave a profile unguarded on purpose. The text always shows it.
+    A profile left on the plugin from 0.5 looks protected in its own config and
+    is not, and doctor cannot tell for one it did not read. Each is a warning,
+    so the plain report names it and does not end in an all-clear. A profile
+    without Petasos is a choice a person may make, so it is only mentioned.
     """
     base = profile_home(home, "default")
     found = {"default": base}
     for profile in list_hermes_profiles(root=base):
         found[str(profile["name"])] = Path(str(profile["path"])).parent
     found.pop(profile_name(home), None)
-    linked = [name for name, other in found.items() if leads_outside(base, other)]
-    # Every profile runs one environment, so an entry from 0.5 is given this package.
-    old: dict[str, Path] = {}
+    active = read_active_profile(base) or "default"
+    checks: list[Check] = []
     bare: dict[str, Path] = {}
     for name, other in found.items():
-        if name in linked:
+        starts = f"Hermes starts {name} unless you name another profile." if name == active else ""
+        if leads_outside(base, other):
+            checks.append(
+                Check(
+                    id=f"profile_{name}",
+                    status="warn",
+                    summary=(
+                        f"Profile {name} is a link to a folder outside this Hermes home, so this "
+                        "report did not read it and cannot say whether anything checks it."
+                    ),
+                    meaning=f"{starts} Check it by the folder it leads to.".strip(),
+                    next_step=command("doctor", home=Path(os.path.realpath(other))),
+                )
+            )
             continue
-        if from_0_5(_entry(other)):
-            old[name] = other
-        elif not _guarded(other):
+        on = _guarded(other)
+        # Every profile runs one environment, so an entry from 0.5 is given this package.
+        if on is not False and from_0_5(_entry(other)):
+            checks.append(
+                Check(
+                    id=f"profile_{name}",
+                    status="warn",
+                    summary=(
+                        f"Profile {name} still has the plugin from Petasos 0.5, "
+                        "so nothing checks tool calls there."
+                    ),
+                    meaning=(
+                        "That plugin does not run with this version of Petasos, and the profiles "
+                        f"of one Hermes share one version. Upgrade {name} too. {starts}"
+                    ).strip(),
+                    next_step=install_command(other),
+                )
+            )
+        elif not on:
             bare[name] = other
-    said = []
-    if old:
-        said.append(
-            f"{_profiles(old)} still {'has' if len(old) == 1 else 'have'} the plugin from "
-            "Petasos 0.5, which does not run with this version, so nothing checks tool calls "
-            "there until it is upgraded too."
-        )
     if bare:
-        said.append(
-            f"Petasos is not turned on in {_profiles(bare).lower()}, "
-            "so nothing checks tool calls there."
+        listed = f"{'profile' if len(bare) == 1 else 'profiles'} {join_reasons(list(bare))}"
+        starts = f" Hermes starts {active} unless you name another profile."
+        checks.append(
+            Check(
+                id="other_profiles",
+                status="info",
+                summary=(
+                    f"Petasos is not turned on in {listed}, so nothing checks tool calls there."
+                    + (starts if active in bare else "")
+                ),
+                meaning="Each Hermes profile needs its own install.",
+                next_step=install_command(bare.get(active) or next(iter(bare.values()))),
+            )
         )
-    if linked:
-        said.append(
-            f"{_profiles(linked)} {'is a link' if len(linked) == 1 else 'are links'} to a folder "
-            "outside this Hermes home, so this report did not read it."
-        )
-    if not said:
-        return None
-    unchecked = old | bare
-    active = read_active_profile(base) or "default"
-    if active in unchecked:
-        said.append(f"Hermes starts {active} unless you name another profile.")
-    fix = unchecked.get(active) or next(iter(unchecked.values()), None)
-    return Check(
-        id="other_profiles",
-        status="info",
-        summary=" ".join(said),
-        meaning="Each Hermes profile needs its own install.",
-        next_step="" if fix is None else install_command(fix),
-    )
-
-
-def _profiles(names: Iterable[str]) -> str:
-    listed = list(names)
-    return f"{'Profile' if len(listed) == 1 else 'Profiles'} {join_reasons(listed)}"
+    return tuple(checks)
 
 
 def _entry(home: Path) -> Path:
     return home / "plugins" / PLUGIN_ID / "__init__.py"
 
 
-def _guarded(home: Path) -> bool:
-    """True when Hermes is set to load Petasos for ``home`` and Petasos is not paused."""
+def _guarded(home: Path) -> bool | None:
+    """Whether Hermes is set to load Petasos for ``home`` and Petasos is not paused.
+
+    None when the config cannot be read.
+    """
     if not _entry(home).is_file():
         return False
     document, problem = read_config(home / "config.yaml")
     if problem is not None:
-        return False
+        return None
     try:
         effective = managed_overlay(document if isinstance(document, dict) else {})
     except Exception:
-        return False
+        return None
     on, off = plugin_lists(effective)
     paused = settings_mapping(effective, PLUGIN_ID).get("enabled") is False
     return PLUGIN_ID in on and PLUGIN_ID not in off and not paused

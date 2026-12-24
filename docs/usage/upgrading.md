@@ -51,7 +51,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
    hermes petasos doctor
    ```
 
-   A check you added in step 6 should not be listed as "not installed".
+   A check you added in step 6 should not be listed as "not installed". If another profile still has the 0.5 plugin, doctor names it with the command that upgrades it, and does not end in an all-clear.
 
 8. Start Hermes.
 

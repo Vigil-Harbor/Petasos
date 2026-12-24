@@ -161,10 +161,12 @@ def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
     assert upgraded.returncode == 0, _said(upgraded)
     _assert_protected(petasos_wheel, old_home, release.version)
     assert "Petasos 0.5" in _enforcing(petasos_wheel, work)["error"]
+    # The guide has the person run doctor plainly, and that must not be an all-clear.
+    plain = _hermes(petasos_wheel, old_home, ["petasos", "doctor"])
+    assert "Profile work still has the plugin from Petasos 0.5" in plain.stdout
+    assert plain.returncode == 1 and not plain.stdout.startswith("Protected. ")
     checks = _doctor(petasos_wheel, old_home)["checks"]
-    others = next(row for row in checks if row["id"] == "other_profiles")
-    assert "Profile work still has the plugin from Petasos 0.5" in others["summary"]
-    assert "work" in others["next_step"]
+    assert "work" in next(row for row in checks if row["id"] == "profile_work")["next_step"]
 
     # Hermes checks a copy in a temporary home, and the command is still for work.
     checked = _hermes(petasos_wheel, old_home, ["-p", "work", "plugins", "doctor", "petasos"])
@@ -175,4 +177,4 @@ def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
     assert fixed.returncode == 0, _said(fixed)
     _assert_protected(petasos_wheel, work, release.version)
     checks = _doctor(petasos_wheel, old_home)["checks"]
-    assert all(row["id"] != "other_profiles" for row in checks)
+    assert all(row["id"] != "profile_work" for row in checks)

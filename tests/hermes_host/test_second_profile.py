@@ -122,9 +122,10 @@ def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
     else:
         # A checkout's own Python cannot ask Hermes to build, so it says what is left.
         # With no packages at all (-S) it cannot read Hermes's config either.
-        checkout = [sys.executable, "-S", "-m", "petasos", *shlex.split(fix.group(1))]
-        source = {"PYTHONPATH": str(Path(__file__).resolve().parents[2])}
-        fixed = _run(petasos_wheel, new, checkout, extra_env=source)
+        # The wrapper drops PYTHONPATH, so it is set behind it.
+        source = f"PYTHONPATH={Path(__file__).resolve().parents[2]}"
+        checkout = ["env", source, sys.executable, "-S", "-m", "petasos"]
+        fixed = _run(petasos_wheel, new, [*checkout, *shlex.split(fix.group(1))])
         assert fixed.returncode != 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
         left = fixed.stdout.rstrip().splitlines()[-1]
         assert left.startswith("Next: "), fixed.stdout[-3000:]
