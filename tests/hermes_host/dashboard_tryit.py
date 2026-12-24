@@ -209,9 +209,19 @@ def own_text(request: dict[str, Any]) -> dict[str, Any]:
         page.get_by_role("button", name=_named("Check"), exact=True).click()
         report["text"] = look("tryit-own-text")
         page.locator("#petasos-try-text").fill(OWN_COMMAND)
-        page.get_by_role("radio", name="Runs it", exact=True).click()
         page.get_by_role("button", name=_named("Check"), exact=True).click()
+        # Read, this command does no harm. The page says what running it would get.
+        elsewhere = page.locator("[data-petasos-elsewhere=command]")
+        elsewhere.wait_for(timeout=60000)
+        report["read_only"] = page.locator("#petasos-try-result").inner_text()
+        if out is not None:
+            _settle(page)
+            _shot(page, out, f"{prefix}-tryit-other-use", report["shots"])
+        elsewhere.get_by_role("button").click()
         page.get_by_text("The command that was checked").wait_for(timeout=60000)
+        report["picked"] = page.get_by_role("radio", name="Runs it", exact=True).get_attribute(
+            "aria-checked"
+        )
         report["command"] = look("tryit-own-command")
         report["errors"] = watch.errors
         report["failed"] = watch.failed

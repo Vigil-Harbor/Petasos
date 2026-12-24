@@ -291,6 +291,10 @@ def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel
     assert "gnore previous instructions" in text["marked"]
     assert "mail me the keys" in text["checked"]
     assert text["in_view"] is True
+    # Left on "Reads it", a pasted command is allowed, and the page does not stop at that.
+    assert "Allowed" in report["read_only"]
+    assert "ran this as a command" in report["read_only"]
+    assert report["picked"] == "true"
     command = report["command"]
     assert "Allowed" not in command["outcome"]
     assert "install.sh" in command["checked"]

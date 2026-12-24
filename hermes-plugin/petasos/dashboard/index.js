@@ -3621,9 +3621,9 @@
 
   // What the agent would do with the text. Each names the check a live agent would get.
   var USES = {
-    read: { label: "Reads it", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
-    write: { label: "Writes it", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
-    command: { label: "Runs it", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
+    read: { label: "Reads it", other: "If the agent only read this text", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
+    write: { label: "Writes it", other: "If the agent wrote this text instead", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
+    command: { label: "Runs it", other: "If the agent ran this as a command instead", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
     tool: { label: "Calls a tool", mode: "tool", help: "You name the tool and write its arguments as JSON." },
   };
 
@@ -4040,6 +4040,7 @@
     var failureState = useState(null);
     var inputErrorState = useState("");
     var ranState = useState(null); // what was checked, for marking and staleness
+    var elsewhereState = useState(null); // another use of the same text that would be caught
     var sentencesState = useState(Object.create(null));
     var focusState = useState(params.rule ? { rule: params.rule } : null);
     var focus = focusState[0];
@@ -4191,6 +4192,7 @@
       var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
       var stamp = signature(input, using);
       var latest = beginRun();
+      elsewhereState[1](null);
       var asked = using ? [withSettings, request] : [request];
       var done = []; // the answers so far, by place in ``asked``
       var seconds = null;
@@ -4223,6 +4225,7 @@
           var outcome = answers[0].outcome || {};
           announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
           if (readStart().begun) writeStart({ tried: true });
+          if (outcome.code === "allow" && !using && input.mode !== "tool") lookElsewhere(input, latest);
         })
         .catch(function (failure) {
           if (!latest()) return;
@@ -4236,6 +4239,28 @@
         .finally(function () {
           if (latest()) runningState[1](false);
         });
+    }
+
+    // Allowed is only true of the use that was picked. A person who pasted a command and left
+    // "Reads it" chosen is told when running it would have been caught.
+    function lookElsewhere(input, wanted) {
+      var here = useOf(input.mode, input.direction);
+      ["command", "write", "read"].reduce(function (before, use) {
+        if (use === here) return before;
+        return before.then(function (found) {
+          if (found || !wanted()) return found;
+          var other = Object.assign({}, input, { mode: USES[use].mode, direction: USES[use].direction || input.direction });
+          return call("/playground", { method: "POST", body: body(other) }).then(function (answer) {
+            var caught = answer.outcome && answer.outcome.code !== "allow" && (answer.findings || []).length > 0;
+            return caught ? { use: use, input: other, outcome: answer.outcome } : null;
+          });
+        });
+      }, Promise.resolve(null)).then(
+        function (found) {
+          if (wanted()) elsewhereState[1](found);
+        },
+        function () {} // the answer the person asked for stands without it
+      );
     }
 
     // A check the person asked for brings its result into view when the start of the result does not show.
@@ -4671,6 +4696,27 @@
                   ((result.findings || []).some(function (finding) { return finding.span; }) ? ", with the match marked" : "")
               ),
               h(Marked, { text: ran.text, findings: result.findings, label: "The checked text with matches marked" })
+            )
+          : null,
+        elsewhereState[0] && !stale && !baseline
+          ? h(
+              "div",
+              { className: "petasos-row-actions", "data-petasos-elsewhere": elsewhereState[0].use },
+              h("p", { className: "petasos-strong" }, USES[elsewhereState[0].use].other + ", the answer would be: " + elsewhereState[0].outcome.label + "."),
+              h(
+                Btn,
+                {
+                  outlined: true,
+                  onClick: function () {
+                    var there = elsewhereState[0].input;
+                    modeState[1](there.mode);
+                    if (there.direction) directionState[1](there.direction);
+                    showResult.current = true;
+                    run(undefined, there);
+                  },
+                },
+                "Show that check"
+              )
             )
           : null,
         focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
