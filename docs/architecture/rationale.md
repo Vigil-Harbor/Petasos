@@ -1051,9 +1051,11 @@ under every `fail_mode`, because nothing else in the call was checked either. A
 local read goes on and is recorded. [Tools that send](#tools-that-send) have a rule
 of their own.
 
-A call has one deadline, a point in time taken when it arrives. The start of a
+The check of a call has one deadline, a point in time taken when the call arrives.
+Asking the host who judges a flagged command comes after the check and is not yet
+under it: the call waits there for as long as the host takes. The start of a
 thread, the built-in scan, the host's list of what it protects, the reading of the
-command and the guard are all measured against it. Every step asks `start_step` in
+command and the guard are all measured against it. Each of these asks `start_step` in
 `petasos/guard/bounds.py` before it begins, and that refuses once the deadline has
 passed. An answer that comes after it lets nothing through. Only the wait for the
 checks to start is not counted, because `startup.wait_seconds` limits that.

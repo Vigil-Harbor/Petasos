@@ -138,13 +138,14 @@ class Enforcer:
         reservation = None
         checked = Checked()
         try:
+            session_id = self._core.book.session_id(call.session, call.agent)
             with self._core.replays.lock:
-                key = self._core.replays.key(
-                    call, self._core.book.session_id(call.session, call.agent)
-                )
+                key = self._core.replays.key(call, session_id)
                 reused = self._core.replays.allowed(key)
                 reservation = None if reused else self._core.replays.reserve(key)
-            if reused:
+            # A stop that came after the first answer wins over it.
+            up = self._core.phase is Phase.READY
+            if reused and not (up and _terminated(self._core, session_id)):
                 decision = Allow()
             else:
                 decision = only_checked(

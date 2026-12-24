@@ -117,7 +117,9 @@ class PetasosConfig:
         help=(
             "What happens when an optional check crashes or times out. The basic "
             "checks always run either way. Whatever you choose, a call that sends data out is "
-            "refused, and nobody is asked, when its check for keys did not finish."
+            "refused, and nobody is asked, when its check for keys did not finish. When Petasos "
+            "itself fails, the first choice lets any other call go and records it; a stopped "
+            "conversation stays stopped."
         ),
         choice_labels={
             "open": "Let the text through",
