@@ -480,7 +480,7 @@ class Core:
         if snap is None or snap.error or snap.config is None:
             detail = None if snap is None or snap.error is None else snap.error
             if detail:
-                logger.error("PetasosConfig validation failed: %s — using defaults", detail)
+                logger.error("PetasosConfig validation failed: %s. Using defaults", detail)
             return PetasosConfig(), Secrets()
         return snap.config, snap.secrets
 
@@ -491,5 +491,5 @@ class Core:
                 self._spool.set_secret(secret if isinstance(secret, bytes) else None)
             except Exception as exc:
                 logger.warning(
-                    "PETASOS_INTEGRITY spool-key install failed: %s — integrity off", exc
+                    "PETASOS_INTEGRITY spool-key install failed: %s - integrity off", exc
                 )
