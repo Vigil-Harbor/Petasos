@@ -152,6 +152,50 @@ def current_dashboard(petasos_wheel: Path) -> Iterator[str]:
         assert stop(board.pid)
 
 
+def _profile_check(name: str, status: str, summary: str, step: str) -> dict[str, Any]:
+    return {
+        "id": name,
+        "status": status,
+        "summary": summary,
+        "meaning": "",
+        "next_step": step,
+        "detail": [],
+    }
+
+
+def test_overview_names_another_profile_that_is_not_checked(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """A note about another profile is shown, and only a warning changes the headline."""
+    linked = _profile_check("profile_work", "info", "Work is a link.", "petasos doctor --home w")
+    old = _profile_check("profile_old", "warn", "Old has the plugin from 0.5.", "petasos up old")
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "profiles",
+            "linked": linked,
+            "old": old,
+            "other_warning": _profile_check("elsewhere", "warn", "Something else.", ""),
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["none"]["notes"] == [], report
+    assert report["linked"] == {
+        **report["none"],
+        "notes": [linked["summary"]],
+        "commands": [linked["next_step"]],
+    }, report
+    # The warning is the headline, and is not said twice.
+    assert report["old"]["title"] == old["summary"], report
+    assert report["old"]["notes"] == [linked["summary"]], report
+    # Behind another warning it is still said.
+    assert report["behind"]["title"] == "Something else.", report
+    assert report["behind"]["notes"] == [old["summary"]], report
+
+
 @pytest.mark.parametrize(
     "case", ["scope", "signing", "saved_pause", "lost_answer", "resume", "resume_compare"]
 )
