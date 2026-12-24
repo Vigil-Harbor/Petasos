@@ -133,9 +133,22 @@ class Resources:
         self.peak("retained_map_sampled_peak_bytes", maps)
         # Retain observations only for processes descended from an owned leader;
         # never signal or open native ownership handles here.
+        # Read the leaders first. Listing children can take longer than a short
+        # engine run, and a process that has exited has no memory left to read.
+        leaders = []
+        rss = 0
         for pid in pids:
             try:
                 proc = self.psutil.Process(pid)
+                rss += proc.memory_info().rss
+                leaders.append(proc)
+            except self.psutil.NoSuchProcess:
+                pass
+            except self.psutil.Error:
+                self.missing("owned_rss")
+        self.peak("owned_rss_sampled_peak_bytes", rss)
+        for proc in leaders:
+            try:
                 for owned in (proc, *proc.children(recursive=True)):
                     self.processes[(owned.pid, owned.create_time())] = owned
             except self.psutil.NoSuchProcess:
