@@ -14,11 +14,11 @@
   "catch_definition": "library inspect of a user message: PipelineResult.safe is false; tool result or web page: a high or critical finding that is not personal information. Hermes does not scan a chat message.",
   "prompt_guard": "not run: the model needs a gated Hugging Face token",
   "code": {
-    "head": "fcf53d42b9afc01a186f638ab0915289acaab7aa",
-    "bench_commit": "fcf53d42b9afc01a186f638ab0915289acaab7aa",
-    "petasos_commit": "ca97804776ddcac75dcda38027a96c48a26a7d84",
-    "bench_tree": "b4e9f760bbea1bf0f0465beb3dcb4ad7064b7b8d",
-    "petasos_tree": "eef07914bbad60f530be272d5d87a9107545dfb1",
+    "head": "19170b2164bdcc158de6a4ea7bc11c9ef8a89a86",
+    "bench_commit": "19170b2164bdcc158de6a4ea7bc11c9ef8a89a86",
+    "petasos_commit": "59b1602afcee6c6147faa244ab08ce0142a879ba",
+    "bench_tree": "efd23b5708a73e990ed0aa8e2be80df8cdfebcfd",
+    "petasos_tree": "1815fa48bd8be524149fda0e265316be8b639848",
     "bench_dirty": false,
     "petasos_dirty": false
   },

@@ -50,7 +50,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 Check out the bench commit named in `results.json`, then:
 
 ```bash
-git checkout fcf53d42b9afc01a186f638ab0915289acaab7aa
+git checkout 19170b2164bdcc158de6a4ea7bc11c9ef8a89a86
 uv pip install -p .venv/Scripts/python.exe pyarrow
 .venv/Scripts/python.exe -m bench.fetch
 .venv/Scripts/python.exe -m bench.run
@@ -80,7 +80,7 @@ export PETASOS_MODEL_DIR="$PWD/.bench-cache/models"
 
 ## Numbers
 
-Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `fcf53d42b9afc01a186f638ab0915289acaab7aa` and Petasos commit `ca97804776ddcac75dcda38027a96c48a26a7d84`. Every figure is also split into a development half and a held-out half. The split rule is in `corpora.json`. Examples below come from the development half only.
+Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `19170b2164bdcc158de6a4ea7bc11c9ef8a89a86` and Petasos commit `59b1602afcee6c6147faa244ab08ce0142a879ba`. Every figure is also split into a development half and a held-out half. The split rule is in `corpora.json`. Examples below come from the development half only.
 
 ### Base install, both halves
 
