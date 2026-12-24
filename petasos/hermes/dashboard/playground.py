@@ -34,6 +34,7 @@ from petasos.enforce.decisions import (
 )
 from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.enforce.sending import canonical_names, sending_tools
+from petasos.guard.selfmod import UNREAD_KIND
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for
@@ -643,21 +644,33 @@ async def _tool(
             decision = "block"
             message = denied.message
         elif evaluated.guardrail_kind:
+            unread = evaluated.guardrail_kind == UNREAD_KIND
             if config.tools.self_change == "never":
                 decision = "block"
                 message = (
-                    "The agent cannot change guardrails under these settings. "
+                    "Petasos could not read part of this command, and these settings do not "
+                    "let the agent run one like that."
+                    if unread
+                    else "The agent cannot change guardrails under these settings. "
                     "The operator makes those changes from outside the agent."
                 )
             elif approval_grant().unattended:
                 decision = "block"
                 message = (
-                    "Changing guardrails needs a person to approve it, "
+                    "Petasos could not read part of this command, so a person must approve it, "
+                    "and nobody can be asked. The command would be refused."
+                    if unread
+                    else "Changing guardrails needs a person to approve it, "
                     "and nobody can be asked. The change would be refused."
                 )
             else:
                 decision = "approve"
-                message = "A person must approve this guardrail change before it runs."
+                message = (
+                    "Petasos could not read part of this command, so a person must approve it "
+                    "before it runs."
+                    if unread
+                    else "A person must approve this guardrail change before it runs."
+                )
         else:
             sinks = sending_tools(config.egress, sends)
             namespaces = canonical_names(config.egress.taint_namespaces)

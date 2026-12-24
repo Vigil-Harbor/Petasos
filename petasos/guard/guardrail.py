@@ -30,11 +30,12 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shlex
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _TOO_LONG, _UNREADABLE
+from petasos.guard.bounds import _TOO_DEEP, _TOO_LONG, _UNREADABLE
 from petasos.guard.paths import _match_path, _Owned, _owned
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
@@ -43,6 +44,7 @@ from petasos.guard.shell import (
     _judge_code,
     _quoted_hit,
     _rules_for,
+    _unread_change,
 )
 from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
@@ -160,7 +162,8 @@ def recognize(
 
     ``protected`` is the host's path set, used when ``surface`` does not label
     a path. A labelled path keeps its label. ``package`` defaults to the
-    installed package directory. A call that finds no change but ran out of
+    installed package directory. A call with a part that could not be read is
+    a question when no change is found in the rest. One that ran out of
     its work budget on the way is reported as too long to inspect, and one
     that met a path the system could not work out is reported as such,
     whatever the tool.
@@ -171,13 +174,20 @@ def recognize(
     env = os.environ if environ is None else environ
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
-    hit = _first_change(tool, params, owned, host, env, work)
-    if hit is None and owned.made and _runs_out_of_order(params):
-        # A command written before a link was made may run after it.
+    try:
         hit = _first_change(tool, params, owned, host, env, work)
+        moved = owned.makers or owned.others or owned.carried or owned.carried_wild
+        if hit is None and moved and _runs_out_of_order(params):
+            # A command written before a link was made or moved may run after it.
+            hit = _first_change(tool, params, owned, host, env, work)
+    except RecursionError:
+        # Each step into nested text has its own bound. Should one be missing,
+        # this is a question too, whatever the policy for a failed check is.
+        return GuardrailHit("settings", _TOO_DEEP)
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
         return GuardrailHit("settings", _TOO_LONG)
+    hit = hit or owned.work.question
     if hit is None and owned.work.unreadable:
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
@@ -206,6 +216,7 @@ def _first_change(
             hit = _judge_code(
                 text if isinstance(text, str) else " ".join(text), owned, host, env, work
             )
+            hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
         return None
@@ -222,6 +233,9 @@ def _first_change(
             hit = _each_command(commands, owned, host, rules, env, work, depth=0)
             if hit is None:
                 hit = _quoted_hit(commands, owned, host, rules, depth=0, plain=None)
+            if hit is None:
+                hit = _unread_change(shlex.join(text), owned, host, rules, env, work, depth=0)
+                hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
             continue

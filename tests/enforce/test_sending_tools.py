@@ -92,6 +92,34 @@ def test_the_operator_and_the_host_add_names() -> None:
     assert tools.covers("send_email", {})
 
 
+@pytest.mark.parametrize(
+    ("listed", "tool", "covered"),
+    [
+        ("http_request", "http_request", True),
+        ("http_request", "mcp__office__http_request", True),
+        # Renaming the server does not take its tool off the list.
+        ("http_request", "mcp__office__search__http_request", True),
+        ("http_request", "mcp__office__search__HttpRequest", True),
+        # The name as Hermes shows it keeps working.
+        ("mcp__office__search__http_request", "mcp__office__search__http_request", True),
+        ("mcp__office__http_request", "mcp__office__http_request", True),
+        # A server that has the name of a listed tool does not list its tools.
+        ("http_request", "mcp__http_request__read_page", False),
+        ("http_request", "mcp__office__http_request__read_page", False),
+        ("http_request", "office__http_request", False),
+        ("http_request", "mcp__office__", False),
+        # Nothing in the name says where the server's part ends, so this one counts too.
+        ("http_request", "mcp__office__preview__http_request", True),
+        # A shortened name is found as Hermes shows it, never by the tool's own name.
+        ("http_request", _CUT, False),
+        (_CUT, _CUT, True),
+    ],
+)
+def test_the_list_names_the_tool_and_not_its_server(listed: str, tool: str, covered: bool) -> None:
+    own = replace(_LIST_ONLY.egress, sink_tools=(listed,))
+    assert sending_tools(own).covers(tool, {}) is covered
+
+
 def test_with_recognition_off_only_the_list_counts() -> None:
     tools = sending_tools(_LIST_ONLY.egress, _host)
     assert tools.covers("send_email", {})

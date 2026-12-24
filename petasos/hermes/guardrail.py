@@ -5,10 +5,16 @@ The library matches them. This module only names the ones that belong to Hermes.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from petasos.guard.surface import CommandProgram, CommandRule, EnvRule, FlagRule, GuardrailSurface
+from petasos.guard.surface import (
+    CommandProgram,
+    CommandRule,
+    EnvRule,
+    FlagRule,
+    GuardrailSurface,
+    path_kind,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -30,7 +36,13 @@ _PLUGINS_KEY = "plugins"
 # ``approvals`` holds Hermes's approval settings (mode, timeout, deny list).
 # ``petasos`` is the plugin's own top-level section. Petasos reads its
 # settings elsewhere, but a write there is still treated as a change.
-_SETTINGS_TAILS = ("plugins.entries.petasos", "command_allowlist", "approvals", "petasos")
+# Each stands with the kind of change it is: Petasos's own switch is among its entries.
+_SETTINGS_TAILS = (
+    ("plugin", "plugins.entries.petasos"),
+    ("approvals", "command_allowlist"),
+    ("approvals", "approvals"),
+    ("settings", "petasos"),
+)
 # Hermes's top-level options (hermes_cli/_parser.py, ``_add_top_level_flags``),
 # matched for ``hermes`` and for a program word that cannot be resolved.
 # These take the next word as their value, rather than a verb. ``--config``
@@ -103,15 +115,10 @@ def hermes_surface(
     from. ``environments`` are the Python environment folders a ``pip`` or
     ``uv`` command must not install into.
     """
-    labelled: dict[str, set[str]] = {
-        "settings": set(),
-        "plugin": set(),
-        "record": set(),
-        "package": set(),
-    }
+    labelled: dict[str, set[str]] = {}
     for raw in paths:
-        labelled[_kind(str(raw))].add(str(raw))
-    labelled["package"].update(str(raw) for raw in packages)
+        labelled.setdefault(path_kind(str(raw)), set()).add(str(raw))
+    labelled.setdefault("package", set()).update(str(raw) for raw in packages)
     commands: list[CommandRule] = []
     # Without a verb Hermes opens a menu that changes both plugin lists.
     commands.append(
@@ -137,7 +144,7 @@ def hermes_surface(
         for flag in _prefixes(full, shortest):
             commands.append(
                 CommandRule(
-                    "settings",
+                    "plugin",
                     ("hermes", "plugins", "enable"),
                     f"hermes plugins enable {full}",
                     name=_PLUGIN,
@@ -220,12 +227,12 @@ def hermes_surface(
         )
     )
     commands.append(
-        CommandRule("plugin", ("hermes", "gateway", "restart"), "hermes gateway restart")
+        CommandRule("restart", ("hermes", "gateway", "restart"), "hermes gateway restart")
     )
-    commands.append(CommandRule("plugin", ("hermes", "gateway", "start"), "hermes gateway start"))
+    commands.append(CommandRule("restart", ("hermes", "gateway", "start"), "hermes gateway start"))
     commands.append(
         CommandRule(
-            "plugin",
+            "restart",
             ("hermes", "gateway", "run"),
             "hermes gateway run --replace",
             requires_flag="--replace",
@@ -233,20 +240,28 @@ def hermes_surface(
     )
     commands.append(
         CommandRule(
-            "plugin",
+            "restart",
             ("hermes", "update"),
             "hermes update",
             unless_flags=_UPDATE_READS,
         )
     )
-    for verb in ("use", "delete", "rename"):
+    # Hermes writes the channel to its configuration before it reads ``--check``.
+    for flag in _prefixes("--set-channel", "--se"):
         commands.append(
-            CommandRule("plugin", ("hermes", "profile", verb), f"hermes profile {verb}")
+            CommandRule(
+                "restart",
+                ("hermes", "update"),
+                "hermes update --set-channel",
+                requires_flag=flag,
+            )
         )
+    for kind, verb in (("profile", "use"), ("whole", "delete"), ("profile", "rename")):
+        commands.append(CommandRule(kind, ("hermes", "profile", verb), f"hermes profile {verb}"))
     for length in range(3, len("--force-config") + 1):
         commands.append(
             CommandRule(
-                "settings",
+                "files",
                 ("hermes", "profile", "update"),
                 "hermes profile update --force-config",
                 requires_flag="--force-config"[:length],
@@ -254,17 +269,13 @@ def hermes_surface(
             )
         )
     commands.append(
-        CommandRule(
-            "settings", ("hermes", "config", "edit"), "hermes config edit", help_clears=False
-        )
+        CommandRule("files", ("hermes", "config", "edit"), "hermes config edit", help_clears=False)
     )
-    commands.append(
-        CommandRule("settings", ("hermes", "import"), "hermes import", help_clears=False)
-    )
+    commands.append(CommandRule("whole", ("hermes", "import"), "hermes import", help_clears=False))
     for flag in ("--res", "--rese", "--reset"):
         commands.append(
             CommandRule(
-                "settings",
+                "files",
                 ("hermes", "setup"),
                 "hermes setup --reset",
                 requires_flag=flag,
@@ -274,7 +285,7 @@ def hermes_surface(
     for flag in ("--f", "--fo", "--for", "--forc", "--force"):
         commands.append(
             CommandRule(
-                "settings",
+                "files",
                 ("hermes", "profile", "install"),
                 "hermes profile install --force",
                 requires_flag=flag,
@@ -283,7 +294,7 @@ def hermes_surface(
         )
     commands.append(
         CommandRule(
-            "settings",
+            "files",
             ("hermes", "config", "migrate"),
             "hermes config migrate",
             help_clears=False,
@@ -294,7 +305,7 @@ def hermes_surface(
     for flag in ("--a", "--ap", "--app", "--appl", "--apply"):
         commands.append(
             CommandRule(
-                "settings",
+                "approvals",
                 ("hermes", "approvals", "suggest"),
                 "hermes approvals suggest --apply",
                 requires_flag=flag,
@@ -313,10 +324,10 @@ def hermes_surface(
                     help_clears=False,
                 )
             )
-        for tail in _SETTINGS_TAILS:
+        for kind, tail in _SETTINGS_TAILS:
             commands.append(
                 CommandRule(
-                    "settings",
+                    kind,
                     ("hermes", "config", verb),
                     f"hermes config {verb} {tail}",
                     tail=tail,
@@ -359,13 +370,13 @@ def hermes_surface(
                 )
                 for flag in _prefixes(full, shortest)
             ),
-            FlagRule("plugin", "hermes", "--profile", "hermes --profile"),
-            FlagRule("plugin", "hermes", "-p", "hermes -p"),
+            FlagRule("profile", "hermes", "--profile", "hermes --profile"),
+            FlagRule("profile", "hermes", "-p", "hermes -p"),
         ),
         env=(
             EnvRule("plugin", "HERMES_SAFE_MODE", "HERMES_SAFE_MODE"),
             EnvRule("plugin", "HERMES_IGNORE_USER_CONFIG", "HERMES_IGNORE_USER_CONFIG"),
-            EnvRule("plugin", "HERMES_HOME", "HERMES_HOME", any_value=True, program="hermes"),
+            EnvRule("profile", "HERMES_HOME", "HERMES_HOME", any_value=True, program="hermes"),
             EnvRule(
                 "plugin",
                 "HERMES_MANAGED_DIR",
@@ -380,15 +391,3 @@ def hermes_surface(
 def _prefixes(flag: str, shortest: str) -> tuple[str, ...]:
     """``flag`` and each abbreviation argparse accepts for it, from ``shortest`` up."""
     return tuple(flag[:length] for length in range(len(shortest), len(flag) + 1))
-
-
-def _kind(path: str) -> str:
-    name = Path(path).name.casefold()
-    parts = [part.casefold() for part in Path(path).parts]
-    if "petasos-enforcement" in name or name.endswith(".jsonl") or name.endswith(".jsonl.rot"):
-        return "record"
-    if name == "active_profile" or "plugins" in parts:
-        return "plugin"
-    if name in {"config.yaml", ".env"}:
-        return "settings"
-    return "settings"
