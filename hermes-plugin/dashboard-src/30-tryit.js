@@ -244,7 +244,6 @@ function IgnoredMatch(props) {
   return h(
     Notice,
     { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "A rule that recognises this is turned off" },
-    h("p", null, props.ignored.sentence),
     props.ignored.rules.map(function (item) {
       return h(
         "p",
@@ -252,7 +251,8 @@ function IgnoredMatch(props) {
         item.sentence + " ",
         h(LinkButton, { onClick: function () { go("settings", { rule: item.rule }); } }, "Rule settings")
       );
-    })
+    }),
+    h("p", null, props.ignored.sentence)
   );
 }
 

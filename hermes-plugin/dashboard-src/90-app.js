@@ -38,7 +38,7 @@ function NotServed(props) {
       { className: "petasos-strong" },
       "This page cannot say whether the agent's tool calls are being checked. Treat protection as off until it can."
     ),
-    h("p", null, "It cannot see the cause either. There are three. Check them in this order:"),
+    h("p", null, "It cannot see the cause either. These are the usual ones. Check them in this order:"),
     h(
       "ol",
       { className: "petasos-causes" },
