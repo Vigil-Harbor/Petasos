@@ -205,7 +205,7 @@ def test_eval_timeout_is_bounded_by_the_supplied_deadline(tmp_path: Path) -> Non
     enforcer = _enforcer(tmp_path, _Source(_snapshot()), fault=fault)
     enforcer.start()
     assert enforcer.settle(10)
-    fault.arm("timeout", timeout_s=0.05)
+    fault.arm("timeout", timeout_s=0.5)
     decision = enforcer.tool_call(_call())
     assert isinstance(decision, Block)
     assert "Petasos ran out of time checking this call" in decision.message

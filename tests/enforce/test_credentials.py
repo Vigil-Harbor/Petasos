@@ -458,14 +458,14 @@ def test_a_broad_weight_pattern_does_not_make_a_key_a_risk(
 def test_a_key_does_not_take_away_the_risk_of_what_it_overlaps(
     make: Callable[..., Enforcer],
 ) -> None:
-    # Long encoded text, as in the body of a private key, counts under strict.
-    encoded = base64.b64encode(b"The parcel left on Monday. " * 15).decode()
-    header = "-----BEGIN " + "PRIVATE KEY-----\n"
+    # Long encoded text counts under strict. The token shares all but its first letters.
+    parcel = base64.b64encode(b"The parcel left on Monday. " * 15).decode()
+    start, encoded = _VALUE[:4], f"{_VALUE[4:]}/{parcel}"
     scores = []
-    for text in (encoded, header + encoded):
+    for text in (encoded, start + encoded):
         enforcer = make(level="strict")
         told = [enforcer.tool_result(_call("read_file"), text) for _ in range(9)][0]
-        assert ("looks like a private key" in (told or "")) is (header in text)
+        assert (_TOLD in (told or "")) is (_VALUE in text)
         scores.append(_score(enforcer))
     assert scores[0] == scores[1] > 0
 
