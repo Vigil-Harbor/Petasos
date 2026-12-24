@@ -32,15 +32,18 @@ from petasos.guard.mutations import (
 )
 from petasos.guard.native_shell import (
     _native_parse,
+    _native_readings,
     _native_reads,
     _native_script,
     _native_shell,
     _NativeLimit,
     _passive_after,
+    _Pipeline,
     _ps_home,
 )
 from petasos.guard.options import _asks_help, _readings
 from petasos.guard.paths import _entered, _expand_path, _Owned, _Unreadable
+from petasos.guard.process_calls import _Listed
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
 from petasos.guard.shell_parse import (
@@ -89,6 +92,9 @@ _BLANKS = (" ", "\t", "\n")
 _PASSIVE = _READERS | _TEXT_ONLY
 # ``xargs`` options that take the next word as their value.
 _XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
+_CLIMB = re.compile(r"(?<![\w.])\.\.(?![\w.])")
+# More steps up than this in what ``find`` runs are asked about, not followed.
+_MOST_CLIMBS = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -922,7 +928,8 @@ def _found_command(
 
     ``launch`` is ``argv`` from its ``-exec``. ``-execdir`` runs the command
     in the folder of each file found, which is any folder below where ``find``
-    starts. The ones that matter are those a protected path hangs from.
+    starts, or the one above it for the start itself. The ones that matter are
+    those a protected path stands under or can be reached from with ``..``.
     """
     end = next((i for i, word in enumerate(launch) if word in {";", "+"}), len(launch))
     child = launch[1:end]
@@ -938,9 +945,18 @@ def _found_command(
     folders = [cwd]
     if launch[0] in {"-execdir", "-okdir"}:
         try:
-            folders += _folders_below(_operands(argv)[:1] or ["."], owned, env, cwd)
+            reached = _folders_below(_find_starts(argv), owned, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+        # From a folder nothing is known of, ``..`` leads back to these.
+        climbs = sum(len(_CLIMB.findall(word)) for word in child)
+        if climbs > _MOST_CLIMBS:
+            return GuardrailHit("settings", _TOO_LONG)
+        folders += [
+            os.path.join(folder, *["_"] * steps)
+            for steps in range(climbs + 1)
+            for folder in reached
+        ]
     for folder in folders:
         if not owned.work.spend_words(len(child) + 1):
             return GuardrailHit("settings", _TOO_LONG)
@@ -952,12 +968,21 @@ def _found_command(
     return None
 
 
+def _find_starts(argv: tuple[str, ...]) -> list[str]:
+    """The folders ``find`` starts in, which stand between its options and its expression."""
+    start = 1
+    while argv[start : start + 1] and argv[start].startswith(("-H", "-L", "-P", "-D", "-O")):
+        start += 2 if argv[start] == "-D" else 1
+    begins = (i for i in range(start, len(argv)) if argv[i].startswith(("-", "(", "!")))
+    return list(argv[start : next(begins, start)]) or ["."]
+
+
 def _folders_below(
     starts: list[str], owned: _Owned, env: Mapping[str, str], cwd: str
 ) -> list[str]:
-    """The folders at or below ``starts`` that a protected path stands under."""
+    """``starts``, the folder above each, and those below that a protected path stands under."""
     tops = [top for start in starts for top in _expand_path(start, env, cwd, hedge=False)]
-    found: dict[str, None] = {}
+    found = dict.fromkeys([*tops, *map(os.path.dirname, tops)])
     for path in (*owned.paths, *owned.roots):
         folder = os.path.dirname(path)
         while any(folder == top or folder.startswith(top.rstrip(os.sep) + os.sep) for top in tops):
@@ -1212,9 +1237,28 @@ def _native(
     worked out once per pipeline, from its end.
     """
     try:
-        pipelines = _native_parse(script, shell, env, owned.work)
+        readings = _native_readings(script, shell, owned.work)
+        parsed = [_native_parse(reading, shell, env, owned.work) for reading in readings]
     except _NativeLimit:
         return GuardrailHit("settings", _TOO_LONG)
+    for pipelines in parsed:
+        hit = _native_pipelines(pipelines, shell, owned, surface, rules, env, cwd, depth)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _native_pipelines(
+    pipelines: list[_Pipeline],
+    shell: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    depth: int,
+) -> GuardrailHit | None:
+    """The first change one reading of such a script makes."""
     directories: tuple[str, ...] = (cwd,)
     for pipeline in pipelines:
         passive = _passive_after(shell, pipeline)
@@ -1334,6 +1378,10 @@ def _judge_code(
             question = question or GuardrailHit("settings", _TOO_DEEP)
             break
         hit = _command_change(piece, owned, surface, env, cwd, depth=depth + 1)
+        if hit is None and os.name == "nt" and not isinstance(piece, _Listed):
+            # Python hands a command written as one string to cmd there.
+            rules = _rules_for(owned, surface)
+            hit = _native(piece, "cmd", owned, surface, rules, env, cwd, depth + 1)
         if hit is not None:
             return hit
     if unread:

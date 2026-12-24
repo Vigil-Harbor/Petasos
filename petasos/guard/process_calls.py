@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
 
+class _Listed(str):
+    """A command given as a list of words, which starts a program and no shell."""
+
+    __slots__ = ()
+
+
 _SUBPROCESS_CALLS = frozenset(
     {"run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"}
 )
@@ -405,7 +411,8 @@ class _CommandLiterals:
             if word is None or self.keep(word) is None:
                 return None
             words.append(word)
-        return self.keep(shlex.join(words))
+        joined = self.keep(shlex.join(words))
+        return joined if joined is None else _Listed(joined)
 
     def command(self, node: ast.expr) -> str | None:
         node = self.resolve(node)

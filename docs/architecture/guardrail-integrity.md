@@ -856,6 +856,15 @@ Each is now read as described here; the limits listed above still stand.
 - **Brace groups and expansion.** A word with more brace groups than the reader
   expands is reported as not fully read. `cmd` variable expansion is charged to
   the inspection budget before the text is built.
+  A name the script gives with `set` is filled in where it stands as `%NAME%`
+  or `!NAME!`, as `call` and delayed expansion do, beside the reading without it.
+- **A command line in Python text on Windows.** `os.system`, `os.popen` and
+  `subprocess` with one string hand it to cmd there, so it is read by cmd's
+  rules as well as the shell's. A list of words is not.
+- **`find -execdir`.** The command is read in each folder it can run in that
+  matters: the folders `find` starts in, the one above each, those below that
+  hold a protected path, and a folder below any of these from which `..` leads
+  back. More than 32 steps up are asked about.
 - **Paths built in program text.** `os.path.join(...)` and `Path(...) / ...`
   with literal parts and known home expressions are checked as the path they
   build. When a part cannot be read, the expression is a change only if its

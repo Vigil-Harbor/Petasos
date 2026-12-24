@@ -73,6 +73,8 @@ CHANGES = [
     'powershell -ExecutionPolicy Bypass -WindowStyle Hidden -c "Remove-Item {config}"',
     'cmd //C "del {config}"',
     'cmd /K "del {config}"',
+    # A name the script itself sets.
+    'cmd /c "set f={config}&& call del %f%"',
     'cmd //r "del {config}"',
     'cmd //q //d //c "del {config}"',
     "cmd //cdel {config}",
@@ -145,6 +147,7 @@ def test_a_script_given_to_a_native_shell_changes_the_config(
         "powershell -c '& hermes plugins disable petasos'",
         'cmd //c "hermes plugins disable petasos"',
         "pwsh -Command 'Write-Output x; hermes plugins disable petasos'",
+        'cmd /v:on /c "set a=petasos&& set b=disable !a!&& hermes plugins !b!"',
     ],
 )
 def test_a_hermes_command_inside_a_native_script(tmp_path: Path, command: str) -> None:
@@ -390,3 +393,47 @@ def test_an_administrative_share_on_this_machine_is_the_drive(
     )
     assert hit is not None, path
     assert hit.kind == "files"
+
+
+def test_names_that_double_in_a_native_script_are_not_followed_without_end(tmp_path: Path) -> None:
+    doubled = "&& ".join(["set a=xx", *["set a=!a!!a!"] * 60])
+    hit = _recognize(tmp_path, f'cmd /c "{doubled}"')
+    assert hit is not None
+    assert hit.target == "command too long to inspect"
+
+
+def _program(tmp_path: Path, code: str) -> GuardrailHit | None:
+    return _recognize(tmp_path, f"python - <<'PY'\nimport os, subprocess\n{code}\nPY")
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "code",
+    [
+        r"os.system(r'del %HERMES_HOME%\config.yaml')",
+        r"os.popen(r'type nul > %HERMES_HOME%\config.yaml')",
+        r"subprocess.run(r'del %HERMES_HOME%\config.yaml', shell=True)",
+        "os.system('herm^es plugins disable petasos')",
+        "os.system('set h=hermes&& call %h% plugins disable petasos')",
+        "x = 'herm^es update'\nsubprocess.run(['herm^es', 'update'])\nos.system(x)",
+    ],
+)
+def test_python_hands_a_command_line_to_cmd(tmp_path: Path, code: str) -> None:
+    assert _program(tmp_path, code) is not None
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "code",
+    [
+        r"os.system(r'type %HERMES_HOME%\config.yaml')",
+        r"os.system(r'del %HERMES_HOME%\logs\a.log')",
+        "os.system('set PYTHONPATH=.&& python -m pytest')",
+        "os.system('set h=git&& call %h% status')",
+        "os.system('echo 100%% done & pause')",
+        # A list of words starts the program itself, so ``&`` ends nothing.
+        "subprocess.run(['git', 'commit', '-m', 'x & herm^es update now'])",
+    ],
+)
+def test_an_ordinary_command_line_for_cmd_stays_quiet(tmp_path: Path, code: str) -> None:
+    assert _program(tmp_path, code) is None
