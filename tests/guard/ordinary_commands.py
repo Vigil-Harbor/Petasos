@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-_READ_ONLY = ("--check", "--plan", "--list-venv-holders", "--install-id")
+_READ_ONLY = ("--check", "--check-state-compat", "--plan", "--list-venv-holders", "--install-id")
 _UPDATE_OPTIONS = (
     "--yes",
     "-y",

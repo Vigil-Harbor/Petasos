@@ -90,6 +90,8 @@ class _Work:
     # Variables some text of this recognition sets. A script inside another
     # does not know the values, but the text around it is read for them.
     named: set[str] = field(default_factory=set, init=False)
+    # Every ``CDPATH`` the call sets, for the ``cd`` after it.
+    cdpath: dict[str, None] = field(default_factory=dict, init=False)
 
     def spend_words(self, count: int) -> bool:
         """Spend ``count`` words. False once the budget is gone."""
@@ -106,6 +108,11 @@ class _Work:
     def _watch(self) -> None:
         if time.monotonic() > self.until:
             self.words = self.path_chars = -1
+
+    def late(self) -> bool:
+        """Whether to stop here. Asked before each look at the disk, which can take long."""
+        self._watch()
+        return self.spent
 
     def set_aside(self, hit: GuardrailHit | None) -> GuardrailHit | None:
         """``hit`` when it ends the reading, or ``None`` when the reading goes on.

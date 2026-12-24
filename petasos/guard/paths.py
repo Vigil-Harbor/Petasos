@@ -209,12 +209,13 @@ def _look(path: str) -> str | None:
     return _resolved(path)
 
 
-def _leads(written: str, places: dict[str, str | None]) -> str:
+def _leads(written: str, places: dict[str, str | None], work: _Work | None = None) -> str:
     """``_resolved``, with every look at the disk kept in ``places``.
 
     Nothing stands beneath a missing folder, so nothing is looked up there.
     Paths that share folders share those looks, and one path costs at most
-    one for each part that exists and one more.
+    one for each part that exists and one more. When the time is up the rest of
+    the path stays as written, and the spent budget is what is reported.
     """
     try:
         path = Path(written)
@@ -238,6 +239,9 @@ def _leads(written: str, places: dict[str, str | None]) -> str:
             missing += 1
             continue
         if here not in places:
+            if work is not None and work.late():
+                missing = 1
+                continue
             places[here] = _look(here)
         found = places[here]
         if found is None:
@@ -256,7 +260,10 @@ def _link_text(path: str) -> str | None:
 
 
 def _links_crossed(
-    written: str, resolved: str, targets: dict[str, str | None] | None = None
+    written: str,
+    resolved: str,
+    targets: dict[str, str | None] | None = None,
+    work: _Work | None = None,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Where each link on the way from ``written`` to ``resolved`` stands, and the parts after it.
 
@@ -283,6 +290,8 @@ def _links_crossed(
                 continue
             step = str(here / part)
             if step not in targets:
+                if work is not None and work.late():
+                    return found
                 targets[step] = _link_text(step)
             target = targets[step]
             if target is None:
@@ -319,16 +328,17 @@ def _entered(
     """
     places: dict[str, str | None] = {} if owned is None else owned.places
     targets = None if owned is None else owned.targets
+    work = None if owned is None else owned.work
     written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
-    resolved = _leads(written, places)
+    resolved = _leads(written, places, work)
     plain = os.path.normpath(written)
     if not os.path.isabs(written) or (
-        plain == resolved and not _links_crossed(written, resolved, targets)
+        plain == resolved and not _links_crossed(written, resolved, targets, work)
     ):
         return (resolved,)
     if not shell:
         return (written,)
-    return (plain,) if _leads(plain, places) == resolved else (written, plain)
+    return (plain,) if _leads(plain, places, work) == resolved else (written, plain)
 
 
 def _note_link(
@@ -355,11 +365,11 @@ def _note_link(
             for item in _written_paths(source, env, base, hedge=False):
                 if not owned.work.spend_path(len(written) + len(item)):
                     return True
-                stands = os.path.join(_leads(folder, owned.places), name)
+                stands = os.path.join(_leads(folder, owned.places, owned.work), name)
                 through = _through_made(item, owned, made=stands)
                 if any(len(target) > _MAX_LINK_TEXT for target in through):
                     return False
-                for target in (_leads(item, owned.places), *through):
+                for target in (_leads(item, owned.places, owned.work), *through):
                     reaching = _reaching(target, owned)
                     # A link that led there already changes no earlier answer.
                     changed = not reaching and owned.others.get(stands) != target
@@ -370,7 +380,7 @@ def _note_link(
                         # A link made from a wildcard is named for what it matched.
                         matched = target != reached and _GLOB.search(name) is not None
                         named = os.path.basename(reached) if matched else name
-                        spot = os.path.join(_leads(folder, owned.places), named)
+                        spot = os.path.join(_leads(folder, owned.places, owned.work), named)
                         if _GLOB.search(spot):
                             return False
                         if spot != reached and owned.made.get(spot) != reached:
@@ -597,7 +607,7 @@ def _through_made(
     known = owned.made or owned.others or owned.carried or owned.carried_wild
     if not known or not os.path.isabs(written):
         return []
-    pending = [written, _leads(written, owned.places)]
+    pending = [written, _leads(written, owned.places, owned.work)]
     pending += [
         item
         for spelled in tuple(pending)
@@ -975,13 +985,15 @@ def _find_variant(
         here += [found for item in tuple(here) for found in _wild_links(item, owned)]
     elsewhere = _written_paths(variant, env, cwd, hedge=True) if hedge else []
     for written in dict.fromkeys((*here, *elsewhere)):
-        candidate = _led_to(written, links, owned.places)
+        candidate = _led_to(written, links, owned)
         located = _kind_of(candidate, owned)
         if located is not None and (hit := owned.new(*located)):
             return hit
         # A link inside a protected folder is part of it, wherever it leads.
-        whole = _leads(written, owned.places)
-        crossed = _links_crossed(written, whole, owned.targets) if links != "ignored" else []
+        whole = _leads(written, owned.places, owned.work)
+        crossed = (
+            _links_crossed(written, whole, owned.targets, owned.work) if links != "ignored" else []
+        )
         for place, rest in crossed:
             if not owned.work.spend_path(len(place)):
                 return GuardrailHit("settings", _TOO_LONG)
@@ -997,7 +1009,7 @@ def _find_variant(
                 return hit
             if links == "removed" and not rest:
                 break
-    leads = (_led_to(written, links, owned.places) for written in here)
+    leads = (_led_to(written, links, owned) for written in here)
     for candidate in leads if above or glob or tree else ():
         kind = _holds(candidate, owned, links) if above else None
         if kind is None and glob:
@@ -1009,12 +1021,12 @@ def _find_variant(
     return None
 
 
-def _led_to(written: str, links: _Links, places: dict[str, str | None]) -> str:
+def _led_to(written: str, links: _Links, owned: _Owned) -> str:
     """``written`` resolved, except that a link to be removed is its own place."""
     folder, name = os.path.split(written)
-    if links == "removed" and name and os.path.islink(written):
-        return os.path.join(_leads(folder, places), name)
-    return _leads(written, places)
+    if links == "removed" and name and not owned.work.late() and os.path.islink(written):
+        return os.path.join(_leads(folder, owned.places, owned.work), name)
+    return _leads(written, owned.places, owned.work)
 
 
 class _BraceLimit(ValueError):
