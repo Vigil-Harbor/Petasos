@@ -11,6 +11,7 @@ import codecs
 import hashlib
 import json
 import logging
+import math
 import re
 import string
 import time
@@ -31,7 +32,7 @@ from petasos.enforce import (
     ToolCall,
 )
 from petasos.model import Severity
-from petasos.scanners.minimal import RULE_TAXONOMY, MinimalScanner
+from petasos.scanners.minimal import RULE_TAXONOMY, MinimalScanner, credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -391,6 +392,48 @@ async def test_a_key_among_certificates_is_found_alone() -> None:
             assert finding.position is not None
             held = text[finding.position.start : finding.position.end]
             assert "".join(held.split()) == key
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "MIIEpAIBA",
+        "MIIEpAIBAAKC",
+        "MHcCAQEE",
+        "MHcCAQEE=",
+        "MIIEpAIBAAKCAQEA\nab\n",
+        "MHcCAQEE\nabMIGHAgEBBC",
+    ],
+)
+async def test_false_beginnings_of_a_key_cost_little(
+    unit: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compared with the same scan without the rule, so a slow machine changes nothing."""
+    text = unit * (300_000 // len(unit))
+    scanner = MinimalScanner()
+    rule = credentials._listed_keys
+    best = {True: math.inf, False: math.inf}
+    for _ in range(12):
+        for on in best:
+            monkeypatch.setattr(credentials, "_listed_keys", rule if on else lambda *_: [])
+            start = time.perf_counter()
+            await scanner.scan(text)
+            best[on] = min(best[on], time.perf_counter() - start)
+        if best[True] < 1.6 * best[False]:
+            return
+    raise AssertionError(f"{best[True] / best[False]:.1f} times the scan without the rule")
+
+
+async def test_a_key_in_lists_in_lists_is_read_to_a_fixed_depth() -> None:
+    """Each list names an algorithm and holds the next, and the outermost is cut."""
+    raw = _noise("core", 16)
+    while len(raw) < 60_000:
+        raw = _pkcs8(_ED25519_NAME, raw)
+    text = base64.b64encode(raw).decode()[:-400]
+    start = time.perf_counter()
+    result = await MinimalScanner().scan(text)
+    assert result.error is None
+    assert time.perf_counter() - start < 10
 
 
 async def test_a_beginning_that_leads_nowhere_does_not_hide_a_key() -> None:
@@ -1001,9 +1044,6 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
         "b3BlbnNzaC1rZXktdjEAAAAA\n" * 16_000,
         "b3BlbnNzaC1rZXktdjEAAAAA words " * 13_000,
         ("-----BEGIN PRIVATE KEY-----\n" + _wrap(_openssh(), 70) + "\n\nwords and words\n") * 800,
-        "MIIEpAIBA" * 44_000,
-        "MHcCAQEE" * 50_000,
-        "MIIEpAIBAAKCAQEA\nab\n" * 20_000,
     ],
     ids=[
         "seps",
@@ -1019,9 +1059,6 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
         "openssh",
         "openssh apart",
         "openssh blocks",
-        "beginnings",
-        "short beginnings",
-        "beginnings apart",
     ],
 )
 def test_hostile_text_costs_no_more_than_its_length(text: str) -> None:

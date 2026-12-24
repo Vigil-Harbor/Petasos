@@ -9,7 +9,7 @@ import base64
 import re
 from bisect import bisect
 from dataclasses import dataclass, replace
-from operator import attrgetter, itemgetter
+from operator import attrgetter
 from typing import TYPE_CHECKING
 
 from petasos.model import NormalizedText, Position, ScanFinding, Severity
@@ -99,14 +99,20 @@ _KEY_LAST = re.compile(_KEY_GAP + r"([A-Za-z0-9+/=]{1,15})(?![A-Za-z0-9+/=])")
 _OPENSSH_MIN = 216
 
 # RSA, EC and PKCS#8 keys are a list of fields, as a certificate is. Theirs begins
-# with a version number of one byte, which reads like this for each size of list.
-# It only says where to look. The fields decide.
+# with a version number of one byte and then a number, bytes or a list. That reads
+# like this for each size of list. It only says where to look. The fields decide.
 _FIELDS = re.compile(
-    r"MII[A-Za-z0-9+/]{2}[AQgw]IBA|MI[E-H][A-Za-z0-9+/]AgE[AB]|M[A-H][AEIMQUYcgkosw048]CAQ[A-H]"
+    r"MII[A-Za-z0-9+/]{2}[AQgw]IBA(?=[AQ][I-LQ-T]|[DT][A-D])"
+    r"|MI[E-H][A-Za-z0-9+/]AgE[AB](?=A[g-v]|B[A-P]|M[A-P])"
+    r"|M[A-H][AEIMQUYcgkosw048]CAQ(?=A[Cw]|E[CEw])"
 )
-_NUMBER, _BYTES, _LIST, _CURVE, _PUBLIC = 0x02, 0x04, 0x30, 0xA0, 0xA1
-_NAME = b"\x06"
+_BODY = re.compile(r"[A-Za-z0-9+/]*")
+_BODY_LINE = re.compile(_KEY_GAP + r"([A-Za-z0-9+/]{16,})")
+_BODY_LAST = re.compile(_KEY_GAP + r"([A-Za-z0-9+/]{1,15})(?![A-Za-z0-9+/])")
+_NUMBER, _BYTES, _NAME, _LIST, _CURVE, _PUBLIC = 0x02, 0x04, 0x06, 0x30, 0xA0, 0xA1
 _SECRET_MIN = 16
+# The fields in front of the shortest secret and the secret, in Base64.
+_LISTED_MIN = 28
 
 _DATABASE_ADDRESS = re.compile(
     r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql|clickhouse)"
@@ -227,118 +233,107 @@ def _openssh_keys(text: str, known: list[Credential]) -> list[Credential]:
     return found
 
 
-def _joined(text: str, start: int) -> tuple[str, list[tuple[int, int]]]:
-    """The key body at ``start`` in one line, and where each line stood: there, here."""
-    body: list[str] = []
-    lines: list[tuple[int, int]] = []
-    length = 0
-    line = _KEY_CHARS.match(text, start)
-    while line is not None:
-        part = line.lastindex or 0
-        lines.append((length, line.start(part)))
-        body.append(line.group(part))
-        length += len(body[-1])
+def _joined(text: str, start: int) -> tuple[str, list[int], list[int]]:
+    """The key body at ``start`` in one line, and where each line stood, there and here."""
+    line = _BODY.match(text, start)
+    assert line is not None
+    body, there, here = [line.group()], [0], [start]
+    end = line.end()
+    while line := _BODY_LINE.match(text, end) or _BODY_LAST.match(text, end):
+        there.append(there[-1] + len(body[-1]))
+        here.append(line.start(1))
+        body.append(line.group(1))
         end = line.end()
-        short = line.re is _KEY_LAST
-        line = None if short else _KEY_LINE.match(text, end) or _KEY_LAST.match(text, end)
-    return "".join(body), lines
+        if line.re is _BODY_LAST:
+            break
+    return "".join(body), there, here
 
 
-@dataclass(frozen=True)
-class _Encoded:
-    """Bytes in Base64, decoded only where somebody looks."""
-
-    body: str
-    start: int
-    stop: int
-
-    def __len__(self) -> int:
-        return (self.stop - self.start) * 3 // 4
-
-    def read(self, at: int, count: int) -> bytes:
-        first = self.start + at // 3 * 4
-        last = min(self.stop, self.start + (at + count + 2) // 3 * 4)
-        part = self.body[first:last] if last - first > 1 else ""
-        return base64.b64decode(part + "=" * (-len(part) % 4))[at % 3 :][:count]
+def _span(raw: bytes, at: int) -> tuple[int, int]:
+    """Where the content of the field at ``at`` starts and ends."""
+    size = raw[at + 1]
+    if size < 0x80:
+        return at + 2, at + 2 + size
+    if size == 0x81:
+        return at + 3, at + 3 + raw[at + 2]
+    if size == 0x82:
+        return at + 4, at + 4 + raw[at + 2] * 0x100 + raw[at + 3]
+    return at, at
 
 
-def _fields(raw: _Encoded, at: int) -> list[tuple[int, int, int]]:
-    """The kind, start and end of the list at ``at`` and of its first four fields.
+def _private_end(raw: bytes, size: int, at: int, inner: bool = False) -> int:
+    """Where the RSA, EC or PKCS#8 private key at ``at`` ends, or 0 for anything else.
 
-    ``raw`` can stop inside the list. Nothing comes back for what is not one.
+    The secret has to stand in the first ``size`` bytes. What follows them is zeros,
+    so that a look at a few bytes needs no check. A certificate, a request for one and
+    a public key have other fields.
     """
-    found: list[tuple[int, int, int]] = []
-    stop = len(raw)
-    while len(found) < 5 and at + 4 <= min(stop, len(raw)):
-        kind, size, *more = raw.read(at, 4)
-        start = at + 2
-        if size in (0x81, 0x82):
-            size -= 0x80
-            start += size
-            size = int.from_bytes(bytes(more[:size]), "big")
-        if size > 0x80 and start == at + 2 or found and start + size > stop:
-            return []
-        found.append((kind, start, start + size))
-        at = start + size
-        if len(found) == 1:
-            at, stop = start, at
-    return found if found and found[0][0] == _LIST else []
-
-
-def _private_size(raw: _Encoded, at: int = 0) -> int:
-    """How long the RSA, EC or PKCS#8 private key at ``at`` is, or 0 for anything else.
-
-    The secret has to be there. A certificate, a request for one and a public key
-    have no version in front of their fields.
-    """
-    fields = _fields(raw, at)
-    kinds = [kind for kind, _, _ in fields[1:]]
-    if len(kinds) < 2 or kinds[0] != _NUMBER or fields[1][1] + 1 != fields[1][2]:
+    start, end = _span(raw, at)
+    if raw[at] != _LIST or raw[start : start + 2] != b"\2\1" or raw[start + 2] > 1:
         return 0
-    version = raw.read(fields[1][1], 1)[0]
-    end = fields[0][2]
-    sizes = [stop - start for _, start, stop in fields[2:]]
-    if version <= 1 and kinds == [_NUMBER] * 4:
-        modulus, exponent, secret = sizes
-        whole = fields[4][1] + _SECRET_MIN
-        private = modulus >= 64 and exponent <= 8 and modulus // 2 <= secret <= modulus
-    elif version == 1 and kinds[1] == _BYTES:
-        whole = end
-        private = 14 <= sizes[0] <= 72 and set(kinds[2:]) <= {_CURVE, _PUBLIC}
-    elif version <= 1 and kinds[1:3] == [_LIST, _BYTES]:
-        inner = fields[3][1]
-        whole = inner + _SECRET_MIN if _private_size(raw, inner) else end
-        private = raw.read(fields[2][1], 1) == _NAME and sizes[1] >= _SECRET_MIN
-    else:
+    version, at = raw[start + 2], start + 3
+    kind = raw[at]
+    start, stop = _span(raw, at)
+    if kind == _BYTES and version == 1:
+        followed = stop == end or stop < end <= size and raw[stop] in (_CURVE, _PUBLIC)
+        return end if followed and end <= size and 14 <= stop - start <= 72 else 0
+    if stop + 2 > min(end, size):
         return 0
-    return end - at if private and whole <= len(raw) else 0
+    if kind == _NUMBER and raw[stop] == _NUMBER:
+        modulus = stop - start
+        start, stop = _span(raw, stop)
+        if modulus < 64 or stop - start > 8 or stop > size or raw[stop] != _NUMBER:
+            return 0
+        start, stop = _span(raw, stop)
+        fits = modulus // 2 <= stop - start <= modulus and stop <= end
+        return end if fits and start + _SECRET_MIN <= size else 0
+    if kind == _LIST and raw[start] == _NAME and raw[stop] == _BYTES and not inner:
+        start, stop = _span(raw, stop)
+        if stop - start >= _SECRET_MIN and stop <= end:
+            return end if end <= size or _private_end(raw, size, start, inner=True) else 0
+    return 0
 
 
 def _listed_keys(text: str, known: list[Credential]) -> list[Credential]:
-    """RSA, EC and PKCS#8 key bodies that are in none of the ``known`` blocks."""
+    """RSA, EC and PKCS#8 key bodies that are in none of the ``known`` blocks.
+
+    Many false beginnings can stand in one body. It is joined once and decoded once
+    for each of the four places a group can start, and each beginning costs the same
+    few looks.
+    """
     found: list[Credential] = []
-    body, lines, joined_to, padding, end = "", [(0, 0)], 0, 0, 0
+    body, there, here, line = "", [0], [0], 0
+    decoded: dict[int, bytes] = {}
+    joined_to = end = 0
     for m in _FIELDS.finditer(text):
         start = m.start()
-        before = bisect(known, start, key=attrgetter("start"))
-        if start < end or before and start < known[before - 1].end:
+        if start < end:
             continue
-        # Many beginnings can stand in one body, which is joined only once.
         if start >= joined_to:
-            body, lines = _joined(text, start)
-            padding = 0
-            joined_to = lines[-1][1] + len(body) - lines[-1][0]
-        there, here = lines[bisect(lines, start, key=itemgetter(1)) - 1]
-        at = there + start - here
-        if at >= padding:
-            padding = body.find("=", at)
-            padding = len(body) if padding < 0 else padding
-        size = _private_size(_Encoded(body, at, padding))
-        if size:
-            last = min(len(body), at + (size + 2) // 3 * 4) - 1
-            there, here = lines[bisect(lines, last, key=itemgetter(0)) - 1]
-            end = here + last - there + 1
-            found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
+            body, there, here = _joined(text, start)
+            joined_to = here[-1] + len(body) - there[-1]
+            line = 0
+            decoded = {}
+        while line + 1 < len(here) and here[line + 1] <= start:
+            line += 1
+        at = there[line] + start - here[line]
+        if len(body) - at < _LISTED_MIN:
+            continue
+        skip = at % 4
+        if skip not in decoded:
+            part = body[skip : len(body) - ((len(body) - skip) % 4 == 1)]
+            decoded[skip] = base64.b64decode(part + "=" * (-len(part) % 4)) + bytes(16)
+        raw = decoded[skip]
+        stop = _private_end(raw, len(raw) - 16, at // 4 * 3)
+        if not stop:
+            continue
+        before = bisect(known, start, key=attrgetter("start"))
+        if before and start < known[before - 1].end:
+            continue
+        last = min(len(body), at + (stop - at // 4 * 3 + 2) // 3 * 4) - 1
+        of = bisect(there, last) - 1
+        end = here[of] + last - there[of] + 1
+        found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
     return found
 
 
