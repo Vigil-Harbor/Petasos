@@ -241,6 +241,15 @@ Three cases are recorded in Activity, or not at all, without telling the agent:
   conversation. The later call replaces the pending notice of the earlier one. The
   record of the earlier call is already written.
 
+A finding of type `credential`, something that looks like a key, token or password,
+is a notice too, at any severity. An agent that reads a key has done nothing wrong,
+so it adds no risk and stops no later call: the agent is told the kind and asked not
+to repeat it. A command or a file write that carries a key is ordinary work and is
+only recorded. A tool that sends data out may not carry one, and there severity does
+not decide either, since a low rule would let every key leave. Turning the rule off
+does. Messages, events and logs give the kind and never the value; that rests on the
+rule, which must leave `matched_text` empty and keep the value out of `message`.
+
 Text a tool returns can copy a notice word for word. Activity is the trusted record;
 a notice inside a result is only advice to the agent.
 

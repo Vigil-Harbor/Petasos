@@ -48,7 +48,7 @@ from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
-from petasos.pipeline.findings import is_notice
+from petasos.pipeline.findings import is_credential, is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
@@ -199,31 +199,46 @@ def _notice_key(call: ToolCall, session_id: str) -> tuple[str, str]:
 def _note_own_text(
     core: Core, call: ToolCall, session_id: str, result: Any, decision: Decision
 ) -> None:
-    """Record hidden-instruction text the agent sent and that did not stop the call.
+    """Record hidden-instruction text, or a credential, that did not stop the call.
 
-    The agent may be told with the call's own result: see :func:`add_call_notice`.
+    A credential is only recorded: a command that uses a key is ordinary work.
+    For hidden instructions the agent may be told with the call's own result: see
+    :func:`add_call_notice`.
     Text a read-only tool was given is a query, not something the agent wrote.
     """
+    if isinstance(decision, Block):
+        core.book.set_noticed(_notice_key(call, session_id), False)
+        return
+    # A read-only tool can be the one that sends the key off, in a search for it.
+    keys = [f.rule_id for f in result.findings if is_credential(f)]
+    if keys:
+        _emit_noticed(core, call, session_id, "what looks like a key, token or password", keys)
     rules: list[str] = []
-    if not isinstance(decision, Block) and not _read_only(call.tool):
+    if not _read_only(call.tool):
         rules = [
             match.rule_id
             for match in getattr(result, "suppressed", ())
             if match.setting == "rules.suppress" and match.rule_id.startswith(INJECTION_PREFIX)
         ]
-        rules += [f.rule_id for f in result.findings if is_notice(f)]
+        rules += [f.rule_id for f in result.findings if is_notice(f) and not is_credential(f)]
     core.book.set_noticed(_notice_key(call, session_id), bool(rules))
     if rules:
-        names = ", ".join(shorten_rule_id(rule) for rule in rules)
-        core.emit(
-            session_id=session_id,
-            tool=call.tool,
-            event_type="noticed_in_call",
-            rule_id=rules[0],
-            reason=f"hidden-instruction wording in the arguments, not stopped: {names}",
-            tool_call_id=call.tool_call_id,
-            turn_id=call.turn_id,
-        )
+        _emit_noticed(core, call, session_id, "hidden-instruction wording", rules)
+
+
+def _emit_noticed(
+    core: Core, call: ToolCall, session_id: str, what: str, rules: list[str]
+) -> None:
+    names = ", ".join(shorten_rule_id(rule) for rule in rules)
+    core.emit(
+        session_id=session_id,
+        tool=call.tool,
+        event_type="noticed_in_call",
+        rule_id=rules[0],
+        reason=f"{what} in the arguments, not stopped: {names}",
+        tool_call_id=call.tool_call_id,
+        turn_id=call.turn_id,
+    )
 
 
 # A host reads these results itself to learn whether the change landed, and keeps
@@ -572,13 +587,17 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
         return Block(refused_message(call.tool))
     if not dangerous:
         return None
-    blocking = [f for f in result.findings if blocks(f.severity)]
+    blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
     other = tuple(f for f in blocking if f.finding_type != "pii")
     if other:
         return Block(format_content_block("non_pii_param", call.tool, other))
     pii = tuple(f for f in blocking if f.finding_type == "pii")
     engine = core.engine
-    if pii and (engine is None or is_egress_sink(call.tool, engine.egress)):
+    leaves = engine is None or is_egress_sink(call.tool, engine.egress)
+    credentials = tuple(f for f in result.findings if is_credential(f))
+    if credentials and leaves:
+        return Block(format_content_block("credential_egress", call.tool, credentials))
+    if pii and leaves:
         return Block(format_content_block("pii_egress", call.tool, pii))
     return None
 
