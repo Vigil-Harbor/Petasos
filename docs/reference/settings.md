@@ -259,7 +259,7 @@ Rules that do not block, are not recorded, and do not raise the risk score. One 
 
 ### `rules.severity_overrides` — Rules with a different severity
 
-Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding.
+Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding. A key or token never adds risk, and a tool that sends data out may not carry one whatever severity its rule has.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

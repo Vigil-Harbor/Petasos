@@ -83,15 +83,25 @@ def _is_floor_rule(
     return False
 
 
-def is_notice(finding: ScanFinding) -> bool:
-    """True for a hidden-instruction finding of low or info severity.
+def is_credential(finding: ScanFinding) -> bool:
+    """True for something that looks like a key, token or password, at any severity."""
+    return finding.finding_type == "credential"
 
-    It is told to the agent and recorded, and adds no risk. See
+
+def is_notice(finding: ScanFinding) -> bool:
+    """True for a credential, or a hidden-instruction finding of low or info severity.
+
+    It is recorded, told to the agent when it reads one, and adds no risk. See
     docs/architecture/rationale.md, "Findings that are only a notice".
     """
-    return finding.rule_id.startswith(INJECTION_PREFIX) and finding.severity in (
-        Severity.LOW,
-        Severity.INFO,
+    return (
+        is_credential(finding)
+        or finding.rule_id.startswith(INJECTION_PREFIX)
+        and finding.severity
+        in (
+            Severity.LOW,
+            Severity.INFO,
+        )
     )
 
 
@@ -169,11 +179,12 @@ def merge_findings(
     if not all_findings:
         return ()
 
+    # Kept beside whatever they overlap. A command that carries a key is both.
     originals: dict[tuple[str, int | None, int | None], ScanFinding] = {}
     positioned: list[ScanFinding] = []
     unpositioned: list[ScanFinding] = []
     for f in all_findings:
-        if f.scanner_name == "semgrep" and f.position_basis == "original":
+        if is_credential(f) or (f.scanner_name == "semgrep" and f.position_basis == "original"):
             originals.setdefault(
                 (
                     f.rule_id,
