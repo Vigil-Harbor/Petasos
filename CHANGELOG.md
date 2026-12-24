@@ -207,6 +207,12 @@ Found by an outside review of the redesign before release.
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,
   such as a profile name after `-p`, is not taken for a command word.
+- In Hermes, stopping a conversation also stops the helpers it started, and the
+  helpers they started. A helper shares its parent's risk level, so a risky
+  command from a helper can ask a person when its parent is already at the first
+  risk level. The link between them lasts for `tools.lineage.edge_ttl_seconds`,
+  one hour by default. A helper sent to another Hermes profile is judged by that
+  profile's own Petasos.
 
 ### Fixed
 
