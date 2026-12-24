@@ -91,12 +91,12 @@ Some things have no replacement: LLM Guard's toxicity, topic and secret detector
 
 Run your program once with `python -W default::DeprecationWarning`. Petasos names each old import that still works and gives the new one.
 
-Some errors give the replacement: a name removed from `petasos` itself, and an old setting passed to `PetasosConfig`. The rest are Python's ordinary errors and do not, so search your code for these and use the tables below:
+Some errors give the replacement: a name removed from `petasos` or `petasos.scanners`, and an old setting passed to `PetasosConfig`. The rest are Python's ordinary errors and do not, so search your code for these and use the tables below:
 
 - reading an old setting from a config, such as `config.tier1_threshold` (`AttributeError`)
 - `profile=` on `Pipeline`, `inspect` or `ToolCallGuard` (`TypeError`)
 - a method that is gone, such as `Pipeline.list_profiles` or `PetasosConfig.from_dict` (`AttributeError`)
-- a name removed from a package below `petasos`, such as `petasos.scanners.build_scanners`, or a module that is gone (`ImportError`)
+- a name that moved out of another package, such as `petasos.pipeline.merge_findings`, or a module that is gone (`ImportError`)
 
 ### Settings
 
