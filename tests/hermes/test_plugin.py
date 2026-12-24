@@ -358,6 +358,29 @@ def test_register_twice_on_one_manager_binds_hooks_once(
     assert blocked["message"].strip()
 
 
+def test_petasos_checks_before_plugins_that_loaded_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hermes shows one question for a call: the first. The others keep their order."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    manager = _Manager(tmp_path)
+    ctx = _Ctx(manager=manager)
+
+    def earlier(**_kwargs: Any) -> None: ...
+    def second(**_kwargs: Any) -> None: ...
+    def later(**_kwargs: Any) -> None: ...
+
+    manager._hooks["pre_tool_call"] = [earlier, second]
+    try:
+        register(ctx)
+        ctx.register_hook("pre_tool_call", later)
+        ours, *others = ctx.callbacks("pre_tool_call")
+    finally:
+        close()
+    assert ours.__func__.__name__ == "pre_tool_call"
+    assert others == [earlier, second, later]
+
+
 def test_reload_rebinds_hooks_and_keeps_the_enforcer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

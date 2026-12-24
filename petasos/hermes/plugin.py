@@ -151,6 +151,19 @@ def _is_ours(callback: object) -> bool:
     return getattr(callback, "__func__", None) is _Registration.pre_tool_call
 
 
+def _ask_first(ctx: object) -> None:
+    """Put this plugin's check ahead of those of plugins loaded before it.
+
+    Hermes shows a person one question for each call: the first in this order.
+    """
+    hooks = getattr(getattr(ctx, "_manager", None), "_hooks", None)
+    found = hooks.get("pre_tool_call") if isinstance(hooks, dict) else None
+    if isinstance(found, list):
+        # Not sorted in place: a list is empty while it sorts, and another thread
+        # may be reading it for a call.
+        found[:] = sorted(found, key=lambda callback: not _is_ours(callback))
+
+
 class _Registration:
     """Hooks and the enforcer for one Hermes home.
 
@@ -345,6 +358,7 @@ class _Registration:
     def attach(self, ctx: PluginContext) -> None:
         """Bind these methods on ``ctx``. The caller has already checked."""
         ctx.register_hook("pre_tool_call", self.pre_tool_call)
+        _ask_first(ctx)
         ctx.register_hook("transform_tool_result", self.transform_tool_result)
         ctx.register_hook("post_tool_call", self.post_tool_call)
         ctx.register_hook("on_session_start", self.on_session_start)
