@@ -592,6 +592,9 @@ def test_removing_a_link_on_the_disk_leaves_its_target(layout: Path, command: st
         "cp -a staging/v* kept/; echo x > kept/view/config.yaml",
         "cp -a stag* backup; echo x > backup/view/config.yaml",
         "cp -a staging arch*/ && touch archive/staging/view/config.yaml",
+        "ln -s stag* new; echo x > new/view/config.yaml",
+        "ln -s ../work/staging arch*/; echo x > archive/staging/view/config.yaml",
+        "ln -s @/work/staging arch*/; rm archive/staging/view/config.yaml",
         "rm -rf kept; ln -s @/plain kept; echo x > kept/config.yaml",
         "mkdir new && cp -a staging new; echo x > new/staging/view/config.yaml",
         "mkdir v; for i in 1 2; do [ $i = 2 ] && mv notes v; [ $i = 1 ] && ln -s ~/plain v; done",
@@ -627,6 +630,8 @@ def test_a_carried_folder_is_read_where_it_lands(layout: Path, command: str) -> 
         "powershell -c 'Move-Item staging kept; Set-Content kept/view/config.yaml x'",
         "mkdir -p new && cp -r staging/* new; echo done > new/notes.txt",
         "cp -a staging/* arch*/; echo done > archive/notes.txt",
+        "ln -s stag* new; echo x > new/notes.txt",
+        "ln -s @/work/staging arch*/; rm archive/staging",
         # Read twice, a copy does not write through what it put there itself.
         "for i in 1 2; do cp -a staging/* archive; done",
         "for i in 1 2; do rsync -a staging/ backup/; done",

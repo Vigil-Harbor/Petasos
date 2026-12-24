@@ -1,3 +1,4 @@
+# One table decides what each program does to its paths; the readers of it stay beside it.
 """Recognize shell writes and distinguish plain readers."""
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
 from petasos.guard.paths import (
+    _GLOB,
     _BraceLimit,
     _holds_home,
     _is_folder,
@@ -673,12 +675,17 @@ def _note_links(
                 for spot in spots:
                     if not _note_link(owned, spot + beneath, target, env, cwd, maker=argv):
                         return GuardrailHit("settings", _UNREADABLE)
-            if _takes_links(argv, linking):
+            places = [source] if _takes_links(argv, linking) else []
+            if linking == "symbolic" and (_GLOB.search(source) or _GLOB.search(destination)):
+                # A link that a wildcard names is looked up as a copy is. Its
+                # text is read from the folder it stands in.
+                places = [source, os.path.join(destination, source)]
+            for place in places:
                 within, itself = _lands(argv, destination, source, len(sources), owned, env, cwd)
                 _note_carried(
                     owned,
                     destination,
-                    source,
+                    place,
                     env,
                     cwd,
                     within=within,
