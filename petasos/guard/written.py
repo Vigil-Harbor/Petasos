@@ -346,6 +346,8 @@ class _Text:
             after = min(end + 1, len(text))
             body = self._inside(inner, current, latest=latest)
             if latest:
+                if text[index] == "`" and "\\" not in text[index:end]:
+                    return f"`{body}`", after
                 return f"$({body})", after
             return self.mark(self._output(body)), after
         name, after = _simple_name(text, index)
