@@ -536,3 +536,39 @@ All of these are fixed for round 7. The scores registering nothing while the
 lists change is what the first loop found after its round 2. The owner's
 side-by-side judge is the better gauge of whether a round improved the tab, so
 round 7 adds one.
+
+## Round 7, 2026-12-23
+
+The same briefs, five new judges, the same set of pictures plus Try it as it
+opens and with a person's own text. Two more judges saw rounds 6 and 7 side by
+side, unlabelled and in opposite orders.
+
+### Round 7 scores
+
+Honesty 7, visual design 7, usability 7, conventions 7, fit 7. Side by side,
+both judges would ship round 7. They named the text box and the marked match in
+Try it, and the plain statement of what a pause leaves unchecked.
+
+Found by more than one judge, and major:
+
+- **"The agent did not have approval for it"** under a settings change. The
+  record does not hold who made the change, so the line hinted at a bypass that
+  nobody had seen. This is the second wording of the same fact to fail. The line
+  is gone, and the fact is still among the event's details.
+- **"Check failed" read as the state of every agent.** The badge is now "Check
+  missing", and agents started before and after the change have a line each.
+- **"Once you resume: Open."** "Open" is doctor's word for a state. Only the
+  sentence that explains it is shown.
+
+Found by one judge, and major:
+
+- A signature that matches was said to prove the entry was never edited. It
+  proves that the entry says what it said when it was signed.
+- While paused, the list of checks still told what each one catches. It now
+  starts by saying that none of them runs.
+- The Balanced strictness says it "blocks a clear attack at once". Text the agent
+  reads is flagged and not blocked. The sentence belongs to the settings.
+
+Minor, and named by four judges: the longest outcome ran under the row's arrow.
+Fixed for round 8, with the names of the severity column, of the risk score
+in Try it and of the button that clears a setting.
