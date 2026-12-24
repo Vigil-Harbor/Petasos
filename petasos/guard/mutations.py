@@ -139,6 +139,7 @@ _WHOLE = frozenset(
         "rd",
         "remove-item",
         "ren",
+        "rename",
         "rename-item",
         "ri",
         "rimraf",
