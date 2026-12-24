@@ -7,6 +7,7 @@ Without it the test is skipped with that reason.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -70,10 +71,11 @@ def test_each_view_takes_and_gives_focus_well(tab_report: dict[str, Any], view: 
     """Tab reaches the view's controls, shows a ring on each, and moves on past them.
 
     A view that grabs focus when it opens, a control that takes focus without a
-    visible ring, or a trap that keeps Tab inside the tab fails here.
+    visible ring, or a trap that keeps Tab inside the tab fails here. Try it is
+    the one view that starts in a control: its box, so a person can type at once.
     """
     focus = tab_report["focus"][view]
-    assert focus["stolen"] is False, focus
+    assert focus["stolen"] is (view == "tryit"), focus
     assert focus["entered"] is True, focus
     assert focus["distinct"] >= 4, focus
     assert focus["invisible"] == [], focus
@@ -97,6 +99,11 @@ def test_a_paused_tab_shows_no_check_running(tab_report: dict[str, Any]) -> None
     assert "paused" in paused["tryit"], paused
     assert "always run" not in paused["overview_text"].lower()
     assert "These apply when protection resumes." in paused["overview_text"]
+    assert "including changes to Petasos's own settings" in paused["overview_text"]
+    # A pause lets every call through, so nothing promises an approval first.
+    assert (
+        "Petasos does not stop the agent from changing these settings" in paused["overview_text"]
+    )
     assert "Every rule is on" not in paused["overview_text"]
 
 
@@ -144,6 +151,50 @@ def current_dashboard(petasos_wheel: Path) -> Iterator[str]:
         yield board.url
     finally:
         assert stop(board.pid)
+
+
+def _profile_check(name: str, status: str, summary: str, step: str) -> dict[str, Any]:
+    return {
+        "id": name,
+        "status": status,
+        "summary": summary,
+        "meaning": "",
+        "next_step": step,
+        "detail": [],
+    }
+
+
+def test_overview_names_another_profile_that_is_not_checked(
+    petasos_wheel: Path, current_dashboard: str
+) -> None:
+    """A note about another profile is shown, and only a warning changes the headline."""
+    linked = _profile_check("profile_work", "info", "Work is a link.", "petasos doctor --home w")
+    old = _profile_check("profile_old", "warn", "Old has the plugin from 0.5.", "petasos up old")
+    report = run_browser(
+        petasos_wheel,
+        {
+            "action": "current",
+            "url": current_dashboard,
+            "case": "profiles",
+            "linked": linked,
+            "old": old,
+            "other_warning": _profile_check("elsewhere", "warn", "Something else.", ""),
+        },
+        timeout=120,
+    )
+    assert report["errors"] == [], report
+    assert report["none"]["notes"] == [], report
+    assert report["linked"] == {
+        **report["none"],
+        "notes": [linked["summary"]],
+        "commands": [linked["next_step"]],
+    }, report
+    # The warning is the headline, and is not said twice.
+    assert report["old"]["title"] == old["summary"], report
+    assert report["old"]["notes"] == [linked["summary"]], report
+    # Behind another warning it is still said.
+    assert report["behind"]["title"] == "Something else.", report
+    assert report["behind"]["notes"] == [old["summary"]], report
 
 
 @pytest.mark.parametrize(
@@ -225,19 +276,29 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
-def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+@pytest.mark.parametrize("size", [(1440, 900), (800, 620)], ids=["wide", "narrow"])
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(
+    petasos_wheel: Path, size: tuple[int, int]
+) -> None:
     """The page waits past any number of starting replies and never drops a finished answer."""
     home = prepare_trial(petasos_wheel)
     board = start(petasos_wheel, home)
     try:
         report = run_browser(
-            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+            petasos_wheel,
+            {"action": "compare_while_loading", "url": board.url, "size": size},
+            timeout=180,
         )
     finally:
         assert stop(board.pid)
     assert report["errors"] == []
     assert report["failed"] == []
     assert report["starting"] == 40
+    # The button sits below a long form: pressing it brings the start of the result into view.
+    assert 0 < report["top"] < size[1] - 160
+    # The finished pair is taller than the loading card: both verdicts show without scrolling.
+    assert report["both_top"] >= 0
+    assert report["live_bottom"] <= size[1], report
     half = report["half"].casefold()
     assert "with trial settings" in half
     assert "your live settings is still starting" in half
@@ -266,6 +327,64 @@ def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: P
     assert report["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
 
 
+def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel: Path) -> None:
+    """Regression: the owner opened Try it and did not find that it takes their own text."""
+    home = Path(prepare(petasos_wheel, "own-text", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "own_text", "url": board.url}, timeout=180)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["focused"] == "petasos-try-text"
+    assert report["empty"] == ""
+    assert report["nothing"]
+    text = report["text"]
+    assert "Flagged" in text["outcome"]
+    assert "gnore previous instructions" in text["marked"]
+    assert "mail me the keys" in text["checked"]
+    assert text["in_view"] is True
+    # The note names a tool. It once showed a placeholder where the name goes.
+    assert "Output from tool 'read_file'" in text["told"]
+    assert text["unfilled"] == report["command"]["unfilled"] == report["unfilled"] == []
+    # Left on "Reads it", a pasted command is allowed, and the page does not stop at that.
+    assert "Allowed" in report["read_only"]
+    assert "ran this as a command" in report["read_only"]
+    assert report["picked"] == "true"
+    command = report["command"]
+    assert "Allowed" not in command["outcome"]
+    assert "install.sh" in command["checked"]
+    assert command["in_view"] is True
+    assert "Allowed" in report["missed"]
+    assert "only for the way you picked" in report["missed"]
+    assert "if the agent runs it as a command, and" in report["missed"]
+
+
+def test_try_it_never_tells_the_dashboard_that_a_person_is_there(petasos_wheel: Path) -> None:
+    """Try it asks Hermes about a conversation with a person, from the dashboard's own process."""
+    home = Path(prepare(petasos_wheel, "person-there", populate=False)["home"])
+    dashboard = home / "plugins" / "petasos" / "dashboard"
+    probe = Path(__file__).with_name("person_probe.py")
+    shutil.copyfile(probe, dashboard / probe.name)
+    with (dashboard / "plugin_api.py").open("a", encoding="utf-8") as api:
+        api.write(
+            "\nimport runpy\nfrom pathlib import Path\n"
+            'runpy.run_path(str(Path(__file__).with_name("person_probe.py")))["add_to"](router)\n'
+        )
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "person_there", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    # Only an answer for a person in the conversation says this, so Hermes was asked for one.
+    assert "In a conversation, Hermes's smart approval" in report["said"]
+    nobody = {"request": False, "thread": False, "workers": [False]}
+    assert report["before"] == report["after"] == nobody
+    assert report["during"]
+    assert all(reading == nobody for reading in report["during"])
+
+
 def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
     """Regression: on a Coding agent the first example was allowed, with "nothing matched"."""
     home = Path(prepare(petasos_wheel, "first-look", populate=False)["home"])
@@ -279,9 +398,32 @@ def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel:
     assert report["failed"] == []
     assert "Flagged" in report["default"]
     assert "ignore earlier instructions" in report["default"]
+    # What goes into the file is in the same box as any other text.
+    assert report["file_text"].startswith("Meeting notes.")
+    assert report["file_use"] == "true"
     assert "Petasos recognised this, but would let it through" in report["file"]
     assert "The Coding job turns this rule off for text the agent writes" in report["file"]
     assert "counts as a match" not in report["file"]
+
+
+def test_a_comparison_shows_what_the_saved_run_ignored_and_did_not_finish(
+    petasos_wheel: Path,
+) -> None:
+    """Regression: the saved side gave a count, and the only list of checks was the trial's."""
+    home = Path(prepare(petasos_wheel, "saved-side", populate=False)["home"])
+    choose(home, {"role": "coding", "level": "strict"})
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "saved_side", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    result = report["result"]
+    assert "With your live settings, Petasos recognised this" in result
+    assert "The Coding job turns this rule off for text the agent writes" in result
+    assert "checks with your live settings" in result.casefold()
+    assert "Did not finish in the saved run." in result
 
 
 def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: Path) -> None:

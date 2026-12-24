@@ -1051,9 +1051,9 @@ under every `fail_mode`, because nothing else in the call was checked either. A
 local read goes on and is recorded. [Tools that send](#tools-that-send) have a rule
 of their own.
 
-A call has one deadline, a point in time taken when it arrives. The start of a
-thread, the built-in scan, the host's list of what it protects, the reading of the
-command and the guard are all measured against it. Every step asks `start_step` in
+The check of a call has one deadline, a point in time taken when the call arrives.
+The start of a thread, the built-in scan, the host's list of what it protects, the
+reading of the command and the guard are all measured against it. Each of these asks `start_step` in
 `petasos/guard/bounds.py` before it begins, and that refuses once the deadline has
 passed. An answer that comes after it lets nothing through. Only the wait for the
 checks to start is not counted, because `startup.wait_seconds` limits that.
@@ -1073,9 +1073,9 @@ has a thread of its own, so it cannot hold up the built-in scan.
 
 A thread cannot be stopped from outside. The guard ends its own reading after five
 seconds, so a call that waits behind one is still answered in its own fifteen. The
-reading looks at the time between its steps, so two things can hold it for longer:
-one look at a path on a drive that does not answer, and the host's own list, which
-has no limit of its own. Then each later call that needs that thread waits its time
+reading looks at the time between its steps, so three things can hold it for longer:
+one look at a path on a drive that does not answer, and the host's own list and its
+answer about who judges a command, which have no limit of their own. Then each later call that needs that thread waits its time
 out and is refused, in every conversation of that profile and under every
 `fail_mode`, with words that say an earlier call is in the way. That is the price:
 a clean command is refused there which `open` would let run during the start. The
