@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from petasos.config.layers import ROLES, resolve
+from petasos.config.layers import LEVELS, ROLES, resolve
 from petasos.config.schema import ConfigError
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
@@ -555,7 +555,7 @@ async def _text(
         subject="text_out" if way == "outbound" else "text_in",
     )
     body["checks_incomplete"] = _errored(result) or bool(_failed(result))
-    body["turned_off"] = await _turned_off(resolved, text, way or resolved.config.direction)
+    body["turned_off"] = _turned_off(resolved, result, way or resolved.config.direction)
     body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))
     if decision == "allow" and body["anonymization"]["code"] == "hidden":
         body["outcome"]["sentence"] = (
@@ -592,7 +592,7 @@ async def _tool(
     time_budget: float,
 ) -> dict[str, Any]:
     from petasos.guard.guard import ToolCallGuard
-    from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
+    from petasos.guard.params import PARAM_SCAN_DIRECTION
     from petasos.guard.tools import READ_ONLY_TOOLS
     from petasos.session.taint import SessionTaintStore
 
@@ -722,9 +722,7 @@ async def _tool(
     body["checks_incomplete"] = (
         timed_out or _errored(pipeline.result) or bool(_failed(pipeline.result))
     )
-    body["turned_off"] = await _turned_off(
-        resolved, render_param_text(dict(arguments)).text, PARAM_SCAN_DIRECTION
-    )
+    body["turned_off"] = _turned_off(resolved, pipeline.result, PARAM_SCAN_DIRECTION)
     if deferred_to is not None:
         body["outcome"] = {
             "code": "allow",
@@ -741,46 +739,76 @@ async def _tool(
     return body
 
 
-async def _turned_off(resolved: Any, text: str, direction: Direction) -> dict[str, Any] | None:
-    """The basic rules that recognise this input and that these settings ignore.
+def _turned_off(
+    resolved: Any, result: PipelineResult | None, direction: Direction
+) -> dict[str, Any] | None:
+    """The rules that recognised this input and that these settings told Petasos to ignore.
 
-    The scan drops such a match without a trace, so a page that knew only the
-    findings would say nothing matched. The basic checks run again with no rule
-    turned off; the other checks do not, because they can take seconds.
+    Without this, a page that knew only the findings would say nothing matched.
     """
+    if result is None:
+        return None
+    acted_on = {item.rule_id for item in result.findings}
+    ignored = {"rules.suppress": set[str](), "rules.confidence_floor": set[str]()}
+    for match in result.suppressed:
+        if match.rule_id not in acted_on:
+            ignored[match.setting].add(match.rule_id)
+    off = sorted(ignored["rules.suppress"])
+    unsure = sorted(ignored["rules.confidence_floor"] - ignored["rules.suppress"])
+    if not off and not unsure:
+        return None
     rules = resolved.config.rules
-    if not rules.suppress or not text:
-        return None
-    every = replace(resolved.config, rules=replace(rules, suppress=()))
-    scan = await Pipeline((), config=every, secrets=Secrets()).inspect(text, direction=direction)
-    seen = {
-        item.rule_id: item.message
-        for item in scan.findings
-        if item.rule_id in rules.suppress
-        and not _is_floor_rule(item.rule_id, direction, rules.injection_floor_scope)
-    }
-    names = sorted(seen)
-    if not names:
-        return None
-    one = len(names) == 1
-    rule, them, are = ("this rule", "it", "is") if one else ("these rules", "them", "are")
-    role = resolved.settings.role
-    if resolved.origin.get("rules.suppress") == "role" and role in ROLES:
-        sentence = f"The {ROLES[role].label} job turns {rule} off"
-        if direction == "outbound" and all(
-            _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in names
-        ):
-            sentence += (
-                " for text the agent writes, so that code and notes quoting such lines do not "
-                f"raise false alarms. {'It' if one else 'They'} {are} still used on text the "
-                "agent reads"
-            )
-    else:
-        sentence = f"These settings turn {rule} off, so Petasos does not act on {them}"
+    sentences = []
+    if off:
+        one = len(off) == 1
+        rule, them, are = ("this rule", "it", "is") if one else ("these rules", "them", "are")
+        if unsure:
+            rule = _listed(off)
+        chosen_by = _chosen_by(resolved, "rules.suppress")
+        if chosen_by is None:
+            sentence = f"These settings turn {rule} off, so Petasos does not act on {them}"
+        else:
+            sentence = f"{chosen_by} turns {rule} off"
+            if direction == "outbound" and all(
+                _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in off
+            ):
+                sentence += (
+                    " for text the agent writes, so that code and notes quoting such lines do "
+                    f"not raise false alarms. {'It' if one else 'They'} {are} still used on text "
+                    "the agent reads"
+                )
+        sentences.append(sentence + ".")
+    if unsure:
+        chosen_by = _chosen_by(resolved, "rules.confidence_floor")
+        ignores = "These settings ignore" if chosen_by is None else f"{chosen_by} ignores"
+        which = _listed(unsure) if off else "this one" if len(unsure) == 1 else "these"
+        was = "was" if len(unsure) == 1 else "were"
+        sentences.append(
+            f"{ignores} a match less certain than {rules.confidence_floor:g} out of 1, "
+            f"and {which} {was} less certain."
+        )
     return {
-        "rules": [{"rule": name, "sentence": looks_for(name, seen[name])} for name in names],
-        "sentence": sentence + ".",
+        "rules": [
+            {"rule": name, "sentence": looks_for(name, f"The rule {name} recognised this")}
+            for name in (*off, *unsure)
+        ],
+        "sentence": " ".join(sentences),
     }
+
+
+def _listed(names: list[str]) -> str:
+    return ", ".join(name.rsplit(".", 1)[-1] for name in names)
+
+
+def _chosen_by(resolved: Any, path: str) -> str | None:
+    """The job or strictness that set ``path``, or None when a person did."""
+    settings = resolved.settings
+    source = resolved.origin.get(path)
+    if source == "role" and settings.role in ROLES:
+        return f"The {ROLES[settings.role].label} job"
+    if source == "level" and settings.level in LEVELS:
+        return f"The {LEVELS[settings.level].label} strictness"
+    return None
 
 
 def _hidden_text(

@@ -241,7 +241,7 @@ function matchWords(run) {
   if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
   if (count) return plural(count, "match", "matches");
   if (unscanned(run)) return "not scanned under these settings";
-  return ignoredIn(run).length ? "recognised by " + plural(ignoredIn(run).length, "rule") + " turned off here" : "no rule matched";
+  return ignoredIn(run).length ? "recognised by " + plural(ignoredIn(run).length, "rule") + ", and ignored under these settings" : "no rule matched";
 }
 
 // Rules that recognised the input and that the settings of this run ignore.
@@ -252,7 +252,7 @@ function ignoredIn(run) {
 function IgnoredMatch(props) {
   return h(
     Notice,
-    { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "A rule that recognises this is turned off" },
+    { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it" },
     props.ignored.rules.map(function (item) {
       return h(
         "p",
@@ -962,7 +962,7 @@ function TryIt(props) {
     else if (focus && incomplete) focusLine = why + ", so this run cannot say whether this rule matches.";
     else if (focus && result.findings_omitted) focusLine = "Not every match is listed, so this run cannot say whether this rule matched.";
     else if (focus && ignoredIn(result).some(function (item) { return item.rule === focus.rule; }))
-      focusLine = "This rule recognises this text, but is turned off here.";
+      focusLine = "This rule recognised this text, but these settings ignore the match.";
     else if (focus) focusLine = "This rule did not match this text.";
     var trialPaused = Boolean(active && active.enabled === false);
     var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
