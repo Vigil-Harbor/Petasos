@@ -659,10 +659,10 @@ last name, however the path to it is spelled.
     followed, at a price for each folder that ends it early. A reading also
     stops after five seconds, a third of the enforcer's limit for one
     evaluation, and is then asked about as too long. The clock is read
-    before each step along a path or through a link on the disk, and whenever
-    budget is spent. A command that removes or makes many names (`rm a b c`,
-    `mkdir a b c`) looks each of them up first without reading the clock, so on
-    a slow disk its question comes later than five seconds. A reading that
+    before each look at the disk and whenever budget is spent. Every look the
+    guard makes while it reads a call goes through one function
+    (`petasos/guard/disk.py`), and a test fails when one is made anywhere else.
+    A reading that
     comes to its end before it finds the time is up keeps its answer, however
     late that is: the call was read in full. The slow part of working
     out a path is looking at the disk. What a look found is kept for the
