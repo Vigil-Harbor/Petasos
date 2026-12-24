@@ -16,6 +16,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +25,8 @@ from petasos.config.schema import ConfigError
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import COMMAND_RULE_PREFIX, Approve, Block
-from petasos.enforce.types import HostInfo, Limits, ToolCall
+from petasos.enforce.sending import sending_tools
+from petasos.enforce.types import CommandJudge, HostInfo, Limits, ToolCall
 from petasos.guard.params import PARAM_SCAN_DIRECTION
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
@@ -42,9 +44,9 @@ from petasos.hermes.home import display_path
 from petasos.hermes.host import (
     GUARDIAN_NAME,
     approval_grant,
-    approval_mode,
     approval_policy_command,
     command_judge,
+    load_module,
 )
 from petasos.hermes.plugin import _places as _delivers_to
 from petasos.hermes.plugin import _result_timeout, command_checker, retry_command, sends
@@ -544,11 +546,33 @@ def _name_the_terminal(body: dict[str, Any], there: dict[str, Any]) -> None:
         )
 
 
-def _with_a_person(decision: str, kinds: Mapping[str, Mapping[str, object]], ask: bool) -> str:
+def _judge_with_a_person(judge: Callable[[str], CommandJudge], command: str) -> CommandJudge:
+    """What ``judge`` answers for ``command`` when a person is in the conversation.
+
+    Hermes keeps that fact in the running context, so a copy of the context is asked and
+    nothing else in this process sees it. A Hermes that cannot be told so answers nobody.
+    """
+    present = getattr(
+        load_module("tools.approval_context"), "set_hermes_interactive_context", None
+    )
+    if not callable(present):
+        return CommandJudge.NOBODY
+
+    def ask() -> CommandJudge:
+        present(True)
+        return judge(command)
+
+    try:
+        return copy_context().run(ask)
+    except Exception:
+        return CommandJudge.NOBODY
+
+
+def _with_a_person(refused: bool, judge: CommandJudge) -> str:
     """How Hermes settles a command it checks too, when a person is in the conversation."""
-    if kinds.get("deferred", {}).get("host_refuses") is True and approval_mode() != "off":
+    if refused and judge is CommandJudge.PERSON:
         return " That is so where nobody can be asked. A person in the conversation is asked."
-    if decision == "approve" and ask and approval_mode() == "smart":
+    if not refused and judge is CommandJudge.GUARDIAN:
         return (
             f" In a conversation, {GUARDIAN_NAME} may judge the command first, and can let it "
             "run without asking."
@@ -632,7 +656,9 @@ def _answer(
     if decision == "allow" and output is None:
         _name_the_next_check(body, kinds)
         if noticed:
-            _name_the_notice(body, call.tool, noticed)
+            _name_the_notice(body, call.tool, noticed, config)
+        elif not config.tools.enabled and body["outcome"]["label"] == _OUTCOMES["allow"]["label"]:
+            body["outcome"]["sentence"] = _TOOL_CHECKS_OFF
     elif decision == "noticed" and "credential" in noticed:
         body["outcome"]["sentence"] = _READ_A_KEY + (_AND_WORDING if len(noticed) > 1 else "")
     elif decision == "flag" and "credential" in noticed:
@@ -655,7 +681,10 @@ def _answer(
         # A guardrail change or an unfinished check is Petasos's own question, always.
         dangerous = any(f.rule_id.startswith(COMMAND_RULE_PREFIX) for f in seen.findings)
         own = body["guardrail"] or body["checks_incomplete"]
-        body["outcome"]["sentence"] += _with_a_person(decision, kinds, dangerous and not own)
+        refused = kinds.get("deferred", {}).get("host_refuses") is True
+        if refused or (decision == "approve" and dangerous and not own):
+            judge = _judge_with_a_person(host.command_judge, str(call.args.get("command") or ""))
+            body["outcome"]["sentence"] += _with_a_person(refused, judge)
     body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
     body["risk"] = _risk(config, seen.tracker, seen.timed_out)
     return body
@@ -705,19 +734,47 @@ def _noticed(events: Iterable[Mapping[str, object]]) -> set[str]:
     }
 
 
-def _name_the_notice(body: dict[str, Any], tool: str, noticed: set[str]) -> None:
+_TOOL_CHECKS_OFF = (
+    "Petasos would let this through. “Check tool calls” is off in Settings, so a call is not "
+    "checked for dangerous text or keys."
+)
+
+
+def _what_stops_a_key(tool: str, config: PetasosConfig) -> str:
+    """Which calls these settings stop for a key, said beside one that they do not."""
+    covered = sending_tools(config.egress)
+    site = canonicalize_tool_name(tool).startswith(("browser_", "web_"))
+    words = "This call can pass it on to a website." if site else ""
+    if not covered.names:
+        words += (
+            " No tool call would be stopped for one, because the list “Tools that send data "
+            "out” is empty in Settings."
+        )
+    elif site:
+        pass
+    elif covered.recognise:
+        words = (
+            "It would stop one that a sending tool carries, such as a message or an email. "
+            "A browser or web tool is not one unless you list it in Settings."
+        )
+    else:
+        words = (
+            "It would stop one only in a call to a tool on the list “Tools that send data "
+            "out” in Settings."
+        )
+    return words.strip()
+
+
+def _name_the_notice(
+    body: dict[str, Any], tool: str, noticed: set[str], config: PetasosConfig
+) -> None:
     """Say what became of wording, or a key, that was noted in a call and stopped nothing."""
     words = "Petasos would not stop this."
     if "credential" in noticed:
         words += (
             " It would note in Activity that this holds what looks like a key, token or password. "
         )
-        words += (
-            "This call can pass it on to a website."
-            if canonicalize_tool_name(tool).startswith(("browser_", "web_"))
-            else "It stops one that a sending tool carries, such as a message or an email. "
-            "A browser or web tool is not one unless you list it in Settings."
-        )
+        words += _what_stops_a_key(tool, config)
     if noticed - {"credential"}:
         told = "." if saves_text(tool) else " and tell the agent."
         words += f" It would note the wording in Activity{told}"
