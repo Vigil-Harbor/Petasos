@@ -31,6 +31,7 @@ For terminal commands that Hermes will judge itself, Petasos records what it fou
 
 ### Network calls to third-party services
 
+- Installing or updating the plugin has Hermes download the `petasos` package from PyPI. Adding an optional check downloads that check's packages the same way.
 - `hermes petasos scanner add prompt_guard` downloads Meta's gated PromptGuard model from Hugging Face, using your Hugging Face token. The token Hermes stores is sent only to `https://huggingface.co`, never to an `HF_ENDPOINT` mirror.
 - `hermes petasos scanner add presidio` downloads a verified spaCy English model from the spaCy project's releases on GitHub.
 - Scans under Hermes never download a model, and Petasos sends the commands and text it checks to nobody.
@@ -38,19 +39,23 @@ For terminal commands that Hermes will judge itself, Petasos records what it fou
 
 ### Reads outside the plugin's own data
 
-- Hermes's settings for this profile, and the secrets Petasos declares, read only through Hermes's own routes. Petasos never opens a `.env` file or a saved login.
+- The profile's `config.yaml`. Petasos reads it through Hermes and, for doctor, the dashboard tab and `config migrate`, directly.
+- The names of the folders under Hermes's `profiles` folder, so that the other profiles' settings files are guarded too.
+- The secrets Petasos declares, read only through Hermes's own routes. Petasos never opens a `.env` file or a saved login.
 - The Hugging Face cache, by default `~/.cache/huggingface`, which PromptGuard setup also writes.
-- Presidio's model folder, by default `~/.cache/petasos/models`, or `petasos/models` under local application data on Windows.
+- Presidio's model folder, by default `~/.cache/petasos/models`, or `petasos/models` under local application data on Windows. Presidio setup also writes it.
 
 ### Shell commands
 
 - Scanner setup starts a child Python process in the plugin's environment to prepare the model. It stops after 30 minutes at most.
 - Doctor and the install commands start a short Python process to check that the plugin's environment can load Petasos.
+- Adding or removing an optional check has Hermes rebuild its plugin environment, which starts Hermes's own package installer.
 - Installing from a source checkout runs `uv build` to build the Petasos wheel.
 
 ### Long-running background processes
 
 - Inside the Hermes process the plugin starts one thread that loads the checks (`petasos-init`), one that checks tool calls (`petasos-async`) and, the first time a tool result is scanned, one that scans results (`petasos-ingest`). The last two stay until Hermes stops.
+- In the dashboard, the first Try it check starts one more thread (`petasos-trial`), which stays until the dashboard stops.
 - Semgrep's engine runs only outside Hermes. Under Hermes, Petasos refuses to turn Semgrep on.
 
 ### Stored credentials

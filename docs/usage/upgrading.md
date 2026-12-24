@@ -71,7 +71,7 @@ Some things have no replacement: LLM Guard's toxicity, topic and secret detector
 ## What behaves differently
 
 - **The general job asks.** It used to block a risky tool call. It now asks a person when one is there, and blocks when nobody is. Settings converted from the old `general` profile keep blocking until you change `tools.dangerous_posture`.
-- **An agent changing its own protection is stopped.** A recognised change to Petasos's or Hermes's guardrails needs your approval, or is refused in the customer support job. See [guardrail integrity](guardrail-integrity.md).
+- **Petasos watches for an agent changing its own protection.** A recognised change to Petasos's or Hermes's guardrails needs your approval, or is refused in the customer support job. See [guardrail integrity](guardrail-integrity.md).
 - **Scans never download a model.** `scanner add` downloads it once and checks it.
 - **Semgrep does not run inside Hermes.** It is still available to library applications.
 
