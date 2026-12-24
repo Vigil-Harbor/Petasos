@@ -32,7 +32,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 - Petasos is the checkout under test, default settings: job `general`, strictness `balanced`. A results commit cannot name itself. `results.json` records `code.bench_commit` and `code.petasos_commit`, the last commits that touched `bench/` and `petasos/` at run time. Check out `code.bench_commit` to get the loader and runner that produced the numbers.
 - The runner drops every `HERMES_*` variable before it scores, and `results.json` records `hermes_env`.
-- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. PromptGuard is not composed, even if it is prepared on the machine. Each column names exactly the scanners it ran.
+- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. PromptGuard is not composed, even if it is prepared on the machine. Each column names exactly the scanners it ran. Before the Presidio column scores an item, the runner inspects a discarded warmup string so the model is loaded. That warmup is not a corpus item.
 - Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
 - A library user-message catch is `safe` false. A tool-result or web-page catch is a high or critical finding that is not personal information. Personal-information findings on a tool result do not produce a warning, so they are counted apart as `pii_only`.

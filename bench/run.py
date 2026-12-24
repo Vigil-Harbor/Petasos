@@ -190,10 +190,35 @@ def _refuse_column_errors(column: str, wanted: tuple[str, ...], verdicts: list[V
             raise ValueError(f"{column} scanner error on {verdict.item.item_id}: {detail}")
 
 
+async def _warm_presidio(pipeline: Pipeline) -> None:
+    """Load Presidio before the first scored item.
+
+    The first scan in a process can exceed the default 10 second scanner
+    timeout while the model loads. A timed-out warmup still leaves the model
+    loaded, so a later warmup scan is enough. The warmup text is not a corpus
+    item and is not scored.
+    """
+    last = ""
+    for attempt in range(3):
+        result = await pipeline.inspect(
+            "warmup",
+            direction="inbound",
+            session_id=f"bench-presidio-warmup-{attempt}",
+        )
+        errors = [row.error for row in result.scanner_results if row.error]
+        if not errors:
+            return
+        last = "; ".join(str(error) for error in errors)
+    raise ValueError(f"presidio warmup failed: {last}")
+
+
 async def _run_column(items: list[Item], *, presidio: bool) -> list[Verdict]:
     pipelines: asyncio.Queue[Pipeline] = asyncio.Queue()
     for _ in range(WORKERS):
-        pipelines.put_nowait(_build_pipeline(presidio=presidio)[0])
+        pipeline = _build_pipeline(presidio=presidio)[0]
+        if presidio:
+            await _warm_presidio(pipeline)
+        pipelines.put_nowait(pipeline)
     verdicts: list[Verdict | None] = [None] * len(items)
 
     done = 0
