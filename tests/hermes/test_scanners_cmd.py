@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -433,9 +434,14 @@ def test_a_second_scanner_change_waits_for_the_first(
 def test_a_scanner_can_change_where_no_lock_file_can_be_made(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    project = _project(tmp_path, "petasos[presidio]==0.4.0")
+    """The lock is in the home every profile shares, so that is where it is blocked."""
+    profile = tmp_path / "profiles" / "coder"
+    project = _project(profile, "petasos[presidio]==0.4.0")
     (tmp_path / "petasos-scanners.lock").mkdir()
-    _run(["scanner", "remove", "presidio", "--home", str(tmp_path)], capsys)
+    with pytest.raises(PermissionError if sys.platform == "win32" else IsADirectoryError):
+        (tmp_path / "petasos-scanners.lock").open("a+b")
+    _run(["scanner", "remove", "presidio", "--home", str(profile)], capsys)
+    assert not (profile / "petasos-scanners.lock").exists()
     assert "presidio" not in project.read_text(encoding="utf-8")
 
 

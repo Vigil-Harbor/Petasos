@@ -351,7 +351,7 @@ def test_two_installs_do_not_change_one_hermes_at_once(
     monkeypatch.setattr(install, "republish", lambda **_: (True, "Rebuilt."))
     _install(home)
     for second in seen:
-        assert second.exit_code == 2 and "Nothing was changed. Wait for it" in second.text
+        assert second.exit_code == 2 and "can take several minutes" in second.text
     assert len(seen) == 2 and not coder.exists()
 
 

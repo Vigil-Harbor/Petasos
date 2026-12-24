@@ -26,7 +26,7 @@ _DEPENDENCIES = re.compile(r"(?m)^dependencies\s*=\s*\[.*\]\s*$")
 _NAME = "petasos"
 BUSY = (
     "Another command is installing Petasos or changing its scanners for this Hermes. "
-    "Nothing was changed. Wait for it to finish, then run"
+    "Nothing was changed. Wait for it to finish, which can take several minutes, then run"
 )
 
 
