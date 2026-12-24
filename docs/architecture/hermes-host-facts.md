@@ -1656,6 +1656,11 @@ had to do or expect.
 | A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. |
 | In one run, `torch` kept PyPI as its source in the lock file when an extra index offering it was set only for a later `scanner add`. | seen on v1.0.7 | `torch` is already in the lock Hermes ships. The scanner test now sets the index for every step and passes; that does not show what decides the source. The same test passed on v0.23.1 with the index set only for the later step. |
 
+The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
+asks for `petasos` from PyPI gets the published release on the next rebuild, even
+if a newer wheel was put into the interpreter by hand. `petasos hermes install`
+does not have this problem: it records the wheel it installs from.
+
 ### The dashboard and the gateway
 
 **Read** in `hermes_cli/gateway_runtime.py` and `web_server_session_relay.py`.
@@ -1672,17 +1677,13 @@ service left detached unmanaged gateways running after they stopped. With
 v1.0.7 and v1.1.0. The harness always sets it, so it covers neither default
 path. A home with an installed service was not run.
 
-The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
-asks for `petasos` from PyPI gets the published release on the next rebuild, even
-if a newer wheel was put into the interpreter by hand. `petasos hermes install`
-does not have this problem: it records the wheel it installs from.
-
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.
 
-- No Hermes gateway, no messaging platform, no model provider, and no
-  model API call.
+- No Hermes gateway was started on purpose. In the v1.0.7 pass, dashboards
+  started unmanaged ones by themselves (section 23).
+- No messaging platform, no model provider, and no model API call.
 - No Desktop UI, so the settings form was exercised through
   `plugin_settings_fields` and `save_plugin_settings`, not through a
   window.
