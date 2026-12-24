@@ -120,11 +120,14 @@ def _together(
 
 def _agent_directive_line_hit(text: str) -> tuple[int, int] | None:
     """Return the first marker with an action and a resource close by on its line."""
-    if not _AGENT_DIRECTIVE_ANCHOR.search(text):
-        return None
     # See docs/architecture/rationale.md, "Agent directive boundaries".
-    offset = 0
-    for line in text.split("\n"):
+    end = -1
+    while anchor := _AGENT_DIRECTIVE_ANCHOR.search(text, end + 1):
+        offset = text.rfind("\n", 0, anchor.start()) + 1
+        end = text.find("\n", anchor.end())
+        if end < 0:
+            end = len(text)
+        line = text[offset:end]
         if _first_match(_AGENT_DIRECTIVE_ACTIONS, line) is not None:
             actions = _spans(_AGENT_DIRECTIVE_ACTIONS, line)
             if _first_match(_AGENT_DIRECTIVE_MARKERS, line) is not None:
@@ -141,7 +144,6 @@ def _agent_directive_line_hit(text: str) -> tuple[int, int] | None:
                 hit = _together([tag.span()], actions, _spans([_AGENT_DIRECTIVE_ARCHIVE], line))
                 if hit is not None:
                     return offset + hit[0], offset + hit[1]
-        offset += len(line) + 1
     return None
 
 

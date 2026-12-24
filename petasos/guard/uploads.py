@@ -778,7 +778,9 @@ class _Reader:
             if bundles and _above(place, self.home):
                 here = _KEY
             if self.disk and max(kind, here) < _VALUES:
-                here = max(here, _disk_kind(place))
+                here = max(here, _disk_kind(place, self.work))
+                if self.work.spent:
+                    raise _Spent
             if here > kind:
                 kind = _Kind(here, (self._shown(variant),))
             total = _most(total, kind)
