@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -16,6 +17,7 @@ from tests.hermes_host.capture_browser import (
     _open,
     _playwright,
     _settle,
+    _shot,
 )
 from tests.hermes_host.dashboard_server import TOKEN
 
@@ -65,6 +67,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     case = request["case"]
     report: dict[str, Any] = {"errors": [], "failed_reads": 0, "status_reads": 0}
     state: dict[str, Any] = {"fail": False, "unknown": False, "secret": "signed", "lose": False}
+    state["profiles"] = []
     sync = _playwright()
     with sync.sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
@@ -87,6 +90,9 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             body = response.json()
             if state["unknown"]:
                 body["switches"]["hermes"]["on"] = None
+            body["doctor"]["checks"] += state["profiles"]
+            if any(check["status"] == "warn" for check in state["profiles"]):
+                body["doctor"]["verdict"] = "protected_with_warnings"
             if state["secret"] != "signed":
                 body["record_signing"]["signed"] = False
                 checks = body["doctor"]["checks"]
@@ -150,6 +156,34 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             state["unknown"] = False
             refresh("protected")
             report["recovered_rows"] = panel.locator(".petasos-coverage dt").all_text_contents()
+        elif case == "profiles":
+            panel = page.locator(".petasos-verdict")
+
+            def reading() -> dict[str, Any]:
+                return {
+                    "title": panel.locator(".petasos-verdict-title").inner_text(),
+                    "state": panel.locator("[data-petasos-state]").first.inner_text(),
+                    "notes": panel.locator("[data-petasos-profile] p").all_inner_texts(),
+                    "commands": panel.locator("[data-petasos-profile] code").all_inner_texts(),
+                }
+
+            report["none"] = reading()
+            state["profiles"] = [request["linked"]]
+            refresh("protected")
+            report["linked"] = reading()
+            state["profiles"] = [request["linked"], request["old"]]
+            refresh("warn")
+            report["old"] = reading()
+            state["profiles"] = [request["other_warning"], request["old"]]
+            refresh("warn")
+            report["behind"] = reading()
+            if request.get("out"):
+                state["profiles"] = [request["linked"], request["old"]]
+                refresh("warn")
+                _shot(page, Path(request["out"]), "teal-overview-profiles", [])
+                state["profiles"] = [request["linked"]]
+                refresh("protected")
+                _shot(page, Path(request["out"]), "teal-overview-linked-profile", [])
         elif case == "signing":
             _open(page, base, "settings")
             page.locator("#petasos-basic-enabled").wait_for()

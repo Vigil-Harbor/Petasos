@@ -798,6 +798,12 @@
   margin-top: 0.15rem;
 }
 
+.petasos-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
 .petasos-fixbox {
   display: flex;
   flex-direction: column;
