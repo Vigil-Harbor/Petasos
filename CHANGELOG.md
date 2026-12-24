@@ -53,6 +53,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   about a flagged terminal command under Hermes's default approval setting, and
   what to run when Hermes has not loaded Petasos.
 
+- An [upgrade guide](docs/usage/upgrading.md) for people on 0.5: what to run,
+  what happens to the old settings, what changes, and how to check that the
+  agent is protected afterwards.
+
 - For library users: an `Enforcer` times risk scores, sub-agent lineage, alert
   windows and scanner cooldowns by the clock you pass it, so a test can move
   all of them with `ManualClock.advance`. `FrequencyTracker`,
