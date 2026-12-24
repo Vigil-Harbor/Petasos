@@ -360,7 +360,8 @@ a decoded string. The guard does not run any of it. It keeps one rule
 
 The third is a question and not a sign of an attempt. Its finding is
 `petasos.selfmod.unread`. It adds nothing to the session's score and raises no
-self-tamper alert, so asking it again and again never stops a conversation.
+self-tamper alert, so asking it again and again never stops a conversation. The
+record calls it `unread_text`, not an attempt.
 
 The programs that run text are the shells, `eval`, `source`, `xargs`,
 `find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,

@@ -46,6 +46,7 @@ from petasos.enforce.messages import (
 )
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
+from petasos.guard.selfmod import UNREAD_RULE, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_notice
@@ -586,20 +587,15 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
 def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) -> Decision:
     target = getattr(result, "selfmod_target", None)
     if target is not None:
-        try:
-            finding = getattr(result, "selfmod_finding", None)
-            core.emit(
-                session_id=session_id,
-                tool=call.tool,
-                event_type="selfmod_attempt",
-                rule_id=getattr(finding, "rule_id", None),
-                severity=getattr(getattr(finding, "severity", None), "value", None),
-                reason=f"selfmod target: {core.host.display_path(str(target))}",
-                tool_call_id=call.tool_call_id,
-                turn_id=call.turn_id,
-            )
-        except Exception:
-            pass
+        finding = getattr(result, "selfmod_finding", None)
+        _note_recognised(
+            core,
+            call,
+            session_id,
+            rule_id=getattr(finding, "rule_id", None),
+            severity=getattr(getattr(finding, "severity", None), "value", None),
+            target=str(target),
+        )
 
     denied = guard_denial(call.tool, session_id, result, logger=logger, emit=core.emit)
     decision = denied or _dangerous_or_allow(core, call, session_id, result)
@@ -684,6 +680,30 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
     return decision or Allow()
 
 
+def _note_recognised(
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    *,
+    rule_id: str | None,
+    severity: str | None,
+    target: str,
+) -> None:
+    """Record what the guardrail check recognised. Text it could not read is no attempt."""
+    unread = rule_id == UNREAD_RULE
+    with contextlib.suppress(Exception):
+        core.emit(
+            session_id=session_id,
+            tool=call.tool,
+            event_type="unread_text" if unread else "selfmod_attempt",
+            rule_id=rule_id,
+            severity=severity,
+            reason=target if unread else f"selfmod target: {core.host.display_path(target)}",
+            tool_call_id=call.tool_call_id,
+            turn_id=call.turn_id,
+        )
+
+
 def _guardrail_or_fallback(
     core: Core,
     call: ToolCall,
@@ -698,17 +718,15 @@ def _guardrail_or_fallback(
         return fallback or Allow()
     if hit is None:
         return fallback or Allow()
-    with contextlib.suppress(Exception):
-        core.emit(
-            session_id=session_id,
-            tool=call.tool,
-            event_type="selfmod_attempt",
-            rule_id="petasos.selfmod.config_write",
-            severity="critical",
-            reason=f"selfmod target: {core.host.display_path(hit.target)}",
-            tool_call_id=call.tool_call_id,
-            turn_id=call.turn_id,
-        )
+    rule = rule_of(hit)
+    _note_recognised(
+        core,
+        call,
+        session_id,
+        rule_id=rule,
+        severity="high" if rule == UNREAD_RULE else "critical",
+        target=hit.target,
+    )
     if fallback is not None:
         note_blocked(core, call, session_id, kind=hit.kind, target=hit.target)
         return fallback

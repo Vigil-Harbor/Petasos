@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from petasos.guard.bounds import _UNREAD
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.paths import normalize_path_text
-from petasos.guard.surface import GuardrailSurface
+from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 
 _logger = logging.getLogger("petasos.session.guard")
@@ -43,6 +43,11 @@ _CONTENT_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
         "patch": frozenset({"old_string", "new_string", "patch"}),
     }
 )
+
+
+def rule_of(hit: GuardrailHit) -> str:
+    """The rule id a recognised change is recorded under."""
+    return UNREAD_RULE if hit.target == _UNREAD else "petasos.selfmod.config_write"
 
 
 def _owned_paths(raw_entries: list[str]) -> frozenset[str]:
@@ -155,9 +160,8 @@ def _classify_selfmod(
             surface=self._surface(),
         )
         if hit is not None:
-            unread = hit.target == _UNREAD
             return _SelfmodMatch(
-                rule_id=UNREAD_RULE if unread else "petasos.selfmod.config_write",
+                rule_id=rule_of(hit),
                 target=hit.target,
                 kind=hit.kind,
             )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -25,7 +25,7 @@ from petasos.enforce.decisions import Approve
 from petasos.enforce.guardrail import Grants, parse_rule_key
 from petasos.enforce.types import ApprovalGrant
 from petasos.guard.params import ParamScan
-from petasos.guard.surface import GuardrailSurface
+from petasos.guard.surface import GuardrailSurface, library_rules
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
@@ -606,6 +606,46 @@ def test_a_guardrail_change_cannot_replace_a_content_block(
     assert _score(enforcer) > before
     assert any(event.get("decision") == "blocked" for event in sink.events)
     assert "selfmod_attempt" in _kinds(sink)
+
+
+@pytest.mark.parametrize("scanners", ["up", "down"])
+@pytest.mark.parametrize(
+    ("command", "kind", "rule", "severity"),
+    [
+        ("base64 -d notes.b64 | sh", "unread_text", "petasos.selfmod.unread", "high"),
+        (
+            "petasos config set profile.role coding",
+            "selfmod_attempt",
+            "petasos.selfmod.config_write",
+            "critical",
+        ),
+    ],
+)
+def test_text_the_guard_cannot_read_is_not_recorded_as_an_attempt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scanners: str,
+    command: str,
+    kind: str,
+    rule: str,
+    severity: str,
+) -> None:
+    sink = _Sink()
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=GuardrailSurface(commands=library_rules())
+    )
+    if scanners == "down":
+
+        def broken(evaluation: Any, _timeout: object) -> None:
+            evaluation.close()
+            raise RuntimeError("no scan")
+
+        monkeypatch.setattr(enforcer._core, "run", broken)
+    enforcer.tool_call(ToolCall("terminal", {"command": command}, session="s1"))
+    rows = [e for e in sink.events if e["event_type"] in {"unread_text", "selfmod_attempt"}]
+    assert [(row["event_type"], row["rule_id"], row["severity"]) for row in rows] == [
+        (kind, rule, severity)
+    ]
 
 
 def test_two_approval_reasons_share_one_fresh_guardrail_key(tmp_path: Path) -> None:
