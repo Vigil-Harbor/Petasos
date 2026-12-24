@@ -1,0 +1,95 @@
+"""A second Hermes profile, protected by the development install."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import shutil
+from typing import TYPE_CHECKING
+
+from tests.hermes_host.client import fresh_home
+from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.test_environment import (
+    _enforcing,
+    _hermes,
+    _petasos,
+    _process,
+    _run,
+    _second_wheel,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+pytestmark = requires_hermes_sandbox
+
+_BUILD = (
+    "import json, hermes_cli.main, petasos\n"
+    "print(json.dumps({'build': getattr(petasos, 'PET265_BUILD', None)}))\n"
+)
+
+
+def test_a_second_profile_is_protected_and_both_move_to_a_new_build(
+    petasos_wheel: Path, request: pytest.FixtureRequest
+) -> None:
+    """Hermes gives every profile of a home one environment, so one build."""
+    home = fresh_home(petasos_wheel, request.node.name)
+    coder = home / "profiles" / "coder"
+    first = _petasos(petasos_wheel, home, ["hermes", "install", "--home", str(home)])
+    assert first.returncode == 0, first.stdout[-3000:] + first.stderr[-3000:]
+    created = _hermes(petasos_wheel, home, ["profile", "create", "coder"])
+    assert created.returncode == 0, created.stdout + created.stderr
+    named = ["hermes", "install", "--home", str(home), "--profile", "coder"]
+    second = _petasos(petasos_wheel, home, named)
+    assert second.returncode == 0, second.stdout[-3000:] + second.stderr[-3000:]
+    for each in (home, coder):
+        state = _enforcing(petasos_wheel, each)
+        assert state["error"] is None and state["block"] and state["clean"] is None, state
+
+    python = str(petasos_wheel / "venv" / "bin" / "python")
+    reinstall = ["uv", "pip", "install", "--python", python, "--reinstall"]
+    original = next((petasos_wheel / "dist" / "petasos").glob("petasos-*.whl"))
+    changed = _second_wheel(petasos_wheel, home)
+    try:
+        updated = _run(petasos_wheel, home, [*reinstall, str(changed)])
+        assert updated.returncode == 0, updated.stderr
+        moved = _petasos(petasos_wheel, home, named)
+        assert moved.returncode == 0, moved.stdout[-3000:] + moved.stderr[-3000:]
+        for each in (home, coder):
+            assert _process(petasos_wheel, each, _BUILD) == {"build": "second"}
+            state = _enforcing(petasos_wheel, each)
+            assert state["error"] is None and state["block"] and state["clean"] is None, state
+    finally:
+        restored = _run(petasos_wheel, home, [*reinstall, str(original)])
+        assert restored.returncode == 0, restored.stderr
+
+
+def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
+    petasos_wheel: Path, request: pytest.FixtureRequest
+) -> None:
+    """The build stays with the Hermes it was installed in; the archive does not hold it."""
+    old = fresh_home(petasos_wheel, request.node.name)
+    created = _hermes(petasos_wheel, old, ["profile", "create", "coder"])
+    assert created.returncode == 0, created.stdout + created.stderr
+    named = ["hermes", "install", "--home", str(old), "--profile", "coder"]
+    installed = _petasos(petasos_wheel, old, named)
+    assert installed.returncode == 0, installed.stdout[-3000:] + installed.stderr[-3000:]
+    archive = petasos_wheel / "tmp" / f"{old.name}.tar.gz"
+    exported = _hermes(petasos_wheel, old, ["profile", "export", "coder", "-o", str(archive)])
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    shutil.rmtree(old / "petasos-wheels")
+
+    new = fresh_home(petasos_wheel, f"{request.node.name}-new")
+    imported = _hermes(petasos_wheel, new, ["profile", "import", str(archive)])
+    archive.unlink()
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+    coder = new / "profiles" / "coder"
+    doctor = _hermes(petasos_wheel, coder, ["petasos", "doctor"])
+    fix = re.search(r"Run petasos (hermes install --home \S+) and restart", doctor.stdout)
+    assert doctor.returncode == 2 and fix is not None, doctor.stdout + doctor.stderr
+    fixed = _petasos(petasos_wheel, new, shlex.split(fix.group(1)))
+    assert fixed.returncode == 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
+    state = _enforcing(petasos_wheel, coder)
+    assert state["error"] is None and state["block"] and state["clean"] is None, state

@@ -51,6 +51,7 @@ from petasos.hermes.invocation import command, fresh_shell_home
 from petasos.hermes.managed import hook_timeout
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
+from petasos.hermes.wheel import shared_wheels
 from petasos.scanners.credentials import install_token_reader
 
 if TYPE_CHECKING:
@@ -308,8 +309,9 @@ def protected_paths() -> frozenset[str]:
     """Paths the agent must not modify, under the resolved Hermes home.
 
     The set is the profile config and env file, the plugin directory, the
-    event spool and its rotation, the profile pointer, and the same entries
-    in every directory Hermes could load as a profile.
+    wheel a development install gives every profile, the event spool and its
+    rotation, the profile pointer, and the same entries in every directory
+    Hermes could load as a profile.
     Resolution follows ``HERMES_HOME`` when it is set, so a caller that has not pointed the
     process at a home is the one that falls through to the account default.
     """
@@ -326,6 +328,7 @@ def protected_paths() -> frozenset[str]:
         root / "config.yaml",
         root / ".env",
         root / "plugins" / PLUGIN_ID,
+        shared_wheels(root),
     ]
     managed = managed_config_path()
     if managed is not None:

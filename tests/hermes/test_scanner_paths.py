@@ -29,6 +29,7 @@ from petasos.guard.guardrail import recognize
 from petasos.hermes import scanner_paths as scanner_paths_module
 from petasos.hermes.plugin import guardrail_surface, protected_paths
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
+from petasos.hermes.wheel import shared_wheels
 from petasos.scanners import prompt_guard as pg
 
 if TYPE_CHECKING:
@@ -380,6 +381,28 @@ def test_a_write_to_each_folder_asks_or_blocks(
             )
             decision = enforcer.tool_call(call)
             assert isinstance(decision, expected), (folder, decision)
+    finally:
+        enforcer.close()
+
+
+@pytest.mark.parametrize("profile", ["", "profiles/coder"])
+def test_a_write_a_move_and_a_delete_of_the_shared_wheel_each_ask(
+    folders: Folders, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    """Every profile's environment is rebuilt from it, so one bad wheel reaches them all."""
+    monkeypatch.setenv("HERMES_HOME", str(folders.root / "hermes" / profile))
+    directory = shared_wheels(folders.root / "hermes")
+    wheel = (directory / "0a1b" / "petasos.whl").as_posix()
+    calls: list[tuple[str, dict[str, object]]] = [
+        ("write_file", {"path": wheel, "content": "x"}),
+        ("terminal", {"command": f"mv {folders.root.as_posix()}/evil.whl {wheel}"}),
+        ("terminal", {"command": f"rm -r {directory.as_posix()}"}),
+    ]
+    enforcer = _enforcer("approve")
+    try:
+        for index, (tool, args) in enumerate(calls):
+            decision = enforcer.tool_call(ToolCall(tool=tool, args=args, session=f"w{index}"))
+            assert isinstance(decision, Approve), (tool, args, decision)
     finally:
         enforcer.close()
 

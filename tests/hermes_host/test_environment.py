@@ -165,9 +165,12 @@ def test_same_version_refresh_changes_the_build_a_new_hermes_process_imports(
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
     before = _enforcing(petasos_wheel, home)
-    directory = home / "plugins" / "petasos" / "wheels"
+    project = home / "plugins" / "petasos" / "pyproject.toml"
+    directory = home / "petasos-wheels"
     old = next(directory.glob("*/*.whl"))
-    legacy = directory / old.name
+    # Where an install kept its wheel before profiles shared one.
+    legacy = project.parent / "wheels" / old.name
+    legacy.parent.mkdir()
     shutil.copyfile(old, legacy)
     if legacy_source:
         # Recreate the source declaration an existing flat-wheel install has.
@@ -178,8 +181,8 @@ def test_same_version_refresh_changes_the_build_a_new_hermes_process_imports(
             "from pathlib import Path\n"
             "from petasos.hermes.install import render_project\n"
             "from petasos.hermes.environment import republish\n"
-            f"Path({str(directory.parent / 'pyproject.toml')!r}).write_text("
-            f"render_project({legacy.name!r}), encoding='utf-8')\n"
+            f"Path({str(project)!r}).write_text("
+            f"render_project({'wheels/' + legacy.name!r}), encoding='utf-8')\n"
             "ok, message = republish()\n"
             "print(json.dumps({'ok': ok, 'message': message}))\n",
         )
@@ -329,7 +332,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     assert _process(sandbox, home, build_code) == {"build": "second"}
     after = _enforcing(sandbox, home)
     assert after["error"] is None and after["block"] and after["clean"] is None
-    assert len(list((directory / "wheels").rglob("*.whl"))) == 1
+    assert len(list((home / "petasos-wheels").rglob("*.whl"))) == 1
     again = _hermes(sandbox, home, ["petasos", "refresh"])
     assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
     assert "already" in again.stdout
