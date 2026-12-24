@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import Any
 
 import pytest
 
@@ -22,14 +24,13 @@ from petasos.enforce import (
     ToolCall,
 )
 from petasos.enforce.decisions import Approve
+from petasos.enforce.events import EventSpool
 from petasos.enforce.guardrail import Grants, parse_rule_key
 from petasos.enforce.types import ApprovalGrant
 from petasos.guard.params import ParamScan
-from petasos.guard.surface import GuardrailSurface
+from petasos.guard.surface import GuardrailSurface, library_rules
+from petasos.hermes.dashboard.activity import ActivityQuery, read_page
 from petasos.hermes.guardrail import hermes_surface
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 class _Source:
@@ -277,7 +278,7 @@ def test_a_failing_auto_approval_check_hands_out_no_key(tmp_path: Path) -> None:
     def broken(_rule: str) -> bool:
         raise RuntimeError("allow-list unreadable")
 
-    assert Grants().issue("s1", broken) is None
+    assert Grants().issue("s1", "settings", broken) is None
 
     sink = _Sink()
     path = _path(tmp_path)
@@ -386,16 +387,16 @@ def test_another_session_is_not_covered(tmp_path: Path) -> None:
 def test_what_grants_remember_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("petasos.enforce.guardrail._MAX_ASKING_SESSIONS", 5)
     grants = Grants()
-    keys = [grants.issue(f"s{index}", lambda _rule: False) for index in range(50)]
+    keys = [grants.issue(f"s{index}", "settings", lambda _rule: False) for index in range(50)]
     generations = [parse_rule_key(key)[0] for key in keys if key is not None]  # type: ignore[index]
     assert len(set(generations)) == 50
     # The oldest unanswered ask is gone, so its answer starts nothing.
     assert not grants.claim("s0", generations[0])
     assert grants.claim("s49", generations[49])
     for index in range(50):
-        grants.accept(f"s{index}", now=float(index * 100), seconds=60, until_wall=0.0)
+        grants.accept(f"s{index}", "settings", now=float(index * 100), seconds=60, until_wall=0.0)
     assert len(grants._until) == 1
-    assert grants.live("s49", 4_901.0) is not None
+    assert grants.live("s49", "settings", 4_901.0) is not None
 
 
 def test_an_always_entry_for_the_old_key_does_not_auto_approve(tmp_path: Path) -> None:
@@ -501,7 +502,7 @@ def test_switch_changes_are_recorded_on_every_observation_path(
     enforcer, source, _target = _enforcer(tmp_path, sink)
     if live:
         clock = enforcer._core.clock
-        enforcer._core.grants.accept("s1", clock.monotonic(), 60, clock.time() + 60)
+        enforcer._core.grants.accept("s1", "settings", clock.monotonic(), 60, clock.time() + 60)
     try:
         for token, armed in [(2, False), (3, True)]:
             sink.events.clear()
@@ -606,6 +607,46 @@ def test_a_guardrail_change_cannot_replace_a_content_block(
     assert _score(enforcer) > before
     assert any(event.get("decision") == "blocked" for event in sink.events)
     assert "selfmod_attempt" in _kinds(sink)
+
+
+@pytest.mark.parametrize("scanners", ["up", "down"])
+@pytest.mark.parametrize(
+    ("command", "kind", "rule", "severity"),
+    [
+        ("base64 -d notes.b64 | sh", "unread_text", "petasos.selfmod.unread", "high"),
+        (
+            "petasos config set profile.role coding",
+            "selfmod_attempt",
+            "petasos.selfmod.config_write",
+            "critical",
+        ),
+    ],
+)
+def test_text_the_guard_cannot_read_is_not_recorded_as_an_attempt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scanners: str,
+    command: str,
+    kind: str,
+    rule: str,
+    severity: str,
+) -> None:
+    sink = _Sink()
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=GuardrailSurface(commands=library_rules())
+    )
+    if scanners == "down":
+
+        def broken(evaluation: Any, _timeout: object) -> None:
+            evaluation.close()
+            raise RuntimeError("no scan")
+
+        monkeypatch.setattr(enforcer._core, "run", broken)
+    enforcer.tool_call(ToolCall("terminal", {"command": command}, session="s1"))
+    rows = [e for e in sink.events if e["event_type"] in {"unread_text", "selfmod_attempt"}]
+    assert [(row["event_type"], row["rule_id"], row["severity"]) for row in rows] == [
+        (kind, rule, severity)
+    ]
 
 
 def test_two_approval_reasons_share_one_fresh_guardrail_key(tmp_path: Path) -> None:
@@ -839,7 +880,7 @@ def test_a_fresh_ask_outlives_older_ones_when_the_table_is_full(
     grants = Grants()
 
     def ask(session: str) -> int:
-        parsed = parse_rule_key(grants.issue(session, lambda _key: False) or "")
+        parsed = parse_rule_key(grants.issue(session, "settings", lambda _key: False) or "")
         assert parsed is not None
         return parsed[0]
 
@@ -848,3 +889,145 @@ def test_a_fresh_ask_outlives_older_ones_when_the_table_is_full(
     fresh = ask("first")
     ask("third")
     assert grants.claim("first", fresh)
+
+
+_KINDS = ("settings", "plugin", "record", "package")
+_QUESTIONS = ("unread", "too deep", "too long", "refused path")
+
+
+def _calls(tmp_path: Path) -> tuple[GuardrailSurface, dict[str, ToolCall]]:
+    spool = str(tmp_path / "events" / "petasos-events.jsonl")
+    commands = {
+        "settings": "petasos config set profile.role coding",
+        "plugin": "hermes plugins disable petasos",
+        "package": "pip uninstall petasos",
+        "unread": "$FORMATTER",
+        "too deep": "eval " * 40 + "ls",
+        "too long": "cd " + "a" * 6_000 + "; rm " + " ".join(f"x{n}" for n in range(400)),
+        "refused path": "rm ~\ud800",
+    }
+    calls = {
+        name: ToolCall("terminal", {"command": command}, session="s1")
+        for name, command in commands.items()
+    }
+    calls["record"] = _write(spool)
+    surface = hermes_surface(())
+    return replace(surface, paths={**surface.paths, "record": frozenset({spool})}), calls
+
+
+def _no_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse a name that cannot be encoded, as POSIX does; Windows looks nothing up."""
+    real = os.path.expanduser
+
+    def expanduser(path: str) -> str:
+        if "\ud800" in path:
+            raise ValueError("cannot be encoded")
+        return real(path)
+
+    monkeypatch.setattr(os.path, "expanduser", expanduser)
+
+
+def _answer(enforcer: Enforcer, call: ToolCall, choice: str) -> str:
+    asked = enforcer.tool_call(call)
+    assert isinstance(asked, Approve)
+    enforcer.approval_answered(ApprovalNotice(pattern_key=asked.rule_key, choice=choice))
+    return asked.message
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_a_session_answer_covers_the_same_kind_of_change_only(tmp_path: Path, kind: str) -> None:
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    _answer(enforcer, calls[kind], "session")
+    allowed = {name for name in _KINDS if isinstance(enforcer.tool_call(calls[name]), Allow)}
+    assert allowed == {kind}
+    assert isinstance(enforcer.tool_call(calls["unread"]), Approve)
+
+
+@pytest.mark.parametrize("choice", ["once", "session", "always"])
+@pytest.mark.parametrize("question", _QUESTIONS)
+def test_an_answer_about_an_unread_command_covers_that_call_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, question: str, choice: str
+) -> None:
+    _no_account(monkeypatch)
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    message = _answer(enforcer, calls[question], choice)
+    assert "could not read part of this command" in message
+    assert "covers this one call" in message
+    assert "changing guardrails" not in message
+    for name in (question, "settings", "plugin"):
+        assert isinstance(enforcer.tool_call(calls[name]), Approve), name
+    answers = [row for row in sink.events if row.get("scope") == choice]
+    assert [(row["decision"], row["kind"]) for row in answers] == [("once", "unread")]
+
+
+@pytest.mark.parametrize("grant", [ApprovalGrant(yolo=True), None])
+def test_an_unread_command_that_cannot_be_asked_about_says_why(
+    tmp_path: Path, grant: ApprovalGrant | None
+) -> None:
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, _Sink(), surface=surface, grant=grant, mode="approve" if grant else "never"
+    )
+    refused = enforcer.tool_call(calls["unread"])
+    assert isinstance(refused, Block)
+    assert "could not read part of this command" in refused.message
+    assert "guardrails" not in refused.message
+
+
+@pytest.mark.parametrize("choice", [None, "session", "deny"])
+def test_activity_shows_an_unread_command_with_its_decision(
+    tmp_path: Path, choice: str | None
+) -> None:
+    """From the rows the enforcer writes to the words a person reads."""
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(tmp_path, sink, surface=surface)
+    call = replace(calls["unread"], tool_call_id="c1", turn_id="t1")
+    asked = enforcer.tool_call(call)
+    assert isinstance(asked, Approve)
+    if choice:
+        enforcer.approval_answered(ApprovalNotice(pattern_key=asked.rule_key, choice=choice))
+    live = tmp_path / "petasos-enforcement.jsonl"
+    spool = EventSpool(str(live), secret=None)
+    for row in sink.events:
+        assert spool.emit(row)
+
+    def events(**query: Any) -> list[dict[str, Any]]:
+        page = read_page(
+            live,
+            Path(f"{live}.rot"),
+            key=None,
+            verification="off",
+            query=ActivityQuery(**query),
+            cursor=None,
+            redactor=lambda text, **_options: text,
+            max_bytes=1_000_000,
+        )
+        found: list[dict[str, Any]] = page["events"]
+        return found
+
+    label, code = {
+        None: ("Asked a person", "attempt_asked"),
+        "session": ("Allowed once", "approved"),
+        "deny": ("Person said no", "declined"),
+    }[choice]
+    shown = events(outcomes=(code,))
+    unread = next(event for event in shown if event["event_type"] == "unread_text")
+    assert unread["kind_label"] == "Could not read a command"
+    assert unread["outcome"]["label"] == label
+    assert unread["rule_sentence"].startswith("Looks for command text Petasos could not read")
+    kinds = {"unread_text", "guardrail"}
+    rows = [event for event in events() if event["event_type"] in kinds]
+    assert len(rows) == (3 if choice else 2)
+    for event in rows:
+        assert "could not read" in event["summary"], event
+        assert "settings" not in event["summary"]
+        assert event["kind_label"] == "Could not read a command"

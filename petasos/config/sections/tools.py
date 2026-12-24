@@ -153,9 +153,12 @@ class ToolsConfig:
         help=(
             "The agent may change Petasos or Hermes guardrails only after a person "
             "approves that change, or those changes may be refused in the conversation. "
-            "A session approval lasts only for the time below, and it does not carry "
-            "into another conversation. Refusing a change does not make one impossible: "
-            "an agent with a shell can still try a form Petasos does not recognise. "
+            "A session approval covers later changes of the same kind (settings, the plugin, "
+            "the event record, or installed packages), lasts only for the time below, and "
+            "does not carry into another conversation. A command Petasos cannot read is asked "
+            "about too, and an answer to that covers one call. Refusing a change "
+            "does not make one impossible: an agent with a shell can still try a form "
+            "Petasos does not recognise. "
             "You can always change these settings from outside the agent."
         ),
         choice_labels={
@@ -169,8 +172,8 @@ class ToolsConfig:
         le=1440,
         label="How long a session approval lasts (minutes)",
         help=(
-            "After a person allows guardrail changes for this conversation, further "
-            "changes are allowed only until this many minutes have passed. Then a "
+            "After a person allows a guardrail change for this conversation, further "
+            "changes of that kind are allowed only until this many minutes have passed. Then a "
             "person has to approve again, even if the conversation is still open. "
             "The longest is 24 hours (1440 minutes), so an approval cannot stand "
             "indefinitely."
