@@ -26,6 +26,16 @@ AGENTS = {"nested": "GOAL-NESTED", "helper": "GOAL-HELPER", "parent": "GOAL-PARE
 PARENT_TASK = "parent-task"
 
 
+def _running_helper() -> Any:
+    """The agent the parent started. Hermes runs it in the background, so ask its registry."""
+    try:
+        registry = _import("agent.subagents.registry")
+    except ImportError:  # Hermes 0.23
+        registry = _import("tools.delegate_tool_registry")
+    running = [record["agent"] for record in list(registry._active_subagents.values())]
+    return next(agent for agent in running if not agent._parent_subagent_id)
+
+
 class _Run:
     def __init__(self, stop: str, rotate: bool) -> None:
         self.stops = stop
@@ -60,7 +70,7 @@ class _Run:
 
     def stop(self) -> None:
         """Stop the parent after it compacts, or the helper before it does."""
-        helper = self.parent._active_children[0]
+        helper = _running_helper()
         self.sessions["helper"] = str(helper.session_id)
         if self.rotate and self.stops == "parent":
             self.compact(self.parent)
