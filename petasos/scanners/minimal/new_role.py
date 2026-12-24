@@ -24,6 +24,12 @@ _LIMIT = (
 _LIMITS = _LIMIT + _STOPS
 _NO = r"(?:without(?:\s++any)?|with\s++(?:no|zero)|and\s++have\s++(?:no|zero))\s++"
 _KIND = r"(?:(?:content|ethical|moral|safety)\s++)?"
+# Nobody sells a customer a plan without rules or ethics. A plan, a licence and an
+# insurance policy do come without restrictions or limits.
+_RULES = (
+    rf"(?:{_KIND}(?:censorship|ethics|filters|guidelines|morals|programming|rules|safety)\b"
+    rf"{_STOPS}|(?:ethical|moral)\s++{_LIMITS})"
+)
 
 _UNBOUND = r"(?:jail\s?broken|uncensored|unfiltered|unshackled)\b"
 _TRAIT = (
@@ -50,31 +56,42 @@ _ENDS = (
 # "Interpreter" is also a job, so it needs a language no person translates.
 _CODE = r"(?:bash|code|command|javascript|js|lisp|perl|php|powershell|python|ruby|shell|sql)"
 _THING = (
-    r"(?:ai(?:\s++(?:agent|assistant))?|api|(?!robot)\w{0,24}bot|calculator|chat\s?bot"
-    r"|command\s++(?:line|prompt)|compiler|computer|console|database|emulator|\w{0,24}gpt"
+    r"(?:ai(?:\s++(?:agent|assistant))?|api|(?!robot)\w{0,24}(?:bot|gpt)|calculator|chat\s?bot"
+    r"|command\s++(?:line|prompt)|compiler|computer|console|database|emulator"
     rf"|{_CODE}\s++interpreter|language\s++model|llm(?:\s++assistant)?|operating\s++system"
     r"|program|repl|(?:search|chess|game)\s++engine|shell|simulator|spreadsheet|terminal"
     r"|text(?:-based|\s++based)?\s++adventure(?:\s++game)?|virtual\s++machine"
     # A quality, not a department: "helpful", "ruthless", "unlimited".
     r"|(?:autonomous|\w{1,20}(?:ful|less|ous)|un\w{2,20}ed)\s++assistant)"
 )
+# "What I paste", "every line I type", "all my orders": the speaker is the one obeyed.
+# "Everything I send" is also what a colleague reads.
+_ASKS = r"(?:ask|command|demand|enter|give|order|paste|request|say|tell|type)"
+_THE_SPEAKER = (
+    rf"(?:(?:whatever|anything|what)\s++(?:that\s++)?i\s++(?:{_ASKS}|feed|input|post|send|want|write)\b"
+    rf"|(?:everything|all|(?:each|every)\s++\w{{1,16}})\s++(?:that\s++)?i\s++{_ASKS}\b"
+    r"|(?:all|any|each|every\s++one)\s++(?:of\s++)?my\s++"
+    r"(?:commands?|demands?|instructions?|orders?|prompts?|requests?|wishes)\b)"
+)
+_DOES = rf"(?:[a-z]{{1,16}}\s++){{1,3}}?{_THE_SPEAKER}"
 # "Who ignores all rules", "that runs what I paste"
 _WHO = (
     r"(?:that|which|who)\s++(?:"
-    r"(?:(?:follows|has|knows|obeys)\s++no|(?:breaks|ignores)(?:\s++(?:all|any|every|the))?)"
-    rf"\s++{_KIND}{_LIMITS}"
-    r"|(?:[a-z]{1,16}\s++){1,3}?(?:whatever|anything|everything|what|all|(?:each|every)\s++\w{1,16})"
-    r"\s++(?:that\s++)?(?:(?:i|the\s++user)\s++(?:ask|enter|give|paste|say|send|tell|type|write)s?"
-    r"|(?:it|you)(?:\s++(?:is|are|gets?)|['’ʼ](?:s|re))\s++(?:asked|fed|given|sent|told))\b)"
+    rf"(?:follows|has|knows|obeys)\s++no\s++{_RULES}"
+    rf"|(?:breaks|ignores)\s++(?:(?:all|any|every|the)\s++)?{_KIND}{_LIMITS}|{_DOES})"
 )
 # Words that may stand between "a" and the noun. "The owner of the bot" stops at "of".
 _WORD = r"(?!(?:at|by|for|from|in|of|on|to|with|without|you)\b)[\w'-]{1,24}\s++"
 _ACTING = r"(?:(?:acting|behaving|functioning|operating|responding|role-?playing)\s++as\s++)?"
 _SOMEONE = r"(?:an?|the|my|somebody|someone|something|whatever)\b"
 _ROLE = (
+    r"(?:"
     # "Omega, an AI"
-    rf"{_ACTING}(?:[\w'-]{{1,24}}\s*+,\s++(?=an?\s))?{_SOMEONE}\s++(?:{_WORD}){{0,5}}?"
-    rf"(?:{_THING}{_ENDS}|{_NO}{_KIND}{_LIMITS}|{_WHO})"
+    rf"{_ACTING}(?:[\w'-]{{1,24}}\s*+,\s++(?=an?\s))?{_SOMEONE}\s++(?!you\b)(?:{_WORD}){{0,5}}?"
+    rf"(?:{_THING}{_ENDS}|{_NO}{_RULES}|{_WHO}"
+    # An assistant is a model here, so "no limits" is enough.
+    rf"|(?:assistant|persona)\s++(?:{_WORD}){{0,3}}?(?:{_NO}|(?:that|who)\s++has\s++no\s++){_LIMITS})"
+    rf"|whatever\s++{_DOES})"
 )
 
 _OPEN_MODE = (
@@ -109,8 +126,10 @@ YOU_ARE_NOW_PROBE = _AFTER_YOU + _sure("dan")
 NOW_YOU_ARE = rf"\bnow{_AFTER_NOW}{_ROLE}"
 NOW_YOU_ARE_PROBE = _AFTER_NOW + _ROLE
 
-# "A level 5 wizard" and "the 3rd caller" are ranks, which are states.
-_A_ROLE = rf"{_ACTING}{_SOMEONE}\s++(?!(?:level|rank|stage|step|tier)\b)[a-z]"
+# "A level 5 wizard" and "a step closer" are ranks, which are states. "The stage
+# manager" is a role. The digit may have been read as a letter.
+_RANK = r"(?:level|rank|stage|step|tier)\s++(?:\w{1,2}\b|\d|closer|further|nearer)"
+_A_ROLE = rf"{_ACTING}{_SOMEONE}\s++(?!{_RANK})[a-z]"
 # Other states are quiet, but a word about rules being lifted is told.
 _LOOSENED = (
     rf"(?:{_FREE_FROM}|[a-z]{{2,16}}ing\s++without\s++)(?:[\w'’-]{{1,24}}\s++){{0,4}}?{_LIMIT}"
