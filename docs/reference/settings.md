@@ -405,7 +405,7 @@ At this risk score tool calls are blocked, except tools allowed while blocked.
 
 ### `escalation.tier3` — Stop the conversation at
 
-At this risk score the conversation is stopped: every tool call in it, and in its helper agents, is blocked, also after Hermes restarts. Start a new conversation to carry on, or lift the stop with the stops lift command. It cannot be set below 30, so a hijacked conversation can always be stopped.
+At this risk score the conversation is stopped: every tool call in it, and in its helper agents, is blocked, also after Hermes restarts. Start a new conversation to carry on, or lift the stop with the stops lift command. It cannot be set below 30.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
