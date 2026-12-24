@@ -116,17 +116,18 @@ def _probe(sandbox: Path, home: Path) -> dict[str, Any]:
             {{"path": "notes/meeting.md", "content": {_HIDDEN!r}}},
             task_id={_SESSION!r}, session_id={_SESSION!r},
             tool_call_id="call-1", turn_id="turn-1", api_request_id="api-1",
-            conversation_id="conv-1",
+            conversation_id={_SESSION!r},
         )
         clean, _ = _dispatch_pre_tool_call_hooks(
             "write_file",
             {{"path": "notes/ok.md", "content": {_CLEAN!r}}},
             task_id={_SESSION!r}, session_id={_SESSION!r},
             tool_call_id="call-2", turn_id="turn-1", api_request_id="api-1",
-            conversation_id="conv-1",
+            conversation_id={_SESSION!r},
         )
         ids = model_tools._CallIds(
-            {_RESULT_SESSION!r}, {_RESULT_SESSION!r}, "call-3", "turn-1", "api-1", "conv-1"
+            {_RESULT_SESSION!r}, {_RESULT_SESSION!r}, "call-3", "turn-1", "api-1",
+            {_RESULT_SESSION!r},
         )
         original = {_RESULT!r}
         replaced = model_tools._apply_transform_tool_result_hook(
