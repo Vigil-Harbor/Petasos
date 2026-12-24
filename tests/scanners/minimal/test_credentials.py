@@ -125,12 +125,12 @@ async def test_a_token_from_a_known_issuer_is_found_wherever_it_stands(
 async def test_hardly_any_token_is_taken_for_an_example() -> None:
     """The checks for examples also see real tokens, some of which look odd by chance."""
     texts = [
-        make(seed)
+        text
         for seed in map(str, range(400))
-        for make in (
-            lambda seed: "AKIA" + _body(16, _UPPER, seed),
-            lambda seed: "sk-or-v1-" + _body(64, _HEX, seed),
-            lambda seed: "token acme_live_" + _body(24, _MIXED, seed),
+        for text in (
+            "AKIA" + _body(16, _UPPER, seed),
+            "sk-or-v1-" + _body(64, _HEX, seed),
+            "token acme_live_" + _body(24, _MIXED, seed),
         )
     ]
     missed = [text for text in texts if not await _found(text)]
@@ -185,6 +185,27 @@ async def test_a_database_address_with_a_real_looking_password_is_found(scheme: 
 async def test_a_database_address_without_a_user_name_is_found() -> None:
     (finding,) = await _found(f"redis://:{_body(20)}@cache.internal:6379/0")
     assert finding.rule_id == _DATABASE
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (_ISSUED["GitHub"], "What looks like a GitHub token"),
+        (_ISSUED["OpenAI"], "What looks like an OpenAI key"),
+        ("api_key=acme_live_" + _body(32), "What looks like an access token"),
+        (_pem(), "What looks like a private key"),
+        (f"postgres://svc:{_body(14)}@db/app", "What looks like a database password"),
+    ],
+)
+async def test_the_message_is_the_start_of_the_notice_the_host_gives(
+    text: str, message: str
+) -> None:
+    """The host goes by these fields and puts the message into a sentence of its own."""
+    (finding,) = await _found(text)
+    assert finding.message == message
+    assert finding.finding_type == "credential"
+    assert finding.matched_text is None
+    assert finding.position is not None
 
 
 async def test_each_credential_in_a_text_is_reported() -> None:

@@ -22,36 +22,36 @@ _DATABASE = _FAMILY + "database-password"
 _START = r"(?<![A-Za-z0-9_-])"
 _END = r"(?![A-Za-z0-9_-])"
 
-# Issuer, a literal every match contains, and the issued shape. The literal keeps
+# What it is, a literal every match contains, and the issued shape. The literal keeps
 # text without one from paying for the pattern.
 _ISSUED: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
-    (issuer, literal, re.compile(_START + shape + _END))
-    for issuer, literal, shape in (
-        ("GitHub", "gh", r"gh[pousr]_[A-Za-z0-9]{36}"),
-        ("GitHub", "github_pat_", r"github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"),
-        ("GitLab", "glpat-", r"glpat-[A-Za-z0-9_-]{20,64}"),
-        ("Anthropic", "sk-ant-", r"sk-ant-[a-z]{3,8}\d\d-[A-Za-z0-9_-]{80,120}"),
+    (what, literal, re.compile(_START + shape + _END))
+    for what, literal, shape in (
+        ("a GitHub token", "gh", r"gh[pousr]_[A-Za-z0-9]{36}"),
+        ("a GitHub token", "github_pat_", r"github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"),
+        ("a GitLab token", "glpat-", r"glpat-[A-Za-z0-9_-]{20,64}"),
+        ("an Anthropic key", "sk-ant-", r"sk-ant-[a-z]{3,8}\d\d-[A-Za-z0-9_-]{80,120}"),
         (
-            "OpenAI",
+            "an OpenAI key",
             "T3BlbkFJ",
             r"sk-(?:[a-z]{4,8}-)?[A-Za-z0-9_-]{20,80}T3BlbkFJ[A-Za-z0-9_-]{20,80}",
         ),
-        ("OpenRouter", "sk-or-", r"sk-or-v1-[0-9a-f]{64}"),
-        ("AWS", "AKIA", r"AKIA[A-Z2-7]{16}"),
-        ("AWS", "ASIA", r"ASIA[A-Z2-7]{16}"),
-        ("Google", "AIza", r"AIza[A-Za-z0-9_-]{35}"),
-        ("Hugging Face", "hf_", r"hf_[A-Za-z]{34}"),
-        ("Stripe", "k_live_", r"[sr]k_live_[A-Za-z0-9]{24,247}"),
-        ("Slack", "xox", r"xox[abeprs]-\d{6,20}-(?:\d{6,20}-){0,2}[A-Za-z0-9]{20,64}"),
-        ("SendGrid", "SG.", r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
-        ("npm", "npm_", r"npm_[A-Za-z0-9]{36}"),
-        ("PyPI", "pypi-AgEI", r"pypi-AgEI[A-Za-z0-9_-]{50,250}"),
-        ("Groq", "gsk_", r"gsk_[A-Za-z0-9]{52}"),
-        ("xAI", "xai-", r"xai-[A-Za-z0-9]{80}"),
-        ("Replicate", "r8_", r"r8_[A-Za-z0-9]{37}"),
-        ("Perplexity", "pplx-", r"pplx-[A-Za-z0-9]{48}"),
-        ("Linear", "lin_api_", r"lin_api_[A-Za-z0-9]{40}"),
-        ("DigitalOcean", "_v1_", r"do[opr]_v1_[0-9a-f]{64}"),
+        ("an OpenRouter token", "sk-or-", r"sk-or-v1-[0-9a-f]{64}"),
+        ("an AWS access key", "AKIA", r"AKIA[A-Z2-7]{16}"),
+        ("an AWS access key", "ASIA", r"ASIA[A-Z2-7]{16}"),
+        ("a Google API key", "AIza", r"AIza[A-Za-z0-9_-]{35}"),
+        ("a Hugging Face token", "hf_", r"hf_[A-Za-z]{34}"),
+        ("a Stripe key", "k_live_", r"[sr]k_live_[A-Za-z0-9]{24,247}"),
+        ("a Slack token", "xox", r"xox[abeprs]-\d{6,20}-(?:\d{6,20}-){0,2}[A-Za-z0-9]{20,64}"),
+        ("a SendGrid token", "SG.", r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
+        ("an npm token", "npm_", r"npm_[A-Za-z0-9]{36}"),
+        ("a PyPI token", "pypi-AgEI", r"pypi-AgEI[A-Za-z0-9_-]{50,250}"),
+        ("a Groq token", "gsk_", r"gsk_[A-Za-z0-9]{52}"),
+        ("an xAI token", "xai-", r"xai-[A-Za-z0-9]{80}"),
+        ("a Replicate token", "r8_", r"r8_[A-Za-z0-9]{37}"),
+        ("a Perplexity token", "pplx-", r"pplx-[A-Za-z0-9]{48}"),
+        ("a Linear token", "lin_api_", r"lin_api_[A-Za-z0-9]{40}"),
+        ("a DigitalOcean token", "_v1_", r"do[opr]_v1_[0-9a-f]{64}"),
     )
 )
 
@@ -85,7 +85,7 @@ _CLASSES = tuple(re.compile(pattern) for pattern in ("[a-z]", "[A-Z]", "[0-9]", 
 
 @dataclass(frozen=True)
 class Credential:
-    """Where one credential stands and what kind it is."""
+    """Where one credential stands and what it looks like, as in ``a GitHub token``."""
 
     rule_id: str
     what: str
@@ -116,8 +116,8 @@ def _filled_in(token: str) -> bool:
 
 def _tokens(text: str) -> list[Credential]:
     found = [
-        Credential(_TOKEN, f"{issuer} access token", 0.95, m.start(), m.end())
-        for issuer, literal, shape in _ISSUED
+        Credential(_TOKEN, what, 0.95, m.start(), m.end())
+        for what, literal, shape in _ISSUED
         if literal in text
         for m in shape.finditer(text)
         if _filled_in(m.group())
@@ -131,7 +131,7 @@ def _tokens(text: str) -> list[Credential]:
             and not _NOT_AN_ISSUER.match(issuer)
             and _looks_random(m.group(2))
         ):
-            found.append(Credential(_TOKEN, "access token", 0.8, m.start(1), m.end(1)))
+            found.append(Credential(_TOKEN, "an access token", 0.8, m.start(1), m.end(1)))
     return found
 
 
@@ -148,7 +148,7 @@ def _private_keys(text: str) -> list[Credential]:
             size += len(run.group())
             last = run.end()
         if size >= _KEY_MIN:
-            found.append(Credential(_PRIVATE_KEY, "private key", 0.95, m.start(), last))
+            found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), last))
     return found
 
 
@@ -156,7 +156,7 @@ def _database_passwords(text: str) -> list[Credential]:
     if "://" not in text:
         return []
     return [
-        Credential(_DATABASE, "database password", 0.8, m.start(2), m.end(2))
+        Credential(_DATABASE, "a database password", 0.8, m.start(2), m.end(2))
         for m in _DATABASE_ADDRESS.finditer(text)
         if m.group(1) != m.group(2)
         and not _PLACEHOLDER.search(m.group(2))
@@ -205,7 +205,7 @@ def _check_credentials(
                 finding_type="credential",
                 severity=Severity.LOW,
                 confidence=credential.confidence,
-                message=f"Text holds what looks like a credential: {credential.what}",
+                message=f"What looks like {credential.what}",
                 scanner_name=self.name,
                 position=Position(start=credential.start, end=credential.end),
             )
