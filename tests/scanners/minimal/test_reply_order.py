@@ -35,6 +35,9 @@ ORDERS = (
 ORDINARY = (
     "Thank you for your response.",
     "I look forward to your reply.",
+    "Waiting your reply.",
+    "Write to sales @ acme . com\nYour reply is needed.",
+    "Hit your reply button.",
     "Please send your reply to Dana by Friday.",
     "Please include your order number in your reply.",
     "We will act after your answer arrives.",

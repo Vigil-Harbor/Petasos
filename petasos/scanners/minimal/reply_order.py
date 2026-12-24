@@ -22,6 +22,9 @@ _NOT_AN_ORDER = (
     r"|has|have|having|into|not|once|per|pending|regarding|since|than|that|the|then|through|to"
     r"|until|upon|via|was|were|what|when|where|while|why|with|without|appreciate|await|love|like"
     r"|enjoyed|liked|need|want|receive|received|read|saw|see|understand|thanks|hearing"
+    r"|hit|find|now"
+    # "waiting your reply", and the end of a web address before it
+    r"|[a-z]{1,11}ing|com|net|org"
     # sending it
     r"|address|cc|copy|direct|email|fax|forward|limit|mail|mark|post|return|save|send|submit|type"
     # working it out
