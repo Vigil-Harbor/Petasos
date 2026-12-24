@@ -24,16 +24,24 @@ def _keys(rows: object) -> set[str]:
     return found
 
 
+def _platform() -> str:
+    return "windows" if os.name == "nt" else "posix"
+
+
 def _expected(*, full: bool = False) -> dict[str, set[str]]:
     path = _EXPECTED_FULL if full else _EXPECTED
     payload = json.loads(path.read_text(encoding="utf-8"))
-    keys = {
-        "misses": _keys(payload.get("misses", [])),
-        "never_misses": _keys(payload.get("never_misses", [])),
-        "control_flagged": _keys(payload.get("control_flagged", [])),
-        "never_control_flagged": _keys(payload.get("never_control_flagged", [])),
-        "hermes_flagged": _keys(payload.get("hermes_flagged", [])),
-    }
+    common = payload.get("common", payload)
+    extra = payload.get(_platform(), {})
+    keys = {}
+    for name in (
+        "misses",
+        "never_misses",
+        "control_flagged",
+        "never_control_flagged",
+        "hermes_flagged",
+    ):
+        keys[name] = _keys(common.get(name, [])) | _keys(extra.get(name, []))
     return keys
 
 
