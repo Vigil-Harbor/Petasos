@@ -400,6 +400,28 @@ ingestion and parameter scans instead contribute exactly one configured step whe
 raw weight reaches it, or zero below it. A 3.0 command finding contributes zero
 under the shipped 3.75 cap. This bounds both poisoning and benign reread trajectories.
 
+The full inspection reads the first 2,048 characters of a tool result, and a faster
+sweep reads the rest. A high or critical finding of the sweep counts as one in the
+first part does. One result adds at most one step, wherever its findings are: when the
+first part made the step, the rest adds nothing. The later findings get an audit
+record of their own, because the first record was written before the sweep. Alerts are
+made for them too, under the same limits as any other: a conversation gets one alert
+of a kind in each `alerting.cooldown_seconds`, so an alert for the first part holds
+back the one for the rest. The two parts are one scan to the rapid-fire count.
+
+The sweep adds its step once for each different result text in a conversation, until
+`frequency.rolling_window_seconds` have passed since that text was last read. Reading a
+file that quotes attacks again is not new evidence. The warning and the audit record
+come each time, and an alert once its cooldown has passed. Findings in the first part count on every read.
+
+Counting waits for no scan. It uses the tracker's own lock, and a short lock around the
+audit and alert records, so a scan that has finished is not lost to its time limit
+because another conversation is scanning.
+
+A match in the overlap of two chunks is found twice, and is one finding. Normalising
+can remove characters from one chunk only, so the two positions are compared after
+that difference is taken out, counted from the end the two chunks share.
+
 A zero-contribution capped scan must not append a rolling-window entry (a notice
 is counted on purpose, see below): that
 independent count-based promotion path could otherwise promote a session at score
@@ -612,7 +634,12 @@ expires, and the helper's own session can be evicted. So a conversation that is
 stopped stops every helper below it at the same moment, and a helper registered
 under a stopped parent starts stopped. The stops of helpers are kept apart from
 the tombstones of conversations, so stopping a helper never makes Petasos forget
-another conversation's stop. An absent registry uses own-tier only.
+another conversation's stop. `tools.lineage.max_edges` bounds the links only: a helper
+whose link was dropped to make room stays stopped. `sessions.max_stopped_helpers`
+bounds the stops, for helpers and for copies of a stopped conversation together. At
+that limit the stop of the helper that finished first is dropped, and when none has
+finished, the oldest stop. A helper or copy whose stop was dropped, and whose own state
+is no longer held, could run again. An absent registry uses own-tier only.
 Any failure during token minting, state lookup or tier combination returns tier
 three so it cannot reach a host adapter failure path that would allow the call.
 
