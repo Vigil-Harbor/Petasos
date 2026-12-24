@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from petasos.cli import main
 from petasos.config.layers import resolve
 from petasos.hermes import semgrep_host
+from petasos.hermes.scanners_cmd import change_scanner
 from petasos.hermes.wheel import wheel_filename
 
 if TYPE_CHECKING:
@@ -401,6 +403,90 @@ def test_the_setup_process_answers_the_first_ctrl_c(
     before = signal.getsignal(signal.SIGINT)
     assert prepare_in_runtime(tmp_path, spec).state == ("check_stopped", "stopped")[presses - 1]
     assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_a_second_scanner_change_waits_for_the_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both would put the list back as they found it, and the second found it changed."""
+    project = _project(tmp_path)
+    before = project.read_bytes()
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(tmp_path / "models"))
+    seen: list[tuple[int, str]] = []
+
+    def rebuild() -> tuple[bool, str]:
+        changed = project.read_bytes()
+        seen.append(change_scanner(tmp_path, "presidio", present=True)[::-1])
+        assert project.read_bytes() == changed
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.load_module", lambda name: object())
+    assert _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)[0] == 2
+    ((code, out),) = seen
+    assert code == 2
+    assert "Another scanner is being added or removed" in out
+    assert project.read_bytes() == before
+
+
+def test_a_scanner_can_change_where_no_lock_file_can_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, "petasos[presidio]==0.4.0")
+    (tmp_path / "a-file").write_bytes(b"")
+    monkeypatch.setenv("PETASOS_MODEL_DIR", str(tmp_path / "a-file"))
+    _run(["scanner", "remove", "presidio", "--home", str(tmp_path)], capsys)
+    assert "presidio" not in project.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_mirror_is_not_told_to_store_a_token_it_never_gets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stored: bool,
+) -> None:
+    project = _project(tmp_path)
+    before = project.read_bytes()
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.setenv("HF_ENDPOINT", "https://mirror.example")
+    monkeypatch.setattr("petasos.hermes.scanner_setup.terminal_attached", lambda: False)
+    monkeypatch.setattr(
+        "petasos.hermes.scanner_setup.profile_secrets",
+        lambda home: {"HF_TOKEN": "synthetic"} if stored else {},
+    )
+    code, out = _run(["scanner", "add", "prompt_guard", "--home", str(tmp_path)], capsys)
+    assert code == 2
+    assert project.read_bytes() == before
+    assert "unset HF_ENDPOINT" in out
+    assert "https://mirror.example" in out
+    assert "Then set Hermes's" not in out
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_damaged_prompt_guard_file_needs_the_token_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool
+) -> None:
+    from petasos.hermes.scanner_setup import before_packages
+    from petasos.scanners import prompt_guard
+    from petasos.scanners.model_check import ModelFile
+    from petasos.scanners.registry import spec_for
+
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    for name in ("HF_HUB_CACHE", "HF_ENDPOINT"):
+        monkeypatch.delenv(name, raising=False)
+    files = (ModelFile("config.json", 2, hashlib.sha256(b"{}").hexdigest()),)
+    monkeypatch.setattr(prompt_guard, "MODEL_FILES", files)
+    monkeypatch.setattr("petasos.hermes.scanner_setup.terminal_attached", lambda: False)
+    monkeypatch.setattr("petasos.hermes.scanner_setup.profile_secrets", lambda home: {})
+    snapshot = tmp_path / prompt_guard._snapshot_dir()
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").write_bytes(b"[]" if damaged else b"{}")
+    spec = spec_for("prompt_guard")
+    assert spec is not None
+    found = before_packages(tmp_path, spec)
+    assert (found is not None and found.state == "needs_token") is damaged
 
 
 @pytest.mark.parametrize("terminal", [False, True])

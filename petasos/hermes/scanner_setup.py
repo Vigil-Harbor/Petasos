@@ -17,6 +17,7 @@ from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import secret_value
 from petasos.scanners.credentials import HF_TOKEN_ENV, HUB_TOKEN_ENV
+from petasos.scanners.model_check import file_matches
 from petasos.scanners.prepare import PrepareResult, terminal_attached
 
 _HUB = "https://huggingface.co"
@@ -43,6 +44,14 @@ def host_registry(registry: tuple[ScannerSpec, ...]) -> tuple[ScannerSpec, ...]:
     return tuple(bind(spec) for spec in registry)
 
 
+def _withheld(endpoint: str, retry: str) -> str:
+    return (
+        f"Petasos does not send Hermes's {HF_TOKEN_ENV} to HF_ENDPOINT "
+        f"({ascii(endpoint)[1:-1]}), which is not Hugging Face; unset HF_ENDPOINT, or run "
+        f"{retry} in a terminal and enter a token for that address."
+    )
+
+
 def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
     """What stops a setup that cannot finish, asked before anything is installed.
 
@@ -53,14 +62,22 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
     if spec.id != "prompt_guard":
         return None
     from petasos.scanners import prompt_guard
-    from petasos.scanners.prompt_guard_model import MODEL_PAGE, TOKEN_PAGE
+    from petasos.scanners.prompt_guard_model import MODEL_PAGE, TOKEN_PAGE, snapshot_directory
 
     endpoint = os.environ.get("HF_ENDPOINT", "").strip().rstrip("/")
-    if prompt_guard._snapshot_complete():
-        return None
+    try:
+        # The files and not just their names: a damaged one has to be downloaded.
+        folder = snapshot_directory()
+        if all(file_matches(folder / file.name, file) for file in prompt_guard.MODEL_FILES):
+            return None
+    except OSError:
+        pass
     secrets = profile_secrets(home)
     # Unknown is not absent: the setup itself then says what it needs.
-    if secrets is None or (endpoint in ("", _HUB) and secret_value(secrets, HF_TOKEN_ENV)):
+    if secrets is None:
+        return None
+    stored = secret_value(secrets, HF_TOKEN_ENV) is not None
+    if stored and endpoint in ("", _HUB):
         return None
     needs = (
         "PromptGuard's model needs a Hugging Face read token from an account that Meta has "
@@ -76,6 +93,12 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
         )
         return None
     retry = command(f"scanner add {spec.id}", home=home)
+    if endpoint not in ("", _HUB):
+        # Setting HF_TOKEN would not help: it is never sent anywhere else.
+        return PrepareResult(
+            "needs_token",
+            f"PromptGuard was not added, and nothing was changed. {_withheld(endpoint, retry)}",
+        )
     return PrepareResult(
         "needs_token",
         f"PromptGuard was not added, and nothing was changed. {needs} Then set Hermes's "
@@ -172,12 +195,7 @@ def prepare_in_runtime(
             and result.returncode == (0 if state == "ready" else 2)
         ):
             if withheld and state == "needs_token":
-                sentence = (
-                    f"Petasos did not send Hermes's {HF_TOKEN_ENV} to HF_ENDPOINT "
-                    f"({ascii(endpoint)[1:-1]}), which is not Hugging Face; unset "
-                    f"HF_ENDPOINT, or run {retry} in a terminal and enter a token for "
-                    "that address."
-                )
+                sentence = _withheld(endpoint, retry)
             return PrepareResult(state, sentence)
     except KeyboardInterrupt:
         # Stopped before the child answered, so whether the model is there is unknown.

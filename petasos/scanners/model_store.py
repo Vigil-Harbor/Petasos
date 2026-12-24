@@ -104,6 +104,22 @@ def model_lock(path: Path, *, timeout: float = 30) -> Iterator[None]:
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+class NoRoom(OSError):
+    """The disk cannot hold what setup is about to write."""
+
+    def __init__(self, needed: int, free: int) -> None:
+        super().__init__(errno.ENOSPC, "not enough disk space")
+        self.needed = needed
+        self.free = free
+
+
+def require_room(needed: int, folder: Path) -> None:
+    """Raise ``NoRoom`` unless ``folder``'s disk has ``needed`` bytes free."""
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise NoRoom(needed, free)
+
+
 class InsecureDownload(ValueError):
     """The download, or a redirect of it, is not HTTPS."""
 
@@ -244,6 +260,10 @@ def unpack_model(
             infos = wheel.infolist()
             if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACK_BYTES:
                 raise UnsafeArchive("archive exceeds extraction limits")
+            # Asked again here: a retry that kept the archive skips the download,
+            # and the check before it. Small files take more than their size.
+            unpacked = sum(i.file_size for i in infos if i.filename.startswith(prefix))
+            require_room(unpacked * 11 // 10, stage)
             seen: set[str] = set()
             for info in infos:
                 name = info.filename
