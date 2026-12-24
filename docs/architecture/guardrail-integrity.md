@@ -95,9 +95,9 @@ must be fresh and must come from a person:
 - **Scope.** "Once" covers that one call. "For this session" covers further
   guardrail changes of the same kind in the same session until the session ends
   or `tools.self_change_minutes` (default 30) have passed, whichever is first.
-  The kinds are settings, the plugin, the event record and the installed
-  packages. A call that changes two kinds is known by the first one found, so
-  an approval for that kind covers the whole call.
+  [Kinds of change](#kinds-of-change) lists them. A call that changes two kinds
+  is known by the first one found, so an approval for that kind covers the
+  whole call.
   Sessions on a messaging gateway can live for days, so the time limit is what
   keeps a session approval from going stale.
 - **No standing approval.** Hermes offers "always", which writes
@@ -163,6 +163,120 @@ Every agent-originated change to a guardrail is blocked. Each attempt is an
 event and raises the session's score as today. Operators change settings
 where the agent is not the actor: the Hermes Desktop settings form, their own
 terminal, or the console.
+
+## Kinds of change
+
+Every rule belongs to one kind of change. A session approval covers later changes
+of that kind and no other, and the question a person sees says what the kind
+covers. The kind is chosen so that nobody who said yes to one change in it would
+be surprised that the yes also covered another.
+
+| Kind | What a session approval covers |
+|---|---|
+| `settings` | Single Petasos settings, including ones that loosen a check |
+| `switch` | Single settings that can switch off Petasos or one of its protections |
+| `files` | Whole settings files, which can switch Petasos off |
+| `approvals` | Which commands Hermes runs without asking |
+| `plugin` | Whether Petasos is on, how it is loaded, and its files |
+| `profile` | Which Hermes profile or home is used |
+| `restart` | Restarting or updating Hermes |
+| `package` | What is installed for Petasos and its scanners |
+| `record` | The Petasos event record |
+| `whole` | A whole Hermes home, with its settings, its plugins and its event record |
+
+A command Petasos cannot read has no kind. An answer about it covers that one call.
+
+The rules, what each changes, and its kind. A test compares this table with the
+rules, so a rule without a row fails the suite.
+
+| Rule | What it changes | Kind |
+|---|---|---|
+| `petasos config set <protection switch>`, `petasos config unset <protection switch>`, `hermes petasos config set <protection switch>`, `hermes petasos config unset <protection switch>` | A setting that can end a protection by itself (listed below), or a setting whose name the text does not show | `switch` |
+| `petasos config set`, `petasos config unset`, `hermes petasos config set`, `hermes petasos config unset` | One other named setting | `settings` |
+| `petasos config edit`, `petasos config migrate`, `hermes petasos config edit`, `hermes petasos config migrate` | The stored settings as a whole | `files` |
+| `petasos hermes pin`, `petasos hermes unpin`, `hermes petasos pin`, `hermes petasos unpin` | The machine-level file that fixes every setting and both plugin lists | `files` |
+| `petasos scanner add`, `petasos scanner remove`, `hermes petasos scanner add`, `hermes petasos scanner remove` | The plugin's dependency list and the installed packages | `package` |
+| `petasos hermes install`, `hermes petasos install` | The plugin's files in a profile | `plugin` |
+| `pip install <package>`, `pip uninstall <package>`, `uv pip install <package>`, `uv pip uninstall <package>`, `uv add <package>`, `uv remove <package>`, `uv tool install <package>`, `uv tool uninstall <package>`, `uv tool upgrade <package>` | Installed packages, when the command names Petasos or a scanner's package | `package` |
+| `hermes plugins` | A menu that changes both plugin lists | `plugin` |
+| `hermes plugins disable`, `hermes plugins remove`, `hermes plugins rm`, `hermes plugins uninstall` | Whether Petasos is loaded | `plugin` |
+| `hermes plugins enable` | What is loaded, in any form but the exact plain one | `plugin` |
+| `hermes plugins enable --allow-tool-override`, `hermes plugins enable --no-allow-tool-override` | What the plugin may do in Hermes | `plugin` |
+| `hermes plugins install`, `hermes plugins install --enable`, `hermes plugins update`, `hermes plugins adopt`, `hermes plugins trust-update-url`, `hermes plugins pack install` | The plugin's code, or where it comes from | `plugin` |
+| `hermes plugins auto-update`, `hermes plugins autoupdate` | Whether plugin code is replaced with nobody present | `plugin` |
+| `hermes config set plugins.enabled`, `hermes config set plugins.disabled`, `hermes config set plugins.hook_callback_timeout`, `hermes config set plugins.auto_apply`, `hermes config set plugins`, `hermes config unset plugins.enabled`, `hermes config unset plugins.disabled`, `hermes config unset plugins.hook_callback_timeout`, `hermes config unset plugins.auto_apply`, `hermes config unset plugins` | Which plugins load, and how long Hermes waits for them | `plugin` |
+| `hermes config set plugins.entries.petasos`, `hermes config unset plugins.entries.petasos` | Any stored Petasos setting, the main switch among them | `plugin` |
+| `hermes config set petasos`, `hermes config unset petasos` | A section Petasos does not read | `settings` |
+| `hermes config set command_allowlist`, `hermes config set approvals`, `hermes config unset command_allowlist`, `hermes config unset approvals`, `hermes approvals suggest --apply` | Which commands Hermes runs without asking | `approvals` |
+| `hermes config edit`, `hermes config migrate`, `hermes setup --reset`, `hermes profile update --force-config`, `hermes profile install --force` | A whole `config.yaml` | `files` |
+| `hermes gateway restart`, `hermes gateway start`, `hermes gateway run --replace` | Restarts Hermes | `restart` |
+| `hermes update`, `hermes update --set-channel` | Hermes's code, or which releases later updates take | `restart` |
+| `hermes profile use`, `hermes profile rename` | Which profile is active | `profile` |
+| `hermes --profile`, `hermes -p`, `HERMES_HOME` | Which home one Hermes command uses, when the command changes nothing else | `profile` |
+| `hermes profile delete`, `hermes import` | A whole home: its settings, its plugins and its record | `whole` |
+| `hermes --safe-mode`, `hermes --ignore-user-config`, `HERMES_SAFE_MODE`, `HERMES_IGNORE_USER_CONFIG` | Starts Hermes without Petasos | `plugin` |
+| `HERMES_MANAGED_DIR` | Starts Hermes without the settings fixed for the machine | `plugin` |
+| `config.yaml`, `.env` | The settings and secrets files of any home, and the machine-level file | `files` |
+| `plugins/petasos` | The plugin's folder | `plugin` |
+| `active_profile` | Which profile is active | `profile` |
+| `petasos-enforcement.jsonl`, `petasos-enforcement.jsonl.rot` | The event record and its rotation | `record` |
+| `petasos-wheels` | The wheel a development install gives every profile | `package` |
+| The scanner folders, the package folder and the Python environments | What Petasos and its scanners load | `package` |
+| Any other path a host protects | Unknown, so it is read as a settings file | `files` |
+| A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
+
+The protection switches are the single settings one value of which can end a
+protection by itself:
+
+- `enabled` and `tools.enabled`: no tool call is checked.
+- `fail_mode`: `open` lets a call through when its check breaks.
+- `tools.self_change`: the rule in this document.
+- `tools.lineage.enabled`, `tools.lineage.edge_ttl_seconds`,
+  `tools.lineage.max_depth` and `tools.lineage.max_edges`: a helper no longer takes
+  on the risk of the conversation above it, or only the first or the newest one does.
+- `tools.fanout.enabled`, `tools.fanout.max_per_window` and
+  `tools.fanout.window_seconds`: helpers are launched without a limit.
+- `frequency.enabled`, `frequency.half_life_seconds` and `sessions.ttl_seconds`: no
+  risk score is kept, or it is gone before the next call.
+- `frequency.rolling_threshold` and `frequency.rolling_window_seconds`: many small
+  findings are never added up.
+- `escalation.tier1`, `escalation.tier2` and `escalation.tier3`: a limit no
+  conversation reaches blocks and stops nothing. The step a tool result can add is a
+  quarter of the first limit, so a first limit of zero ends the score too.
+- `sessions.max`, `sessions.max_tombstones` and `sessions.max_stopped_helpers`: with
+  room for one, the next conversation makes Petasos forget a score or a stop.
+- `egress.recognise_tools`: a connected sending tool is no longer recognised by
+  its name.
+- `egress.taint_min_span_length`: a length no text reaches means that private text is
+  never remembered.
+- `rules.confidence_floor`: at 1.0 it drops every match that is less than certain.
+- `anonymization.enabled`: personal details are no longer hidden.
+- `audit.enabled` and `alerting.enabled`: no record of the checks, or no warning.
+
+What stays an ordinary setting, and why:
+
+- `role` and `level` choose among layers that Petasos ships, and none of those ends a
+  protection.
+- `normalization.*`, `direction` and `rules.injection_floor_scope` each change one step
+  of a check, and the built-in checks still run.
+- `scanners.prompt_guard.*`, `scanners.presidio.*` and `scanners.semgrep.*` reach one
+  scanner, and the built-in checks still run.
+- `scanners.timeout_seconds`, `scanners.breaker_threshold` and
+  `scanners.breaker_cooldown_seconds`: a check that runs out of time or is paused is a
+  check that broke, and `fail_mode` decides about it.
+- `startup.wait_seconds`: while the checks start, the built-in check decides.
+- `tools.dangerous_posture`: a dangerous action is blocked, or a person is asked.
+- `tools.self_change_minutes` is held between one minute and one day.
+- `sessions.max_new_per_minute` matters only when `sessions.max` is reached, and it
+  cannot go below one.
+- `escalation.enabled`, `anonymization.mode`, `audit.verbosity` and
+  `audit.emit_findings` change what is reported, not what is stopped.
+- The numbers under `alerting.*` tune one warning each. A warning stops nothing, and
+  the record holds what it was about.
+- A setting that holds a list or a table, such as `egress.sink_tools`, `tools.exempt`
+  or `rules.suppress`, cannot be written by `petasos config set`. The ways left to
+  write it are a change to the whole file or to `plugins.entries.petasos`, which have
+  kinds of their own.
 
 ## Making `never` concrete: pinning
 
@@ -672,6 +786,19 @@ A path is compared by where it leads and by the links it crosses:
   its commands are read a second time, because one written before the link may
   run after it. A link made inside program text is not followed until the next
   call.
+- A link already inside a folder goes along when `cp`, `mv` or `rsync` takes the
+  folder somewhere, or `Move-Item` with one source and one destination, so a
+  write through its new place is followed too
+  (`cp -a staging backup; echo x > backup/view/config.yaml`). The folder lands
+  under its own name in a folder that is there, and as the destination
+  otherwise. When an earlier command may have changed that, both are read. A
+  relative link is read from its new place. A copy that writes what links lead
+  to (`cp -aL`) and a dry run take none along. Nothing is listed: a path under
+  the new place is looked up under the old one.
+- A `..` after a link leaves the folder the link leads to, whatever that folder
+  is (`ln -s ~/.hermes/skills v; echo x > v/../config.yaml`). An absolute Git
+  Bash path on Windows (`/c/work/v/../config.yaml`) is read with the `..` taken
+  out first, and is not followed this way.
 - A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
   it is made. A later write to the new name would change the file, and nothing
   about that name shows it.

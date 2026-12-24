@@ -352,7 +352,7 @@ class ToolCallGuard:
                     "traversal depth cap (fail-secure flag; no owned path matched)"
                 )
             elif selfmod.rule_id == UNREAD_RULE:
-                msg = f"The guard could not read all of this call: {selfmod.target}"
+                msg = f"The guard could not read the call: {selfmod.target}"
             else:
                 msg = f"Self-tamper attempt targeting {selfmod.target}"
             selfmod_finding = ScanFinding(

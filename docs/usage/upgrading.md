@@ -76,7 +76,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
 | LLM Guard and LlamaFirewall | PromptGuard, for injection only. |
 | License keys, `PETASOS_LICENSE_KEY` | Nothing. Every feature was and is free. |
 
-Some things have no replacement: LLM Guard's toxicity, topic and secret detectors, LlamaFirewall's alignment check and CodeShield, the console's list of past refusals, and editing one profile from another profile's dashboard. The full list of console features is in [console retirement](../architecture/console-retirement.md).
+Some things have no replacement: LLM Guard's toxicity and topic detectors, LlamaFirewall's alignment check and CodeShield, the console's list of past refusals, and editing one profile from another profile's dashboard. The full list of console features is in [console retirement](../architecture/console-retirement.md).
 
 ## What behaves differently
 

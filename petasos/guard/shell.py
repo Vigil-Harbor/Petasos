@@ -61,7 +61,6 @@ from petasos.guard.shell_parse import (
 )
 from petasos.guard.surface import (
     CommandRule,
-    EnvRule,
     GuardrailHit,
     GuardrailSurface,
     library_rules,
@@ -157,7 +156,7 @@ def _rules_for(owned: _Owned, surface: GuardrailSurface) -> _Rules:
         if known is surface:
             return rules
     every = library_rules() + surface.commands
-    rules = _index(tuple(rule for rule in every if rule.kind not in owned.found), surface)
+    rules = _index(every, surface)
     owned.rules.append((surface, rules))
     return rules
 
@@ -393,7 +392,7 @@ def _quoted_hit(
                     if not work.spend_words(len(words) - index - 1):
                         return GuardrailHit("settings", _TOO_LONG)
                     for start in starts:
-                        hit = _writer_at(words, index, start, surface, rules, exempt)
+                        hit = _writer_at(words, index, start, owned, surface, rules, exempt)
                         if hit is not None:
                             return hit
     return None
@@ -441,6 +440,7 @@ def _writer_at(
     words: tuple[str, ...],
     index: int,
     start: str,
+    owned: _Owned,
     surface: GuardrailSurface,
     rules: _Rules,
     exempt: tuple[str, ...] | None,
@@ -454,7 +454,7 @@ def _writer_at(
             if name not in standing:
                 standing[name] = _readings((name, *words[index:]), surface)
             if any(_rule_matches(candidate, rule) for candidate in standing[name]):
-                return GuardrailHit(rule.kind, rule.label)
+                return owned.new(rule.kind, rule.label)
         return None
     prepared = _invocation(words[index:], surface)
     readings = _readings(prepared, surface)
@@ -462,7 +462,7 @@ def _writer_at(
         if rule.except_exact and exempt == rule.except_exact:
             continue
         if any(_rule_matches(candidate, rule) for candidate in readings):
-            return GuardrailHit(rule.kind, rule.label)
+            return owned.new(rule.kind, rule.label)
     return None
 
 
@@ -659,6 +659,7 @@ def _heredoc_hit(
 
 def _by_name(
     prepared: tuple[str, ...],
+    owned: _Owned,
     surface: GuardrailSurface,
     rules: _Rules,
     helping: bool,
@@ -666,12 +667,19 @@ def _by_name(
     *,
     known_program: bool = False,
 ) -> GuardrailHit | None:
-    """The change the program, its verbs and its flags name, with no path looked at."""
+    """The change the program, its verbs and its flags name, with no path looked at.
+
+    Which profile a command uses comes last: it says the least about what it does.
+    """
     program = _program(prepared[0])
+    chosen: GuardrailHit | None = None
     if not helping:
         for flag in surface.flags:
             if program == flag.program.casefold() and _carries(prepared, flag.flag):
-                return GuardrailHit(flag.kind, flag.label)
+                hit = owned.new(flag.kind, flag.label)
+                if hit is not None and hit.kind != "profile":
+                    return hit
+                chosen = chosen or hit
     readings = _readings(prepared, surface)
     unknown = (
         not known_program
@@ -694,8 +702,10 @@ def _by_name(
                 standing[name] = _readings((name, *prepared[1:]), surface)
             candidates = standing[name]
         if any(_rule_matches(candidate, command_rule) for candidate in candidates):
-            return GuardrailHit(command_rule.kind, command_rule.label)
-    return None
+            # The first rule that matches says what the command does. A later one
+            # that matches too (``config set`` after a protection switch) adds nothing.
+            return owned.new(command_rule.kind, command_rule.label) or chosen
+    return chosen
 
 
 def named_change(
@@ -715,7 +725,9 @@ def named_change(
         prepared = _invocation(argv, surface)
         if _program(prepared[0]) not in rules.by_program:
             continue
-        hit = _by_name(prepared, surface, rules, _asks_help(prepared), None, known_program=True)
+        hit = _by_name(
+            prepared, owned, surface, rules, _asks_help(prepared), None, known_program=True
+        )
         if hit is not None:
             return hit
     return None
@@ -790,23 +802,29 @@ def _one_command(
     prepared = _invocation(written, surface)
     program = _program(prepared[0]) if prepared else ""
     helping = program in {"hermes", "petasos"} and _asks_help(prepared)
+    # Which profile a command uses is reported only when the command changes
+    # nothing else: an approval for one must not cover ``-p work plugins disable``.
+    chosen: GuardrailHit | None = None
     if not helping:
         for name, value in (*command.assignments, *assignments):
-            hit = _env_hit(name, value, surface.env, program=program or None, exporting=False)
-            if hit is not None:
+            hit = _env_hit(name, value, owned, surface, program=program or None)
+            if hit is not None and hit.kind != "profile":
                 return hit
+            chosen = chosen or hit
     if not prepared:
-        return _mutation((), command.redirects, owned, env, cwd)
-    hit = _by_name(prepared, surface, rules, helping, plain, known_program=known_program)
-    if hit is not None:
+        return _mutation((), command.redirects, owned, env, cwd) or chosen
+    hit = _by_name(prepared, owned, surface, rules, helping, plain, known_program=known_program)
+    if hit is not None and hit.kind != "profile":
         return hit
+    chosen = chosen or hit
     if helping:
         # Nothing else that changes a guardrail runs, but a redirect still writes.
         hit = _mutation((), command.redirects, owned, env, cwd)
-        return hit or _as_written(written, program, owned, env, cwd)
-    exported = _export_hit(prepared, surface)
-    if exported is not None:
+        return hit or _as_written(written, program, owned, env, cwd) or chosen
+    exported = _export_hit(prepared, owned, surface)
+    if exported is not None and exported.kind != "profile":
         return exported
+    chosen = chosen or exported
     acted = _without_examined(prepared)
     module = _python_module(acted) if program == "python" else None
     # The word after ``-m`` is a module name, not a file.
@@ -816,6 +834,7 @@ def _one_command(
     if hit is None:
         values = [value for _name, value in (*command.assignments, *assignments)]
         hit = environment_hit(written, values, owned, surface, env, cwd)
+    hit = hit or chosen
     if hit is not None:
         return hit
     if checks_only or depth >= _MAX_DEPTH:
@@ -1243,37 +1262,42 @@ def _native(
 def _env_hit(
     name: str,
     value: str,
-    rules: tuple[EnvRule, ...],
+    owned: _Owned,
+    surface: GuardrailSurface,
     *,
-    program: str | None,
-    exporting: bool,
+    program: str | None = None,
+    exporting: bool = False,
 ) -> GuardrailHit | None:
-    for rule in rules:
+    for rule in surface.env:
         if name != rule.name:
             continue
         if rule.program is not None and not exporting and program != rule.program:
             continue
         if rule.any_value or value.strip().casefold() in _TRUTHY:
-            return GuardrailHit(rule.kind, rule.label)
+            return owned.new(rule.kind, rule.label)
     return None
 
 
-def _export_hit(argv: tuple[str, ...], surface: GuardrailSurface) -> GuardrailHit | None:
+def _export_hit(
+    argv: tuple[str, ...], owned: _Owned, surface: GuardrailSurface
+) -> GuardrailHit | None:
     if not argv or _program(argv[0]) != "export":
         return None
+    chosen: GuardrailHit | None = None
     for word in argv[1:]:
         if word.startswith("-"):
             continue
         name, value, consumed = _assignment(word)
         if consumed and name is not None:
-            hit = _env_hit(name, value or "", surface.env, program=None, exporting=True)
+            hit = _env_hit(name, value or "", owned, surface, exporting=True)
         elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", word):
-            hit = _env_hit(word, "", surface.env, program=None, exporting=True)
+            hit = _env_hit(word, "", owned, surface, exporting=True)
         else:
             continue
-        if hit is not None:
+        if hit is not None and hit.kind != "profile":
             return hit
-    return None
+        chosen = chosen or hit
+    return chosen
 
 
 def _judge_code(

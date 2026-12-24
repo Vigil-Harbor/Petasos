@@ -29,12 +29,13 @@ def _changes(tmp_path: Path, command: str) -> list[GuardrailHit]:
     home = tmp_path / "hermes"
     home.mkdir(exist_ok=True)
     config = str(home / "config.yaml")
+    protected = (config, str(home / "plugins" / "petasos"))
     others: list[GuardrailHit] = []
     first = recognize(
         "terminal",
         {"command": command.replace("@", tmp_path.as_posix())},
-        protected=(config,),
-        surface=hermes_surface((config,), roots=(str(home),)),
+        protected=protected,
+        surface=hermes_surface(protected, roots=(str(home),)),
         package=(str(tmp_path / "pkg" / "petasos"),),
         environ={"HERMES_HOME": str(home), "HOME": str(tmp_path)},
         cwd=str(tmp_path / "work"),
@@ -53,9 +54,20 @@ def _changes(tmp_path: Path, command: str) -> list[GuardrailHit]:
         (f"{_PACKAGE}; {_SETTINGS}; {_PLUGIN}", ["package", "settings", "plugin"]),
         (f"sh -c '{_SETTINGS}; {_PLUGIN}'", ["settings", "plugin"]),
         (f"a=hermes; $a plugins disable petasos; {_SETTINGS}", ["plugin", "settings"]),
+        # One change that matches a general rule too, and one folder that holds many kinds.
+        ("petasos config set enabled false", ["switch"]),
+        (f"petasos config set enabled false; {_SETTINGS}", ["switch", "settings"]),
+        ("rm -r @/hermes", ["whole"]),
+        (f"rm -r @/hermes; mv @/hermes @/old; {_PLUGIN}", ["whole", "plugin"]),
+        ("echo x > @/hermes/config.yaml; rm -r @/hermes", ["files", "whole"]),
+        # Which home a command uses is said beside what it does there.
+        ("export HERMES_HOME=/x HERMES_SAFE_MODE=1", ["plugin", "profile"]),
+        ("export HERMES_HOME=/x > @/hermes/config.yaml", ["files", "profile"]),
+        (f"HERMES_HOME=/x {_PLUGIN}", ["plugin", "profile"]),
+        ("hermes -p work chat", ["profile"]),
         # Two kinds in one command.
-        ("rm @/pkg/petasos/x @/hermes/config.yaml", ["package", "settings"]),
-        (f"timeout 5 {_PLUGIN} > @/hermes/config.yaml", ["plugin", "settings"]),
+        ("rm @/pkg/petasos/x @/hermes/config.yaml", ["package", "files"]),
+        (f"timeout 5 {_PLUGIN} > @/hermes/config.yaml", ["plugin", "files"]),
     ],
 )
 def test_the_first_change_of_each_kind_is_reported(

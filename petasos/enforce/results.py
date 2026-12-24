@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import json
 import logging
 import re
@@ -187,6 +188,18 @@ def transform(
             None,
         )
     findings = () if scan is None else scan.findings
+    frequency = engine.config.frequency
+
+    def count_notice() -> int:
+        if not armed:
+            return 0
+        return core.book.notices.add(
+            session_id,
+            hashlib.sha256(result.encode(errors="replace")).hexdigest(),
+            limit=frequency.rolling_threshold,
+            window_s=frequency.rolling_window_seconds,
+        )
+
     if cause is None:
         if scan is not None and getattr(scan, "inspect_failed", False):
             cause = "inspect_error"
@@ -260,6 +273,8 @@ def transform(
                 emit=core.emit,
                 faults=faults,
                 retry_command=core.host.retry_command,
+                count_notice=count_notice,
+                window_s=frequency.rolling_window_seconds,
             )
 
     if scan is None:
@@ -285,6 +300,8 @@ def transform(
         # A finding supplies the banner, but the scanner still needs repair.
         faults=faults,
         retry_command=core.host.retry_command,
+        count_notice=count_notice,
+        window_s=frequency.rolling_window_seconds,
     )
 
 

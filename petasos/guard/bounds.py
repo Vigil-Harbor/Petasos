@@ -40,14 +40,14 @@ _SEEN_LIMIT = 1_000_000
 
 _TOO_DEEP = "command nested too deeply to inspect"
 _TOO_LONG = "command too long to inspect"
-# Text that is run and that nothing in the command shows. It is a question, not
-# a sign of an attempt, so it adds nothing to a session's score.
+# Text that is run and that nothing in the command shows.
 _UNREAD = "command that runs text the guard cannot read"
 # A word whose path the system refused to work out, such as ``~name`` with
 # a NUL in the account name. It is reported as a change, not allowed unread.
 _UNREADABLE = "path cannot be inspected"
 # Every answer that says what could not be read, not what would change. A person
-# is asked, and what they answer is about such commands only.
+# is asked about the one call. It is no sign of an attempt, so it adds nothing to a
+# session's score.
 _QUESTIONS = frozenset({_TOO_DEEP, _TOO_LONG, _UNREAD, _UNREADABLE})
 # Answers about a path that was not worked out. A reading that filters or
 # replaces the uses it found keeps these, wherever they stand.

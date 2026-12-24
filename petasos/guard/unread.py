@@ -471,11 +471,15 @@ class _Reader:
             if program not in names and not (anything and named):
                 continue
             for reading in _readings((program, *rest), self.surface):
-                if _rule_matches(reading, rule):
-                    return GuardrailHit(rule.kind, rule.label)
+                if _rule_matches(reading, rule) and (new := self.owned.new(rule.kind, rule.label)):
+                    return new
         for flag in self.surface.flags:
-            if flag.program.casefold() in names and flag.flag in rest:
-                return GuardrailHit(flag.kind, flag.label)
+            if (
+                flag.program.casefold() in names
+                and flag.flag in rest
+                and (new := self.owned.new(flag.kind, flag.label))
+            ):
+                return new
         for source in lead:
             hit = self._protected(source)
             if hit is not None:
@@ -508,13 +512,17 @@ class _Reader:
                     _rule_matches(reading, rule)
                     for reading in _readings((program, *filled), self.surface)
                 )
-            if hit:
-                return GuardrailHit(rule.kind, rule.label)
+            if hit and (new := self.owned.new(rule.kind, rule.label)):
+                return new
         if helping:
             return None
         for flag in self.surface.flags:
-            if flag.program.casefold() == program and flag.flag.casefold() in found:
-                return GuardrailHit(flag.kind, flag.label)
+            if (
+                flag.program.casefold() == program
+                and flag.flag.casefold() in found
+                and (new := self.owned.new(flag.kind, flag.label))
+            ):
+                return new
         if any(re.search(r"[/\\]" + _MARK.pattern, word) for word in argv):
             # A name not known, in a folder that is, may be any name there.
             anywhere = tuple(_MARK.sub("*", word) for word in argv)
@@ -564,11 +572,15 @@ class _Reader:
         sources = [_Source(text), *(self.text.source(mark) for mark in set(_MARK.findall(text)))]
         found = self._words(sources)
         for rule in self.rules:
-            if self._fits(rule, found):
-                return GuardrailHit(rule.kind, rule.label)
+            if self._fits(rule, found) and (new := self.owned.new(rule.kind, rule.label)):
+                return new
         for flag in self.surface.flags:
-            if flag.program.casefold() in found and flag.flag.casefold() in found:
-                return GuardrailHit(flag.kind, flag.label)
+            if (
+                flag.program.casefold() in found
+                and flag.flag.casefold() in found
+                and (new := self.owned.new(flag.kind, flag.label))
+            ):
+                return new
         for source in sources:
             hit = self._protected(source)
             if hit is not None:

@@ -8,7 +8,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from petasos.guard.bounds import _QUESTIONS, _UNREAD
+from petasos.guard.bounds import _QUESTIONS
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.paths import normalize_path_text
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
@@ -31,8 +31,8 @@ class _SelfmodMatch(NamedTuple):
     also: tuple[tuple[str, str], ...] = ()
 
 
-# A call that runs text the guard cannot read. It asks, and has no weight in a
-# session's score: it is a question, not a sign of an attempt.
+# A call the guard could not read whole, for any reason in ``_QUESTIONS``. It asks,
+# and has no weight in a session's score: it is a question, not a sign of an attempt.
 UNREAD_RULE = "petasos.selfmod.unread"
 # The kind of an answer that says what could not be read. An approval is kept by it.
 UNREAD_KIND = "unread"
@@ -51,7 +51,7 @@ _CONTENT_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
 
 def rule_of(hit: GuardrailHit) -> str:
     """The rule id a recognised change is recorded under."""
-    return UNREAD_RULE if hit.target == _UNREAD else "petasos.selfmod.config_write"
+    return UNREAD_RULE if hit.target in _QUESTIONS else "petasos.selfmod.config_write"
 
 
 def kind_of(hit: GuardrailHit) -> str:

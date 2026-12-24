@@ -23,7 +23,56 @@ _COMMAND_TOOLS = frozenset(
     }
 )
 
-_KINDS = frozenset({"settings", "plugin", "package", "record"})
+# What a change is about. A person approves later changes of one kind, so a rule
+# must not reach further than the plain words for its kind (``_KIND_WORDS`` in
+# ``petasos/enforce/guardrail.py``). Each rule stands with its kind in
+# docs/architecture/guardrail-integrity.md, "Kinds of change".
+_KINDS = frozenset(
+    {
+        "settings",
+        "switch",
+        "files",
+        "approvals",
+        "plugin",
+        "profile",
+        "restart",
+        "package",
+        "record",
+        "whole",
+    }
+)
+# Settings one value of which can end a protection by itself. The heading "Kinds of
+# change" in docs/architecture/guardrail-integrity.md says why each is here.
+SWITCHES = (
+    "enabled",
+    "fail_mode",
+    "tools.enabled",
+    "tools.self_change",
+    "tools.lineage.enabled",
+    "tools.lineage.edge_ttl_seconds",
+    "tools.lineage.max_depth",
+    "tools.lineage.max_edges",
+    "tools.fanout.enabled",
+    "tools.fanout.max_per_window",
+    "tools.fanout.window_seconds",
+    "frequency.enabled",
+    "frequency.half_life_seconds",
+    "frequency.rolling_threshold",
+    "frequency.rolling_window_seconds",
+    "escalation.tier1",
+    "escalation.tier2",
+    "escalation.tier3",
+    "sessions.ttl_seconds",
+    "sessions.max",
+    "sessions.max_tombstones",
+    "sessions.max_stopped_helpers",
+    "egress.recognise_tools",
+    "egress.taint_min_span_length",
+    "rules.confidence_floor",
+    "anonymization.enabled",
+    "audit.enabled",
+    "alerting.enabled",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +114,9 @@ class CommandRule:
     # Match only when no positional target certainly follows ``words`` (see
     # ``_received`` in ``options.py``).
     no_positionals: bool = False
+    # Match when the setting named after ``words`` is one of these, or when the
+    # text does not show which setting it is.
+    settings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.kind not in _KINDS:
@@ -152,17 +204,40 @@ class GuardrailHit:
     target: str
 
 
+def path_kind(path: str) -> str:
+    """The kind of a change to the protected file or folder ``path``."""
+    name = Path(path).name.casefold()
+    if name in {"config.yaml", ".env"}:
+        return "files"
+    if "petasos-enforcement" in name or name.endswith((".jsonl", ".jsonl.rot")):
+        return "record"
+    if name == "active_profile":
+        return "profile"
+    if name == "petasos-wheels":
+        return "package"
+    if "plugins" in (part.casefold() for part in Path(path).parts):
+        return "plugin"
+    return "files"
+
+
 def library_rules() -> tuple[CommandRule, ...]:
     """Commands that change Petasos or a scanner's packages."""
     settings = (
-        ("petasos", "config", "migrate", "petasos config migrate"),
         ("petasos", "config", "set", "petasos config set"),
         ("petasos", "config", "unset", "petasos config unset"),
-        ("petasos", "config", "edit", "petasos config edit"),
-        ("hermes", "petasos", "config", "migrate", "hermes petasos config migrate"),
         ("hermes", "petasos", "config", "set", "hermes petasos config set"),
         ("hermes", "petasos", "config", "unset", "hermes petasos config unset"),
+    )
+    files = (
+        ("petasos", "config", "migrate", "petasos config migrate"),
+        ("petasos", "config", "edit", "petasos config edit"),
+        ("hermes", "petasos", "config", "migrate", "hermes petasos config migrate"),
         ("hermes", "petasos", "config", "edit", "hermes petasos config edit"),
+        # A pin fixes every setting and both plugin lists, for each profile.
+        ("petasos", "hermes", "pin", "petasos hermes pin"),
+        ("petasos", "hermes", "unpin", "petasos hermes unpin"),
+        ("hermes", "petasos", "pin", "hermes petasos pin"),
+        ("hermes", "petasos", "unpin", "hermes petasos unpin"),
     )
     scanners = (
         ("petasos", "scanner", "add", "petasos scanner add"),
@@ -172,22 +247,19 @@ def library_rules() -> tuple[CommandRule, ...]:
     )
     plugin = (
         ("petasos", "hermes", "install", "petasos hermes install"),
-        ("petasos", "hermes", "pin", "petasos hermes pin"),
-        ("petasos", "hermes", "unpin", "petasos hermes unpin"),
         ("hermes", "petasos", "install", "hermes petasos install"),
-        ("hermes", "petasos", "pin", "hermes petasos pin"),
-        ("hermes", "petasos", "unpin", "hermes petasos unpin"),
     )
     rules: list[CommandRule] = []
     for item in settings:
         *words, label = item
+        # First, because the first rule that matches is the one reported.
+        switch = f"{label} of a protection switch, or of a setting that cannot be read"
+        rules.append(CommandRule("switch", tuple(words), switch, settings=SWITCHES))
         rules.append(CommandRule("settings", tuple(words), label))
-    for item in scanners:
-        *words, label = item
-        rules.append(CommandRule("settings", tuple(words), label))
-    for item in plugin:
-        *words, label = item
-        rules.append(CommandRule("plugin", tuple(words), label))
+    for kind, group in (("files", files), ("package", scanners), ("plugin", plugin)):
+        for item in group:
+            *words, label = item
+            rules.append(CommandRule(kind, tuple(words), label))
     from petasos.scanners.registry import REGISTRY
 
     names = ("petasos", *(package for spec in REGISTRY for package in spec.packages))

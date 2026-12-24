@@ -196,17 +196,18 @@ def _read(
     """One reading of the call: its first change, else a question, else ``None``."""
     try:
         hit = _first_change(tool, params, owned, host, env, work)
+        moved = owned.makers or owned.others or owned.carried or owned.carried_wild
         nearest = owned.work.unfollowed
         beyond = nearest is not None and owned.work.climbs >= nearest
-        if hit is None and (beyond or (owned.made and owned.work.left_out)):
+        if hit is None and (beyond or (moved and owned.work.left_out)):
             # A link may stand in a folder that was left out, or text read after it
             # was climbs out of it. Follow each one.
             owned.work.follow_all = True
-            for known in (owned.made, owned.makers, owned.seen):
-                known.clear()
+            owned.forget()
             hit = _first_change(tool, params, owned, host, env, work)
-        if hit is None and owned.made and _runs_out_of_order(params):
-            # A command written before a link was made may run after it.
+            moved = owned.makers or owned.others or owned.carried or owned.carried_wild
+        if hit is None and moved and _runs_out_of_order(params):
+            # A command written before a link was made or moved may run after it.
             hit = _first_change(tool, params, owned, host, env, work)
     except RecursionError:
         # Each step into nested text has its own bound. Should one be missing,
@@ -240,33 +241,19 @@ def _other_changes(
 ) -> list[GuardrailHit]:
     """What the call changes besides ``hit``: the first change of each other kind.
 
-    The call is read again without the kinds already found, so two kinds in one
+    The call is read again, passing over the kinds already found, so two kinds in one
     command are told apart too. Every reading spends what the first one left. The
     last one may end in a question, which is reported as well.
     """
     others: list[GuardrailHit] = []
     last: GuardrailHit | None = hit
     while last is not None and last.target not in _QUESTIONS:
-        found = owned.found | {last.kind}
-        host = replace(
-            host,
-            commands=tuple(rule for rule in host.commands if rule.kind not in found),
-            flags=tuple(rule for rule in host.flags if rule.kind not in found),
-            env=tuple(rule for rule in host.env if rule.kind not in found),
-            environments=frozenset() if "package" in found else host.environments,
-        )
         owned = replace(
             owned,
-            paths={path: kind for path, kind in owned.paths.items() if kind not in found},
-            links={path: kind for path, kind in owned.links.items() if kind not in found},
-            spelled={path: kind for path, kind in owned.spelled.items() if kind not in found},
             work=_Work(owned.work.words, owned.work.path_chars, owned.work.until),
-            found=found,
-            made={},
-            makers=set(),
-            seen={},
-            rules=[],
+            found=owned.found | {last.kind},
         )
+        owned.forget()
         last = _read(tool, params, owned, host, env, cwd)
         if last is not None:
             others.append(last)
