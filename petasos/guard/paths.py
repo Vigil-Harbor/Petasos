@@ -218,8 +218,12 @@ def normalize_path_text(text: str) -> str:
 def _clean(text: str) -> str:
     """``text`` as the system spells a path, with its links not yet followed."""
     cleaned = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), text)
+    share = cleaned.startswith("\\\\")
     cleaned = cleaned.replace("\\\\", "/").replace("\\", "/")
     if os.name == "nt":
+        if share and not cleaned.startswith("//"):
+            # The two backslashes before a machine's name are not one that was doubled.
+            cleaned = f"/{cleaned}"
         # The long-path and device prefixes name the same file as the plain drive path.
         device = _DEVICE.sub("", cleaned, count=1) if _DEVICE.match(cleaned) else ""
         if device[1:2] == ":":
@@ -227,9 +231,11 @@ def _clean(text: str) -> str:
         elif device[:7].casefold() == "volume{":
             # Under this prefix the system answers with the drive's plain path.
             cleaned = f"//./{device}"
-        share = _ADMIN_SHARE.fullmatch(cleaned)
-        if share is not None:
-            cleaned = f"{share.group(1)}:{share.group(2) or '/'}"
+        elif device[:4].casefold() == "unc/":
+            cleaned = f"//{device[4:]}"
+        drive = _ADMIN_SHARE.fullmatch(cleaned)
+        if drive is not None:
+            cleaned = f"{drive.group(1)}:{drive.group(2) or '/'}"
         cleaned = _native_drive(cleaned)
     return os.path.normcase(cleaned.replace("/", os.sep))
 
@@ -1275,12 +1281,10 @@ def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -
             roots.extend(
                 root for root in (env.get(key, "") for key in ("HERMES_HOME", "HOME")) if root
             )
-        if os.name == "nt":
-            # ``_clean`` takes two backslashes for one, also where a path starts with them.
-            roots = [root.replace("\\", "/") for root in roots]
-            # A ``..`` can climb out of a device folder it is joined to.
-            if any(disk._unplaced(f"{_clean(r)}/{text}") for r in roots if r.startswith("//")):
-                raise _Unreadable(text)
+        # A ``..`` can climb out of a device folder it is joined to.
+        devices = (_clean(root) for root in roots if root[:2] in {"\\\\", "//"})
+        if any(disk._unplaced(f"{device}/{text}") for device in devices):
+            raise _Unreadable(text)
         bases = [os.path.join(root, text) for root in roots]
         if os.name == "nt" and not _DRIVE_PREFIX.match(text):
             # A native program and the shell read ``..`` differently, so both

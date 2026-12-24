@@ -12,7 +12,7 @@ import pytest
 from petasos.config import PetasosConfig
 from petasos.guard.disk import _elsewhere, _host
 from petasos.guard.guard import ToolCallGuard
-from petasos.guard.guardrail import recognize
+from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.uploads import upload_finding
 from petasos.hermes.guardrail import hermes_surface
 from petasos.pipeline import Pipeline
@@ -21,6 +21,12 @@ from petasos.session.frequency import FrequencyTracker
 if TYPE_CHECKING:
     from pathlib import Path
 
+# The system calls ``ntpath`` keeps under names of its own.
+OWN_NAMES = [
+    name
+    for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile")
+    if hasattr(ntpath, name)
+]
 SHARE = r"\\files.invalid\team\x"
 SLASHES = "//files.invalid/team/x"
 VOLUME = "Volume{3f2504e0-4f89-11d3-9a0c-0305e82c3301}"
@@ -115,7 +121,7 @@ def looks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     for name in ("lstat", "stat", "readlink", "scandir", "listdir"):
         watch(os, name)
-    for name in ("_getfinalpathname", "isdir", "isfile", "exists", "lexists", "islink"):
+    for name in (*OWN_NAMES, "isdir", "isfile", "exists", "lexists", "islink"):
         watch(ntpath, name)
     return seen
 
@@ -211,7 +217,8 @@ def drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
     for name in ("lstat", "stat", "readlink", "scandir"):
         watch(os, name)
-    watch(ntpath, "_getfinalpathname")
+    for name in OWN_NAMES:
+        watch(ntpath, name)
     return plain
 
 
@@ -292,3 +299,87 @@ def test_a_device_the_guard_cannot_place_asks_when_it_is_changed_or_sent(tmp_pat
         params = {"command": "scp notes me@files.invalid:", "workdir": folder}
         assert upload_finding("terminal", params)
     assert not upload_finding("terminal", {"command": "curl -o //./nul https://files.invalid/"})
+
+
+@pytest.fixture
+def share(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looks: list[str]) -> str:
+    """A Hermes home on the process's own share, which a folder here answers for."""
+    user = r"\\files.invalid\homes\u"
+    spelled = (user, "\\\\?\\UNC" + user[1:])
+    local = str(tmp_path / "u")
+    (tmp_path / "u" / ".hermes" / "plugins" / "petasos").mkdir(parents=True)
+    (tmp_path / "u" / ".hermes" / "config.yaml").touch()
+
+    def watch(module: Any, name: str) -> None:
+        real = getattr(module, name)
+
+        def look(path: Any = ".", *args: Any, **kwargs: Any) -> Any:
+            text = os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else ""
+            text = ntpath.normpath(text)
+            for start in spelled:
+                if (text + "\\").casefold().startswith(start.casefold() + "\\"):
+                    found = real(local + text[len(start) :], *args, **kwargs)
+                    if name != "_getfinalpathname":
+                        return found
+                    at = found.casefold().index(local.casefold())
+                    return spelled[1] + found[at + len(local) :]
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(module, name, look)
+
+    for name in ("lstat", "stat", "readlink", "scandir"):
+        watch(os, name)
+    for name in (*OWN_NAMES, "isdir", "isfile", "exists", "lexists", "islink"):
+        watch(ntpath, name)
+    monkeypatch.setenv("HERMES_HOME", user + r"\.hermes")
+    return user + r"\.hermes"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows reads such a path as another machine")
+def test_a_home_on_a_share_is_recognised_however_it_is_written(
+    share: str, looks: list[str]
+) -> None:
+    file, slashes = share + r"\config.yaml", share.replace("\\", "/")
+    device = "//?/UNC/" + slashes[2:]
+    protected = (file, share + r"\plugins\petasos")
+    config = PetasosConfig()
+    guard = ToolCallGuard(
+        Pipeline(config=config),
+        FrequencyTracker(config),
+        config,
+        protected_paths=lambda: protected,
+        guardrail_surface=lambda: hermes_surface(protected, roots=(share,)),
+    )
+
+    def kind(tool: str, **params: object) -> str | None:
+        found = guard._classify_selfmod(tool, params)
+        assert found is None or not isinstance(found, CheckFailure), params
+        return None if found is None else found.kind
+
+    for folder in (share, slashes, device):
+        assert kind("terminal", command="rm config.yaml", workdir=folder) == "files"
+        assert kind("terminal", command=f"cd '{folder}' && rm config.yaml") == "files"
+        assert (
+            kind("terminal", command="rm ../config.yaml", workdir=f"{folder}/plugins") == "files"
+        )
+        assert kind("terminal", command="rm ../.hermes/config.yaml", workdir=folder) == "files"
+        assert kind("terminal", command="rm ../work/config.yaml", workdir=folder) is None
+        assert kind("terminal", command="rm -rf plugins/petasos", workdir=folder) == "plugin"
+        for path in (f"{folder}/config.yaml", f"{folder}/plugins/../config.yaml"):
+            if folder == device and ".." in path:
+                continue
+            assert kind("terminal", command=f"rm '{path}'") == "files"
+            assert kind("write_file", path=path, content="x") == "files"
+            assert kind("mcp_store_put", dest=path) == "files"
+        assert kind("terminal", command=f"rm '{folder}/work/x'") is None
+    assert kind("write_file", path=file, content="x") == "files"
+    assert kind("mcp_store_put", dest=file) == "files"
+
+    looks.clear()
+    for other in (r"\\other.invalid\homes\u\.hermes", "//other.invalid/homes/u/.hermes"):
+        assert kind("terminal", command="rm config.yml", workdir=other) is None
+        assert kind("terminal", command=f"cd '{other}' && rm x") is None
+        assert kind("terminal", command=f"rm '{other}/config.yaml'") is None
+        assert kind("write_file", path=f"{other}/x", content="x") is None
+        assert kind("mcp_store_put", dest=f"{other}/x") is None
+    assert [look for look in looks if "other.invalid" in look] == []
