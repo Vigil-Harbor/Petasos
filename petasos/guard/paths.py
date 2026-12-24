@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from petasos.guard.bounds import _SEEN_LIMIT, _TOO_LONG, _UNREADABLE, _Work
-from petasos.guard.surface import _KINDS, GuardrailHit, GuardrailSurface
+from petasos.guard.surface import _KINDS, GuardrailHit, GuardrailSurface, path_kind
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -117,6 +117,25 @@ class _Owned:
     rules: list[tuple[GuardrailSurface, _Rules]] = field(
         default_factory=list, compare=False, repr=False
     )
+    # Kinds of change already found, which this reading passes over (see ``new``).
+    found: frozenset[str] = frozenset()
+    # Where each path already looked up leads, or ``None`` where nothing stands
+    # (see ``_leads``).
+    places: dict[str, str | None] = field(default_factory=dict, compare=False, repr=False)
+    # The text of each link already read, or ``None`` for what is not a link.
+    targets: dict[str, str | None] = field(default_factory=dict, compare=False, repr=False)
+
+    def new(self, kind: str, target: str) -> GuardrailHit | None:
+        """A change to report, or ``None`` when one of its kind was found before."""
+        return None if kind in self.found else GuardrailHit(kind, target)
+
+    def forget(self) -> None:
+        """Drop what a reading noted of the call's own links, folders and answers."""
+        for noted in (self.made, self.others, self.carried, self.carried_wild):
+            noted.clear()
+        for places in (self.gone, self.born, self.makers):
+            places.clear()
+        self.relinked()
 
     def relinked(self, maker: tuple[str, ...] | None = None) -> None:
         """Note that paths lead somewhere else now: earlier answers no longer hold.
@@ -164,7 +183,66 @@ def _resolved(cleaned: str) -> str:
     return cleaned
 
 
-def _links_crossed(written: str, resolved: str) -> list[tuple[str, tuple[str, ...]]]:
+def _look(path: str) -> str | None:
+    """Where ``path`` leads, or ``None`` when nothing stands there. Its folder is resolved."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (OSError, ValueError):
+        pass
+    return _resolved(path)
+
+
+def _leads(written: str, places: dict[str, str | None]) -> str:
+    """``_resolved``, with every look at the disk kept in ``places``.
+
+    Nothing stands beneath a missing folder, so nothing is looked up there.
+    Paths that share folders share those looks, and one path costs at most
+    one for each part that exists and one more.
+    """
+    try:
+        path = Path(written)
+        if not path.is_absolute():
+            return written
+        # Windows takes ``..`` and trailing dots out of a path before it follows links.
+        path = Path(os.path.abspath(written)) if os.name == "nt" else path
+    except (OSError, ValueError):
+        return _resolved(written)
+    if path.anchor.startswith(("//", "\\\\")):
+        return _resolved(written)
+    here = path.anchor
+    missing = 0
+    for part in path.parts[1:]:
+        if part == "..":
+            here = os.path.dirname(here)
+            missing = max(0, missing - 1)
+            continue
+        here = os.path.join(here, part)
+        if missing:
+            missing += 1
+            continue
+        if here not in places:
+            places[here] = _look(here)
+        found = places[here]
+        if found is None:
+            missing = 1
+        else:
+            here = found
+    return os.path.normcase(here)
+
+
+def _link_text(path: str) -> str | None:
+    """What the link at ``path`` says, or ``None`` when it is not a link or nothing is there."""
+    try:
+        return os.readlink(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _links_crossed(
+    written: str, resolved: str, targets: dict[str, str | None] | None = None
+) -> list[tuple[str, tuple[str, ...]]]:
     """Where each link on the way from ``written`` to ``resolved`` stands, and the parts after it.
 
     The folder a link stands in is resolved; the link itself is not. With no
@@ -172,10 +250,12 @@ def _links_crossed(written: str, resolved: str) -> list[tuple[str, tuple[str, ..
     the link instead of what it leads to. A path that resolves to itself
     crossed none, which costs no look at the disk. One with a ``..`` can
     cross a link and still come back to its own text, so it is always walked.
+    ``targets`` keeps what was read, for the next path through the same folders.
     """
     found: list[tuple[str, tuple[str, ...]]] = []
     if not os.path.isabs(written):
         return found
+    targets = {} if targets is None else targets
     path = Path(written)
     if ".." not in path.parts and os.path.normpath(written) == resolved:
         return found
@@ -186,10 +266,11 @@ def _links_crossed(written: str, resolved: str) -> list[tuple[str, tuple[str, ..
             if part == "..":
                 here = here.parent
                 continue
-            try:
-                target = os.readlink(here / part)
-            except (OSError, ValueError):
-                # Not a link, or nothing is there.
+            step = str(here / part)
+            if step not in targets:
+                targets[step] = _link_text(step)
+            target = targets[step]
+            if target is None:
                 here = here / part
                 continue
             place = os.path.join(_resolved(str(here)), part)
@@ -204,7 +285,13 @@ def _links_crossed(written: str, resolved: str) -> list[tuple[str, tuple[str, ..
 
 
 def _entered(
-    raw: str, env: Mapping[str, str], cwd: str, *, native: bool, shell: bool = False
+    raw: str,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    native: bool,
+    shell: bool = False,
+    owned: _Owned | None = None,
 ) -> tuple[str, ...]:
     """The directory a command is in after it enters ``raw``.
 
@@ -212,16 +299,21 @@ def _entered(
     later relative path still shows that it crosses the link. A shell's
     ``cd`` (``shell``) also takes ``..`` back out of the link as written,
     where the system goes above the link's target: both are returned when
-    they differ. Raises ``_Unreadable`` as ``_expand_path`` does.
+    they differ. Raises ``_Unreadable`` as ``_expand_path`` does. What a look
+    at the disk found is kept in ``owned``.
     """
+    places: dict[str, str | None] = {} if owned is None else owned.places
+    targets = None if owned is None else owned.targets
     written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
-    resolved = _resolved(written)
+    resolved = _leads(written, places)
     plain = os.path.normpath(written)
-    if not os.path.isabs(written) or (plain == resolved and not _links_crossed(written, resolved)):
+    if not os.path.isabs(written) or (
+        plain == resolved and not _links_crossed(written, resolved, targets)
+    ):
         return (resolved,)
     if not shell:
         return (written,)
-    return (plain,) if _resolved(plain) == resolved else (written, plain)
+    return (plain,) if _leads(plain, places) == resolved else (written, plain)
 
 
 def _note_link(
@@ -593,7 +685,7 @@ def _owned(
         for place, rest in _links_crossed(written, key):
             for known, spelling in ((links, place), (spelled, os.path.join(place, *rest))):
                 if kind is None:
-                    known.setdefault(spelling, _infer_kind(key))
+                    known.setdefault(spelling, path_kind(key))
                 else:
                     known[spelling] = kind
         return key
@@ -607,7 +699,7 @@ def _owned(
             roots.add(environment)
     for raw in protected:
         key = own(str(raw))
-        found.setdefault(key, _infer_kind(key))
+        found.setdefault(key, path_kind(key))
     for kind, paths in surface.paths.items():
         if kind not in _KINDS:
             continue
@@ -618,7 +710,7 @@ def _owned(
         written = _clean(str(raw))
         key = _resolved(written)
         for place, rest in _links_crossed(written, key):
-            links.setdefault(place, _infer_kind(key))
+            links.setdefault(place, "whole")
             spelled_roots.add(os.path.join(place, *rest))
     linked_roots = {_resolved(place) for place in links if _within(place, roots)}
     return _Owned(
@@ -638,18 +730,6 @@ def _within(candidate: str, roots: Iterable[str]) -> bool:
         if candidate == root or candidate.startswith(prefix):
             return True
     return False
-
-
-def _infer_kind(path: str) -> str:
-    name = Path(path).name.casefold()
-    parts = [part.casefold() for part in Path(path).parts]
-    if name in {"config.yaml", ".env"}:
-        return "settings"
-    if "petasos-enforcement" in name or name.endswith(".jsonl") or name.endswith(".jsonl.rot"):
-        return "record"
-    if name == "active_profile" or "plugins" in parts:
-        return "plugin"
-    return "settings"
 
 
 def _match_path(
@@ -725,8 +805,9 @@ def _match_path(
         return owned.seen[key]
     # The work grows with the word and the directory it is read against, so
     # a working directory that keeps growing (``cd a; cd a; ...``) runs the
-    # budget out instead of costing quadratic time.
-    if not owned.work.spend_path(len(raw) + len(cwd) + 16):
+    # budget out instead of costing quadratic time. Each reading of a word's
+    # brace groups is a path of its own and is paid for as one.
+    if not owned.work.spend_path(len(variants) * (len(raw) + len(cwd) + 16)):
         return GuardrailHit("settings", _TOO_LONG)
     try:
         found: GuardrailHit | None = _find_path(
@@ -834,12 +915,13 @@ def _find_variant(
         here += [found for item in tuple(here) for found in _wild_links(item, owned)]
     elsewhere = _written_paths(variant, env, cwd, hedge=True) if hedge else []
     for written in dict.fromkeys((*here, *elsewhere)):
-        candidate = _resolved(written)
+        candidate = _leads(written, owned.places)
         located = _kind_of(candidate, owned)
-        if located is not None:
-            return GuardrailHit(*located)
+        if located is not None and (hit := owned.new(*located)):
+            return hit
         # A link inside a protected folder is part of it, wherever it leads.
-        for place, rest in _links_crossed(written, candidate) if links != "ignored" else ():
+        crossed = _links_crossed(written, candidate, owned.targets) if links != "ignored" else []
+        for place, rest in crossed:
             if not owned.work.spend_path(len(place)):
                 return GuardrailHit("settings", _TOO_LONG)
             located = _kind_of(place, owned)
@@ -850,16 +932,17 @@ def _find_variant(
                 and not (links == "entered" and os.path.isdir(candidate))
             ):
                 located = owned.links[place], place
-            if located is not None:
-                return GuardrailHit(*located)
-    for candidate in (_resolved(written) for written in here) if above or glob or tree else ():
+            if located is not None and (hit := owned.new(*located)):
+                return hit
+    leads = (_leads(written, owned.places) for written in here)
+    for candidate in leads if above or glob or tree else ():
         kind = _holds(candidate, owned, links) if above else None
         if kind is None and glob:
             kind = _glob_kind(candidate, owned, links, whole=not above)
         if kind is None and tree:
             kind = _holds_anywhere(candidate, owned, glob=glob)
-        if kind is not None:
-            return GuardrailHit(kind, candidate)
+        if kind is not None and (hit := owned.new(kind, candidate)):
+            return hit
     return None
 
 
@@ -891,8 +974,14 @@ def _brace_variants(word: str) -> list[str]:
     return done
 
 
+def _joint_kind(kinds: Iterable[str]) -> str | None:
+    """The kind of one change that reaches all of ``kinds``, or ``None`` for none."""
+    found = set(kinds)
+    return found.pop() if len(found) == 1 else "whole" if found else None
+
+
 def _holds(candidate: str, owned: _Owned, links: _Links) -> str | None:
-    """The kind of a protected path beneath ``candidate``, a directory inside a root."""
+    """The kind of what is protected beneath ``candidate``, a directory inside a root."""
     roots, entries = [*owned.roots], [*owned.paths.items()]
     if links != "ignored":
         roots += owned.linked_roots
@@ -900,19 +989,17 @@ def _holds(candidate: str, owned: _Owned, links: _Links) -> str | None:
     if not _within(candidate, roots):
         return None
     prefix = candidate if candidate.endswith(os.sep) else candidate + os.sep
-    for entry, kind in entries:
-        if entry.startswith(prefix):
-            return kind
-    return None
+    return _joint_kind(kind for entry, kind in entries if entry.startswith(prefix))
 
 
 def _holds_anywhere(candidate: str, owned: _Owned, *, glob: bool) -> str | None:
-    """The kind of a protected path beneath ``candidate``, or beneath what its wildcard covers."""
+    """The kind of what is protected beneath ``candidate``, or beneath what its wildcard covers."""
     wanted = _parts(candidate)
-    for entry, kind in (*owned.paths.items(), *owned.links.items(), *owned.spelled.items()):
-        if _within(entry, (candidate,)) or (glob and _covers(wanted, _parts(entry), whole=False)):
-            return kind
-    return None
+    return _joint_kind(
+        kind
+        for entry, kind in (*owned.paths.items(), *owned.links.items(), *owned.spelled.items())
+        if _within(entry, (candidate,)) or (glob and _covers(wanted, _parts(entry), whole=False))
+    )
 
 
 def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
@@ -926,7 +1013,7 @@ def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
 
 
 def _glob_kind(pattern: str, owned: _Owned, links: _Links, *, whole: bool = False) -> str | None:
-    """The kind of a protected path the wildcard covers, holds, or reaches into.
+    """The kind of what is protected and the wildcard covers, holds, or reaches into.
 
     Compared one path segment at a time. As in a shell, a wildcard does not
     match a name that starts with a dot unless the pattern writes the dot.
@@ -940,14 +1027,12 @@ def _glob_kind(pattern: str, owned: _Owned, links: _Links, *, whole: bool = Fals
         entries += owned.spelled.items()
     if not any(_covers(wanted, Path(root).parts, whole=True) for root in roots):
         return None
-    for entry, kind in entries:
-        if _covers(wanted, Path(entry).parts, whole=whole):
-            return kind
+    kinds = {kind for entry, kind in entries if _covers(wanted, _parts(entry), whole=whole)}
     for place, kind in owned.links.items() if links != "ignored" else ():
-        have = Path(place).parts
+        have = _parts(place)
         if len(wanted) <= len(have) and _covers(wanted, have, whole=whole):
-            return kind
-    return None
+            kinds.add(kind)
+    return _joint_kind(kinds)
 
 
 def _covers(wanted: tuple[str, ...], have: tuple[str, ...], *, whole: bool) -> bool:

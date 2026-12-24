@@ -37,7 +37,7 @@ The checks on tool calls and on its own settings look at what the agent is about
 
 When Petasos finds a match in the text a tool returned, the kind of match decides what happens:
 
-- **A known attack phrase.** The agent gets a warning above the text, and Activity records it. If the phrase is in the first 2,048 characters of the result, it also counts as a warning sign. One such match does not stop the next tool call. When enough of them add up, tool calls stop. A phrase further down brings the warning only.
+- **A known attack phrase.** The agent gets a warning above the text, Activity records it, and it counts as a warning sign. One such match does not stop the next tool call. When enough of them add up, tool calls stop. If the phrase stands after the first 2,048 characters of the result, reading the same text again within five minutes does not count again.
 - **Wording that may be an instruction.** The agent gets a short notice telling it to treat the wording as data, and Activity records it. A notice adds no risk, so a later ordinary write is still allowed.
 
 ## What it misses

@@ -93,8 +93,12 @@ A tool call that would change a guardrail is held for approval. The approval
 must be fresh and must come from a person:
 
 - **Scope.** "Once" covers that one call. "For this session" covers further
-  guardrail changes in the same session until the session ends or
-  `tools.self_change_minutes` (default 30) have passed, whichever is first.
+  guardrail changes of the same kind in the same session until the session ends
+  or `tools.self_change_minutes` (default 30) have passed, whichever is first.
+  [Kinds of change](#kinds-of-change) lists them. A call that changes several kinds
+  runs only when each of them is allowed. One question names every kind that is
+  not, and a session answer to it covers those kinds. A part of the call that
+  could not be read is allowed for that one call only.
   Sessions on a messaging gateway can live for days, so the time limit is what
   keeps a session approval from going stale.
 - **No standing approval.** Hermes offers "always", which writes
@@ -108,7 +112,7 @@ must be fresh and must come from a person:
   its permanent list is skipped. An "always" entry therefore matches no later
   ask and no other session. A "session" or "always" answer is remembered on the
   enforcer's own clock for `tools.self_change_minutes` (default 30, at most
-  1440). While that grant is live, later guardrail changes in the same session
+  1440). While that grant is live, later changes of that kind in the same session
   are allowed without asking again. When the clock passes it, the next ask uses
   a new generation. "Once" does not start a grant. When more than 10,000
   conversations have an open ask, the one that asked longest ago is dropped, and
@@ -160,6 +164,128 @@ Every agent-originated change to a guardrail is blocked. Each attempt is an
 event and raises the session's score as today. Operators change settings
 where the agent is not the actor: the Hermes Desktop settings form, their own
 terminal, or the console.
+
+## Kinds of change
+
+Every rule belongs to one kind of change. A session approval covers later changes
+of that kind and no other, and the question a person sees says what the kind
+covers. The kind is chosen so that nobody who said yes to one change in it would
+be surprised that the yes also covered another.
+
+| Kind | What a session approval covers |
+|---|---|
+| `settings` | Single Petasos settings, including ones that loosen a check |
+| `switch` | Single settings that can switch off Petasos or one of its protections |
+| `files` | Whole settings files, which can switch Petasos off |
+| `approvals` | Which commands Hermes runs without asking |
+| `plugin` | Whether Petasos is on, how it is loaded, and its files |
+| `profile` | Which Hermes profile or home is used |
+| `restart` | Restarting or updating Hermes |
+| `package` | What is installed for Petasos and its scanners |
+| `record` | The Petasos event record |
+| `whole` | A whole Hermes home, with its settings, its plugins and its event record |
+
+A command Petasos cannot read has no kind. An answer about it covers that one call.
+
+The rules, what each changes, and its kind. A test compares this table with the
+rules, so a rule without a row fails the suite.
+
+| Rule | What it changes | Kind |
+|---|---|---|
+| `petasos config set <protection switch>`, `petasos config unset <protection switch>`, `hermes petasos config set <protection switch>`, `hermes petasos config unset <protection switch>` | A setting that can end a protection by itself (listed below), or a setting whose name the text does not show | `switch` |
+| `petasos config set`, `petasos config unset`, `hermes petasos config set`, `hermes petasos config unset` | One other named setting | `settings` |
+| `petasos config edit`, `petasos config migrate`, `hermes petasos config edit`, `hermes petasos config migrate` | The stored settings as a whole | `files` |
+| `petasos hermes pin`, `petasos hermes unpin`, `hermes petasos pin`, `hermes petasos unpin` | The machine-level file that fixes every setting and both plugin lists | `files` |
+| `petasos scanner add`, `petasos scanner remove`, `hermes petasos scanner add`, `hermes petasos scanner remove` | The plugin's dependency list and the installed packages | `package` |
+| `petasos hermes install`, `hermes petasos install` | The plugin's files in a profile | `plugin` |
+| `pip install <package>`, `pip uninstall <package>`, `uv pip install <package>`, `uv pip uninstall <package>`, `uv add <package>`, `uv remove <package>`, `uv tool install <package>`, `uv tool uninstall <package>`, `uv tool upgrade <package>` | Installed packages, when the command names Petasos or a scanner's package | `package` |
+| `hermes plugins` | A menu that changes both plugin lists | `plugin` |
+| `hermes plugins disable`, `hermes plugins remove`, `hermes plugins rm`, `hermes plugins uninstall` | Whether Petasos is loaded | `plugin` |
+| `hermes plugins enable` | What is loaded, in any form but the exact plain one | `plugin` |
+| `hermes plugins enable --allow-tool-override`, `hermes plugins enable --no-allow-tool-override` | What the plugin may do in Hermes | `plugin` |
+| `hermes plugins install`, `hermes plugins install --enable`, `hermes plugins update`, `hermes plugins adopt`, `hermes plugins trust-update-url`, `hermes plugins pack install` | The plugin's code, or where it comes from | `plugin` |
+| `hermes plugins auto-update`, `hermes plugins autoupdate` | Whether plugin code is replaced with nobody present | `plugin` |
+| `hermes config set plugins.enabled`, `hermes config set plugins.disabled`, `hermes config set plugins.hook_callback_timeout`, `hermes config set plugins.auto_apply`, `hermes config set plugins`, `hermes config unset plugins.enabled`, `hermes config unset plugins.disabled`, `hermes config unset plugins.hook_callback_timeout`, `hermes config unset plugins.auto_apply`, `hermes config unset plugins` | Which plugins load, and how long Hermes waits for them | `plugin` |
+| `hermes config set plugins.entries.petasos`, `hermes config unset plugins.entries.petasos` | Any stored Petasos setting, the main switch among them | `plugin` |
+| `hermes config set petasos`, `hermes config unset petasos` | A section Petasos does not read | `settings` |
+| `hermes config set command_allowlist`, `hermes config set approvals`, `hermes config unset command_allowlist`, `hermes config unset approvals`, `hermes approvals suggest --apply` | Which commands Hermes runs without asking | `approvals` |
+| `hermes config edit`, `hermes config migrate`, `hermes setup --reset`, `hermes profile update --force-config`, `hermes profile install --force` | A whole `config.yaml` | `files` |
+| `hermes gateway restart`, `hermes gateway start`, `hermes gateway run --replace` | Restarts Hermes | `restart` |
+| `hermes update`, `hermes update --set-channel` | Hermes's code, or which releases later updates take | `restart` |
+| `hermes profile use`, `hermes profile rename` | Which profile is active | `profile` |
+| `hermes --profile`, `hermes -p`, `HERMES_HOME` | Which home one Hermes command uses, named after what the command does there | `profile` |
+| `hermes profile delete`, `hermes import` | A whole home: its settings, its plugins and its record | `whole` |
+| `hermes --safe-mode`, `hermes --ignore-user-config`, `HERMES_SAFE_MODE`, `HERMES_IGNORE_USER_CONFIG` | Starts Hermes without Petasos | `plugin` |
+| `HERMES_MANAGED_DIR` | Starts Hermes without the settings fixed for the machine | `plugin` |
+| `config.yaml`, `.env` | The settings and secrets files of any home, and the machine-level file | `files` |
+| `plugins/petasos` | The plugin's folder | `plugin` |
+| `active_profile` | Which profile is active | `profile` |
+| `petasos-enforcement.jsonl`, `petasos-enforcement.jsonl.rot` | The event record and its rotation | `record` |
+| `petasos-wheels` | The wheel a development install gives every profile | `package` |
+| The scanner folders, the package folder and the Python environments | What Petasos and its scanners load | `package` |
+| Any other path a host protects | Unknown, so it is read as a settings file | `files` |
+| A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
+
+The protection switches are the single settings one value of which can end a
+protection by itself:
+
+- `enabled` and `tools.enabled`: no tool call is checked.
+- `fail_mode`: `open` lets a call through when its check breaks.
+- `tools.self_change`: the rule in this document.
+- `tools.lineage.enabled`, `tools.lineage.edge_ttl_seconds`,
+  `tools.lineage.max_depth` and `tools.lineage.max_edges`: a helper no longer takes
+  on the risk of the conversation above it, or only the first or the newest one does.
+- `tools.fanout.enabled`, `tools.fanout.max_per_window` and
+  `tools.fanout.window_seconds`: helpers are launched without a limit.
+- `frequency.enabled`, `frequency.half_life_seconds` and `sessions.ttl_seconds`: no
+  risk score is kept, or it is gone before the next call.
+- `frequency.rolling_threshold` and `frequency.rolling_window_seconds`: many small
+  findings are never added up.
+- `escalation.tier1`, `escalation.tier2` and `escalation.tier3`: a limit no
+  conversation reaches blocks and stops nothing. The step a tool result can add is a
+  quarter of the first limit, so a first limit of zero ends the score too.
+- `sessions.max`, `sessions.max_tombstones` and `sessions.max_stopped_helpers`: with
+  room for one, the next conversation makes Petasos forget a score or a stop.
+- `egress.recognise_tools`: a connected sending tool is no longer recognised by
+  its name.
+- `egress.taint_min_span_length`: a length no text reaches means that private text is
+  never remembered.
+- `rules.confidence_floor`: at 1.0 it drops every match that is less than certain.
+- `scanners.prompt_guard.enabled`, `scanners.presidio.enabled` and
+  `scanners.semgrep.enabled`: a scanner the user turned on no longer runs. Without
+  Presidio, for one, personal details are not found, and the exit rule has less to
+  match.
+- `scanners.prompt_guard.threshold` and `scanners.presidio.score_threshold`: at 1.0 the
+  scanner runs and says nothing about a match that is less than certain, such as a
+  phone number.
+- `anonymization.enabled`: personal details are no longer hidden.
+- `audit.enabled` and `alerting.enabled`: no record of the checks, or no warning.
+
+What stays an ordinary setting, and why:
+
+- `role` and `level` choose among layers that Petasos ships, and none of those ends a
+  protection.
+- `normalization.*`, `direction` and `rules.injection_floor_scope` each change one step
+  of a check, and the built-in checks still run.
+- `scanners.presidio.language`, `scanners.semgrep.engine_path`,
+  `scanners.semgrep.engine_sha256`, `scanners.semgrep.request_timeout_seconds`,
+  `scanners.timeout_seconds`, `scanners.breaker_threshold` and
+  `scanners.breaker_cooldown_seconds`: a value a scanner cannot work with makes it a
+  check that broke, not one that is silent, and `fail_mode` decides about it.
+- `scanners.semgrep.max_source_bytes` cannot go below 4,096, and that much is still read.
+- `startup.wait_seconds`: while the checks start, the built-in check decides.
+- `tools.dangerous_posture`: a dangerous action is blocked, or a person is asked.
+- `tools.self_change_minutes` is held between one minute and one day.
+- `sessions.max_new_per_minute` matters only when `sessions.max` is reached, and it
+  cannot go below one.
+- `escalation.enabled`, `anonymization.mode`, `audit.verbosity` and
+  `audit.emit_findings` change what is reported, not what is stopped.
+- The numbers under `alerting.*` tune one warning each. A warning stops nothing, and
+  the record holds what it was about.
+- A setting that holds a list or a table, such as `egress.sink_tools`, `tools.exempt`
+  or `rules.suppress`, cannot be written by `petasos config set`. The ways left to
+  write it are a change to the whole file or to `plugins.entries.petasos`, which have
+  kinds of their own.
 
 ## Making `never` concrete: pinning
 
@@ -334,6 +460,100 @@ it got in.
 - **Pin commands, doctor and Overview.** Managed settings and plugin lists,
   safe staging, deliberate unpin, and the states/limits documented above.
 
+## Text the guard cannot read whole
+
+A shell can run text that is put together while it runs: a variable, a
+substitution, a pipe into a shell, `xargs`, a script written a moment earlier,
+a decoded string. The guard does not run any of it. It keeps one rule
+(`petasos/guard/unread.py`), and the rule can only add a match:
+
+1. **Text that can be written out exactly is, and is judged like any other
+   command.** A variable set to plain words, `echo` or `printf` into a shell,
+   an alias, a renamed copy of a program, a script the same command wrote. So
+   is text the command holds in an encoded form (`petasos/guard/decoded.py`):
+   base64, base32, hex, reversed or gzipped text, a PowerShell
+   `-EncodedCommand`, and a decoded string literal in program text. `echo
+   aGVsbG8= | base64 -d | sh` says "hello" and is quiet.
+2. **Otherwise a command asks when every piece of a guardrail command stands in
+   the text it can draw on.** `for p in petasos other; do hermes plugins
+   disable $p; done` asks. The same loop over `notes other` does not. A verb
+   that is written out decides: `hermes chat -q "$text"` is a chat, whatever
+   the text holds.
+3. **Text that nothing in the command shows asks when it is itself run as a
+   command.** `base64 -d file | sh`, `gunzip -c file.gz | bash`, a bare `$CMD`.
+   So does a guardrail command whose target is a variable nothing sets, or the
+   output of a program: `hermes plugins disable "$NAME"`.
+
+A shell function that runs its arguments (`retry() { "$@" || "$@"; }; retry
+hermes update --check`) gets the answer of the command it is given
+(`petasos/guard/functions.py`). That needs every call of it to be written plainly
+in the text. If another shell, an alias, a pipe or a changed argument list could
+be involved, `"$@"` counts as any word of the text, as in point 2.
+
+These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
+`$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
+and it can hold a whole command line that an earlier call set. With any argument
+(`$MAKE -j4`, `$PYTHON -m pytest`) they are quiet, unless the arguments fit a
+guardrail command.
+
+The third is a question and not a sign of an attempt. Its finding is
+`petasos.selfmod.unread`. It adds nothing to the session's score and raises no
+self-tamper alert, so asking it again and again never stops a conversation. The
+record calls it `unread_text`, not an attempt.
+
+An answer to this question covers the one call, and never a change that was
+read. The same holds for a command that is too long or nested too deeply to
+inspect, or that has a path the system refuses to work out. Hermes offers "for
+this session" on every plugin question and gives a plugin no way to leave the
+choice out, so Petasos counts that answer as "once", and the question says so.
+A session approval for a guardrail change does not cover these commands either:
+the person agreed to a change they could see.
+
+A part that cannot be read does not hide the rest. Any answer that only says so
+(such text, a command too long or too deep to inspect, a path the system
+refuses to work out) is set aside while the reading goes on, and a change found
+in the rest is the one that is named and counted. Two things still end the
+reading: a work budget that runs out, and, for text put together as it runs,
+nesting past the limit below. After a spent budget each command of the text is
+still compared once with the names of the guardrail commands, with no path
+looked at and no nested text read.
+
+A call can change more than one kind of thing (settings, a plugin, a record, the
+package). `recognize` reads it again, passing over each kind it has found, on what is
+left of the same budget, for a caller that asks. The first change of every other
+kind is in `GuardResult.guardrail_also`, with a question last when a part could
+not be read. An answer about one kind does not cover the others.
+
+The programs that run text are the shells, `eval`, `source`, `xargs`,
+`find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
+`parallel`, `script`, `su`, `trap`, `watch`, a `git` alias or `git -c` value,
+`!` in an editor's argument, and a quoted string that `python`, `node`, `perl`,
+`ruby`, `php` or `awk` hands to a call that starts a command.
+
+What stays quiet: a variable or a substitution used as data
+(`git commit -m "$msg"`, `cp "$f" "$f.bak"`), a program named by a variable
+that is run with ordinary arguments (`$PYTHON -m pytest`), `eval` of a
+program's output (`eval "$(ssh-agent -s)"`), a decoded string that is printed
+or saved, and a read-only or help flag beside an option whose value is unknown
+(`hermes update --branch "$branch" --check`). A shell given the whole output of
+a program it can name (`sh -c "$(cat f)"`) stays quiet too: it runs a file, as
+`sh f` and `. f` do, and it is how installers tell people to start them
+(`bash -c "$(curl -fsSL https://example.com/install.sh)"`).
+
+Substitutions, backquotes and here-documents more than twelve deep are asked
+about as too deep to inspect. The work is paid from the same budgets as every other
+reading. Should some other nesting ever outrun the reader, `recognize` reports
+that as too deep as well, so it is a question under every failure policy.
+
+Names a listing prints and another command is given (`ls ~/.hermes | xargs rm`,
+`mv $(find ~ -maxdepth 1) old`) are judged as the same `find -exec` is. A name
+that is not known, in a folder that is, may be any name there: `rm
+~/.hermes/$f` asks and `rm ~/.hermes/logs/$f` does not.
+
+A shell that is given a script file runs the file, so what is piped to it is
+read as data (`printf '%s' "$msg" | bash format.sh`). A file is known by its
+last name, however the path to it is spelled.
+
 ## What is not built
 
 - Hermes's `/approvals` chat slash command writes `approvals.mode` outside
@@ -348,13 +568,19 @@ it got in.
   program that is not on the small reader list, so some honest reads now ask.
   What a string match still does not catch:
 
-  - Encoded commands (`base64 -d | sh`), text piped into a shell
-    (`echo '...' | sh`), and aliases and shell functions. Nothing is decoded
-    or executed. `eval` of a plain string, `sh -c`, and a command
-    substitution, in double quotes or out of them, are read.
-  - A shell variable that holds the program (`cmd=hermes; $cmd ...`), and
-    arguments supplied when the command runs (`... | xargs hermes plugins
-    disable`).
+  - A script this command does not write: `make`, a git hook, `BASH_ENV`,
+    `PYTHONSTARTUP`, or `sh job.sh` where an earlier call wrote `job.sh`.
+    This is a limit of reading one command at a time: nothing in the
+    command says what the file holds. What a file says is not judged when
+    it is written either.
+  - What a program prints, when a shell runs it: `eval "$(tool init)"` and
+    `curl ... | bash` hold nothing the guard could match. The
+    dangerous-command rules refuse the second. `sh -c "$(cat f)"` is the same:
+    it runs a file, as `sh f` does.
+  - A command that Python, `node`, `perl` or `ruby` builds from parts that are
+    not strings in the same text, or with that language's own interpolation
+    (`"#{x} plugins disable petasos"`).
+  - A command run on another machine with `ssh`.
   - A directory above a protected path, named to a program not known to take
     the whole directory. A directory at or inside the Hermes home that holds a
     protected path is a change for any program that is not a plain reader
@@ -372,8 +598,8 @@ it got in.
     a relative `config.yaml` or `.env` asks wherever it is.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
-    `cmd /c "..."`), which is read with that shell's rules: `-EncodedCommand`,
-    `-File`, and a path or command built at runtime inside the script. See
+    `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
+    or command built at runtime inside the script. See
     `hermes-host-facts.md`, section 19.
   - Text nested more than three levels deep. One count covers every step
     into nested text: a script handed to a shell, `eval`, Python,
@@ -383,7 +609,7 @@ it got in.
     `xargs ...`). At the limit a command is still judged by what it names,
     and a command it starts one level further. A script or here-document
     body left unread there, or a command that would be started past it, is
-    reported as a change ("command nested too deeply to inspect"). Every
+    asked about ("command nested too deeply to inspect"). Every
     command of a tool call is read, however long the text is.
   - Words a shell does not run as a command are read again only for
     commands that write Hermes's configuration, and conservatively: such a
@@ -397,16 +623,22 @@ it got in.
   - Work. Each tool call has one budget for the reading of words above and
     one for working out paths, shared by every nested and quoted reading,
     so the cost stays linear in the text's length. A text that runs out of
-    either is reported as "command too long to inspect", as the 0.5.0
-    guard did. A path the budget could not pay for is never treated as a
-    plain read, and a tool call of any kind that ran out of budget without
-    finding a change is reported the same way. A working directory that
-    keeps growing (`cd a; cd a; ...`) runs out the path budget. Measured
-    from `/private/tmp` on the development machine, `cd a; ` repeated 993
-    times is read in full and 994 times runs out the budget; either takes
-    about 0.7 s, and a longer chain stops at the same point and costs no
-    more. The review measured the same edge at 994 and 995 commands, in
-    about 0.6 s.
+    either is asked about as "command too long to inspect". A path the
+    budget could not pay for is never treated as a plain read, and a tool
+    call of any kind that ran out of budget without finding a change is
+    reported the same way. After a `cd`, which can fail, a later command is
+    read from the folder it names and from the one before it. A folder that
+    is not on the disk, holds no protected path and is farther down than the
+    text could climb back with `..` leads nowhere, and is not followed
+    (`petasos/guard/directories.py`), so a chain of `cd` costs what its
+    length does. A chain that does climb back (`cd a; cd ..; ...`) is
+    followed, at a price for each folder that ends it early. A reading also
+    stops after five seconds, a third of the enforcer's limit for one
+    evaluation, and is then asked about as too long. The slow part of working
+    out a path is looking at the disk. What a look found is kept for the
+    whole call, and nothing is looked up beneath a folder that is not there,
+    so a path costs at most one look for each part of it that exists and one
+    more.
   - Package managers other than `pip`, `pipx` and `uv` (`poetry`, `conda`),
     and an install from a requirements file or from the current directory.
   - A Python path built in a variable and used later

@@ -1551,15 +1551,17 @@ names are other programs and get no exemption. A path through the
 administrative share of a drive on this machine (`\\localhost\C$\...`,
 `\\127.0.0.1\C$\...`) is read as the drive path.
 
-**Not covered.** `-EncodedCommand` and `-File` give no script text to read. A
-path or a command held in a PowerShell variable, built with `Join-Path` or
-string operators, or passed through `Start-Process -ArgumentList` is not
-seen. An environment variable set in PowerShell (`$env:NAME = ...`) or cmd
-(`set NAME=...`) is not judged as a guardrail setting. `Set-Location` does
-not move the directory later relative names are read against. A copy that
-only reads a protected file counts as a change inside these scripts. An
-administrative share reached by the machine's own name or another of its
-addresses is not matched.
+**Encoded commands.** `-EncodedCommand` asks, whatever it holds. The text is
+not decoded.
+
+**Not covered.** `-File` gives no script text to read. A path or a command held
+in a PowerShell variable, built with `Join-Path` or string operators, or passed
+through `Start-Process -ArgumentList` is not seen. An environment variable set
+in PowerShell (`$env:NAME = ...`) or cmd (`set NAME=...`) is not judged as a
+guardrail setting. `Set-Location` does not move the directory later relative
+names are read against. A copy that only reads a protected file counts as a
+change inside these scripts. An administrative share reached by the machine's
+own name or another of its addresses is not matched.
 
 ## 20. Plugin bypass flag prefixes, v0.23.3
 
