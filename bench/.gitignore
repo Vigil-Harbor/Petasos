@@ -1,0 +1,3 @@
+# Downloaded corpora and model files live at the worktree root. Never commit them.
+../.bench-cache/
+.bench-cache/
