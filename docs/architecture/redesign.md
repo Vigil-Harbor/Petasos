@@ -768,7 +768,9 @@ once per session when a scanner fails inside the check, while the scanners are
 starting, or after they failed to start. In the last two cases it is also
 written for an acting call that has no arguments to scan and is let through.
 There `cold_start_degraded` and `init_failed` mark only calls whose arguments
-went to the syntactic scan. Settings that are read but not applied are a
+went to the syntactic scan. Under `open`, `passed_unchecked` is also written,
+once per session, for an acting call that a failed scanner left partly checked.
+Settings that are read but not applied are a
 `settings_rejected` event beside the rate-limited `PETASOS_RELOAD_FAILED` line.
 It is not repeated while the reason stays the same. Settings that stop the
 pipeline from being built at startup are recorded the same way. `tool_result`

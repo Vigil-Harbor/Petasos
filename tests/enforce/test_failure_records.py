@@ -262,7 +262,7 @@ class _Slow:
         return ScanResult("slow", (), 0.0, error="timed out after 10 s")
 
 
-@pytest.mark.parametrize("mode", ["degraded", "closed"])
+@pytest.mark.parametrize("mode", ["open", "degraded", "closed"])
 def test_a_read_is_recorded_when_a_scanner_failed_inside_the_check(
     events: _Events, settings: _Settings, mode: str
 ) -> None:
@@ -277,6 +277,24 @@ def test_a_read_is_recorded_when_a_scanner_failed_inside_the_check(
         assert [row["session_id"] for row in rows] == ["s", "other"]
         assert "not fully scanned" in rows[0]["reason"]
         assert rows[0]["param_scan_degraded"] is True
+    finally:
+        built.close()
+
+
+def test_an_acting_call_that_open_lets_through_partly_checked_is_recorded(
+    events: _Events, settings: _Settings
+) -> None:
+    settings.good(replace(PetasosConfig(), fail_mode="open"))
+    built = _starting(settings, events, scanners=(_Slow(),))
+    built.start()
+    assert built.settle(10)
+    try:
+        for _ in range(2):
+            assert isinstance(built.tool_call(_CALL), Allow)
+        (row,) = events.rows
+        assert row["event_type"] == "passed_unchecked"
+        assert row["tool"] == "write_file"
+        assert row["reason"] == "arguments not fully scanned: a scanner failed"
     finally:
         built.close()
 

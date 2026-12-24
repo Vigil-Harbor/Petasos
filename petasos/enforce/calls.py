@@ -141,6 +141,19 @@ def _partly_checked_reason(why: str) -> str:
     return f"read-only tool; arguments not fully scanned: {why}"
 
 
+def _note_partly_checked(core: Core, call: ToolCall, session_id: str, reason: str) -> None:
+    # A scanner that stays down fails every call, so once a session is enough.
+    _marker(
+        core,
+        latch=_latch_key(call, session_id),
+        session_id=session_id,
+        tool=call.tool,
+        event_type="passed_unchecked",
+        reason=reason,
+        cause=":scanner",
+    )
+
+
 def _noting_unchecked(
     core: Core, call: ToolCall, decision: Decision, *, session_id: str, why: str
 ) -> Decision:
@@ -532,17 +545,11 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
+    incomplete = getattr(result, "param_scan_incomplete", False) is True
     if not _dangerous(call.tool):
-        if getattr(result, "param_scan_degraded", False) is True:
-            # A scanner that stays down fails every read, so once a session is enough.
-            _marker(
-                core,
-                latch=_latch_key(call, session_id),
-                session_id=session_id,
-                tool=call.tool,
-                event_type="passed_unchecked",
-                reason=_partly_checked_reason("a scanner failed"),
-                cause=":scanner",
+        if incomplete:
+            _note_partly_checked(
+                core, call, session_id, _partly_checked_reason("a scanner failed")
             )
         return Allow()
     engine = core.engine
@@ -597,6 +604,11 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
             degraded_pending_key(call.host_session, call.turn_id, call.tool_call_id),
         )
     if decision is None:
+        # Under any other policy a person approved the call, which has its own record.
+        if incomplete and not getattr(result, "param_scan_degraded", False):
+            _note_partly_checked(
+                core, call, session_id, "arguments not fully scanned: a scanner failed"
+            )
         return Allow()
     return decision
 
