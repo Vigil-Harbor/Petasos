@@ -74,6 +74,7 @@ class TestAvailabilityProbe:
         assert reason is not None
         assert "pip install" in reason
 
+    @pytest.mark.usefixtures("nothing_shared")
     def test_terminal_error_returns_unavailable(self) -> None:
         scanner = PresidioScanner()
         scanner._load_error = RuntimeError("broken")
@@ -82,6 +83,12 @@ class TestAvailabilityProbe:
         assert avail is False
         assert reason is not None
         assert "broken" in reason
+
+
+@pytest.fixture
+def nothing_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No other scanner has loaded the analyzer, so a planted load failure stands."""
+    monkeypatch.setattr(presidio, "_SHARED", None)
 
 
 async def test_cold_load_does_not_block_timeout_or_analyze_cancelled_text(
@@ -620,6 +627,7 @@ class TestAnonymizeIntegration:
             assert "*" in masked
 
 
+@pytest.mark.usefixtures("nothing_shared")
 def test_availability_names_a_crash_a_missing_package_and_a_present_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -657,6 +665,7 @@ def test_availability_names_a_crash_a_missing_package_and_a_present_one(
     assert (ok, reason, cause) == (True, None, None)
 
 
+@pytest.mark.usefixtures("nothing_shared")
 def test_a_retryable_load_is_retried_and_a_crash_is_raised(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
