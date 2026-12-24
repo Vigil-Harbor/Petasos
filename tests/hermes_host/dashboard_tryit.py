@@ -90,6 +90,9 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         page.locator("#petasos-try-result .petasos-decision").wait_for(timeout=30000)
         page.get_by_role("radio", name="Trial settings", exact=True).click()
         page.locator("#petasos-try-level").wait_for(timeout=10000)
+        page.locator("#petasos-trial").get_by_role(
+            "button", name="Technical detail", exact=True
+        ).click()
         page.locator("#petasos-try-overrides").fill(
             '{"scanners": {"presidio": {"enabled": "off"}}}'
         )
