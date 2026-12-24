@@ -542,6 +542,10 @@ _CHANGES = MappingProxyType(
             "changing what is installed for Petasos and its checks",
         ),
         "record": ("change the Petasos event record", "changing the Petasos event record"),
+        "stops": (
+            "change which conversations Petasos keeps stopped, or lift such a stop",
+            "changing which conversations Petasos keeps stopped, or lifting such a stop",
+        ),
         "whole": (
             "change a whole Hermes home, with its settings, plugins and event record",
             "changing a whole Hermes home, with its settings, plugins and event record",
