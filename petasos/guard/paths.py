@@ -1,3 +1,4 @@
+# What a word names, the links on the way and the folders above share one cache and one budget.
 """Match owned paths, directories, and wildcard forms."""
 
 from __future__ import annotations
