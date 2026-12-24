@@ -390,13 +390,13 @@ v1.0.7 it can send all three.
 `_fire_approval_hook` drops the callback return (`approval_context.py`
 lines 54–73). A callback that returned a block dict did not change that.
 
-**Several plugins on one call, run** on v1.1.0 and v0.23.1
-(`tests/hermes_host/test_own_question.py`). Every `pre_tool_call` callback runs on
-every call, in registration order, with the arguments the model gave. A block
-from any of them wins over a question. Of two blocks the first one's text is
-returned, and of two questions only the first is shown. A person's yes to it lets
-the call through, and the other plugin is never told that its question was
-dropped. Petasos therefore puts its callback first when it registers, so a
+**Several plugins on one call.** Every `pre_tool_call` callback runs on every
+call, in registration order, with the arguments the model gave. A block from any
+of them wins over a question, and of two blocks the first one's text is returned
+(read in `_get_pre_tool_call_directive_details`, v1.1.0 and v0.23.1). Of two
+questions only the first is shown, a person's yes to it lets the call through,
+and the other question is dropped without a word (run on both,
+`tests/hermes_host/test_own_question.py`). Petasos therefore puts its callback first when it registers, so a
 guardrail change shows Petasos's question. What it costs is the same thing the
 other way round: when both ask about a call, the other plugin's question is the
 one that is not shown. Hermes's own check of a terminal command comes later and
