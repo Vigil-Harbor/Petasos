@@ -147,6 +147,20 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
                 "command.destructive-recursive",
                 "A command erases a whole folder or disk.",
             ),
+            (
+                "credential.access-token",
+                "The text holds what looks like an access token or API key. A notice, which "
+                "never repeats the value.",
+            ),
+            (
+                "credential.private-key",
+                "The text holds what looks like a private key. A notice, which never repeats it.",
+            ),
+            (
+                "credential.database-password",
+                "The text holds a database address with what looks like a real password. A "
+                "notice, which never repeats the password.",
+            ),
         )
     }
 )
