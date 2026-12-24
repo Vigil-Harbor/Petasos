@@ -68,6 +68,10 @@ class _Simple:
     scope: str = ""
     # The files standard input is read from. They are among ``argv`` as well.
     inputs: tuple[str, ...] = ()
+    # The text of each here-document whose substitutions the shell carries out.
+    documents: tuple[str, ...] = ()
+    # On an opening parenthesis: ``>( )``, which reads what is written to it.
+    feeds: bool = False
 
 
 def _strip_wrappers(
@@ -181,7 +185,8 @@ def _parse(
     inputs: list[str] = []
     reads = False
     document: bool | None = None
-    documents: list[tuple[str, bool, bool]] = []
+    # The word that ends each, the two ways to read it, and the command it is for.
+    documents: list[tuple[str, bool, bool, int]] = []
     # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
     # inside which ``<<`` is a shift and opens no here-document.
     parens: list[bool] = []
@@ -206,7 +211,7 @@ def _parse(
         started = False
         quoted, literal = literal, False
         if document is not None:
-            documents.append((word, document, quoted))
+            documents.append((word, document, quoted, len(commands)))
             document = None
             return
         if redirect:
@@ -234,6 +239,11 @@ def _parse(
                 )
             )
         else:
+            if commands and commands[-1].scope == ")":
+                # ``(cat) <<EOF``: the group reads it.
+                for at, (tag, tabs, quoted, owner) in enumerate(documents):
+                    if owner == len(commands):
+                        documents[at] = (tag, tabs, quoted, owner - 1)
             if commands and commands[-1].scope == ")" and not commands[-1].ending:
                 # What follows a closing parenthesis: a pipe, or the end of its command.
                 commands[-1] = replace(commands[-1], ending=ending or "\n")
@@ -319,11 +329,17 @@ def _parse(
         if char == "\n":
             finish_command()
             index += 1
-            for tag, tabs, quoted in documents:
+            for tag, tabs, quoted, owner in documents:
+                body: list[str] = []
                 while index < length:
                     line, index = _document_line(text, index, joined=not quoted)
                     if (line.lstrip("\t") if tabs else line) == tag:
                         break
+                    body.append(line)
+                if body and not quoted and owner < len(commands):
+                    reader = commands[owner]
+                    held = (*reader.documents, "\n".join(body))
+                    commands[owner] = replace(reader, documents=held)
             documents.clear()
             continue
         if text.startswith("&&", index) or text.startswith("||", index):
@@ -331,9 +347,10 @@ def _parse(
             index += 2
             continue
         if char in {";", "|", "&", "(", ")", "`"}:
+            feeds = char == "(" and redirect and not started
             finish_command(char)
             if char in {"(", ")"}:
-                commands.append(_Simple((), (), (), scope=char))
+                commands.append(_Simple((), (), (), scope=char, feeds=feeds))
                 if comment_aware and index != paired:
                     following = _joined(text, index + 1)
                     double = text[following : following + 1] == char

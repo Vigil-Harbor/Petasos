@@ -7,6 +7,7 @@ substitution becomes.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -27,9 +28,12 @@ class _Part:
     words: list[str] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)
     writes: list[str] = field(default_factory=list)
+    documents: list[str] = field(default_factory=list)
     assigned: list[tuple[str, str]] = field(default_factory=list)
     # Command substitutions among the words, and the commands of a group.
     inner: list[list[_Part]] = field(default_factory=list)
+    # The commands of each ``>( )``, which read what this program writes.
+    feeds: list[list[_Part]] = field(default_factory=list)
     body: list[list[_Part]] = field(default_factory=list)
 
 
@@ -38,6 +42,7 @@ class _Frame:
     lines: list[list[_Part]] = field(default_factory=list)
     line: list[_Part] = field(default_factory=list)
     owner: _Part | None = None
+    feeds: bool = False
     # Opened by a word such as ``{`` or ``while``, not by a parenthesis.
     keyword: bool = False
     opened: bool = False
@@ -58,7 +63,8 @@ def _readings(text: str | tuple[str, ...]) -> list[list[_Simple]]:
     """Each way a shell may read ``text``. A finding in any of them counts."""
     if isinstance(text, tuple):
         return [[_Simple(text, (), ())]]
-    text = _dollar_substitutions(text)
+    # ``a &> b`` writes to ``b``, as ``a > b`` does.
+    text = _dollar_substitutions(text).replace("&>", ">")
     found: list[list[_Simple]] = []
     for aware, older in ((False, False), (True, False), (True, True)):
         if older and "\\c" not in text:
@@ -97,6 +103,15 @@ def _dollar_substitutions(text: str) -> str:
     return text if inside else "".join(out)
 
 
+def _document_text(text: str) -> str:
+    """A here-document as the shell expands it: quotes are plain, a backslash holds a ``$``."""
+    plain = re.sub(r"\\[\\$`]", "", text)
+    pieces = plain.split("`")
+    if len(pieces) % 2 == 0:
+        return plain
+    return "".join(f"$({piece})" if at % 2 else piece for at, piece in enumerate(pieces))
+
+
 def _quoted_substitutions(word: str) -> list[str]:
     """The commands of every ``$( )`` that a quoted word carries."""
     found: list[str] = []
@@ -118,28 +133,33 @@ def _lines(commands: Sequence[_Simple]) -> list[list[_Part]]:
     """The pipelines of a command stream, with groups and substitutions nested."""
     stack = [_Frame()]
 
-    def enter(owner: _Part | None, *, keyword: bool = False) -> None:
+    def enter(owner: _Part | None, *, keyword: bool = False, feeds: bool = False) -> None:
         if len(stack) >= _MAX_NESTING:
             raise _Spent
-        stack.append(_Frame(owner=owner, keyword=keyword))
+        stack.append(_Frame(owner=owner, keyword=keyword, feeds=feeds))
 
     def leave(ending: str, last: _Simple | None = None) -> None:
         frame = stack.pop()
         frame.close()
         outer = stack[-1]
-        if frame.owner is not None:
-            frame.owner.inner.extend(frame.lines)
-            if ending in {"", "("}:
-                outer.joins = bool(frame.lines)
-                outer.opened = ending == "("
-                return
-        else:
+        part = frame.owner
+        if part is None:
             part = _Part(body=frame.lines)
-            if last is not None:
-                part.inputs.extend(last.inputs)
-                part.writes.extend(last.redirects)
-                part.words.extend(("true", *last.argv[1:]))
             outer.line.append(part)
+            if last is not None and not last.scope:
+                part.words.extend(("true", *last.argv[1:]))
+        else:
+            (part.feeds if frame.feeds else part.inner).extend(frame.lines)
+        if last is not None:
+            part.inputs.extend(last.inputs)
+            part.writes.extend(last.redirects)
+            part.documents.extend(last.documents)
+        # What follows ``$( )`` belongs to the same program, and so does the
+        # ``<( )`` or ``>( )`` after a group.
+        if ending == "(" or (not ending and frame.owner is not None):
+            outer.joins = bool(frame.lines)
+            outer.opened = ending == "("
+            return
         if ending != "|":
             outer.close()
 
@@ -157,7 +177,8 @@ def _lines(commands: Sequence[_Simple]) -> list[list[_Part]]:
             leave("")
         frame = stack[-1]
         if command.scope == "(":
-            enter(frame.line[-1] if frame.opened and frame.line else None)
+            owner = frame.line[-1] if frame.opened and frame.line else None
+            enter(owner, feeds=command.feeds)
             frame.opened = False
             continue
         if command.scope == ")":
@@ -166,7 +187,7 @@ def _lines(commands: Sequence[_Simple]) -> list[list[_Part]]:
             if len(stack) > 1:
                 closing = not ending and stack[-1].owner is None
                 if not closing:
-                    leave(ending)
+                    leave(ending, command)
             continue
         if command == _Simple((), (), (), "|"):
             # The pipe after a closing parenthesis, which has it as its ending.
@@ -194,6 +215,7 @@ def _lines(commands: Sequence[_Simple]) -> list[list[_Part]]:
         part.words.extend(argv)
         part.inputs.extend(command.inputs)
         part.writes.extend(command.redirects)
+        part.documents.extend(command.documents)
         part.assigned.extend(command.assignments)
         frame.opened = command.ending == "("
         if command.ending not in {"|", "("}:

@@ -56,7 +56,8 @@ These rules look for wording that gives an attack away. A plain request placed i
 
 `petasos.syntactic.command.credential-upload` belongs to the tool guard. It asks before a command sends a key or
 credential file to another machine, and `rules.suppress` turns it off. It follows a file
-through pipes, substitutions, loops, variables and copies made in the same command. When
+through pipes, substitutions, here-documents, loops, variables and copies made in the
+same command, and names the files that leave. When
 Hermes itself puts the command to a person or its guardian, Petasos records that and
 does not ask as well. A file of Hermes's own is the exception: when only the guardian
 would judge it, Petasos asks a person. An answer to Petasos covers that one call.
