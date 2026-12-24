@@ -40,6 +40,7 @@ from petasos.enforce.fallback import (
     tier3_unavailable_block,
 )
 from petasos.enforce.guardrail import (
+    hidden_by,
     hit_for,
     how_late,
     note_blocked,
@@ -53,6 +54,7 @@ from petasos.enforce.messages import (
     format_content_block,
     shorten_rule_id,
 )
+from petasos.enforce.timed_host import HostLate, timed_host
 from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
@@ -103,6 +105,7 @@ _EVAL_TIMEOUT = "evaluation_timeout"
 _EVAL_ERROR = "evaluation_error"
 _EVAL_TIMEOUT_REASON = "guard evaluation unavailable: evaluation_timeout"
 _EVAL_ERROR_REASON = "guard evaluation unavailable: evaluation_error"
+_JUDGE_LATE_REASON = "the host did not say in time who is asked about this command"
 _MAX_INIT_ERROR = 60
 
 
@@ -534,6 +537,23 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
 
     ``checked`` is filled for :func:`only_checked`, which the caller asks last.
     """
+    try:
+        return _decide(core, call, checked)
+    except HostLate as exc:
+        # A finding is still open, and nobody has judged it.
+        refused = _fallback(
+            core,
+            call,
+            exc.late,
+            session_id=core.book.session_id(call.session, call.agent),
+            log_cause=_JUDGE_LATE_REASON,
+            block_reason=_JUDGE_LATE_REASON,
+            acts=True,
+        )
+        return refused or Block(format_content_block(exc.late, call.tool, ()))
+
+
+def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
     entered = time.monotonic()
     core.observe(announce=False)
     if not core.armed:
@@ -696,7 +716,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
         return decision
 
     try:
-        decision = _decide_evaluated(core, call, checked, session_id, result)
+        decision = _decide_evaluated(core, call, checked, session_id, result, until)
         decision = only_checked(core, call, checked, decision)
         # Last, so a call that something else stopped is not recorded as let through.
         # A person who is asked about one call has a record of that.
@@ -704,6 +724,8 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
             _note_partly_checked(core, call, session_id)
         _note_own_text(core, call, session_id, result, decision)
         return decision
+    except HostLate:
+        raise
     except Exception:
         held = _held_finding(core, call, result) if core.fail_mode == "open" else None
         if held is None:
@@ -766,7 +788,7 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
 
 
 def _decide_evaluated(
-    core: Core, call: ToolCall, checked: Checked, session_id: str, result: Any
+    core: Core, call: ToolCall, checked: Checked, session_id: str, result: Any, until: float
 ) -> Decision:
     target = getattr(result, "selfmod_target", None)
     if target is not None:
@@ -791,7 +813,7 @@ def _decide_evaluated(
         if isinstance(refused, Block):
             return refused
     if decision is None:
-        decision = _dangerous_or_allow(core, call, session_id, result)
+        decision = _dangerous_or_allow(core, call, session_id, result, until)
     kind = getattr(result, "guardrail_kind", None)
     if isinstance(kind, str) and kind:
         target = str(getattr(result, "selfmod_target", "") or "")
@@ -804,6 +826,7 @@ def _decide_evaluated(
             session_id,
             kind=kind,
             target=target,
+            until=until,
             sent=result.guardrail_sent,
             also=tuple(getattr(result, "guardrail_also", ())),
         )
@@ -820,7 +843,9 @@ def _decide_evaluated(
     return decision
 
 
-def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
+def _dangerous_or_allow(
+    core: Core, call: ToolCall, session_id: str, result: object, until: float
+) -> Decision:
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
     taint = engine.taint if engine is not None else None
@@ -861,7 +886,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         excerpt_for=lambda: _approve_excerpt(core, call, result),
         logger=logger,
         emit=core.emit,
-        command_judge=core.host.command_judge,
+        command_judge=timed_host(core, until).command_judge,
         command_checker=core.host.command_checker,
         command_prompt_name=core.host.command_prompt_name,
         command_guardian_name=core.host.command_guardian_name,
@@ -873,6 +898,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         own_file=getattr(result, "guardrail_sent", False),
         dangerous=dangerous,
         nobody=nobody,
+        hidden_by=lambda: hidden_by(core.host),
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(
@@ -958,6 +984,7 @@ def _guardrail_or_fallback(
         session_id,
         kind=kind,
         target=target,
+        until=until,
         sent=sent,
         also=also,
     )

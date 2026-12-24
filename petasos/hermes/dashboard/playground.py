@@ -504,6 +504,8 @@ def _host(
     Nothing is counted as already allowed for good: the page answers for a first call.
     The page cannot know where the agent will be. It answers as in a chat with nobody
     there to ask, the stricter reading of each, and says where another place differs.
+    It cannot see which plugins the agent loaded before Petasos either, so
+    ``question_hidden_by`` is left out: it answers as when there is none.
     """
     return HostInfo(
         approve_directive=True,
