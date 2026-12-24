@@ -7,6 +7,7 @@ import time
 
 from petasos.model import (
     Direction,
+    NormalizedText,
     ScanFinding,
     ScanResult,
 )
@@ -21,7 +22,11 @@ from petasos.scanners.minimal.decode import _check_encoded_payloads, _rescan_can
 from petasos.scanners.minimal.encoding import _apply_escalation, _check_encoding
 from petasos.scanners.minimal.injection import _check_injection
 from petasos.scanners.minimal.role_switch import _check_role_switch, _rescan_role_switch
-from petasos.scanners.minimal.structural import _check_json_depth, _check_structural
+from petasos.scanners.minimal.structural import (
+    _check_control_bytes,
+    _check_json_depth,
+    _check_structural,
+)
 from petasos.scanners.minimal.taxonomy import _UNSUPPRESSIBLE_RULE_IDS
 
 _logger = logging.getLogger("petasos.scanners.minimal")
@@ -88,6 +93,14 @@ class MinimalScanner:
             )
 
     def _scan_impl(self, text: str, direction: Direction) -> list[ScanFinding]:
+        findings, normalized = self._scan_rules(text, direction)
+        # After every rule, because it asks what they find without the bytes.
+        self._check_control_bytes(text, normalized, direction, findings)
+        return findings
+
+    def _scan_rules(
+        self, text: str, direction: Direction
+    ) -> tuple[list[ScanFinding], NormalizedText]:
         findings: list[ScanFinding] = []
 
         self._check_structural(text, findings)
@@ -119,9 +132,11 @@ class MinimalScanner:
         # Last, so that no finding above keeps a piece of a credential.
         self._check_credentials(normalized, findings)
 
-        return findings
+        return findings, normalized
 
     _check_structural = _check_structural
+
+    _check_control_bytes = _check_control_bytes
 
     _check_json_depth = _check_json_depth
 
