@@ -1,0 +1,40 @@
+"""A stopped conversation's helpers, with the ids Hermes gives them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.hermes_host.client import Sandbox, call
+from tests.hermes_host.marks import requires_hermes_sandbox
+
+pytestmark = requires_hermes_sandbox
+
+_HARNESS = Path(__file__).resolve().parent / "helper_harness.py"
+
+
+@pytest.mark.parametrize("stop_parent", [False, True])
+def test_a_helper_is_stopped_with_the_conversation_that_started_it(
+    installed: Sandbox, stop_parent: bool
+) -> None:
+    """The helper and its own helper read a file, unless their parent is stopped."""
+    report = call(installed, {"stop_parent": stop_parent}, harness=_HARNESS)
+    assert report["finished"], report
+    reads: dict[str, str] = report["reads"]
+    for agent in ("helper", "nested"):
+        assert ("NOTE-WAS-READ" in reads[agent]) is not stop_parent, (agent, report)
+    if stop_parent:
+        assert reads["parent"], "the parent was never stopped, so this shows nothing"
+
+    # Hermes runs a helper's tools under its subagent id, not its session id.
+    starts: list[dict[str, Any]] = [h for h in report["hooks"] if h["hook"] == "subagent_start"]
+    calls = {
+        h["session_id"]: h["task_id"] for h in report["hooks"] if h["hook"] == "pre_tool_call"
+    }
+    assert len(starts) == 2, report
+    for start in starts:
+        assert calls[start["child_session_id"]] == start["child_subagent_id"]
+        assert start["child_subagent_id"] != start["child_session_id"]
+        assert start["parent_session_id"] in calls

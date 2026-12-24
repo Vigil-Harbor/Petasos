@@ -7,7 +7,7 @@ Regenerate with `python -m scripts.generate_reference`.
 
 | Path | Label | Help | Type | Default | Choices (value: label) | Restart |
 |---|---|---|---|---|---|---|
-| `enabled` | Protection | Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records each one. | bool | `true` | — | No |
+| `enabled` | Protection | Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records one at most every 30 seconds, with a count of that conversation's calls so far. | bool | `true` | — | No |
 | `role` | Job | What the agent mostly does. It decides which checks matter. | choice | `"general"` | `general`: General; `coding`: Coding; `research`: Research; `support`: Customer support; `admin`: Admin | No |
 | `level` | Strictness | How soon Petasos blocks a conversation whose warning signs add up. | choice | `"balanced"` | `relaxed`: Relaxed; `balanced`: Balanced; `strict`: Strict | No |
 | `overrides` | Your changes | Your own changes on top of the job and strictness, as a JSON object nested by group, for example {"anonymization": {"enabled": true}}. | mapping | `{}` | — | No |
@@ -251,7 +251,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `rules.suppress` — Rules turned off
 
-Rules that are ignored completely: they do not block, are not recorded, and do not raise the risk score. One rule id per line. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
+Rules that do not block, are not recorded, and do not raise the risk score. One rule id per line. A hidden-instruction rule turned off here is still noted in Activity, and to the agent where its result allows, when it matches text the agent sends out; petasos.syntactic.injection.* names all of them. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -259,7 +259,7 @@ Rules that are ignored completely: they do not block, are not recorded, and do n
 
 ### `rules.severity_overrides` — Rules with a different severity
 
-Make a rule count as more or less serious. Low and info findings are reported without blocking.
+Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

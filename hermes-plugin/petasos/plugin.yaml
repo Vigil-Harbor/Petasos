@@ -14,7 +14,7 @@ provides_hooks:
 config_schema:
   enabled:
     type: bool
-    description: "Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records each one."
+    description: "Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records one at most every 30 seconds, with a count of that conversation's calls so far."
     default: true
   role:
     type: string

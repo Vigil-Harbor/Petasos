@@ -24,6 +24,7 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
+    at_least,
     severity_rank,
 )
 from petasos.normalize import normalize
@@ -33,7 +34,9 @@ from petasos.pipeline.findings import (
     _merge_backend_coverage,
     _standalone_tier3_check,
     _suppress_scanner_findings,
+    is_notice,
     merge_findings,
+    suppressed_matches,
 )
 from petasos.pipeline.health import _normalize_gather_result, _scan_with_breaker, scanner_health
 from petasos.scanners.minimal import (
@@ -51,7 +54,7 @@ _logger = logging.getLogger("petasos.pipeline")
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from petasos.model import Direction, Scanner
+    from petasos.model import Direction, Scanner, SuppressedMatch
     from petasos.scanners.semgrep.adapter import PreparedSemgrepScan
 
 
@@ -274,6 +277,7 @@ class Pipeline:
         errors: tuple[str, ...],
         freq_result: FrequencyUpdateResult | None,
         escalation_tier: str | None,
+        suppressed: tuple[SuppressedMatch, ...],
     ) -> PipelineResult:
         return PipelineResult(
             safe=safe,
@@ -285,6 +289,7 @@ class Pipeline:
             session_score=(freq_result.current_score if freq_result is not None else None),
             feature_status=self._build_feature_status(),
             backend_coverage=_merge_backend_coverage(scanner_results),
+            suppressed=suppressed,
         )
 
     async def _prepare_semgrep(
@@ -523,6 +528,7 @@ class Pipeline:
             ml_results.append(prepared_semgrep)
         all_results = [minimal_result] + ml_results
 
+        suppressed = suppressed_matches(all_results, rules, direction)
         # See docs/architecture/rationale.md, "Pipeline ordering and attribution".
         if rules.suppress:
             all_results = _suppress_scanner_findings(
@@ -612,6 +618,7 @@ class Pipeline:
             errors=tuple(errors),
             freq_result=freq_result,
             escalation_tier=escalation_tier,
+            suppressed=suppressed,
         )
 
         try:
@@ -636,6 +643,7 @@ class Pipeline:
                 errors=tuple(errors),
                 freq_result=freq_result,
                 escalation_tier=escalation_tier,
+                suppressed=suppressed,
             )
         return result
 
@@ -662,7 +670,10 @@ class Pipeline:
                 weight_cap,
             )
             raise ValueError(f"weight_cap must be non-negative and finite: {weight_cap!r}")
-        rule_ids = [f.rule_id for f in findings]
+        # A notice adds no risk by itself. Beside a serious finding every match counts,
+        # because a capped step is all or nothing and the serious one may be too light alone.
+        serious = any(at_least(f.severity, Severity.HIGH) for f in findings)
+        rule_ids = [f.rule_id for f in findings if serious or not is_notice(f)]
         if self._secrets.session_secret is not None:
             token = self._frequency_tracker.mint_token(session_id, self._host_id)
             result = self._frequency_tracker.update(token, rule_ids, weight_cap=weight_cap)
