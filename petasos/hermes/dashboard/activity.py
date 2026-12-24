@@ -36,6 +36,7 @@ from petasos.hermes.dashboard.words import (
     selfmod_note,
     selfmod_target,
     severity_label,
+    unread_why,
 )
 
 if TYPE_CHECKING:
@@ -767,7 +768,9 @@ def _event(
     shown["kind_label"] = kind_label(kind, record) if isinstance(kind, str) else ""
     rule = record.get("rule_id")
     shown["rule_sentence"] = rule_sentence(rule) if isinstance(rule, str) else ""
-    shown["matched_note"] = MATCHED_TEXT_NOTE if isinstance(rule, str) and rule else ""
+    # A guardrail decision's rule id is the key of the question, not a rule that matched text.
+    matched = isinstance(rule, str) and rule and kind != "guardrail"
+    shown["matched_note"] = MATCHED_TEXT_NOTE if matched else ""
     # True when the call was stopped by the conversation's risk score, which
     # earlier warnings in the same conversation built up, not by one rule.
     then = follower.get("event_type") if follower is not None else None
@@ -777,6 +780,9 @@ def _event(
         shown["target"] = _redact(target, redactor) if target else ""
     if kind in RECOGNISED_KINDS:
         shown["outcome_note"] = selfmod_note(record, follower)
+    elif kind == "guardrail" and record.get("kind") == "unread":
+        shown["outcome_note"] = unread_why(record.get("target")).strip()
+        shown["target"] = ""
     shown["integrity"] = _one(record, key)
     return shown
 

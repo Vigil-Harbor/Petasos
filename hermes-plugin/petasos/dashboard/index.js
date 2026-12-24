@@ -3190,7 +3190,10 @@
         return !SHOWN_FIELDS[key] && event[key] !== null && event[key] !== "" && event[key] !== undefined;
       })
       .sort();
-    var rule = event.rule_id ? String(event.rule_id).replace(/^plugin_rule:/, "") : "";
+    var key = event.rule_id ? String(event.rule_id).replace(/^plugin_rule:/, "") : "";
+    // The key of a question Petasos asked is no rule: there is nothing to look up or try.
+    var asked = key.indexOf("petasos.guardrail.") === 0;
+    var rule = asked ? "" : key;
     var integrity = event.integrity || {};
     var outcome = event.outcome || {};
     var review = event.review_action;
@@ -3324,6 +3327,7 @@
             ["Event id", h("span", { className: "petasos-idrow" }, h(Ident, null, event.scan_id), h(CopyButton, { value: event.scan_id, label: "Copy event id" }))],
             ["Event type", h(Mono, null, event.event_type)],
             ["Rule's note", event.reason && !event.target ? event.reason : null],
+            ["Approval key", asked ? h(Mono, null, key) : null],
           ].concat(
             others.map(function (key) {
               var value = event[key];

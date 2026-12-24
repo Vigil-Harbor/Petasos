@@ -538,7 +538,7 @@ _CHANGES = MappingProxyType(
 
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
-    when = _until_clause(event.get("until"))
+    when = _until_clause(event)
     kind = _text(event.get("kind"))
     if kind == "unread":
         return _unread_sentence(event)
@@ -577,10 +577,17 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
     return f"Recorded a decision about {doing}."
 
 
-def _until_clause(raw: object) -> str:
+def _until_clause(event: Mapping[str, object]) -> str:
+    """How long an approval had left. A length needs no time zone, which this module lacks."""
+    raw, stamp = event.get("until"), event.get("timestamp")
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return ""
-    return "until " + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(raw))
+    # A time outside the calendar raises, and the reader skips the record as unusable.
+    clock = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(raw))
+    left = round((raw - stamp) / 60) if isinstance(stamp, (int, float)) else 0
+    if left < 1:
+        return f"until {clock}"
+    return f"for {left} more minute{'' if left == 1 else 's'}"
 
 
 # A settings change names this many settings, then counts the rest.
@@ -636,11 +643,18 @@ _UNREAD_WHY = MappingProxyType(
 )
 
 
+def unread_why(reason: object) -> str:
+    """Why a command could not be read in full, or empty for a reason not known here."""
+    return _UNREAD_WHY.get(_text(reason), "")
+
+
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
     if event.get("event_type") == "unread_text":
-        why = _UNREAD_WHY.get(_text(event.get("reason")), "")
-        return why + "This is not a sign of an attempt to change Petasos, and it adds no risk."
+        return (
+            unread_why(event.get("reason"))
+            + "This is not a sign of an attempt to change Petasos, and it adds no risk."
+        )
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
     return "The record cannot show whether the change took effect."

@@ -1182,11 +1182,13 @@ def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
 def test_an_answer_for_the_session_says_which_later_changes_it_covers(tmp_path: Path) -> None:
     """A yes to a plugin change is not a yes to a settings change."""
     live = tmp_path / "petasos-enforcement.jsonl"
-    answer = _decision("session", kind="plugin", until=1_700_000_000, scope="session")
+    answer = _decision(
+        "session", kind="plugin", timestamp=1_700_000_000, until=1_700_001_800, scope="session"
+    )
     _emit(live, [answer, {**answer, "kind": ""}])
     unnamed, plugin = (event["summary"] for event in _page(live)["events"])
     assert "allowed the agent to change the Petasos plugin" in plugin
-    assert "later changes of this kind in this conversation, until 2023-11-14" in plugin
+    assert "later changes of this kind in this conversation, for 30 more minutes" in plugin
     assert "no other kind" in plugin
     # A record from before the kind was kept claims no more than it holds.
     assert "later changes" not in unnamed
@@ -1214,6 +1216,11 @@ def test_an_unread_command_says_why_it_could_not_be_read(tmp_path: Path, reason:
     note = _page(live)["events"][0]["outcome_note"]
     assert note.startswith("It ")
     assert note.endswith("it adds no risk.")
+    key = "petasos.guardrail.1.s"
+    _emit(live, [_decision("held", "c", target=reason, rule_id=key)])
+    asked = _page(live)["events"][0]
+    assert note.startswith(asked["outcome_note"])
+    assert asked["target"] == asked["matched_note"] == ""
 
 
 def test_a_conversation_stays_whole_after_hermes_shortens_it(tmp_path: Path) -> None:
