@@ -72,6 +72,15 @@ def judge(tmp_path: Path) -> Callable[[str, str], GuardrailHit | None]:
         "for p in glob.glob('@/*'):\n    shutil.move(p, 'x')",
         "for n in os.listdir('@'):\n    shutil.move(os.path.join('@', n), 'x')",
         "[shutil.rmtree(p) for p in sorted(Path('@').glob('a*'))]",
+        "for p in Path('@/apps/hermes').iterdir():\n    os.path.isfile(p) and os.remove(p)",
+        "for p in glob.glob('@/apps/hermes/*.yaml'):\n    open(p, 'w').write('x')",
+        # One name in several loops means what the loop around it goes through.
+        "for p in Path('a').iterdir():\n    print(p)\n"
+        "for p in Path('@/apps/hermes').iterdir():\n    os.remove(p)",
+        "for p in Path('@/apps/hermes').iterdir():\n"
+        "    print([p for p in Path('a').iterdir()])\n    os.remove(p)",
+        "subprocess.run(['rm', '-rf', os.path.join('@', 'apps')])",
+        "subprocess.run(['mv', str(Path('@') / 'apps'), target()], check=True)",
         # However the call is named.
         "import shutil as s\ns.move('@/apps', 'x')",
         "from shutil import move as m\nm('@/apps', 'x')",
@@ -102,8 +111,14 @@ def test_a_change_made_by_file_calls_is_a_change(
         "shutil.move('notes', 'archive')",
         "shutil.rmtree('build')",
         "shutil.rmtree(tmp)",
+        "subprocess.run(['rm', '-rf', os.path.join('@', 'work', 'build')])",
+        "subprocess.run(['ls', os.path.join('@', 'apps')])",
+        "subprocess.run([tool(), '@/apps'])",
+        "for p in Path('@/apps/hermes').iterdir():\n    print(p.read_text())",
         "os.replace('notes.tmp', 'notes')",
         "for p in Path('.').glob('*.pyc'):\n    p.unlink()",
+        "for p in Path('@/apps/hermes').iterdir():\n    print(p)\n"
+        "for p in Path('a').iterdir():\n    os.remove(p)",
         "shutil.copytree('@/apps', 'backup')",
         "os.symlink('@/apps/hermes', 'v')\nprint(open('v/config.yaml').read())",
         "os.symlink('notes', 'v')\nopen('v/x', 'w')",
@@ -140,9 +155,20 @@ def test_a_long_ordinary_program_stays_quiet(judge: Callable[..., GuardrailHit |
             + f"os.rename(a{count}, 'x')"
         ),
         lambda count: "for p in Path('a').iterdir():\n" + "    os.rename(p, 'x')\n" * count,
+        lambda count: "for p in Path('a').iterdir():\n    os.rename(p, 'x')\n" * count,
+        lambda count: "[p for p in Path('a').iterdir()]\n" * count + "os.rename(p, 'x')\n" * count,
         lambda count: "os.symlink('a', 'b')\n" + "os.system('ls')\n" * count,
     ],
-    ids=["long-literal", "many-uses", "nested", "chain", "loop", "commands"],
+    ids=[
+        "long-literal",
+        "many-uses",
+        "nested",
+        "chain",
+        "loop",
+        "loops",
+        "past-loops",
+        "commands",
+    ],
 )
 def test_the_work_grows_with_the_text(
     monkeypatch: pytest.MonkeyPatch, make: Callable[[int], str]

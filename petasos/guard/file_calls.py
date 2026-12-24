@@ -8,8 +8,10 @@ moves, removes or links, and what a later call then does through a link.
 from __future__ import annotations
 
 import ast
+import bisect
 import re
 import shlex
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from petasos.guard.process_calls import (
@@ -27,8 +29,9 @@ if TYPE_CHECKING:
 # The names below that a rule could not already judge by the path alone. Text
 # without one of them is not parsed here.
 _HINT = re.compile(
-    r"\b(?:chdir|chmod|chown|copytree|hardlink_to|link|move|move_into|removedirs"
-    r"|rename|renames|replace|rmdir|rmtree|symlink|symlink_to)\b"
+    r"\b(?:chdir|chmod|chown|copytree|glob|hardlink_to|iglob|iterdir|link|listdir|move"
+    r"|move_into|removedirs|rename|renames|replace|rmdir|rmtree|scandir|subprocess|symlink"
+    r"|symlink_to)\b"
 )
 # Each call as a command, and how many of its leading arguments are paths.
 # ``rimraf`` stands for a removal of everything beneath a folder: ``rm -r`` of
@@ -73,6 +76,7 @@ _METHODS: Mapping[str, tuple[tuple[str, ...], int]] = {
     "write_bytes": (("tee",), 0),
     "write_text": (("tee",), 0),
 }
+_WILD = re.compile(r"[*?\[]")
 _KEYWORDS = {"src": 0, "source": 0, "path": 0, "file": 0, "dst": 1, "destination": 1}
 _PATHS = frozenset({"Path", "PosixPath", "PurePath", "WindowsPath"})
 # These hand back the path they are given, or the one its parts build.
@@ -83,10 +87,21 @@ _SAME = frozenset(
 _SAME_METHODS = frozenset({"absolute", "as_posix", "expanduser", "resolve"})
 _SEQUENCES = frozenset({"iter", "list", "reversed", "set", "sorted", "tuple"})
 _MAX_NESTING = 24
+# Where a piece of the program starts and ends, each a line and a column.
+_Span = tuple[int, int, int, int]
 # After one of these a path may lead somewhere else. Without one, a plain
-# write is judged by the path the text names (see ``program``).
+# write to a path the text spells out is judged by that (see ``program``).
 _LEADS = frozenset({"cd", "cp", "ln", "mv"})
 _WRITES = frozenset({"cp", "rm", "tee"})
+
+
+@dataclass
+class _Loop:
+    """What one loop goes through, where it stands, and the loop around it."""
+
+    span: _Span
+    items: ast.expr
+    outer: int | None = None
 
 
 class _Paths:
@@ -101,7 +116,8 @@ class _Paths:
         self.literals = literals
         self.names = names
         self.env = env
-        self.loops: dict[str, ast.expr] = {}
+        # The loops that bind each name, in the order they are written.
+        self.loops: dict[str, list[_Loop]] = {}
         self.known: dict[ast.expr, str | None] = {}
 
     def called(self, node: ast.expr) -> tuple[str, ...]:
@@ -126,7 +142,7 @@ class _Paths:
     def _joined(self, node: ast.expr, depth: int) -> str | None:
         if isinstance(node, ast.Name):
             if node.id in self.loops:
-                return self.listed(self.loops[node.id], depth + 1)
+                return self.listed(self._loop(node), depth + 1)
             value = self.literals.bindings.get(node.id)
             return None if value is None else self.text(value, depth + 1)
         if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
@@ -143,6 +159,18 @@ class _Paths:
         if isinstance(node, ast.Call):
             return self._call(node, depth + 1)
         return None
+
+    def _loop(self, name: ast.Name) -> ast.expr:
+        """What the loop around ``name`` that binds it goes through, or else the last before it."""
+        loops = self.loops[name.id]
+        here = _span(name)
+        last = max(bisect.bisect_right(loops, here[:2], key=lambda loop: loop.span[:2]) - 1, 0)
+        around: int | None = last
+        while around is not None:
+            if loops[around].span[2:] >= here[2:]:
+                return loops[around].items
+            around = loops[around].outer
+        return loops[last].items
 
     def _call(self, node: ast.Call, depth: int) -> str | None:
         names = self.called(node.func)
@@ -189,6 +217,21 @@ class _Paths:
         return None
 
 
+def _nest(loops: list[_Loop]) -> None:
+    """Put ``loops`` in order and tell each which of them it stands in."""
+    loops.sort(key=lambda loop: loop.span[:2])
+    open_loops: list[int] = []
+    for at, loop in enumerate(loops):
+        while open_loops and loops[open_loops[-1]].span[2:] <= loop.span[:2]:
+            open_loops.pop()
+        loop.outer = open_loops[-1] if open_loops else None
+        open_loops.append(at)
+
+
+def _span(node: ast.expr | ast.stmt) -> _Span:
+    return node.lineno, node.col_offset, node.end_lineno or 0, node.end_col_offset or 0
+
+
 def _under(folder: str, name: str) -> str:
     if not folder or name.startswith(("/", "~")) or name[1:2] == ":":
         return name
@@ -231,6 +274,19 @@ def _file_command(call: ast.Call, paths: _Paths) -> tuple[str, ...] | None:
     return None
 
 
+def _started(call: ast.Call, paths: _Paths) -> tuple[str, ...] | None:
+    """The program a ``subprocess`` call starts, when it has a path that is put together."""
+    if not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple)):
+        return None
+    items = call.args[0].elts
+    if all(isinstance(item, ast.Constant) for item in items):
+        return None  # ``process_calls`` reads these.
+    if not any(name.startswith("subprocess.") for name in paths.called(call.func)):
+        return None
+    words = [paths.text(item) for item in items]
+    return None if words[0] is None else tuple("unread" if w is None else w for w in words)
+
+
 def _words(command: tuple[str, ...], paths: list[str | None]) -> tuple[str, ...] | None:
     """``command`` with its paths. A move or link to a place that is unread still counts."""
     if not paths or paths[0] is None:
@@ -255,23 +311,38 @@ def _file_script(source: str, env: Mapping[str, str]) -> str | None:
         paths = _Paths(literals, names, env)
         calls: list[ast.Call] = []
         repeats = False
+        # The paths a rule for the text itself judges, and what each comprehension is part of.
+        spelled: set[str] = set()
+        within: dict[ast.AST, ast.expr] = {}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
+            if isinstance(node, ast.Constant):
+                if isinstance(node.value, str) and not _WILD.search(node.value):
+                    spelled.add(node.value)
+            elif isinstance(node, ast.Call):
                 calls.append(node)
+            elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                within |= dict.fromkeys(node.generators, node)
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-                if isinstance(node.target, ast.Name):
-                    paths.loops.setdefault(node.target.id, node.iter)
                 repeats = True
+                around = within.get(node, node)
+                if isinstance(node.target, ast.Name) and not isinstance(around, ast.comprehension):
+                    loop = _Loop(_span(around), node.iter)
+                    paths.loops.setdefault(node.target.id, []).append(loop)
             elif isinstance(node, (ast.While, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 repeats = True
+        for loops in paths.loops.values():
+            _nest(loops)
         calls.sort(key=lambda call: (call.end_lineno or 0, call.end_col_offset or 0))
         commands = [(call, _file_command(call, paths)) for call in calls]
         moved = any(words is not None and words[0] in _LEADS for _call, words in commands)
         lines: list[str] = []
         for call, words in commands:
-            if words is None:
+            started = _started(call, paths) if words is None else None
+            if started is not None:
+                lines.append(shlex.join(started))
+            elif words is None:
                 lines += _process_commands(call, literals, names) if moved else []
-            elif moved or words[0] not in _WRITES:
+            elif moved or words[0] not in _WRITES or not spelled.issuperset(words[2:]):
                 lines.append(shlex.join(words))
     except (SyntaxError, ValueError):
         # What Python cannot parse has the readings of its text.
