@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import re
+import shlex
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +13,11 @@ import pytest
 
 from petasos.config.schema import leaves
 from petasos.config.sections import PetasosConfig
-from tests.hermes_host.client import Sandbox, call
+from petasos.hermes.invocation import RELEASED_COMMAND
+from tests.hermes_host.client import Sandbox, call, fresh_home
 from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.test_released_install import _Release, _said
+from tests.hermes_host.test_released_install import release as release
 
 pytestmark = requires_hermes_sandbox
 _HARNESS = Path(__file__).with_name("pin_harness.py")
@@ -95,6 +102,91 @@ def test_disable_does_not_unload_petasos_and_unpin_restores_profile_writes(
     restored = _call(installed, "unpinned")
     assert restored["enabled"] is False
     assert restored["keys"] == ["model.default"]
+
+
+_PROBE = textwrap.dedent(
+    """\
+    import json
+    import hermes_cli.main
+    from hermes_cli.plugins import get_plugin_manager, _dispatch_pre_tool_call_hooks
+    get_plugin_manager().discover_and_load()
+    def ask(tool, args):
+        block, _modified = _dispatch_pre_tool_call_hooks(
+            tool, args, task_id="task-1", session_id="session-1", tool_call_id=tool,
+            turn_id="turn-1", api_request_id="api-1", conversation_id="conv-1",
+        )
+        return block or ""
+    print(json.dumps({
+        "read": ask("read_file", {"path": "notes.txt"}),
+        "turn_off": ask("terminal", {"command": "hermes plugins disable petasos"}),
+    }))
+    """
+)
+
+
+def test_turning_off_a_pinned_published_install_never_leaves_calls_unchecked(
+    petasos_wheel: Path, release: _Release, request: pytest.FixtureRequest
+) -> None:
+    """Installed the README's way, Hermes owns the package and can take it away.
+
+    The other tests here put the wheel in Hermes's own interpreter, where
+    turning the plugin off cannot remove it.
+    """
+    release.commit("release")
+    home = fresh_home(petasos_wheel, request.node.name)
+    managed = home / "managed"
+    managed.mkdir()
+
+    def run(*args: str) -> Any:
+        return release.run(petasos_wheel, home, ["env", f"HERMES_MANAGED_DIR={managed}", *args])
+
+    def probe() -> dict[str, str]:
+        done = run(str(petasos_wheel / "venv" / "bin" / "python"), "-c", _PROBE)
+        assert done.returncode == 0, _said(done)
+        answer: dict[str, str] = json.loads(done.stdout)
+        return answer
+
+    installed = run(*shlex.split(RELEASED_COMMAND))
+    assert installed.returncode == 0, _said(installed)
+    assert run("hermes", "petasos", "config", "set", "tools.self_change", "never").returncode == 0
+    pinned = run("hermes", "petasos", "pin", "--write")
+    assert pinned.returncode == 0, _said(pinned)
+    before = probe()
+    assert before["read"] == "" and "Petasos" in before["turn_off"]
+
+    # A person in a terminal. The pinned list still loads the plugin, and
+    # Hermes rebuilds its environment without the package.
+    run("hermes", "plugins", "disable", "petasos")
+    run("hermes", "plugins", "enable", "petasos")
+    after = probe()
+    assert (
+        "cannot check anything" in after["read"] and "cannot check anything" in after["turn_off"]
+    )
+    doctor = run("hermes", "petasos", "doctor")
+    assert doctor.returncode == 2 and "cannot check anything" in doctor.stdout, _said(doctor)
+    unpin = run("hermes", "petasos", "unpin", "--write")
+    assert unpin.returncode == 2 and "cannot check anything" in unpin.stdout, _said(unpin)
+    fix = re.search(r"Run (hermes .+?) and restart", doctor.stdout)
+    assert fix is not None, doctor.stdout
+
+    # The way out when the package cannot be had: edit the file it names.
+    pin = managed / "config.yaml"
+    assert f"take petasos out of plugins.enabled in {pin}" in doctor.stdout
+    kept = pin.read_text(encoding="utf-8")
+    document = json.loads(kept)
+    document["plugins"]["enabled"].remove("petasos")
+    pin.write_text(json.dumps(document), encoding="utf-8")
+    assert run("hermes", "plugins", "disable", "petasos").returncode == 0
+    assert probe() == {"read": "", "turn_off": ""}
+    pin.write_text(kept, encoding="utf-8")
+
+    fixed = run(*shlex.split(fix.group(1)))
+    assert fixed.returncode == 0, _said(fixed)
+    again = probe()
+    assert again["read"] == "" and "Petasos" in again["turn_off"]
+    removed = run("hermes", "petasos", "unpin", "--accept-profile-changes", "--write")
+    assert removed.returncode == 0 and "The pin is removed." in removed.stdout, _said(removed)
+    assert probe()["read"] == ""
 
 
 def test_pinned_unset_values_do_not_replace_profile_groups(installed: Sandbox) -> None:

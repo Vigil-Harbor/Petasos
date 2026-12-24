@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from petasos.config.floors import INJECTION_FAMILY
 from petasos.config.layers import resolve
 from petasos.scanners.minimal.taxonomy import (
-    _ALL_INJECTION_IDS,
     _COMMAND_RULE_IDS,
     _ENCODING_RULE_IDS,
 )
@@ -23,10 +23,8 @@ def _role(name: str) -> PetasosConfig:
     return resolve({"role": role}).config
 
 
-_EXPECTED_SUPPRESS = (
-    _ENCODING_RULE_IDS
-    | _ALL_INJECTION_IDS
-    | frozenset({"petasos.syntactic.command.pipe-to-shell"})
+_EXPECTED_SUPPRESS = _ENCODING_RULE_IDS | frozenset(
+    {INJECTION_FAMILY, "petasos.syntactic.command.pipe-to-shell"}
 )
 
 _RETURNED_COMMAND_IDS = _COMMAND_RULE_IDS - frozenset({"petasos.syntactic.command.pipe-to-shell"})

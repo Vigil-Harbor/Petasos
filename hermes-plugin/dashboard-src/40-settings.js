@@ -418,18 +418,28 @@ function FieldRow(props) {
   );
 }
 
+var INJECTION_FAMILY = "petasos.syntactic.injection.*";
+
+function isInjection(rule) {
+  return rule.indexOf(INJECTION_FAMILY.slice(0, -1)) === 0;
+}
+
 function ruleState(rows, rule, props) {
   var byPath = rowsByPath(rows);
   var suppress = byPath["rules.suppress"] || { value: [], origin: "default" };
   var severity = byPath["rules.severity_overrides"] || { value: {}, origin: "default" };
-  var quiet = (Array.isArray(suppress.value) ? suppress.value : []).indexOf(rule) >= 0;
+  var list = Array.isArray(suppress.value) ? suppress.value : [];
+  // The family entry turns off every hidden-instruction rule, this one included.
+  var quiet = list.indexOf(rule) >= 0 || (isInjection(rule) && list.indexOf(INJECTION_FAMILY) >= 0);
   var lowered = severity.value && severity.value[rule];
   return {
-    suppress: Array.isArray(suppress.value) ? suppress.value : [],
+    suppress: list,
     severity: severity.value || {},
     quiet: quiet,
     words: quiet
-      ? "Turned off (" + originText(suppress.origin, props.stored, props.catalog).toLowerCase() + "). It does not block, is not recorded, and adds no risk."
+      ? isInjection(rule)
+        ? "Turned off for text the agent writes (" + originText(suppress.origin, props.stored, props.catalog) + "): a match there is recorded in Activity, does not block and adds no risk. It stays on for text the agent reads."
+        : "Turned off (" + originText(suppress.origin, props.stored, props.catalog).toLowerCase() + "). It does not block, is not recorded, and adds no risk."
       : lowered
         ? "Counts as " + lowered + " (" + originText(severity.origin, props.stored, props.catalog).toLowerCase() + ")."
         : "On, at its usual severity.",

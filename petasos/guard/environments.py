@@ -27,11 +27,18 @@ from petasos.guard.surface import GuardrailHit, GuardrailSurface
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+# ``tree`` and ``compile`` are ``uv``'s. ``uv pip tree`` is read as ``pip tree`` too.
 _PIP_READS = frozenset(
     {"list", "show", "freeze", "check", "inspect", "index", "help", "download", "hash", "debug"}
+    | {"compile", "tree"}
 )
 _UV_PIP_READS = frozenset({"list", "show", "freeze", "tree", "check", "compile"})
 _PYTHON_OPTIONS = frozenset({"--python", "-p"})
+# Options without a value that may stand before the verb.
+_PLAIN_OPTIONS = frozenset(
+    {"-q", "--quiet", "-v", "--verbose", "--isolated", "--no-color", "--no-progress", "--offline"}
+    | {"--disable-pip-version-check", "--no-input", "--no-cache-dir", "--no-config"}
+)
 
 
 def _first_word(words: tuple[str, ...]) -> tuple[str | None, int]:
@@ -64,6 +71,39 @@ def _read_only(tool: str, words: tuple[str, ...]) -> bool:
         return False
     verb, _index = _first_word(words[index + 1 :])
     return verb is None or verb.casefold() in _UV_PIP_READS
+
+
+def _without_examined(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """``argv`` without the environment a ``pip`` or ``uv pip`` command only looks at.
+
+    ``uv pip list --python <env>`` reads the environment and changes nothing in
+    it. Every other word stays, because a listing can still write elsewhere
+    (``--log``, ``--output-file``). So does the environment when an option this
+    does not know stands before the verb: its value could pass for the verb.
+    """
+    found = _installer(argv) if argv else None
+    if found is None or found[0] == "uvx":
+        return argv
+    tool, arguments = found
+    kept: list[str] = []
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word in _PYTHON_OPTIONS:
+            index += 2
+            continue
+        if not word.startswith(("--python=", "-p")):
+            kept.append(word)
+        index += 1
+    # ``uv pip list`` is also read as the ``pip list`` it stands for.
+    verbs = [word for word in kept if word not in _PLAIN_OPTIONS]
+    if tool == "uv":
+        if verbs[:1] != ["pip"]:
+            return argv
+        del verbs[0]
+    if not verbs or verbs[0].casefold() not in _PIP_READS:
+        return argv
+    return (*argv[: len(argv) - len(arguments)], *kept)
 
 
 def _installer(written: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
