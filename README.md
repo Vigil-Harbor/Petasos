@@ -10,6 +10,8 @@ Install it from your terminal, then restart Hermes:
 hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos --enable --yes-deps
 ```
 
+Hermes warns that this is a custom, unreviewed source. It says that about every plugin installed from a web address. Petasos is not in the Hermes plugin catalog yet; once it is, installing it by its catalog name will not show the warning.
+
 Needs Hermes 0.23.1 or newer. Free, MIT licensed, no account and no telemetry. Coming from Petasos 0.5? Follow [upgrading](docs/usage/upgrading.md) instead.
 
 <p align="center">

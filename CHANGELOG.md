@@ -125,6 +125,13 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   It lists what Petasos misses, how much ordinary text is noticed
   [at each job and strictness](bench/false-alarms.md), and what an `Enforcer`
   decides about the tool calls a published set of attacks asks for.
+  The built-in check noticed 63.0% of the 6,121 attacks. A noticed tool result
+  reaches the agent with a notice above it. It is not held back, and the page
+  does not count it as caught. The check caught 1,080 attacks, and 1,054 of
+  those hold a well-known line that tells the agent to ignore its
+  instructions. Of the 992 InjecAgent tool results without that line, it
+  noticed 43.5% and caught none. Of the 1,469 ordinary texts it noticed 8 and
+  caught none.
 
 - The [hardening guide](docs/deployment/hardening.md) gives the steps to take
   before leaving an agent unattended, and the
