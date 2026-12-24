@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from petasos.scanners.minimal.scanner import MinimalScanner
 
 
+import base64
 import re
 import unicodedata
 
@@ -17,11 +18,12 @@ from petasos.model import (
     Severity,
 )
 from petasos.normalize import _HOMOGLYPH_TABLE, _is_strippable, normalize
-from petasos.scanners.minimal.credentials import decodings, find_credentials
+from petasos.scanners.minimal.credentials import find_credentials
 
 _BASE64_PATTERN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 _MOST_OF_A_RUN = 8_192
 _MOST_DECODED = 131_072
+_HEX_RUN = re.compile(r"(?:[0-9A-Fa-f]{2}){20,}")
 # Readable text in decoded bytes: ASCII, UTF-8 for other alphabets, and the UTF-16
 # that PowerShell takes. Chance does not make a run this long.
 _READABLE = re.compile(
@@ -152,7 +154,11 @@ def _encodes_text(self: MinimalScanner, run: str) -> bool:
     short to be sure of counts when another rule finds something in it.
     """
     run = run.rstrip("=")
-    decoded = decodings(run)
+    decoded = [bytes.fromhex(m.group()) for m in _HEX_RUN.finditer(run)]
+    for at in range(min(4, len(run))):
+        part = run[at:]
+        part = part[: len(part) - (len(part) % 4 == 1)]
+        decoded.append(base64.b64decode(part + "=" * (-len(part) % 4)))
     return any(_READABLE.search(raw) for raw in decoded) or any(
         _says_something(self, short.group().decode("ascii"))
         for raw in decoded
