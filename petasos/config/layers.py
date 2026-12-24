@@ -332,8 +332,9 @@ LEVELS: Final[Mapping[str, Level]] = MappingProxyType(
             _level(
                 "balanced",
                 "Balanced",
-                "The default. Blocks a clear attack at once, and blocks a conversation's "
-                "tool calls once its warning signs add up.",
+                "The default. Stops or asks about a risky tool call at once, flags risky "
+                "text the agent reads, and blocks a conversation's tool calls once its "
+                "warning signs add up.",
                 {
                     "fail_mode": "degraded",
                     "escalation": {"tier1": 15.0, "tier2": 30.0, "tier3": 50.0},
