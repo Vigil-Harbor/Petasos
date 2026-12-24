@@ -47,6 +47,7 @@ from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.selfmod import UNREAD_RULE, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_credential, is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
@@ -293,6 +294,7 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[s
             is_sending=lambda tool: core.is_sending(tool, call.args),
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
+            rules=core.rules(),
             run=run,
             logger=logger,
             emit=core.emit,
@@ -642,12 +644,15 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             session_id,
             kind=kind,
             target=target,
+            sent=result.guardrail_sent,
             also=tuple(getattr(result, "guardrail_also", ())),
         )
         if isinstance(ruling.decision, Approve) and isinstance(decision, Approve):
-            return Approve(
-                ruling.decision.message + "\n" + decision.message, ruling.decision.rule_key
-            )
+            texts = [ruling.decision.message, decision.message]
+            if any(finding.rule_id == UPLOAD_RULE for finding in result.findings):
+                # What leaves the machine is what the person has to read first.
+                texts.reverse()
+            return Approve("\n".join(texts), ruling.decision.rule_key)
         if ruling.decision is not None:
             return ruling.decision
         note_covered(core, call, session_id, ruling)
@@ -704,6 +709,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         # The message builder calls it inside ``try`` and falls back to the
         # library's command.
         retry_command=core.host.retry_command,
+        own_file=getattr(result, "guardrail_sent", False),
         dangerous=dangerous,
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
@@ -772,6 +778,7 @@ def _guardrail_or_fallback(
         session_id,
         kind=kind,
         target=hit.target,
+        sent=hit.sent,
         also=tuple((other.kind, other.target) for other in others),
     )
     if ruling.decision is not None:
