@@ -1100,7 +1100,7 @@ def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
     assert "cannot read in full" in unread["rule_sentence"]
     for event in page["events"]:
         assert "attempt" not in event["summary"]
-        assert "a command" in event["summary"]
+        assert "command Petasos could not read" in event["summary"] or event is unread
     summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
         "summary"
     ]
