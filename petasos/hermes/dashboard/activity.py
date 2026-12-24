@@ -191,9 +191,9 @@ def read_page(
         ) from exc
 
     located = _guard_rows(located, key, redactor)
-    followers = _followers(located)
-    # Include the preceding page's last line only as context for an attempt
-    # whose outcome is in that immediately newer event.
+    # An answer is written after the row it belongs to, so it can be on a newer page.
+    newer = [] if position is None else _newer(spool, rotated, position, boundary)
+    followers = _followers([*_guard_rows(newer, key, redactor), *located])
     eligible = [
         item
         for item in located
@@ -438,6 +438,33 @@ def _collect(
     return rot_rows, rot_done
 
 
+def _newer(
+    spool: Path, rotated: Path, position: tuple[str, int], boundary: _Boundary
+) -> list[_Located]:
+    """The records right after ``position``, newest first, in at most ``MAX_PAGE_BYTES``."""
+    source, at = position
+    spans = (
+        [(spool, "live", 0, at)]
+        if source == "live"
+        else [
+            (rotated, "rot", 1, at),
+            (spool, "live", 0, 0),
+        ]
+    )
+    rows: list[_Located] = []
+    left = MAX_PAGE_BYTES
+    for path, name, index, start in spans:
+        end = min(_end(boundary[index]), start + left)
+        if end <= start:
+            continue
+        left -= end - start
+        # One byte more: the line break before the first record, which is dropped.
+        budget = end - start + (1 if start else 0)
+        found, _done, _used = _window(path, name, end, budget, boundary=boundary, index=index)
+        rows = found + rows
+    return rows
+
+
 def _window(
     path: Path,
     source: str,
@@ -598,7 +625,7 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
             if record.get("decision") == "held" and isinstance(session, str):
                 record = answers.get((session, rule), record)
         key = _call_key(item.record)
-        if kind == "selfmod_attempt":
+        if kind in {"selfmod_attempt", "unread_text"}:
             follower = calls.get(key) if key is not None else None
             if key is None and index > 0:
                 newer = located[index - 1]
@@ -714,7 +741,7 @@ def _event(
     # earlier warnings in the same conversation built up, not by one rule.
     then = follower.get("event_type") if follower is not None else None
     shown["risk_block"] = kind in _RISK_KINDS or (
-        kind == "selfmod_attempt" and then in _RISK_KINDS
+        kind in {"selfmod_attempt", "unread_text"} and then in _RISK_KINDS
     )
     if kind == "selfmod_attempt":
         target = selfmod_target(record)

@@ -6,7 +6,6 @@ Each test has its own home. Commands go through the sandbox wrapper.
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import textwrap
@@ -144,7 +143,8 @@ def _config(sandbox: Path, home: Path) -> dict[str, Any]:
     """The home's config, without the default plugins Hermes adds in the background.
 
     Hermes v1.0 installs its own default plugins from a detached process and
-    lists them under ``_default_plugins_installed``. Only those names are left out.
+    lists them under ``_default_plugins_installed``. It turns each one on before
+    it lists it, so the names are given here too. Only those are left out.
     """
     config = _process(
         sandbox,
@@ -154,7 +154,8 @@ def _config(sandbox: Path, home: Path) -> dict[str, Any]:
         "from utils import fast_safe_load\n"
         f"print(json.dumps(fast_safe_load(Path({str(home / 'config.yaml')!r}).read_text())))\n",
     )
-    defaults = config.pop("_default_plugins_installed", [])
+    defaults = {"google", "hermes-mobile-app-connector", "qqbot", "weixin"}
+    defaults.update(config.pop("_default_plugins_installed", []))
     plugins = config["plugins"]
     plugins["enabled"] = [name for name in plugins["enabled"] if name not in defaults]
     return config
@@ -489,24 +490,23 @@ def test_scanner_add_and_remove_change_the_next_process(
         row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
         fix = row["fix"]
         # This home is not the one a plain command would reach, so the fix names it.
-        assert shlex.split(fix) == [
-            "hermes",
-            "petasos",
-            "scanner",
-            "add",
-            "prompt_guard",
-            "--home",
-            str(home),
-        ]
-        added = _run(
-            petasos_wheel,
-            home,
-            shlex.split(fix),
-        )
-        # The packages are in, and the model still needs a token.
+        assert str(home) in fix and fix.endswith("hermes petasos scanner add prompt_guard")
+        # Petasos asks for a token before it installs anything. With one, and no
+        # network for the model, the packages go in and the model is still missing.
+        with (home / ".env").open("a", encoding="utf-8") as secrets:
+            secrets.write("\nHF_TOKEN=synthetic-never-sent\n")
+        offline = {
+            "HF_HOME": str(home / "hf"),
+            "HF_TOKEN_PATH": str(home / "hf" / "token"),
+            "HF_TOKEN": "",
+            "HUGGING_FACE_HUB_TOKEN": "",
+            "HF_HUB_CACHE": "",
+            "HF_HUB_OFFLINE": "1",
+        }
+        added = _run(petasos_wheel, home, ["bash", "-c", fix], extra_env=offline)
         assert added.returncode == 2, added.stdout[-2000:] + added.stderr[-2000:]
-        assert "PromptGuard was added" in added.stdout
-        assert "needs a Hugging Face read token" in added.stdout
+        assert "PromptGuard was added" in added.stdout, added.stdout[-2000:]
+        assert "scanner remove prompt_guard" in added.stdout
         seen = _process(
             petasos_wheel,
             home,

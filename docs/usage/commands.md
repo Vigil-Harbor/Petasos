@@ -4,7 +4,7 @@ Run Petasos commands in your own terminal, outside the guarded conversation. Use
 
 ## Find out what is running
 
-Run `hermes petasos doctor`. Add `--verbose` for paths, versions and each resolved setting's origin, or `--json` for a script. Read the verdict and its next steps. Doctor examines the install and can ask Hermes to validate the plugin; it does not check that every running agent has restarted.
+Run `hermes petasos doctor`. Add `--verbose` for paths, versions and each resolved setting's origin, or `--json` for a script. Read the verdict and its next steps. The exit status is 0 when everything is in order, 1 when something needs a look and 2 when doctor could not confirm protection. A profile of the same Hermes that still has the 0.5 plugin counts as something to look at. A profile that is a link to a folder elsewhere is not read: doctor names it, with the command that checks it, and the status stays about the profile you asked for. Doctor examines the install and can ask Hermes to validate the plugin; it does not check that every running agent has restarted.
 
 ## Change protection
 

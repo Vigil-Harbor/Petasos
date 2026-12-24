@@ -61,13 +61,15 @@ class _Read(threading.Thread):
         # A thread starts without the home and entry point its commands must name.
         self.scope = copy_context()
         self.again = command("doctor")
+        # Found in this thread, because the look for them can stall as well.
+        self.places: tuple[Path, Path] | None = None
 
     def run(self) -> None:
         self.scope.run(self._read)
 
     def _read(self) -> None:
         try:
-            note = _look(self.status, self.scanner)
+            note = _look(self)
             loaded = getattr(self.scanner, "model_loaded", None)
             if note is not None and callable(loaded) and loaded():
                 note = _still_running(note)
@@ -121,7 +123,8 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
         until = max(read.started + wait, asked + min(wait, GLANCE))
         read.join(max(0.0, until - time.monotonic()))
         if read.is_alive() and read.status.state != "active":
-            notes[scanner_id] = _repair(read.status, _cause(read.status, read.status.reason))
+            cause = _cause(read.status, read.status.reason)
+            notes[scanner_id] = _repair(read.status, cause, read.places)
         elif read.is_alive():
             notes[scanner_id] = ModelNote(
                 f"{read.status.label} is in use, but its model was not checked for damage.",
@@ -141,15 +144,16 @@ def _cause(status: ScannerStatus, reason: str | None) -> str | None:
     return None if fault is None else fault.cause
 
 
-def _look(status: ScannerStatus, scanner: object) -> ModelNote | None:
+def _look(read: _Read) -> ModelNote | None:
+    status = read.status
     reason = status.reason
     if status.state == "active":
-        check = getattr(scanner, "check_model", None)
+        check = getattr(read.scanner, "check_model", None)
         reason = check() if callable(check) else None
     cause = _cause(status, reason)
     if cause is None:
         return ModelNote(reason) if isinstance(reason, str) and reason else None
-    places = _folders(status.id)
+    places = read.places = _folders(status.id)
     blocked = None if places is None else _blocked(places[0])
     if places is not None and blocked is not None:
         return ModelNote(
@@ -157,13 +161,15 @@ def _look(status: ScannerStatus, scanner: object) -> ModelNote | None:
             f"This account has no permission to read {blocked}. The file may be undamaged.",
             _give_access(places[1], blocked),
         )
-    return _repair(status, cause)
+    return _repair(status, cause, places)
 
 
-def _repair(status: ScannerStatus, cause: str | None) -> ModelNote:
+def _repair(
+    status: ScannerStatus, cause: str | None, places: tuple[Path, Path] | None
+) -> ModelNote:
+    """The note for a known fault. Reads nothing, so it is safe when a read stalls."""
     model = "its English model" if status.id == "presidio" else "its model"
     if cause == "unreadable":
-        places = _folders(status.id)
         where = "the model's folder" if places is None else str(places[1])
         return ModelNote(
             _unreadable(status),

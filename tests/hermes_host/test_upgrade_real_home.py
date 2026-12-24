@@ -18,7 +18,7 @@ import pytest
 from petasos.hermes.invocation import RELEASED_COMMAND
 from tests.hermes_host.client import fresh_home
 from tests.hermes_host.marks import requires_hermes_sandbox
-from tests.hermes_host.test_environment import _enforcing, _hermes
+from tests.hermes_host.test_environment import _enforcing, _hermes, _run
 from tests.hermes_host.test_released_install import (
     _ROOT,
     _assert_protected,
@@ -103,11 +103,12 @@ def test_the_named_command_upgrades_and_the_old_settings_can_be_carried_over(
     report = _doctor(petasos_wheel, old_home)
     old = next(row for row in report["checks"] if row["id"] == "old_settings")
     assert report["verdict"] == "protected_with_warnings"
-    migrate = shlex.split(old["next_step"])
-    assert migrate[:4] == ["hermes", "petasos", "config", "migrate"]
+    migrate = old["next_step"]
+    assert migrate.endswith("petasos config migrate")
 
-    assert _hermes(petasos_wheel, old_home, migrate[1:]).returncode == 0
-    stored = _hermes(petasos_wheel, old_home, [*migrate[1:], "--write"])
+    shown = _run(petasos_wheel, old_home, ["bash", "-c", migrate])
+    assert shown.returncode == 0, _said(shown)
+    stored = _run(petasos_wheel, old_home, ["bash", "-c", f"{migrate} --write"])
     assert stored.returncode == 0, _said(stored)
     # What has no place in the new settings is named, not dropped in silence.
     assert "host_id" in stored.stdout
@@ -160,10 +161,12 @@ def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
     assert upgraded.returncode == 0, _said(upgraded)
     _assert_protected(petasos_wheel, old_home, release.version)
     assert "Petasos 0.5" in _enforcing(petasos_wheel, work)["error"]
+    # The guide has the person run doctor plainly, and that must not be an all-clear.
+    plain = _hermes(petasos_wheel, old_home, ["petasos", "doctor"])
+    assert "Profile work still has the plugin from Petasos 0.5" in plain.stdout
+    assert plain.returncode == 1 and not plain.stdout.startswith("Protected. ")
     checks = _doctor(petasos_wheel, old_home)["checks"]
-    others = next(row for row in checks if row["id"] == "other_profiles")
-    assert "Profile work still has the plugin from Petasos 0.5" in others["summary"]
-    assert "work" in others["next_step"]
+    assert "work" in next(row for row in checks if row["id"] == "profile_work")["next_step"]
 
     # Hermes checks a copy in a temporary home, and the command is still for work.
     checked = _hermes(petasos_wheel, old_home, ["-p", "work", "plugins", "doctor", "petasos"])
@@ -174,4 +177,4 @@ def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
     assert fixed.returncode == 0, _said(fixed)
     _assert_protected(petasos_wheel, work, release.version)
     checks = _doctor(petasos_wheel, old_home)["checks"]
-    assert all(row["id"] != "other_profiles" for row in checks)
+    assert all(row["id"] != "profile_work" for row in checks)
