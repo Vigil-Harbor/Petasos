@@ -7,7 +7,10 @@ import importlib
 import inspect
 import json
 import re
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -127,8 +130,11 @@ async def test_a_profile_argument_says_what_replaced_it() -> None:
     assert "Pipeline" in str(caught.value)
     with pytest.raises(TypeError, match="inspect.*roles are general, coding"):
         await pipeline.inspect("hello", **old)
-    with pytest.raises(TypeError, match="ToolCallGuard.*no longer takes profile"):
+    with pytest.raises(TypeError, match="ToolCallGuard.*no longer takes a profile"):
         ToolCallGuard(pipeline, tracker, config, **old)
+    fourth: Any = (pipeline, tracker, config, None)
+    with pytest.raises(TypeError, match="ToolCallGuard.*no longer takes a profile"):
+        ToolCallGuard(*fourth)
     with pytest.raises(TypeError, match="unexpected keyword"):
         await pipeline.inspect("hello", colour="blue")
     assert (await pipeline.inspect("hello")).safe
@@ -156,6 +162,124 @@ def test_a_removed_method_says_what_replaced_it(kind: str, name: str, advice: st
             getattr(owner, name)
 
 
+_FOLLOWED = {
+    "a 0.5 config document": (
+        "petasos.PetasosConfig.from_dict({})",
+        r"after (from \S+ import \S+)\.",
+        r"""
+data = {"tier1_threshold": 12.0}
+exec(found)
+config = eval(re.search(r"use (petasos\.resolve\(migrate.*?\.config)", text)[1])
+assert config.escalation.tier1 == 12.0
+data = petasos.config.to_mapping(config)
+assert eval(re.search(r"Use (petasos\.config\.from_mapping\(.*?\)) for", text)[1]) == config
+""",
+    ),
+    "a guard with the admin profile": (
+        "ToolCallGuard(pipeline, tracker, petasos.PetasosConfig(), profile='admin')",
+        r"use (petasos\.resolve\(\{.*\.config)",
+        """
+config = eval(found)
+guard = ToolCallGuard(pipeline, tracker, config)
+tiers = guard.config.escalation
+assert (tiers.tier1, tiers.tier2, tiers.tier3) == (10.0, 20.0, 35.0)
+petasos.resolve({"role": "research", "overrides": {"escalation": {
+    "tier1": 25.0, "tier2": 45.0, "tier3": 70.0}}})
+""",
+    ),
+    "a pipeline with a profile": (
+        "petasos.Pipeline(profile='code_generation')",
+        r"Pass (petasos\.resolve\(.*\)\.config) as config",
+        r"""
+for role in re.search(r"roles are (.*)\.$", text)[1].replace(" and ", ", ").split(", "):
+    petasos.Pipeline(config=eval(found.replace("...", repr(role))))
+""",
+    ),
+    "a stored session secret": (
+        "petasos.PetasosConfig().session_secret",
+        r"pass (petasos\.Secrets\(.*\)) as secrets",
+        """
+import base64
+held = eval(found.replace("...", "'c2VjcmV0'"))
+made = FrequencyTracker(petasos.PetasosConfig(), secrets=held)
+assert made.mint_token("session", "host")
+""",
+    ),
+    "a hash key": (
+        "petasos.PetasosConfig().hash_key",
+        r"pass (petasos\.Secrets\(.*\)) as secrets",
+        """
+hashed = {"overrides": {"anonymization": {"enabled": True, "mode": "hash"}}}
+petasos.Pipeline(config=petasos.resolve(hashed).config, secrets=eval(found.replace("...", "'k'")))
+""",
+    ),
+    "the Semgrep switch": (
+        "petasos.PetasosConfig().semgrep_enabled",
+        r"write (.*?\"off\")\.",
+        """
+config = petasos.PetasosConfig()
+assert eval(found) is False
+config = petasos.resolve({"overrides": {"scanners": {"semgrep": {"enabled": "on"}}}}).config
+assert eval(found) is True
+""",
+    ),
+    "the list of disabled scanners": (
+        "petasos.PetasosConfig().disabled_scanners",
+        r"when (.*?\"off\")\.",
+        """
+config = petasos.PetasosConfig()
+assert eval(found) is False
+config = petasos.resolve({"overrides": {"scanners": {"presidio": {"enabled": "off"}}}}).config
+assert eval(found) is True
+""",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _FOLLOWED)
+def test_what_the_error_prints_works_in_a_fresh_process(case: str) -> None:
+    old, pattern, follow = _FOLLOWED[case]
+    guard = """
+from petasos.guard import ToolCallGuard
+from petasos.session import FrequencyTracker
+tracker = FrequencyTracker(petasos.PetasosConfig())
+pipeline = petasos.Pipeline(frequency_tracker=tracker)
+"""
+    needs = guard if "Guard" in old or "Tracker" in follow else ""
+    script = f"""import re, petasos
+{needs}
+try:
+    {old}
+except (AttributeError, TypeError) as exc:
+    text = str(exc)
+print(text)
+found = re.search({pattern!r}, text)[1]
+{follow}
+print("followed")
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=Path(__file__).parents[1],
+    )
+    assert done.stdout.endswith("followed\n"), done.stdout + done.stderr
+
+
+def test_a_session_secret_that_is_still_text_is_refused_at_once() -> None:
+    text: Any = "c2VjcmV0"
+    with pytest.raises(TypeError, match=r"base64\.b64decode") as caught:
+        petasos.Secrets(session_secret=text)
+    assert text not in str(caught.value)
+
+
+def test_the_note_for_a_custom_profile_lists_roles_that_exist() -> None:
+    (note,) = (n for n in migrate({"profile_name": "team"}).notes if "team" in n)
+    for role in note.split("Roles are ")[1].split(". ")[0].split(", "):
+        resolve(Settings(role=role))
+
+
 def test_the_advice_for_the_config_methods_works_as_printed() -> None:
     import petasos.config
 
@@ -176,7 +300,9 @@ def test_reading_an_old_setting_says_where_it_is_now(move: FieldMove) -> None:
     with pytest.raises(AttributeError) as caught:
         getattr(config, move.old)
     advice = str(caught.value).split(". ", 1)[1]
-    if move.path in _CURRENT:
+    if move.old == "semgrep_enabled":
+        assert 'config.scanners.semgrep.enabled != "off"' in advice
+    elif move.path in _CURRENT:
         assert advice == f"Since 0.6 read config.{move.path}."
     elif move.path in {"enabled", "role"}:
         assert advice.endswith(f"settings.{move.path}.")
@@ -196,7 +322,7 @@ def test_migration_says_where_a_secret_goes_in_the_library_too() -> None:
     notes = " ".join(migrate({"hash_key": "k", "session_secret": "s"}).notes)
     for name in ("hash_key", "session_secret"):
         assert f"PETASOS_{name.upper()} in Hermes" in notes
-        assert f"petasos.Secrets({name}=...)" in notes
+        assert f"petasos.Secrets({name}=" in notes
 
 
 def test_an_unknown_name_is_an_ordinary_missing_name() -> None:

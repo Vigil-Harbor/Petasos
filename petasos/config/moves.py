@@ -49,9 +49,11 @@ class Removed:
 
 
 def _where_secret(argument: str) -> str:
+    # 0.5 decoded a stored session secret itself.
+    value = "base64.b64decode(...)" if argument == "session_secret" else "..."
     return (
         f"Under Hermes, set PETASOS_{argument.upper()} in Hermes's settings form for Petasos. "
-        f"In the library, pass petasos.Secrets({argument}=...) as secrets."
+        f"In the library, pass petasos.Secrets({argument}={value}) as secrets."
     )
 
 
@@ -243,12 +245,15 @@ def old_setting_read(name: str) -> str | None:
     move = _BY_NAME.get(name)
     if move is None:
         return None
+    if name == "semgrep_enabled":
+        return f'Since 0.6 write config.{move.path} != "off". It is text now, not true or false.'
     if move.kind in ("leaf", "scanners") and move.path is not None and "<" not in move.path:
         return f"Since 0.6 read config.{move.path}."
     if move.path in _BESIDE:
         return f"It is chosen beside the config: read petasos.resolve(...).settings.{move.path}."
     if name == "disabled_scanners":
         return (
-            "Since 0.6 read the enabled setting of each scanner, as in config.scanners.presidio."
+            "Since 0.6 each scanner has its own: Presidio is disabled when "
+            'config.scanners.presidio.enabled == "off".'
         )
     return old_setting_advice(name)

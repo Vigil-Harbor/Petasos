@@ -98,8 +98,8 @@ class PetasosConfig:
         copy = Removed("A config cannot change, so use it as it is.")
         from_dict = Removed(
             "Use petasos.config.from_mapping(petasos.PetasosConfig, data) for the 0.6 form. "
-            "For a stored 0.5 one, use "
-            "petasos.resolve(petasos.config.migrate.migrate(data).settings).config."
+            "For a stored 0.5 one, use petasos.resolve(migrate(data).settings).config, "
+            "after from petasos.config.migrate import migrate."
         )
         to_dict = Removed("Use petasos.config.to_mapping(config). A config holds no secret.")
 

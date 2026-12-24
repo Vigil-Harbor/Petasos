@@ -164,7 +164,8 @@ class Pipeline:
     scanner_health = scanner_health
 
     if not TYPE_CHECKING:
-        activate = deactivate = Removed(LICENSE_ADVICE)
+        activate = Removed(LICENSE_ADVICE)
+        deactivate = Removed(LICENSE_ADVICE)
         default_profile = Removed(f"{PROFILE_ADVICE} The config in use is pipeline.config.")
         list_profiles = Removed(PROFILE_ADVICE)
 

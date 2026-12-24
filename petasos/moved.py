@@ -84,8 +84,17 @@ _ALSO = MappingProxyType(
 LICENSE_ADVICE = "Licensing was removed in 0.6 and no feature needs a license, so delete the call."
 PROFILE_ADVICE = (
     "Profiles were replaced by roles in 0.6. "
-    "Use petasos.resolve(petasos.Settings(role=...)).config as the pipeline's config. "
+    "Pass petasos.resolve(petasos.Settings(role=...)).config as config. "
     "The roles are general, coding, research, support and admin."
+)
+# A guard took its thresholds from the profile, and a role has none of its own.
+GUARD_PROFILE_ADVICE = (
+    f"{PROFILE_ADVICE} The guard reads its own config argument, so pass it to the guard and "
+    "to its pipeline. The old admin profile also stopped a conversation sooner, and research "
+    "later. For the thresholds of admin, use petasos.resolve("
+    '{"role": "admin", "overrides": {"escalation": '
+    '{"tier1": 10.0, "tier2": 20.0, "tier3": 35.0}}}).config. '
+    "Those of research were 25.0, 45.0 and 70.0."
 )
 _GONE = MappingProxyType(
     {
@@ -124,25 +133,33 @@ def missing_name(package: str, name: str, advice: str | None, frame: FrameType) 
 
 def without_profile(call: Callable[_P, _R]) -> Callable[_P, _R]:
     """Make a ``profile`` argument of ``call`` say what replaced it."""
+    return _refusing_profile(call, PROFILE_ADVICE, None)
 
-    def refuse(kwargs: object) -> None:
-        if "profile" in cast("dict[str, object]", kwargs):
-            raise TypeError(
-                f"{call.__qualname__}() no longer takes profile. {PROFILE_ADVICE}",
-            )
+
+def without_guard_profile(call: Callable[_P, _R]) -> Callable[_P, _R]:
+    """The same for the guard, which also took the profile as its fourth argument."""
+    return _refusing_profile(call, GUARD_PROFILE_ADVICE, 5)
+
+
+def _refusing_profile(call: Callable[_P, _R], advice: str, count: int | None) -> Callable[_P, _R]:
+    """``count`` is how many positional arguments, ``self`` included, meant a profile."""
+
+    def refuse(args: tuple[object, ...], kwargs: object) -> None:
+        if "profile" in cast("dict[str, object]", kwargs) or len(args) == count:
+            raise TypeError(f"{call.__qualname__}() no longer takes a profile. {advice}")
 
     if inspect.iscoroutinefunction(call):
 
         @functools.wraps(call)
         async def scan(*args: _P.args, **kwargs: _P.kwargs) -> object:
-            refuse(kwargs)
+            refuse(args, kwargs)
             return await call(*args, **kwargs)
 
         return cast("Callable[_P, _R]", scan)
 
     @functools.wraps(call)
     def run(*args: _P.args, **kwargs: _P.kwargs) -> _R:
-        refuse(kwargs)
+        refuse(args, kwargs)
         return call(*args, **kwargs)
 
     return run
