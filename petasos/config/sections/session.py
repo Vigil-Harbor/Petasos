@@ -102,7 +102,7 @@ class EscalationConfig:
         help=(
             "At this risk score the conversation is stopped: every tool call in it, and in its"
             " helper agents, is blocked until Hermes restarts. Start a new conversation to carry"
-            " on. It cannot be set below 30, so a hijacked conversation can always be stopped."
+            " on. It cannot be set below 30."
         ),
     )
 

@@ -405,7 +405,7 @@ At this risk score tool calls are blocked, except tools allowed while blocked.
 
 ### `escalation.tier3` — Stop the conversation at
 
-At this risk score the conversation is stopped: every tool call in it, and in its helper agents, is blocked until Hermes restarts. Start a new conversation to carry on. It cannot be set below 30, so a hijacked conversation can always be stopped.
+At this risk score the conversation is stopped: every tool call in it, and in its helper agents, is blocked until Hermes restarts. Start a new conversation to carry on. It cannot be set below 30.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -419,7 +419,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `tools.enabled` — Check tool calls
 
-Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. Off skips the check of what a tool call passes in, the warning and blocking steps as risk rises, and the limit on starting sub-agents. Off never lets a conversation Petasos has ended call tools again, and never lets the agent change Petasos's or Hermes's settings or plugins unchecked: those changes are still refused or held for a person, as 'When the agent tries to change its own guardrails' says.
+Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. When this is off, what a tool call passes in is not checked, rising risk does not warn or block, and helper agents are not limited. Keys and passwords in a call that sends data out are not looked for either. Two things stay on: a conversation Petasos has stopped cannot call tools, and a change to Petasos's or Hermes's settings or plugins is refused or needs a person.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -438,7 +438,7 @@ What happens when a tool call that can change things, such as a shell command or
 | `"block"` | Block it |
 | `"approve"` | Ask a person for approval |
 
-### `tools.exempt` — Tools allowed while the conversation is blocked
+### `tools.exempt` — Tools still allowed while tool calls are blocked
 
 Tools that keep working after a conversation's tool calls are blocked. One tool name per line, such as web_search.
 
