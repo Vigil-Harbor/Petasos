@@ -231,7 +231,29 @@ function matchWords(run) {
   if (run.timed_out) return count ? plural(count, "match", "matches") + " before the check ran out of time; there may be more" : "no match before the check ran out of time";
   if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; a check reported an error" : "no match from the checks that finished; a check reported an error";
   if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
-  return count ? plural(count, "match", "matches") : "no rule matched";
+  if (count) return plural(count, "match", "matches");
+  return ignoredIn(run).length ? "recognised by " + plural(ignoredIn(run).length, "rule") + " turned off here" : "no rule matched";
+}
+
+// Rules that recognised the input and that the settings of this run ignore.
+function ignoredIn(run) {
+  return (run && run.turned_off && run.turned_off.rules) || [];
+}
+
+function IgnoredMatch(props) {
+  return h(
+    Notice,
+    { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "A rule that recognises this is turned off" },
+    h("p", null, props.ignored.sentence),
+    props.ignored.rules.map(function (item) {
+      return h(
+        "p",
+        { key: item.rule },
+        item.sentence + " ",
+        h(LinkButton, { onClick: function () { go("settings", { rule: item.rule }); } }, "Rule settings")
+      );
+    })
+  );
 }
 
 function trialNames(candidate, catalog) {
@@ -885,6 +907,8 @@ function TryIt(props) {
     if (focus && ruleSeen) focusLine = "This rule matched.";
     else if (focus && incomplete) focusLine = why + ", so this run cannot say whether this rule matches.";
     else if (focus && result.findings_omitted) focusLine = "Not every match is listed, so this run cannot say whether this rule matched.";
+    else if (focus && ignoredIn(result).some(function (item) { return item.rule === focus.rule; }))
+      focusLine = "This rule recognises this text, but is turned off here.";
     else if (focus) focusLine = "This rule did not match this text.";
     var trialPaused = Boolean(active && active.enabled === false);
     var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
@@ -950,6 +974,7 @@ function TryIt(props) {
           )
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
+      ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: result.outcome.code === "allow" }) : null,
       (result.findings || []).length
         ? h(
             Fragment,
@@ -958,14 +983,16 @@ function TryIt(props) {
             h(FindingList, { findings: result.findings, onQuiet: quiet, canQuiet: Boolean(catalog) && !trialInvalid }),
             result.findings_omitted ? h("p", { className: "petasos-secondary" }, plural(result.findings_omitted, "more match", "more matches") + " not shown.") : null
           )
-        : h(
+        : ignoredIn(result).length && !incomplete
+          ? null
+          : h(
             "p",
             { className: "petasos-secondary" },
             incomplete
               ? "No match was found, but the result is incomplete: " + why.charAt(0).toLowerCase() + why.slice(1) + "."
               : baseline
-                ? "Nothing in this input matched a rule with the trial settings."
-                : "Nothing in this input matched a rule."
+                ? "Nothing in this input counts as a match under the trial settings."
+                : "Nothing in this input counts as a match under these settings."
           ),
       h("h4", { className: "petasos-subhead" }, "Personal information"),
       h("p", { className: "petasos-secondary" }, result.anonymization.sentence),

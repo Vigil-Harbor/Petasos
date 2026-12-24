@@ -1,4 +1,4 @@
-"""Try it while its scanners are still loading. Runs inside the sandbox's browser."""
+"""Try it as a first-timer meets it. Runs inside the sandbox's browser."""
 
 from __future__ import annotations
 
@@ -63,5 +63,59 @@ def check_first(request: dict[str, Any]) -> dict[str, Any]:
         report["answers"] = [answer.json()["outcome"]["code"] for answer in answers[-12:]]
         report["errors"] = watch.errors
         report["failed"] = watch.failed
+        browser.close()
+    return report
+
+
+def first_look(request: dict[str, Any]) -> dict[str, Any]:
+    """The default example as the page opens, then the file example, as a first-timer clicks."""
+    base = str(request["url"])
+    prefix = str(request.get("theme", THEMES[0][0]))
+    out = Path(str(request["out"])) if request.get("out") else None
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+    report: dict[str, Any] = {"shots": []}
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
+        watch = Watch(page)
+        _theme(page, base, dict(THEMES)[prefix])
+        _open(page, base, "tryit")
+        result = page.locator("#petasos-try-result")
+        result.get_by_text("Checks in this run").wait_for(timeout=30000)
+        report["default"] = result.inner_text()
+        if out is not None:
+            _settle(page)
+            _shot(page, out, f"{prefix}-tryit-default", report["shots"])
+        page.locator("#petasos-try-example").click()
+        page.get_by_role("option", name="File carrying a hidden instruction").click()
+        page.get_by_role("button", name=_named("Check"), exact=True).click()
+        result.get_by_text("Allowed", exact=True).wait_for(timeout=30000)
+        report["file"] = result.inner_text()
+        if out is not None:
+            _settle(page)
+            _shot(page, out, f"{prefix}-tryit-file", report["shots"])
+        report["errors"] = watch.errors
+        report["failed"] = watch.failed
+        browser.close()
+    return report
+
+
+def not_served(request: dict[str, Any]) -> dict[str, Any]:
+    """The tab when Hermes serves the page and none of its data."""
+    base = str(request["url"])
+    prefix = str(request.get("theme", THEMES[0][0]))
+    out = Path(str(request["out"])) if request.get("out") else None
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+    report: dict[str, Any] = {"shots": []}
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
+        _theme(page, base, dict(THEMES)[prefix])
+        report["text"] = page.locator(".petasos").inner_text()
+        if out is not None:
+            _settle(page)
+            _shot(page, out, f"{prefix}-not-served", report["shots"])
         browser.close()
     return report

@@ -9,6 +9,7 @@ again: Hermes's validator would import it in a subprocess.
 from __future__ import annotations
 
 from dataclasses import replace
+from importlib.metadata import distributions
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.dashboard.errors import ApiError, envelope
@@ -24,9 +25,13 @@ from petasos.hermes.dashboard.words import (
     choices_note,
 )
 from petasos.hermes.doctor import examine, report_payload
+from petasos.hermes.environment import runtime_python
 from petasos.hermes.invocation import command, invocation
+from petasos.scanners.registry import spec_for
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from petasos.hermes.dashboard.scope import HomeState
     from petasos.hermes.doctor import Check
     from petasos.scanners.registry import ScannerSpec
@@ -97,8 +102,14 @@ def status(
         scanners = []
     loaded = hermes_flag is True and valid and not environment_off
     paused = petasos_flag is False
+    waiting = _waiting_for_restart(state.home, scanners)
     scanners = [
-        dict(row, operating=operating(row, loaded=loaded, paused=paused))
+        dict(
+            row,
+            operating=operating(
+                row, loaded=loaded, paused=paused, restart=row.get("id") in waiting
+            ),
+        )
         if isinstance(row, dict)
         else row
         for row in scanners
@@ -187,18 +198,47 @@ def _state_sentences(meaning: object) -> list[str]:
     return [part.strip().rstrip(".") for part in meaning.split(". ") if part.strip()]
 
 
-def operating(row: dict[str, Any], *, loaded: bool, paused: bool) -> dict[str, str]:
+def _waiting_for_restart(home: Path, scanners: list[Any]) -> frozenset[str]:
+    """Checks this process lacks and the environment Hermes starts next has.
+
+    ``scanner add`` builds a new environment. A dashboard that was already
+    open keeps the old one, where the check is still not installed.
+    """
+    lacking = {
+        spec.id: spec.packages
+        for row in scanners
+        if isinstance(row, dict) and row.get("state") == "not_installed"
+        if (spec := spec_for(str(row.get("id")))) is not None and spec.packages
+    }
+    runtime = runtime_python(home) if lacking else None
+    if runtime is None:
+        return frozenset()
+    root = runtime.python.parent.parent
+    paths = [
+        str(path) for path in (*root.glob("lib/python*/site-packages"), root / "Lib/site-packages")
+    ]
+    return frozenset(
+        name
+        for name, packages in lacking.items()
+        if all(any(distributions(name=package, path=paths)) for package in packages)
+    )
+
+
+def operating(
+    row: dict[str, Any], *, loaded: bool, paused: bool, restart: bool = False
+) -> dict[str, str]:
     """Whether one check is checking the agent's actions now, as ``{code, label}``.
 
     This is the one value every view draws a check's state from. It is not
     whether the check is installed or turned on: a working check is
     ``paused`` while protection is paused, and ``stopped`` while Hermes is
     not running Petasos or the saved settings cannot be used. A check that is
-    not installed, or turned off, says so whatever the switches are.
+    not installed, or turned off, says so whatever the switches are. With
+    ``restart``, it was added and Hermes has not been restarted since.
     """
     state = row.get("state")
     if state == "not_installed":
-        code = "not_installed"
+        code = "restart" if restart else "not_installed"
     elif state == "off":
         code = "off"
     elif not loaded:
@@ -294,8 +334,13 @@ def coverage(
         entry["held"] = row.get("state") == "unavailable"
         entry["consequence"] = row.get("consequence")
         entry["reason"] = row.get("reason")
+        added = (row.get("operating") or {}).get("code") == "restart"
         entry["command"] = (
-            fix if isinstance(fix, str) and fix.startswith(command("scanner add") + " ") else None
+            None
+            if added
+            else fix
+            if isinstance(fix, str) and fix.startswith(command("scanner add") + " ")
+            else None
         )
         missing.append(entry)
     return {

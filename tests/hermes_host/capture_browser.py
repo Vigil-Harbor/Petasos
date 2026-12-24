@@ -558,7 +558,7 @@ def main() -> None:
     from tests.hermes_host.capture_loop import record
     from tests.hermes_host.dashboard_activity import check_activity
     from tests.hermes_host.dashboard_current import check_current
-    from tests.hermes_host.dashboard_tryit import check_first
+    from tests.hermes_host.dashboard_tryit import check_first, first_look, not_served
 
     request = json.loads(sys.stdin.read() or "{}")
     action = str(request.get("action", ""))
@@ -570,6 +570,8 @@ def main() -> None:
         "current": check_current,
         "activity": check_activity,
         "first_check": check_first,
+        "first_look": first_look,
+        "not_served": not_served,
     }
     handler = handlers.get(action)
     if handler is None:

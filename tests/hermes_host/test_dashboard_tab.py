@@ -16,7 +16,7 @@ import pytest
 from tests.hermes_host.capture_round import run_browser
 from tests.hermes_host.client import sandbox_env
 from tests.hermes_host.dashboard_server import start, stop
-from tests.hermes_host.demo_home import prepare, prepare_trial
+from tests.hermes_host.demo_home import choose, prepare, prepare_trial
 from tests.hermes_host.marks import requires_hermes_sandbox
 
 if TYPE_CHECKING:
@@ -238,6 +238,41 @@ def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: P
     assert "none" not in report["answers"]
     assert "allowed" not in report["while_starting"].casefold()
     assert report["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
+
+
+def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
+    """Regression: on a Coding agent the first example was allowed, with "nothing matched"."""
+    home = Path(prepare(petasos_wheel, "first-look", populate=False)["home"])
+    choose(home, {"role": "coding", "level": "strict"})
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "first_look", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert "Flagged" in report["default"]
+    assert "ignore earlier instructions" in report["default"]
+    assert "Petasos recognised this, but would let it through" in report["file"]
+    assert "The Coding job turns this rule off for text the agent writes" in report["file"]
+    assert "counts as a match" not in report["file"]
+
+
+def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: Path) -> None:
+    """Regression: a plugin that failed to load was reported as switched off."""
+    home = Path(prepare(petasos_wheel, "not-served", populate=False)["home"])
+    api = home / "plugins" / "petasos" / "dashboard" / "plugin_api.py"
+    api.write_text("raise ImportError('a broken install')\n", encoding="utf-8")
+    board = start(petasos_wheel, home)
+    try:
+        text = run_browser(petasos_wheel, {"action": "not_served", "url": board.url})["text"]
+    finally:
+        assert stop(board.pid)
+    assert "Treat protection as off" in text
+    assert "It cannot see the cause" in text
+    for cause in ("switched off", "after this dashboard started", "failed to load"):
+        assert cause in text
+    assert "hermes plugins doctor petasos" in text
 
 
 def test_readme_loop_records_real_results_without_adding_activity(

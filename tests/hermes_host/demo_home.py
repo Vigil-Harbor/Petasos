@@ -66,6 +66,17 @@ def prepare(sandbox: Path, label: str, *, populate: bool = True) -> dict[str, An
     return report
 
 
+def choose(home: Path, settings: dict[str, Any]) -> None:
+    """Save ``settings`` as Petasos's own in this sandbox home."""
+    import yaml
+
+    config = home / "config.yaml"
+    document = yaml.safe_load(config.read_text(encoding="utf-8"))
+    entry = document["plugins"].setdefault("entries", {}).setdefault("petasos", {})
+    entry["settings"] = settings
+    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
 def prepare_trial(sandbox: Path, *, load_seconds: float = 0) -> Path:
     """Install a real tab with deterministic detection for the Try it evidence.
 
@@ -85,14 +96,7 @@ def prepare_trial(sandbox: Path, *, load_seconds: float = 0) -> Path:
         encoding="utf-8",
     )
     # Replace mode runs without Presidio's optional anonymizer engine.
-    import yaml
-
-    config = home / "config.yaml"
-    document = yaml.safe_load(config.read_text(encoding="utf-8"))
-    document["plugins"].setdefault("entries", {}).setdefault("petasos", {})["settings"] = {
-        "overrides": {"anonymization": {"enabled": True, "mode": "replace"}}
-    }
-    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+    choose(home, {"overrides": {"anonymization": {"enabled": True, "mode": "replace"}}})
     return home
 
 

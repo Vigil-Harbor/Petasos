@@ -8,30 +8,57 @@ var VIEW_TABS = [
 
 function Unreachable(props) {
   var failure = props.failure;
-  var notMounted = failure.status === 404;
+  if (failure.status === 404) return h(NotServed, { onRetry: props.onRetry });
   return h(
     Panel,
-    { title: notMounted ? "Petasos's part of the dashboard is not loaded" : "Petasos is not answering" },
+    { title: "Petasos is not answering" },
     h(
       "p",
       null,
-      notMounted
-        ? "Hermes loads this tab's data only for a plugin it is running. Petasos is switched off in Hermes's plugin list, or was switched on after the dashboard started."
-        : "The dashboard could not get Petasos's status. " + (failure.message || "")
+      "The dashboard could not get Petasos's status. " + (failure.message || "")
     ),
     h(
       "p",
       { className: "petasos-help" },
-      notMounted
-        ? "Turn Petasos on in Plugins, then restart the dashboard. Until this page loads, it cannot confirm whether tool calls are being checked."
-        : "This page tries again every 20 seconds. If it keeps failing, the dashboard's log has the detail."
+      "This page tries again every 20 seconds. If it keeps failing, the dashboard's log has the detail."
     ),
+    h("div", { className: "petasos-row-actions" }, h(Btn, { onClick: props.onRetry }, "Try again"))
+  );
+}
+
+// Hermes answers 404 for the data of a plugin that is off, that was turned on after the
+// dashboard started, or that failed to load. The page cannot tell these apart, so it says so.
+// The doctor comes last: it also reports an error for a plugin that is only switched off.
+function NotServed(props) {
+  return h(
+    Panel,
+    { title: "Petasos is not running in this dashboard" },
     h(
-      "div",
-      { className: "petasos-row-actions" },
-      h(Btn, { onClick: props.onRetry }, "Try again"),
-      notMounted ? h("a", { className: "petasos-link", href: "/plugins" }, "Open Plugins") : null
-    )
+      "p",
+      { className: "petasos-strong" },
+      "This page cannot say whether the agent's tool calls are being checked. Treat protection as off until it can."
+    ),
+    h("p", null, "It cannot see the cause either. There are three. Check them in this order:"),
+    h(
+      "ol",
+      { className: "petasos-causes" },
+      h(
+        "li",
+        null,
+        h("strong", null, "Petasos is switched off. "),
+        h("a", { className: "petasos-link", href: "/plugins" }, "Open Plugins"),
+        " and make sure it is on."
+      ),
+      h("li", null, h("strong", null, "It was switched on after this dashboard started. "), "Restart the dashboard."),
+      h(
+        "li",
+        null,
+        h("strong", null, "It is on, but failed to load. "),
+        "Run this in a terminal on the computer where Hermes runs. The error it prints says why:",
+        h(Command, { value: "hermes plugins doctor petasos", label: "Copy the command that says why Petasos failed to load" })
+      )
+    ),
+    h("div", { className: "petasos-row-actions" }, h(Btn, { onClick: props.onRetry }, "Try again"))
   );
 }
 

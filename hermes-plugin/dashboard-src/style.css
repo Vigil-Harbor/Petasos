@@ -292,6 +292,16 @@
 }
 
 
+.petasos-causes {
+  margin: 0;
+  padding-left: 1.4rem;
+  list-style: decimal;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-width: 60rem;
+}
+
 .petasos-command {
   display: flex;
   align-items: center;
