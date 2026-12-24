@@ -18,7 +18,7 @@ Defaults below belong to the tree before jobs, strictness and overrides are appl
 
 ### `fail_mode` — If a check breaks
 
-What happens when an optional check crashes or times out. The basic checks always run either way.
+What happens when an optional check crashes or times out. The basic checks always run either way. When Petasos itself fails, the first choice lets the call go and records it; a stopped conversation stays stopped.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -815,7 +815,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `startup.wait_seconds` — Startup wait (seconds)
 
-How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, by the same rule settings.
+How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, by the same rule settings. A settings file that cannot be read turns every rule back on until it can.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

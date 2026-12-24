@@ -8,24 +8,25 @@ when that scan came back clean.
 from __future__ import annotations
 
 import concurrent.futures
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from petasos.config.floors import INJECTION_PREFIX
 from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
 from petasos.guard.uploads import upload_finding
 from petasos.normalize import canonicalize_tool_name
-from petasos.pipeline.findings import apply_rules, is_credential
+from petasos.pipeline.findings import apply_rules, is_credential, is_notice, suppressed_matches
 
 if TYPE_CHECKING:
     import logging
 
     from petasos.config.sections import RulesConfig
     from petasos.enforce.messages import ContentBlockPath, TimedOut
-    from petasos.model import ScanFinding
+    from petasos.model import ScanFinding, SuppressedMatch
 
 _Emit = Callable[..., object]
 _Run = Callable[[Any], Any]
@@ -39,12 +40,28 @@ class FallbackScan:
     ``outcome`` is ``skipped``, ``clean``, ``errored``, ``late`` or ``blocked``.
     ``late`` is a scan that ``run`` gave up on.
     ``block`` is set only for ``blocked``. ``credentials`` are the rules that
-    matched a credential in a call this scan did not block.
+    matched a credential in a call this scan did not block, and ``notices`` those that
+    matched hidden-instruction wording which the rule settings let pass.
     """
 
     outcome: str
     block: Block | None
     credentials: tuple[str, ...] = ()
+    notices: tuple[str, ...] = ()
+
+
+def let_pass(
+    suppressed: Sequence[SuppressedMatch], findings: Sequence[ScanFinding]
+) -> tuple[str, ...]:
+    """The hidden-instruction rules that matched and that the settings keep from blocking."""
+    return (
+        *(
+            match.rule_id
+            for match in suppressed
+            if match.setting == "rules.suppress" and match.rule_id.startswith(INJECTION_PREFIX)
+        ),
+        *(f.rule_id for f in findings if is_notice(f) and not is_credential(f)),
+    )
 
 
 def scan_fallback(
@@ -76,6 +93,7 @@ def scan_fallback(
     """
     dangerous = is_dangerous(tool_name)
     credentials: tuple[ScanFinding, ...] = ()
+    notices: tuple[str, ...] = ()
     try:
         sending = is_sending(tool_name)
         if not dangerous and not sending:
@@ -98,9 +116,13 @@ def scan_fallback(
         upload = upload_finding(canonicalize_tool_name(tool_name), args)
         if upload is not None:
             findings += (upload,)
+        suppressed: tuple[SuppressedMatch, ...] = ()
         if rules is not None:
+            suppressed = suppressed_matches((result,), rules, PARAM_SCAN_DIRECTION)
             findings = apply_rules(rules, findings, PARAM_SCAN_DIRECTION)
         credentials = tuple(f for f in findings if is_credential(f))
+        # What a tool that only reads was given is a query, not the agent's own text.
+        notices = let_pass(suppressed, findings) if dangerous else ()
         found = tuple(
             f for f in findings if not is_credential(f) and (dangerous or f.finding_type == "pii")
         )
@@ -129,7 +151,7 @@ def scan_fallback(
                 tool_name,
                 result.error,
             )
-            return FallbackScan("errored", None, tuple(f.rule_id for f in credentials))
+            return FallbackScan("errored", None, tuple(f.rule_id for f in credentials), notices)
     except TimeoutError:
         logger.warning("PETASOS_FALLBACK_SCAN_ERROR tool=%s error='out of time'", tool_name)
         return FallbackScan("late", None)
@@ -141,7 +163,7 @@ def scan_fallback(
         )
         late = isinstance(exc, concurrent.futures.TimeoutError)
         return FallbackScan("out_of_time" if late else "errored", None)
-    return FallbackScan("clean", None, tuple(f.rule_id for f in credentials))
+    return FallbackScan("clean", None, tuple(f.rule_id for f in credentials), notices)
 
 
 def fallback_decision(

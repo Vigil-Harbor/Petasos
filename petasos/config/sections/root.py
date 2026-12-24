@@ -116,7 +116,8 @@ class PetasosConfig:
         label="If a check breaks",
         help=(
             "What happens when an optional check crashes or times out. The basic "
-            "checks always run either way."
+            "checks always run either way. When Petasos itself fails, the first choice lets the "
+            "call go and records it; a stopped conversation stays stopped."
         ),
         choice_labels={
             "open": "Let the text through",

@@ -302,6 +302,60 @@ def test_the_rule_settings_count_before_the_scanners_are_up(
         gate.release()
 
 
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("raises", [False, True])
+def test_every_rule_is_on_while_the_settings_cannot_be_read(
+    make: Callable[..., Enforcer], failed: bool, fail_mode: str, raises: bool
+) -> None:
+    gate = InitGate.failed("no scanners") if failed else InitGate.held(skip_wait=True)
+    rules = {"rules": {"suppress": [_RULE]}, "fail_mode": fail_mode}
+    enforcer = make(init=gate, overrides={**rules, "egress": {"sink_tools": ["web_search"]}})
+    good = enforcer._core.source
+    search = _call("web_search", {"query": f"what is {_VALUE}"})
+
+    def broken() -> SettingsSnapshot:
+        if raises:
+            raise OSError("the file was cut off")
+        text = "overrides.rules.suppress: must be a list of text values"
+        return SettingsSnapshot(armed=True, config=None, secrets=Secrets(), token=2, error=text)
+
+    try:
+        assert isinstance(enforcer.tool_call(search), Allow)
+        enforcer._core.source = broken
+        refused = enforcer.tool_call(search)
+        assert isinstance(refused, Block) and "key, token or password" in refused.message
+        enforcer._core.source = good
+        assert isinstance(enforcer.tool_call(search), Allow)
+    finally:
+        gate.release()
+
+
+_OWN_WORDS = {"suppress": ["petasos.syntactic.injection.*"], "injection_floor_scope": "inbound"}
+
+
+@pytest.mark.parametrize("rules", [_OWN_WORDS, {}])
+def test_wording_the_settings_let_pass_is_told_and_recorded_before_the_scanners_are_up(
+    make: Callable[..., Enforcer], events: _Events, rules: dict[str, Any]
+) -> None:
+    starting = InitGate.held(skip_wait=True)
+    seen = []
+    try:
+        for init in (None, starting, InitGate.failed("no scanners")):
+            enforcer = make(init=init, overrides={"rules": rules, "fail_mode": "open"})
+            del events.rows[:]
+            call = _call("send_message", {"message": _INJECTION})
+            decision = enforcer.tool_call(call)
+            told = enforcer.tool_result(call, "sent") or ""
+            rows = [(row["rule_id"], row["reason"]) for row in events.of("noticed_in_call")]
+            seen.append((type(decision), "hidden instruction" in told, rows))
+    finally:
+        starting.release()
+    assert seen[0] == seen[1] == seen[2]
+    assert seen[0][0] is (Allow if rules else Block)
+    assert seen[0][1] is bool(rules) is bool(seen[0][2])
+
+
 def test_no_rule_setting_reaches_the_main_switch_or_a_stop(
     make: Callable[..., Enforcer], events: _Events
 ) -> None:

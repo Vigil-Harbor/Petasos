@@ -17,9 +17,9 @@ import logging
 import math
 import threading
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
-from petasos.config.floors import INJECTION_PREFIX
 from petasos.enforce.approvals import command_excerpt, degraded_pending_key
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import (
@@ -32,7 +32,13 @@ from petasos.enforce.decisions import (
     guard_denial,
     is_dangerous,
 )
-from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_unavailable_block
+from petasos.enforce.fallback import (
+    FallbackScan,
+    fallback_decision,
+    let_pass,
+    scan_fallback,
+    tier3_unavailable_block,
+)
 from petasos.enforce.guardrail import (
     hit_for,
     how_late,
@@ -54,7 +60,7 @@ from petasos.guard.selfmod import UNREAD_RULE, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.normalize import canonicalize_tool_name
-from petasos.pipeline.findings import is_credential, is_notice
+from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
@@ -73,14 +79,14 @@ _READ_ONLY = frozenset(
 )
 _COLD_REASON = (
     "scanners not up; tool results unscanned; syntactic only,"
-    " dangerous tools only, params only (100k cap)"
+    " tools that act or send only, params only (100k cap)"
 )
 _COLD_REASON_NO_INIT = (
     "scanners not up (no init in flight); tool results unscanned;"
-    " syntactic only, dangerous tools only, params only (100k cap)"
+    " syntactic only, tools that act or send only, params only (100k cap)"
 )
 _FAILED_PREFIX = (
-    "scanner init failed; syntactic fallback only (dangerous tools, params, 100k cap);"
+    "scanner init failed; syntactic fallback only (tools that act or send, params, 100k cap);"
     " tool results unscanned; no ML scanners: "
 )
 _COLD_BLOCK = "cold-window block: scanners not up, no finding; blocked by fail-mode policy"
@@ -225,30 +231,30 @@ def _note_own_text(
     :func:`add_call_notice`.
     Text a read-only tool was given is a query, not something the agent wrote.
     """
+    # A read-only tool can be the one that sends the key off, in a search for it.
+    keys = [f.rule_id for f in result.findings if is_credential(f)]
+    rules: tuple[str, ...] = ()
+    if not _read_only(call.tool):
+        rules = let_pass(getattr(result, "suppressed", ()), result.findings)
+    _note_passed(core, call, session_id, keys, rules, decision)
+
+
+def _note_passed(
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    keys: Sequence[str],
+    rules: Sequence[str],
+    decision: Decision,
+) -> None:
     if isinstance(decision, Block):
         core.book.set_noticed(_notice_key(call, session_id), False)
         return
-    # A read-only tool can be the one that sends the key off, in a search for it.
-    keys = [f.rule_id for f in result.findings if is_credential(f)]
-    _note_keys(core, call, session_id, keys, decision)
-    rules: list[str] = []
-    if not _read_only(call.tool):
-        rules = [
-            match.rule_id
-            for match in getattr(result, "suppressed", ())
-            if match.setting == "rules.suppress" and match.rule_id.startswith(INJECTION_PREFIX)
-        ]
-        rules += [f.rule_id for f in result.findings if is_notice(f) and not is_credential(f)]
+    if keys:
+        _emit_noticed(core, call, session_id, "what looks like a key, token or password", keys)
     core.book.set_noticed(_notice_key(call, session_id), bool(rules))
     if rules:
         _emit_noticed(core, call, session_id, "hidden-instruction wording", rules)
-
-
-def _note_keys(
-    core: Core, call: ToolCall, session_id: str, rules: Sequence[str], decision: Decision
-) -> None:
-    if rules and not isinstance(decision, Block):
-        _emit_noticed(core, call, session_id, "what looks like a key, token or password", rules)
 
 
 def _emit_noticed(
@@ -297,9 +303,7 @@ def add_call_notice(
     return f"{format_call_notice(call.tool)}\n\n{text}"
 
 
-def _scan(
-    core: Core, call: ToolCall, until: float
-) -> tuple[Block | None, str | None, tuple[str, ...]]:
+def _scan(core: Core, call: ToolCall, until: float) -> FallbackScan:
     began = threading.Event()
 
     def run(coro: Any) -> Any:
@@ -320,9 +324,8 @@ def _scan(
         )
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
-        return None, None, ()
-    outcome = how_late(began) if scanned.outcome == "late" else scanned.outcome
-    return scanned.block, outcome, scanned.credentials
+        return FallbackScan("errored", None)
+    return replace(scanned, outcome=how_late(began)) if scanned.outcome == "late" else scanned
 
 
 def _sends(core: Core, call: ToolCall) -> bool:
@@ -497,26 +500,28 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     event_type="init_failed",
                     reason=_FAILED_PREFIX + detail,
                 )
-            block, outcome, keys = _scan(core, call, until)
+            scan = _scan(core, call, until)
             decision = _guardrail_or_fallback(
                 core,
                 call,
                 session_id,
-                block
+                scan.block
                 or _fallback(
                     core,
                     call,
-                    outcome,
+                    scan.outcome,
                     session_id=session_id,
                     log_cause="init failed",
                     block_reason=_FAILED_BLOCK,
                 ),
-                found=block is not None,
+                found=scan.block is not None,
                 until=until,
             )
-            _note_keys(core, call, session_id, keys, decision)
+            _note_passed(core, call, session_id, scan.credentials, scan.notices, decision)
             why = f"scanner init failed: {detail}"
-            return _noting_unchecked(core, call, decision, outcome, session_id=session_id, why=why)
+            return _noting_unchecked(
+                core, call, decision, scan.outcome, session_id=session_id, why=why
+            )
         if core.phase is not Phase.READY and _basic_checked(core, call):
             reason = _COLD_REASON if core._started else _COLD_REASON_NO_INIT
             _marker(
@@ -527,27 +532,27 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 event_type="cold_start_degraded",
                 reason=reason,
             )
-        block, outcome, keys = _scan(core, call, until)
-        if block is not None or outcome != "clean" or core.phase is not Phase.READY:
+        scan = _scan(core, call, until)
+        if scan.outcome != "clean" or core.phase is not Phase.READY:
             decision = _guardrail_or_fallback(
                 core,
                 call,
                 session_id,
-                block
+                scan.block
                 or _fallback(
                     core,
                     call,
-                    outcome,
+                    scan.outcome,
                     session_id=session_id,
                     log_cause="cold window",
                     block_reason=_COLD_BLOCK,
                 ),
-                found=block is not None,
+                found=scan.block is not None,
                 until=until,
             )
-            _note_keys(core, call, session_id, keys, decision)
+            _note_passed(core, call, session_id, scan.credentials, scan.notices, decision)
             return _noting_unchecked(
-                core, call, decision, outcome, session_id=session_id, why="scanners not up"
+                core, call, decision, scan.outcome, session_id=session_id, why="scanners not up"
             )
 
     core.observe(announce=True)
@@ -575,7 +580,8 @@ def decide(core: Core, call: ToolCall) -> Decision:
         # broke, and then the failure policy decides about it as about one that acts.
         sends = broke and _read_only(call.tool) and _sends(core, call)
         if sends:
-            found, outcome, _keys = _scan(core, call, until)
+            scan = _scan(core, call, until)
+            found, outcome = scan.block, scan.outcome
         fallback = found or _fallback(
             core,
             call,

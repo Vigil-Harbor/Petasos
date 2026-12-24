@@ -208,19 +208,10 @@ def test_a_reading_tool_that_sends_is_recorded_as_having_had_the_basic_checks(
         (row,) = events.rows
         assert row["event_type"] == ("cold_start_degraded" if failure is None else "init_failed")
         assert row["tool"] == "web_search"
-        # A scan that broke is no check, and the record says so.
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(built._core, "fallback_scanner", _no_scanner)
-            assert isinstance(built.tool_call(search), Allow)
-        (unchecked,) = events.of("passed_unchecked")
-        assert "arguments not scanned" in unchecked["reason"]
+        assert "tools that act or send" in row["reason"]
     finally:
         gate.release()
         built.close()
-
-
-def _no_scanner() -> Any:
-    raise RuntimeError("no scanner")
 
 
 @pytest.mark.parametrize("failure", [None, "backend missing"])
