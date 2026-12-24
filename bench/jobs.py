@@ -13,7 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from bench.env import drop_hermes_variables
+from bench.env import isolate_bench_home
 from bench.fetch import fetch_all
 from bench.items import Item, load_all
 from bench.run import WORKERS, code_record, host_acts
@@ -154,7 +154,7 @@ async def run() -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args(argv)
-    dropped = drop_hermes_variables()
+    dropped, _home = isolate_bench_home()
     if dropped:
         print("dropped HERMES_* variables: " + ", ".join(dropped), flush=True)
     try:

@@ -88,6 +88,34 @@ def drop_inherited_hermes_variables(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+def drop_hermes_folders_from_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove each ``PATH`` entry that is a Hermes ``bin`` folder or is inside a Hermes home.
+
+    Hermes can put its own ``hermes`` and ``uv`` first on ``PATH``, and a test that starts
+    one by name would run the real installation's copy. Entries are judged by their text:
+    looking into them would be the thing no test may do. Call it before the account
+    folders move and before ``HERMES_HOME`` is dropped.
+    """
+    home = os.path.expanduser("~")
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    roots = [os.path.join(home, ".hermes"), os.path.join(local, "hermes")]
+    if os.environ.get("HERMES_HOME"):
+        roots.append(os.environ["HERMES_HOME"])
+    inside = tuple(os.path.normcase(os.path.abspath(root)) + os.sep for root in roots)
+
+    def is_hermes(entry: str) -> bool:
+        folder = os.path.normcase(os.path.abspath(entry.strip('"'))) + os.sep
+        parts = folder.lower().split(os.sep)
+        return folder.startswith(inside) or (
+            parts[-2] == "bin" and parts[-3] in ("hermes", ".hermes")
+        )
+
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    kept = [entry for entry in entries if not (entry and is_hermes(entry))]
+    if kept != entries:
+        monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
 @pytest.fixture(scope="session")
 def _new_folder(tmp_path_factory: pytest.TempPathFactory) -> Callable[[], Path]:
     """Make an empty folder that no other test has.
@@ -123,8 +151,9 @@ def _isolate_account_home(
     A machine with Hermes installed can export ``HERMES_HOME`` and other
     ``HERMES_*`` variables to every shell. Those name the real installation
     directly, whatever the home directory is, so they are dropped first. A
-    test that needs one sets it itself.
+    test that needs one sets it itself. ``PATH`` can lead there too.
     """
+    drop_hermes_folders_from_path(monkeypatch)
     drop_inherited_hermes_variables(monkeypatch)
     if not os.environ.get("HF_HOME"):
         cache = os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
