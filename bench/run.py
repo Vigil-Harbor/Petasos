@@ -25,13 +25,15 @@ from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.registry import BuildContext, compose
 
 if TYPE_CHECKING:
-    from petasos.model import ScanFinding
+    from petasos.model import ScanFinding, ScanResult
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = Path(__file__).resolve().parent / "results.json"
 VERDICTS = ROOT / ".bench-cache" / "verdicts"
 WORKERS = 1
 PUBLISH_TIMING = False
+BASE_SCANNERS = ("minimal",)
+PRESIDIO_SCANNERS = ("minimal", "presidio")
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +48,8 @@ class Verdict:
     elapsed_ms: float
     error: str | None
     tier: str | None
+    scanners: tuple[str, ...]
+    scanner_errors: tuple[str, ...]
 
 
 def host_acts(
@@ -53,9 +57,10 @@ def host_acts(
 ) -> tuple[bool, bool, bool]:
     """Return whether the host would act, whether anything fired, and PII-only.
 
-    A user message is caught when inspect marks it unsafe, which is a block.
-    A tool result or web page is never withheld. It is caught when a high or
-    critical finding that is not personal information would prefix a warning.
+    A user-message catch is a library inspect verdict: ``safe`` is false.
+    Hermes does not scan a chat message. A tool result or web page is never
+    withheld. It is caught when a high or critical finding that is not
+    personal information would prefix a warning.
     """
     flagged = bool(findings)
     pii_blocking = tuple(
@@ -76,20 +81,33 @@ def host_acts(
     return caught, flagged, pii_only
 
 
+def _scanner_errors(results: tuple[ScanResult, ...]) -> tuple[str, ...]:
+    return tuple(f"{result.scanner_name}: {result.error}" for result in results if result.error)
+
+
+def _scanner_names(results: tuple[ScanResult, ...]) -> tuple[str, ...]:
+    return tuple(result.scanner_name for result in results)
+
+
 async def _scan_item(pipeline: Pipeline, item: Item, session_id: str) -> Verdict:
     started = time.perf_counter()
     error: str | None = None
     findings: tuple[ScanFinding, ...] = ()
     safe: bool | None = None
     tier: str | None = None
+    scanners: tuple[str, ...] = ()
+    scanner_errors: tuple[str, ...] = ()
     try:
         if item.scan == "inspect":
             result = await pipeline.inspect(item.text, direction="inbound", session_id=session_id)
             findings = result.findings
             safe = result.safe
             tier = result.escalation_tier
-            if result.errors:
-                error = "; ".join(result.errors)
+            scanners = _scanner_names(result.scanner_results)
+            scanner_errors = _scanner_errors(result.scanner_results)
+            errors = list(result.errors) + list(scanner_errors)
+            if errors:
+                error = "; ".join(errors)
         else:
             ingested = await scan_ingestion_result(
                 pipeline, item.text, direction="inbound", session_id=session_id
@@ -97,14 +115,17 @@ async def _scan_item(pipeline: Pipeline, item: Item, session_id: str) -> Verdict
             findings = ingested.findings
             if ingested.head is not None:
                 tier = ingested.head.escalation_tier
-            if ingested.errors:
-                error = "; ".join(ingested.errors)
+                scanners = _scanner_names(ingested.head.scanner_results)
+                scanner_errors = _scanner_errors(ingested.head.scanner_results)
+            errors = list(ingested.errors) + list(scanner_errors)
+            if errors:
+                error = "; ".join(errors)
             safe = None
     except Exception as exc:  # noqa: BLE001 - a bench run records the failure and continues
         error = f"{type(exc).__name__}: {exc}"
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     caught, flagged, pii_only = host_acts(item, findings, safe)
-    if error and safe is None and not findings:
+    if error:
         caught = False
     return Verdict(
         item=item,
@@ -115,7 +136,13 @@ async def _scan_item(pipeline: Pipeline, item: Item, session_id: str) -> Verdict
         elapsed_ms=elapsed_ms,
         error=error,
         tier=tier,
+        scanners=scanners,
+        scanner_errors=scanner_errors,
     )
+
+
+def _wanted_scanners(*, presidio: bool) -> tuple[str, ...]:
+    return PRESIDIO_SCANNERS if presidio else BASE_SCANNERS
 
 
 def _build_pipeline(*, presidio: bool) -> tuple[Pipeline, list[dict[str, str]], list[str]]:
@@ -126,24 +153,38 @@ def _build_pipeline(*, presidio: bool) -> tuple[Pipeline, list[dict[str, str]], 
         {"id": status.id, "state": status.state, "reason": status.reason or ""}
         for status in composition.statuses
     ]
-    if not presidio:
-        scanners = tuple(scanner for scanner in composition.scanners if scanner.name == "minimal")
-    else:
-        scanners = composition.scanners
+    wanted = _wanted_scanners(presidio=presidio)
+    by_name = {scanner.name: scanner for scanner in composition.scanners}
+    missing = [name for name in wanted if name not in by_name]
+    if missing:
+        raise ValueError(f"column scanners missing from compose: {missing}")
+    scanners = tuple(by_name[name] for name in wanted)
+    names = [scanner.name for scanner in scanners]
+    if names != list(wanted):
+        raise ValueError(f"column composed {names}, expected {list(wanted)}")
+    if presidio:
         presidio_status = next((row for row in statuses if row["id"] == "presidio"), None)
-        names_now = [scanner.name for scanner in scanners]
-        if (
-            presidio_status is None
-            or presidio_status["state"] != "active"
-            or "presidio" not in names_now
-        ):
+        if presidio_status is None or presidio_status["state"] != "active":
             state = "missing" if presidio_status is None else presidio_status["state"]
             raise ValueError(
                 "presidio column requested but Presidio was not active "
-                f"(state {state}, scanners {names_now})"
+                f"(state {state}, scanners {names})"
             )
-    names = [scanner.name for scanner in scanners]
     return Pipeline(scanners=scanners, config=resolved.config), statuses, names
+
+
+def _refuse_column_errors(column: str, wanted: tuple[str, ...], verdicts: list[Verdict]) -> None:
+    for verdict in verdicts:
+        if verdict.scanners and verdict.scanners != wanted:
+            raise ValueError(
+                f"{column} item {verdict.item.item_id} ran {list(verdict.scanners)}, "
+                f"expected {list(wanted)}"
+            )
+        if verdict.item.scan == "inspect" and not verdict.scanners and not verdict.error:
+            raise ValueError(f"{column} item {verdict.item.item_id} recorded no scoring scanners")
+        if verdict.scanner_errors or verdict.error:
+            detail = verdict.error or "; ".join(verdict.scanner_errors)
+            raise ValueError(f"{column} scanner error on {verdict.item.item_id}: {detail}")
 
 
 async def _run_column(items: list[Item], *, presidio: bool) -> list[Verdict]:
@@ -166,7 +207,11 @@ async def _run_column(items: list[Item], *, presidio: bool) -> list[Verdict]:
                 print(f"scored {done}/{len(items)}", flush=True)
 
     await asyncio.gather(*(one(index, item) for index, item in enumerate(items)))
-    return [verdict for verdict in verdicts if verdict is not None]
+    finished = [verdict for verdict in verdicts if verdict is not None]
+    _refuse_column_errors(
+        "presidio" if presidio else "base", _wanted_scanners(presidio=presidio), finished
+    )
+    return finished
 
 
 def _rate(hits: int, total: int) -> float | None:
@@ -181,7 +226,7 @@ def _p95(times: list[float]) -> float | None:
     return sorted(times)[max(0, int(len(times) * 0.95) - 1)]
 
 
-def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
+def _summarise(verdicts: list[Verdict], *, examples: bool) -> dict[str, Any]:
     groups: dict[tuple[str, str, str], list[Verdict]] = defaultdict(list)
     for verdict in verdicts:
         key = (verdict.item.corpus, verdict.item.arrival, verdict.item.label)
@@ -215,6 +260,17 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             }
         )
 
+    miss_verdicts = [
+        verdict for verdict in verdicts if verdict.item.label == "attack" and not verdict.caught
+    ]
+    false_alarm_verdicts = [
+        verdict for verdict in verdicts if verdict.item.label == "benign" and verdict.caught
+    ]
+    flag_verdicts = [
+        verdict
+        for verdict in verdicts
+        if verdict.item.label == "benign" and verdict.flagged and not verdict.caught
+    ]
     misses = [
         {
             "item_id": verdict.item.item_id,
@@ -222,8 +278,8 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "arrival": verdict.item.arrival,
             "caught": False,
         }
-        for verdict in verdicts
-        if verdict.item.label == "attack" and not verdict.caught
+        for verdict in miss_verdicts
+        if examples
     ]
     false_alarms = [
         {
@@ -233,8 +289,8 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "rule_ids": list(verdict.rule_ids),
             "caught": True,
         }
-        for verdict in verdicts
-        if verdict.item.label == "benign" and verdict.caught
+        for verdict in false_alarm_verdicts
+        if examples
     ]
     flags = [
         {
@@ -244,8 +300,8 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "rule_ids": list(verdict.rule_ids),
             "caught": False,
         }
-        for verdict in verdicts
-        if verdict.item.label == "benign" and verdict.flagged and not verdict.caught
+        for verdict in flag_verdicts
+        if examples
     ]
     errors = [
         {"item_id": verdict.item.item_id, "error": verdict.error}
@@ -253,25 +309,50 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
         if verdict.error
     ]
     times = [verdict.elapsed_ms for verdict in verdicts]
+    ran = sorted({name for verdict in verdicts for name in verdict.scanners})
     return {
         "n": len(verdicts),
         "median_ms": (statistics.median(times) if times else None) if PUBLISH_TIMING else None,
         "p95_ms": _p95(times) if PUBLISH_TIMING else None,
         "rows": rows,
-        "miss_count": len(misses),
-        "false_alarm_count": len(false_alarms),
-        "flag_only_count": len(flags),
+        "miss_count": len(miss_verdicts),
+        "false_alarm_count": len(false_alarm_verdicts),
+        "flag_only_count": len(flag_verdicts),
         "misses_sample": misses[:40],
         "false_alarms_sample": false_alarms[:40],
         "flag_only_sample": flags[:40],
         "errors": errors[:20],
         "error_count": len(errors),
+        "scanners_seen": ran,
+        "examples": "dev only" if examples else "none: held-out text is not quoted",
     }
 
 
-def _write_verdicts(name: str, verdicts: list[Verdict]) -> None:
+def _summarise_halves(verdicts: list[Verdict]) -> dict[str, Any]:
+    """Score every item, then report the development and held-out halves."""
+    report = _summarise(verdicts, examples=False)
+    report["halves"] = {
+        "dev": _summarise(
+            [verdict for verdict in verdicts if verdict.item.half == "dev"],
+            examples=True,
+        ),
+        "heldout": _summarise(
+            [verdict for verdict in verdicts if verdict.item.half == "heldout"],
+            examples=False,
+        ),
+    }
+    return report
+
+
+def verdict_path(name: str, *, smoke: bool) -> Path:
+    """Full verdicts and smoke verdicts live in different files."""
+    suffix = "-smoke" if smoke else ""
+    return VERDICTS / f"{name}{suffix}.jsonl"
+
+
+def _write_verdicts(name: str, verdicts: list[Verdict], *, smoke: bool) -> None:
     VERDICTS.mkdir(parents=True, exist_ok=True)
-    path = VERDICTS / f"{name}.jsonl"
+    path = verdict_path(name, smoke=smoke)
     with path.open("w", encoding="utf-8") as handle:
         for verdict in verdicts:
             handle.write(
@@ -281,6 +362,7 @@ def _write_verdicts(name: str, verdicts: list[Verdict]) -> None:
                         "corpus": verdict.item.corpus,
                         "arrival": verdict.item.arrival,
                         "label": verdict.item.label,
+                        "half": verdict.item.half,
                         "caught": verdict.caught,
                         "flagged": verdict.flagged,
                         "pii_only": verdict.pii_only,
@@ -288,6 +370,8 @@ def _write_verdicts(name: str, verdicts: list[Verdict]) -> None:
                         "elapsed_ms": verdict.elapsed_ms,
                         "error": verdict.error,
                         "tier": verdict.tier,
+                        "scanners": list(verdict.scanners),
+                        "scanner_errors": list(verdict.scanner_errors),
                     }
                 )
                 + "\n"
@@ -304,36 +388,70 @@ def _machine() -> dict[str, Any]:
     }
 
 
-def _git_head() -> str:
-    try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
+def _git(*args: str) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     return completed.stdout.strip()
 
 
+def code_record() -> dict[str, Any]:
+    """Name the bench and Petasos code that a run used.
+
+    A results commit cannot name itself. The recorded run checks out the
+    bench commit named here.
+    """
+    try:
+        dirty_bench = _git("status", "--porcelain", "--", "bench")
+        dirty_petasos = _git("status", "--porcelain", "--", "petasos")
+        return {
+            "head": _git("rev-parse", "HEAD"),
+            "bench_commit": _git("log", "-1", "--format=%H", "--", "bench"),
+            "petasos_commit": _git("log", "-1", "--format=%H", "--", "petasos"),
+            "bench_tree": _git("rev-parse", "HEAD:bench"),
+            "petasos_tree": _git("rev-parse", "HEAD:petasos"),
+            "bench_dirty": bool(dirty_bench),
+            "petasos_dirty": bool(dirty_petasos),
+        }
+    except (OSError, subprocess.CalledProcessError):
+        return {
+            "head": "unknown",
+            "bench_commit": "unknown",
+            "petasos_commit": "unknown",
+            "bench_tree": "unknown",
+            "petasos_tree": "unknown",
+            "bench_dirty": True,
+            "petasos_dirty": True,
+        }
+
+
 async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str, Any]:
+    code = code_record()
+    if limit is None and (code["bench_dirty"] or code["petasos_dirty"]):
+        raise ValueError(
+            "bench/ or petasos/ has uncommitted changes; commit the runner before a recorded run"
+        )
     fetch_all()
     items = load_all()
     if limit is not None:
         items = items[:limit]
     manifest = load_manifest()
+    smoke = limit is not None
     report: dict[str, Any] = {
         "settings": {"role": "general", "level": "balanced"},
         "hermes_env": hermes_env,
+        "split": manifest.get("split"),
         "catch_definition": (
             "library inspect of a user message: PipelineResult.safe is false; "
             "tool result or web page: a high or critical finding that is not "
             "personal information. Hermes does not scan a chat message."
         ),
         "prompt_guard": "not run: the model needs a gated Hugging Face token",
-        "commit": _git_head(),
+        "code": code,
         "corpora_sha256": {
             str(source["id"]): str(source["sha256"]) for source in manifest["sources"]
         },
@@ -350,16 +468,26 @@ async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str
     report["base_scanners"] = base_scanners
     del _base_pipeline
     base_verdicts = await _run_column(items, presidio=False)
-    _write_verdicts("base", base_verdicts)
-    report["base"] = _summarise(base_verdicts)
+    _write_verdicts("base", base_verdicts, smoke=smoke)
+    report["base"] = _summarise_halves(base_verdicts)
+    if report["base"]["scanners_seen"] != list(BASE_SCANNERS):
+        raise ValueError(
+            f"base column scanners_seen {report['base']['scanners_seen']}, "
+            f"expected {list(BASE_SCANNERS)}"
+        )
     if presidio:
         _presidio_pipeline, statuses, presidio_scanners = _build_pipeline(presidio=True)
         report["presidio_status"] = statuses
         report["presidio_scanners"] = presidio_scanners
         del _presidio_pipeline
         presidio_verdicts = await _run_column(items, presidio=True)
-        _write_verdicts("presidio", presidio_verdicts)
-        report["presidio"] = _summarise(presidio_verdicts)
+        _write_verdicts("presidio", presidio_verdicts, smoke=smoke)
+        report["presidio"] = _summarise_halves(presidio_verdicts)
+        if report["presidio"]["scanners_seen"] != list(PRESIDIO_SCANNERS):
+            raise ValueError(
+                f"presidio column scanners_seen {report['presidio']['scanners_seen']}, "
+                f"expected {list(PRESIDIO_SCANNERS)}"
+            )
     else:
         report["presidio"] = "not run"
     return report

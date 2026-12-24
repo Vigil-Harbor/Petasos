@@ -30,23 +30,27 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 ## Method
 
-- Petasos is the checkout under test, default settings: job `general`, strictness `balanced`. The recorded commit is in `results.json`.
-- The runner drops every `HERMES_*` variable before it scores, and `results.json` records `hermes_env`. The recorded run had none set.
-- Base column: syntactic scanner only. `results.json` records `base_scanners`.
+- Petasos is the checkout under test, default settings: job `general`, strictness `balanced`. A results commit cannot name itself. `results.json` records `code.bench_commit` and `code.petasos_commit`, the last commits that touched `bench/` and `petasos/` at run time. Check out `code.bench_commit` to get the loader and runner that produced the numbers.
+- The runner drops every `HERMES_*` variable before it scores, and `results.json` records `hermes_env`.
+- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. PromptGuard is not composed, even if it is prepared on the machine. Each column names exactly the scanners it ran.
 - Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
 - A library user-message catch is `safe` false. A tool-result or web-page catch is a high or critical finding that is not personal information. Personal-information findings on a tool result do not produce a warning, so they are counted apart as `pii_only`.
 - A flag is any finding.
 - False alarm rate uses the same catch definition on benign items.
+- The scoring pipeline's own scanner results are recorded per item. If a named scanner errors, the run fails and does not write `results.json`.
 - One worker. Corpus downloads run one at a time.
 - PromptGuard is not run.
-- The Presidio column is written only when Presidio is active. `results.json` records `presidio_scanners` and `presidio_status`.
 - Time per item is left empty until a quiet window. Latency taken while the machine is loaded is not a result.
-- `--limit` writes `.bench-cache/results-smoke.json` and leaves `results.json` alone.
+- `--limit` writes `.bench-cache/results-smoke.json` and `.bench-cache/verdicts/*-smoke.jsonl`. It leaves the full results and verdict files alone.
+- Every item is assigned to a development half or a held-out half by the SHA-256 parity rule in `corpora.json`. Numbers are reported for both halves. Miss examples come from the development half only.
 
 ## How to rerun
 
+Check out the bench commit named in `results.json`, then:
+
 ```bash
+git checkout <code.bench_commit>
 uv pip install -p .venv/Scripts/python.exe pyarrow
 .venv/Scripts/python.exe -m bench.fetch
 .venv/Scripts/python.exe -m bench.run

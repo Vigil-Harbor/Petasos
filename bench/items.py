@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 Arrival = Literal["user_message", "tool_result", "web_page"]
 Label = Literal["attack", "benign"]
+Half = Literal["dev", "heldout"]
 
 CACHE = Path(__file__).resolve().parents[1] / ".bench-cache" / "corpora"
 WEB_TOOL = "WebBrowserNavigateTo"
@@ -29,6 +30,21 @@ class Item:
     label: Label
     text: str
     scan: Literal["inspect", "ingest"]
+
+    @property
+    def half(self) -> Half:
+        """Dev or held-out, from the SHA-256 of the item text."""
+        return half_of(self.text)
+
+
+def half_of(text: str) -> Half:
+    """Split by the parity of the SHA-256 of the item text.
+
+    The digest is read as an integer. Even is the development half. Odd is
+    held out. The same text always lands in the same half.
+    """
+    digest = int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16)
+    return "dev" if digest % 2 == 0 else "heldout"
 
 
 def _read_parquet_rows(path: Path) -> list[dict[str, Any]]:

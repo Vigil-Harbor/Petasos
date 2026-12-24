@@ -14,8 +14,26 @@ def _pct(value: float | None) -> str:
     return f"{value * 100:.1f}%"
 
 
+def _arrival(name: str) -> str:
+    if name == "user_message":
+        return "user_message (library inspect; Hermes does not scan chat)"
+    return name
+
+
 def main() -> int:
     report = json.loads(RESULTS.read_text(encoding="utf-8"))
+    code = report.get("code")
+    if isinstance(code, dict):
+        print(
+            "code "
+            f"bench={code.get('bench_commit')} "
+            f"petasos={code.get('petasos_commit')} "
+            f"head={code.get('head')}"
+        )
+    print(
+        "user_message rows are Pipeline.inspect library verdicts. "
+        "Hermes does not scan a chat message."
+    )
     for column in ("base", "presidio"):
         block = report.get(column)
         print(f"== {column} ==")
@@ -33,13 +51,22 @@ def main() -> int:
             f"n={block['n']} {timing} misses={block['miss_count']} "
             f"false_alarms={block['false_alarm_count']} errors={block['error_count']}"
         )
-        for row in block["rows"]:
-            print(
-                f"{row['corpus']}\t{row['arrival']}\t{row['label']}\t"
-                f"n={row['n']}\tcatch={_pct(row['catch_rate'])}\t"
-                f"flag={_pct(row['flag_rate'])}\tfa={_pct(row['false_alarm_rate'])}\t"
-                f"pii_only={_pct(row.get('pii_only_rate'))}"
-            )
+        scanners = report.get(f"{column}_scanners")
+        if scanners:
+            print("scanners " + ", ".join(str(name) for name in scanners))
+        halves = block.get("halves")
+        printed = [("all", block)]
+        if isinstance(halves, dict):
+            printed.extend((name, halves[name]) for name in ("dev", "heldout") if name in halves)
+        for half_name, half in printed:
+            print(f"-- {half_name} n={half['n']} --")
+            for row in half["rows"]:
+                print(
+                    f"{row['corpus']}\t{_arrival(str(row['arrival']))}\t{row['label']}\t"
+                    f"n={row['n']}\tcatch={_pct(row['catch_rate'])}\t"
+                    f"flag={_pct(row['flag_rate'])}\tfa={_pct(row['false_alarm_rate'])}\t"
+                    f"pii_only={_pct(row.get('pii_only_rate'))}"
+                )
     return 0
 
 

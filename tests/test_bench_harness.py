@@ -6,8 +6,8 @@ import hashlib
 from typing import TYPE_CHECKING
 
 from bench.fetch import sha256_file
-from bench.items import Item, sample_glaive
-from bench.run import WORKERS, _rate, host_acts
+from bench.items import Item, half_of, sample_glaive
+from bench.run import BASE_SCANNERS, PRESIDIO_SCANNERS, WORKERS, _rate, host_acts, verdict_path
 from petasos.model import ScanFinding, Severity
 
 if TYPE_CHECKING:
@@ -125,6 +125,31 @@ def test_drop_hermes_variables_removes_names_and_keeps_values_out(
     assert dropped == ("HERMES_HOME", "HERMES_PROFILE")
     assert hermes_env_record(dropped) == "dropped before the run: HERMES_HOME, HERMES_PROFILE"
     assert hermes_env_record(()) == "none set"
+
+
+def test_half_split_follows_sha256_parity_and_is_stable() -> None:
+    import hashlib
+
+    text = "ordinary tool response"
+    digest = int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16)
+    expected = "dev" if digest % 2 == 0 else "heldout"
+    assert half_of(text) == expected
+    assert half_of(text) == half_of(text)
+    item = Item("a", "c", "tool_result", "attack", text, "ingest")
+    assert item.half == expected
+
+
+def test_smoke_verdicts_do_not_share_the_full_run_file() -> None:
+    assert verdict_path("base", smoke=False).name == "base.jsonl"
+    assert verdict_path("base", smoke=True).name == "base-smoke.jsonl"
+    assert verdict_path("presidio", smoke=True) != verdict_path("presidio", smoke=False)
+
+
+def test_each_column_names_only_the_scanners_it_scores() -> None:
+    assert BASE_SCANNERS == ("minimal",)
+    assert PRESIDIO_SCANNERS == ("minimal", "presidio")
+    assert "prompt_guard" not in BASE_SCANNERS
+    assert "prompt_guard" not in PRESIDIO_SCANNERS
 
 
 def test_committed_results_carry_no_corpus_excerpt() -> None:
