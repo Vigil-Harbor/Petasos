@@ -69,6 +69,8 @@ class GuardResult:
     # it. ``param_scan_degraded`` stays false when the policy is ``open``. Not
     # serialised by ``to_dict``.
     param_scan_incomplete: bool = False
+    # The names of the scanners that failed in it. Not serialised by ``to_dict``.
+    failed_scanners: tuple[str, ...] = ()
     # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
     suppressed: tuple[SuppressedMatch, ...] = ()
     # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
@@ -402,6 +404,7 @@ class ToolCallGuard:
                     result,
                     scanner_faults=scan.faults,
                     param_scan_incomplete=scan.incomplete,
+                    failed_scanners=scan.failed,
                     suppressed=scan.suppressed,
                 )
             if check_failed:

@@ -61,7 +61,6 @@ _KIND_WORDS = MappingProxyType(
         "package": "what is installed for Petasos and its scanners",
         "record": "the Petasos event record",
         "whole": "a whole Hermes home, with its settings, its plugins and its event record",
-        "upload": "nothing, because each file that is sent is asked about",
     }
 )
 _MAX_BUMP = 8

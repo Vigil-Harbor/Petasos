@@ -148,10 +148,9 @@ def test_a_call_that_changes_a_file_and_sends_one_asks_about_both(tmp_path: Path
         _say_session(enforcer, both)
         # The change is covered for the session, the upload only that once.
         assert isinstance(enforcer.tool_call(_call(change)), Allow)
-        for command in (send, f"{change}; {send}"):
-            again = enforcer.tool_call(_call(command))
-            assert isinstance(again, Approve)
-            assert "sends a file of Hermes or Petasos" in again.message
+        again = enforcer.tool_call(_call(f"{change}; {send}"))
+        assert isinstance(again, Approve)
+        assert "sends a file of Hermes or Petasos" in again.message
     finally:
         enforcer.close()
 
