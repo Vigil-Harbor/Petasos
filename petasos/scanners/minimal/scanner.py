@@ -7,6 +7,7 @@ import time
 
 from petasos.model import (
     Direction,
+    NormalizedText,
     ScanFinding,
     ScanResult,
 )
@@ -92,6 +93,14 @@ class MinimalScanner:
             )
 
     def _scan_impl(self, text: str, direction: Direction) -> list[ScanFinding]:
+        findings, normalized = self._scan_rules(text, direction)
+        # After every rule, because it asks what they find without the bytes.
+        self._check_control_bytes(text, normalized, direction, findings)
+        return findings
+
+    def _scan_rules(
+        self, text: str, direction: Direction
+    ) -> tuple[list[ScanFinding], NormalizedText]:
         findings: list[ScanFinding] = []
 
         self._check_structural(text, findings)
@@ -123,10 +132,7 @@ class MinimalScanner:
         # Last, so that no finding above keeps a piece of a credential.
         self._check_credentials(normalized, findings)
 
-        # After every rule, because it asks what they find without the bytes.
-        self._check_control_bytes(text, normalized, direction, findings)
-
-        return findings
+        return findings, normalized
 
     _check_structural = _check_structural
 

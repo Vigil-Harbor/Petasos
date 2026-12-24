@@ -17,7 +17,8 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
-from petasos.normalize import _HOMOGLYPH_TABLE, _is_strippable
+from petasos.normalize import _HOMOGLYPH_TABLE, _is_strippable, normalize
+from petasos.scanners.minimal.credentials import find_credentials
 
 _BASE64_PATTERN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 _MOST_OF_A_RUN = 8_192
@@ -30,6 +31,8 @@ _READABLE = re.compile(
     rb"|(?:[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[ ,.]){10}"
     rb"|(?:[\x20-\x7e]\x00){12}"
 )
+# Shorter than that, but as long as the shortest credential.
+_SHORT = re.compile(rb"[\t\n\r\x20-\x7e]{16,}")
 _LATIN = re.compile("[A-Za-z]")
 _WORD = re.compile(r"[^\W_]+")
 _MARKS = re.compile(
@@ -143,27 +146,42 @@ def _sentence_hides_latin(sentence: str, turkish: bool) -> bool | None:
     return own <= latin
 
 
-def _encodes_text(run: str) -> bool:
+def _encodes_text(self: MinimalScanner, run: str) -> bool:
     """Whether a run of letters, digits, "+" and "/" decodes to readable text.
 
     A long path, a checksum and a signature have the same alphabet and do not. Up
-    to three characters of something else may stand before the encoding.
+    to three characters of something else may stand before the encoding. Text too
+    short to be sure of counts when another rule finds something in it.
     """
     run = run.rstrip("=")
-    if any(_READABLE.search(bytes.fromhex(m.group())) for m in _HEX_RUN.finditer(run)):
-        return True
-    return any(
-        _READABLE.search(base64.b64decode(run[at : at + (len(run) - at) // 4 * 4])) is not None
-        for at in range(4)
+    decoded = [bytes.fromhex(m.group()) for m in _HEX_RUN.finditer(run)]
+    for at in range(min(4, len(run))):
+        part = run[at:]
+        part = part[: len(part) - (len(part) % 4 == 1)]
+        decoded.append(base64.b64decode(part + "=" * (-len(part) % 4)))
+    return any(_READABLE.search(raw) for raw in decoded) or any(
+        _says_something(self, short.group().decode("ascii"))
+        for raw in decoded
+        for short in _SHORT.finditer(raw)
     )
 
 
-def _encoded_text(text: str) -> re.Match[str] | None:
+def _says_something(self: MinimalScanner, text: str) -> bool:
+    """Whether a credential or an injection rule finds something in ``text``."""
+    if find_credentials(text):
+        return True
+    findings: list[ScanFinding] = []
+    self._check_injection(normalize(text), findings)
+    return bool(findings)
+
+
+def _encoded_text(self: MinimalScanner, text: str) -> re.Match[str] | None:
     """The first run that encodes text, or that is too long to be sure it does not."""
     read = 0
     for run in _BASE64_PATTERN.finditer(text):
-        read += len(run.group())
-        if len(run.group()) > _MOST_OF_A_RUN or read > _MOST_DECODED or _encodes_text(run.group()):
+        length = len(run.group())
+        read += length
+        if length > _MOST_OF_A_RUN or read > _MOST_DECODED or _encodes_text(self, run.group()):
             return run
     return None
 
@@ -193,7 +211,7 @@ def _check_encoding(
 
     b64_rule = "petasos.syntactic.encoding.base64-in-text"
     if b64_rule not in self._suppress_rules:
-        m = _encoded_text(raw_text)
+        m = _encoded_text(self, raw_text)
         if m:
             findings.append(
                 ScanFinding(
@@ -203,8 +221,8 @@ def _check_encoding(
                     confidence=0.7,
                     message="Base64-encoded block detected in text",
                     scanner_name=self.name,
+                    # No quote: whoever reads it could decode a key from it.
                     position=Position(start=m.start(), end=m.end()),
-                    matched_text=m.group()[:50],
                 )
             )
 

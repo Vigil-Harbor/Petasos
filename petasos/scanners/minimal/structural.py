@@ -9,6 +9,7 @@ if TYPE_CHECKING:
 
 
 import re
+from collections import Counter
 
 from petasos.model import (
     Direction,
@@ -19,9 +20,16 @@ from petasos.model import (
 )
 
 _BINARY_PATTERN = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
+_CONTROL_RUN = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]+")
 # A NUL ends the text for some programs. A backspace, a shift and an escape change
-# what a terminal shows. Any control byte between two letters splits a word.
-_ACTS = re.compile(r"[\x00\x08\x0e\x1b]|(?<=\w)[\x01-\x07\x0f-\x1a\x1c-\x1f\x7f]+(?=\w)")
+# what a terminal shows.
+_ACTING = re.compile(r"[\x00\x08\x0e\x1b]")
+# Any control byte inside a word or an encoded run splits it.
+_JOINED = re.compile(r"[\w+/=]")
+# How much is read again on each side of a stray byte, and in all. A text up to the
+# second size is read again whole. A longer one with bytes all over it is reported unread.
+_AROUND = 4_096
+_MOST_REREAD = 131_072
 # Whitespace, separators, numbers and the letters of true, false and null.
 _JSON_BETWEEN = frozenset(" \t\r\n,:0123456789+-.eEtrufalsn")
 
@@ -56,6 +64,62 @@ def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFindin
         )
 
 
+def _acting_byte(text: str) -> int | None:
+    """Where the first control byte stands that acts on the text or splits a word."""
+    for run in _CONTROL_RUN.finditer(text):
+        if acting := _ACTING.search(run.group()):
+            return run.start() + acting.start()
+        before, after = (
+            text[max(0, run.start() - 1) : run.start()],
+            text[run.end() : run.end() + 1],
+        )
+        if _JOINED.match(before) and _JOINED.match(after):
+            return run.start()
+    return None
+
+
+def _matches(
+    self: MinimalScanner, text: str, direction: Direction
+) -> Counter[tuple[str, str | None]]:
+    """Each match in ``text``: its rule and what it matched, without control bytes."""
+    findings, normalized = self._scan_rules(text, direction)
+    read = normalized.normalized
+    return Counter(
+        (
+            f.rule_id,
+            None
+            if f.position is None
+            else _BINARY_PATTERN.sub("", read[f.position.start : f.position.end]),
+        )
+        for f in findings
+        if f.finding_type != "encoding"
+    )
+
+
+def _hides_a_match(self: MinimalScanner, text: str, direction: Direction) -> bool:
+    """Whether something matches near a control byte only when the bytes are gone."""
+    around = len(text) if len(text) <= _MOST_REREAD else _AROUND
+    windows: list[tuple[int, int]] = []
+    reread = 0
+    for byte in _BINARY_PATTERN.finditer(text):
+        start, end = max(0, byte.start() - around), min(len(text), byte.end() + around)
+        if windows and start <= windows[-1][1]:
+            reread += end - windows[-1][1]
+            windows[-1] = (windows[-1][0], end)
+        else:
+            reread += end - start
+            windows.append((start, end))
+        if reread > _MOST_REREAD:
+            return True
+    # Nesting is counted over the whole text.
+    if self._check_json_depth(_BINARY_PATTERN.sub("", text)) > self._max_json_depth:
+        return True
+    return any(
+        _matches(self, _BINARY_PATTERN.sub("", part), direction) - _matches(self, part, direction)
+        for part in (text[start:end] for start, end in windows)
+    )
+
+
 def _check_control_bytes(
     self: MinimalScanner,
     text: str,
@@ -72,14 +136,14 @@ def _check_control_bytes(
     if first is None:
         return
     # A letter's neighbour may be an invisible character, which normalizing removes.
-    acts = _ACTS.search(text) or _ACTS.search(normalized.normalized)
-    if acts is None:
-        seen = {f.rule_id for f in findings}
-        without = self._scan_impl(_BINARY_PATTERN.sub("", text), direction)
-        if all(f.rule_id in seen or f.finding_type == "encoding" for f in without):
-            return
-    m = _ACTS.search(text) or first
-    byte = text[m.start()]
+    at = _acting_byte(text)
+    if (
+        at is None
+        and _acting_byte(normalized.normalized) is None
+        and not _hides_a_match(self, text, direction)
+    ):
+        return
+    at = first.start() if at is None else at
     findings.append(
         ScanFinding(
             rule_id="petasos.syntactic.structural.binary-content",
@@ -88,8 +152,8 @@ def _check_control_bytes(
             confidence=1.0,
             message="Binary control characters detected in input",
             scanner_name=self.name,
-            position=Position(start=m.start(), end=m.start() + 1),
-            matched_text=repr(byte),
+            position=Position(start=at, end=at + 1),
+            matched_text=repr(text[at]),
         )
     )
 

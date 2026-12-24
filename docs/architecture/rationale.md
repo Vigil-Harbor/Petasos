@@ -169,13 +169,17 @@ their look says nothing. `base64-in-text` decodes each run of 40 characters or m
 each of the four places a group can start, and as hexadecimal. It reports the run when
 the result holds a stretch of readable text: 24 plain characters, ten letters of another
 alphabet, or the two-byte text PowerShell takes. Random bytes did not reach that in
-200,000 tries. A run too long to decode cheaply, or one after 131,072 such characters, is
+200,000 tries. A shorter stretch, of 16 characters or more, counts when a credential or
+an injection rule finds something in it: an AWS key id has 20. A run too long to decode cheaply, or one after 131,072 such characters, is
 reported unread, so filler hides nothing.
 
 On 29,797 ordinary texts the rule used to flag 13 and none was an encoding. It now flags
 none of them. Pictures, archives and compressed data in Base64 are quiet when short: the
 rule is about text the reader cannot see. The finding stays LOW, and the decoded
-text goes through the injection rules separately. Base32 is not decoded.
+text goes through the injection rules separately. It names the place and quotes nothing,
+because whoever reads the quote could decode a key from it. Up to 0.5.0 it held the first
+50 characters. Base32 is not decoded, and the body of a private key without its header is
+random bytes to this rule. With the header, the credential rule reports it.
 
 ## Control bytes
 
@@ -185,10 +189,19 @@ one byte that did nothing. It now blocks a byte in three cases:
 
 - It acts. NUL ends the text for some programs. Backspace, shift-out and escape change
   what a person sees in a terminal.
-- It stands between two letters and so splits a word, also when an invisible character
-  stands beside it.
-- It hides something: without the control bytes, another rule matches that did not match
-  before.
+- It stands inside a word or an encoded run, also when an invisible character stands
+  beside it.
+- It hides something: without the control bytes, a rule matches something that it did not
+  match with them. What matched is compared and not only which rule did, so a key in
+  plain view does not cover for a second one with a byte in it.
+
+For the last case a text of up to 131,072 characters is read twice more, once with the
+bytes and once without. In a longer one only the 4,096 characters on each side of a byte
+are, and JSON nesting is counted over the whole text. When those stretches add up to more
+than 131,072 characters the text is stopped unread, as before. So one thing can be missed:
+in a longer text, a single match that reaches more than 4,096 characters from the byte
+that breaks it. Only a shell command on one line can be that long, and its "| bash" end is
+reported by itself unless the job has turned that rule off, as Coding does.
 
 Any other byte is quiet. Coloured terminal output and lists separated by NUL are still
 blocked. No text in the development attack sets was caught by this rule alone.
