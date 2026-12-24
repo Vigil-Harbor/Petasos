@@ -51,9 +51,10 @@ def test_every_version_a_release_changes_agrees() -> None:
     major, minor, *_ = petasos.__version__.split(".")
     assert wanted.name == "petasos"
     assert wanted.specifier.contains(petasos.__version__), fix
-    # The minor line before this one may lack what the plugin imports.
+    # An earlier package may lack what the plugin imports. A later one must be
+    # accepted, or two profiles of one Hermes could not move to it one by one.
     assert not wanted.specifier.contains(f"{major}.{int(minor) - 1}.99"), fix
-    assert not wanted.specifier.contains(f"{major}.{int(minor) + 1}.0"), fix
+    assert wanted.specifier.contains(f"{major}.{int(minor) + 1}.0"), fix
 
 
 def test_generated_versions_and_wheel_range_follow_the_package(
@@ -63,7 +64,7 @@ def test_generated_versions_and_wheel_range_follow_the_package(
     manifest = yaml.safe_load(render_manifest())
     project = tomllib.loads(render_plugin_project())["project"]
     assert manifest["version"] == project["version"] == "7.8.9"
-    assert project["dependencies"] == ["petasos>=7.8,<7.9"]
+    assert project["dependencies"] == ["petasos>=7.8.9"]
 
 
 def test_manifest_declares_hermes_hf_token_as_an_optional_secret() -> None:

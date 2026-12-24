@@ -358,15 +358,15 @@ def test_credential_sources_named_without_values(
     assert "license" in result.sentence
     if source == "prompt":
         assert len(prompts) == 1
-        assert server.url in prompts[0]
+        assert "to send to 127.0.0.1 " in prompts[0]
 
 
 @pytest.mark.parametrize(
     ("endpoint", "named"),
     [
         ("https://huggingface.co", None),
-        ("https://hub.example", "https://hub.example"),
-        ("https://hub.example/\x1b[2K", r"https://hub.example/\x1b[2K"),
+        ("https://hub.example", "hub.example"),
+        ("https://made-up:pass@hub.example/\x1b2K", "hub.example"),
     ],
 )
 def test_prompt_names_a_destination_other_than_hugging_face(
@@ -390,6 +390,7 @@ def test_prompt_names_a_destination_other_than_hugging_face(
         assert "http" not in prompt
     else:
         assert f"to send to {named} " in prompt
+        assert "made-up" not in prompt and "pass" not in prompt
 
 
 @pytest.mark.parametrize(

@@ -30,6 +30,7 @@ from tests.hermes_host.test_environment import (
     _petasos,
     _process,
     _run,
+    _serve,
     _serve_wheel,
 )
 
@@ -61,19 +62,12 @@ class _Release:
             shutil.copyfile(_ROOT / name, self.repo / name)
         self._git("init", "--quiet")
         self.commit("before the release")
-        package = self.repo / "petasos" / "__init__.py"
-        text, changed = re.subn(
-            r'(?m)^__version__ = ".*"$',
-            f'__version__ = "{self.version}"',
-            package.read_text(encoding="utf-8"),
-        )
-        assert changed == 1
-        package.write_text(text, encoding="utf-8")
-        python = str(sandbox / "venv" / "bin" / "python")
-        self._command([python, "-m", "scripts.write_plugin_version"])
-        self._command(["uv", "build", "--wheel", "--out-dir", str(root / "dist"), "."])
-        wheel = root / "dist" / f"petasos-{self.version}-py3-none-any.whl"
-        self.index, self.server = _serve_wheel(root / "index", "petasos", wheel)
+        self.python = str(sandbox / "venv" / "bin" / "python")
+        self.dist = root / "dist"
+        self._build(self.version)
+        wheel = next(self.dist.glob("*.whl"))
+        self.index_root = root / "index"
+        self.index, self.server = _serve_wheel(self.index_root, "petasos", wheel)
         self.bin = root / "bin"
         self.bin.mkdir()
         shim = self.bin / "git"
@@ -81,6 +75,38 @@ class _Release:
         git = shutil.which("git")
         shim.write_text(f'#!/bin/sh\nexec {git} -c "{redirect}" "$@"\n', encoding="utf-8")
         shim.chmod(0o755)
+
+    def next(self) -> None:
+        """Publish the minor release after this one, beside it on the index."""
+        major, minor, *_ = self.version.split(".")
+        self.version = f"{major}.{int(minor) + 1}.0"
+        self._build(self.version)
+        for wheel in self.dist.glob("*.whl"):
+            shutil.copy(wheel, self.index_root / "wheels" / wheel.name)
+        links = "".join(
+            f'<a href="../../wheels/{wheel.name}">{wheel.name}</a>'
+            for wheel in sorted(self.dist.glob("*.whl"))
+        )
+        page = self.index_root / "simple" / "petasos" / "index.html"
+        page.write_text(f"<!DOCTYPE html><html><body>{links}</body></html>\n", encoding="utf-8")
+        # uv keeps an index page for ten minutes, so the new one gets a new address.
+        self.server.terminate()
+        self.server.wait(timeout=10)
+        self.index, self.server = _serve(self.index_root)
+        self.commit(f"release {self.version}")
+
+    def _build(self, version: str) -> None:
+        """Give the copy ``version`` the way a release does, and build its wheel."""
+        package = self.repo / "petasos" / "__init__.py"
+        text, changed = re.subn(
+            r'(?m)^__version__ = ".*"$',
+            f'__version__ = "{version}"',
+            package.read_text(encoding="utf-8"),
+        )
+        assert changed == 1
+        package.write_text(text, encoding="utf-8")
+        self._command([self.python, "-m", "scripts.write_plugin_version"])
+        self._command(["uv", "build", "--wheel", "--out-dir", str(self.dist), "."])
 
     def run(
         self, sandbox: Path, home: Path, args: list[str], *, index: bool = True
@@ -164,6 +190,33 @@ def test_the_released_installer_protects_a_fresh_home(
     assert installed.returncode in (0, 1), _said(installed)
     release.assert_source_of(home)
     _assert_protected(petasos_wheel, home, release.version)
+
+
+def test_two_profiles_are_protected_and_a_later_release_reaches_both(
+    petasos_wheel: Path, release: _Release, request: pytest.FixtureRequest
+) -> None:
+    """Hermes gives every profile of a home one environment, so one Petasos."""
+    release.commit("release")
+    home = fresh_home(petasos_wheel, request.node.name)
+    coder = home / "profiles" / "coder"
+    default = shlex.split(RELEASED_COMMAND)
+    second = ["hermes", "-p", "coder", *default[1:]]
+    first = release.run(petasos_wheel, home, default)
+    assert first.returncode == 0, _said(first)
+    created = _hermes(petasos_wheel, home, ["profile", "create", "coder"])
+    assert created.returncode == 0, _said(created)
+    added = release.run(petasos_wheel, home, second)
+    assert added.returncode == 0, _said(added)
+    for each in (home, coder):
+        _assert_protected(petasos_wheel, each, release.version)
+
+    release.next()
+    for command in (default, second):
+        moved = release.run(petasos_wheel, home, [*command, "--force"])
+        assert moved.returncode == 0, _said(moved)
+        # One profile has moved and the other has not: both still check.
+        for each in (home, coder):
+            _assert_protected(petasos_wheel, each, release.version)
 
 
 def test_a_plugin_whose_package_is_too_old_says_so_and_the_command_it_names_fixes_it(

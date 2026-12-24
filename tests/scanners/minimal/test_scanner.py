@@ -25,7 +25,11 @@ from petasos.scanners.minimal.agent_directive import (
 )
 from petasos.scanners.minimal.command import _COMMAND_ANCHOR, _COMMAND_PATTERNS, _command_span
 from petasos.scanners.minimal.decode import _DECODE_MAX_BYTES
-from petasos.scanners.minimal.injection import _INJECTION_ANCHOR, _INJECTION_PATTERNS
+from petasos.scanners.minimal.injection import (
+    _INJECTION_ANCHOR,
+    _INJECTION_PATTERNS,
+    _already_said,
+)
 from petasos.scanners.minimal.taxonomy import (
     _COMMAND_RULE_IDS,
     _INJECTION_RULE_IDS,
@@ -526,7 +530,7 @@ class TestInjectionAnchorSoundness:
             ungated = frozenset(
                 f"petasos.syntactic.injection.{slug}"
                 for slug, pat in _INJECTION_PATTERNS
-                if any(pat.search(v) for v in views)
+                if any(pat.search(v) for v in views) and not _already_said(slug, gated)
             )
             assert gated == ungated, f"gate changed findings for {text!r}: {gated} != {ungated}"
 
