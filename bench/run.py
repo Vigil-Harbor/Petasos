@@ -21,6 +21,8 @@ from bench.fetch import fetch_all, load_manifest
 from bench.items import Item, load_all
 from petasos import Pipeline, Settings, resolve
 from petasos.enforce.decisions import blocks
+from petasos.limits import HEAD_CHARS
+from petasos.normalize import normalize
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.registry import BuildContext, compose
 
@@ -240,21 +242,24 @@ async def _warm_prompt_guard(pipeline: Pipeline) -> None:
     """Load PromptGuard before the first scored item.
 
     The first scan in a process can exceed the default 10 second scanner
-    timeout while the model loads. The warmup text is not a corpus item and
+    timeout while the model loads. A timed-out inspect leaves that load
+    running, and the next inspect then reports that the load is still in
+    progress. Load through the scanner itself first, with no pipeline
+    timeout, then inspect once. The warmup text is not a corpus item and
     is not scored.
     """
-    last = ""
-    for attempt in range(4):
-        result = await pipeline.inspect(
-            "warmup",
-            direction="inbound",
-            session_id=f"bench-prompt-guard-warmup-{attempt}",
+    scanner, _statuses = _prompt_guard_scanner()
+    await _warm_prompt_guard_scanner(scanner)
+    result = await pipeline.inspect(
+        "warmup",
+        direction="inbound",
+        session_id="bench-prompt-guard-warmup",
+    )
+    errors = [row.error for row in result.scanner_results if row.error]
+    if errors:
+        raise ValueError(
+            "prompt_guard warmup failed: " + "; ".join(str(error) for error in errors)
         )
-        errors = [row.error for row in result.scanner_results if row.error]
-        if not errors:
-            return
-        last = "; ".join(str(error) for error in errors)
-    raise ValueError(f"prompt_guard warmup failed: {last}")
 
 
 def _prompt_guard_scanner() -> tuple[Any, list[dict[str, str]]]:
@@ -279,14 +284,23 @@ async def _warm_prompt_guard_scanner(scanner: Any) -> None:
 
 
 async def _scan_prompt_guard_alone(scanner: Any, item: Item, session_id: str) -> Verdict:
-    """Score PromptGuard without the built-in check.
+    """Score PromptGuard without the built-in check, on the normalised path.
 
     The library pipeline always adds the built-in check, so this column calls
-    PromptGuard directly. A tool result or web page is cut to the same
-    2,048-character head the host inspects.
+    PromptGuard directly. The text is normalised first, as Pipeline.inspect
+    does before PromptGuard reads it. A tool result or web page is cut to the
+    same 2,048-character head the host inspects.
     """
     started = time.perf_counter()
-    text = item.text if item.scan == "inspect" else item.text[:2048]
+    text = item.text if item.scan == "inspect" else item.text[:HEAD_CHARS]
+    resolved = resolve(Settings())
+    normalization = resolved.config.normalization
+    text = normalize(
+        text,
+        nfkc=normalization.nfkc,
+        strip_zero_width=normalization.zero_width,
+        map_homoglyphs=normalization.homoglyphs,
+    ).normalized
     result = await scanner.scan(text, direction="inbound", session_id=session_id)
     findings = tuple(result.findings)
     error = result.error
@@ -707,6 +721,7 @@ async def run_prompt_guard(*, limit: int | None, hermes_env: str) -> dict[str, A
             raise ValueError("results.json is not an object")
         report = loaded
     report["prompt_guard_code"] = code
+    report["minimal_prompt_guard_code"] = dict(code)
     report["prompt_guard_machine"] = _machine()
     report["prompt_guard_hermes_env"] = hermes_env
     report["prompt_guard_omp_num_threads"] = os.environ.get("OMP_NUM_THREADS", "")
@@ -733,6 +748,58 @@ async def run_prompt_guard(*, limit: int | None, hermes_env: str) -> dict[str, A
     return report
 
 
+async def run_combined(*, limit: int | None, hermes_env: str) -> dict[str, Any]:
+    """Score built-in plus PromptGuard, keeping every other column."""
+    code = code_record()
+    if limit is None and (code["bench_dirty"] or code["petasos_dirty"]):
+        raise ValueError(
+            "bench/ or petasos/ has uncommitted changes; commit the runner before a recorded run"
+        )
+    if limit is None and not RESULTS.is_file():
+        raise ValueError("results.json is missing; record the base columns before PromptGuard")
+    fetch_all()
+    items = load_all()
+    if limit is not None:
+        items = items[:limit]
+    smoke = limit is not None
+    if smoke:
+        report: dict[str, Any] = {
+            "settings": {"role": "general", "level": "balanced"},
+            "hermes_env": hermes_env,
+            "item_count": len(items),
+        }
+    else:
+        loaded = json.loads(RESULTS.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError("results.json is not an object")
+        report = loaded
+    report["minimal_prompt_guard_code"] = dict(code)
+    report["minimal_prompt_guard_machine"] = _machine()
+    report["minimal_prompt_guard_hermes_env"] = hermes_env
+    report["minimal_prompt_guard_omp_num_threads"] = os.environ.get("OMP_NUM_THREADS", "")
+    started = time.perf_counter()
+    report["prompt_guard_model"] = {
+        "id": "meta-llama/Llama-Prompt-Guard-2-86M",
+        "revision": PROMPT_GUARD_REVISION,
+    }
+    report["prompt_guard_head_chars"] = 2048
+    column = "minimal_prompt_guard"
+    _pipeline, statuses, scanners = _build_pipeline(column=column)
+    report[f"{column}_status"] = statuses
+    report[f"{column}_scanners"] = scanners
+    del _pipeline
+    verdicts = await _run_column(items, column=column)
+    _write_verdicts(column, verdicts, smoke=smoke)
+    report[column] = _summarise_halves(verdicts)
+    if report[column]["scanners_seen"] != list(_COLUMNS[column]):
+        raise ValueError(
+            f"{column} column scanners_seen {report[column]['scanners_seen']}, "
+            f"expected {list(_COLUMNS[column])}"
+        )
+    report["minimal_prompt_guard_elapsed_seconds"] = round(time.perf_counter() - started, 3)
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -746,6 +813,11 @@ def main(argv: list[str] | None = None) -> int:
         help="score PromptGuard alone and built-in plus PromptGuard",
     )
     parser.add_argument(
+        "--combined",
+        action="store_true",
+        help="score built-in plus PromptGuard, keeping the other columns",
+    )
+    parser.add_argument(
         "--limit",
         type=int,
         default=None,
@@ -754,6 +826,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.prompt_guard and args.presidio:
         print("bench failed: score Presidio and PromptGuard in separate runs", file=sys.stderr)
+        return 2
+    if args.combined and (args.prompt_guard or args.presidio):
+        print("bench failed: score the combined column on its own", file=sys.stderr)
         return 2
     dropped, _home = isolate_bench_home()
     hermes_env = hermes_env_record(dropped)
@@ -764,11 +839,13 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["PETASOS_MODEL_DIR"] = str(ROOT / ".bench-cache" / "models")
     os.environ.setdefault("HF_HOME", str(ROOT / ".bench-cache" / "huggingface"))
     os.environ.setdefault("HF_HUB_CACHE", str(ROOT / ".bench-cache" / "huggingface" / "hub"))
-    if args.prompt_guard:
+    if args.prompt_guard or args.combined:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
     try:
-        if args.prompt_guard:
+        if args.combined:
+            report = asyncio.run(run_combined(limit=args.limit, hermes_env=hermes_env))
+        elif args.prompt_guard:
             report = asyncio.run(run_prompt_guard(limit=args.limit, hermes_env=hermes_env))
         else:
             report = asyncio.run(
@@ -780,7 +857,9 @@ def main(argv: list[str] | None = None) -> int:
     destination = RESULTS if args.limit is None else ROOT / ".bench-cache" / "results-smoke.json"
     destination.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     summary: dict[str, Any] = {"item_count": report["item_count"]}
-    if args.prompt_guard:
+    if args.combined:
+        summary["minimal_prompt_guard_n"] = report["minimal_prompt_guard"]["n"]
+    elif args.prompt_guard:
         summary["prompt_guard_n"] = report["prompt_guard"]["n"]
         summary["minimal_prompt_guard_n"] = report["minimal_prompt_guard"]["n"]
     else:
