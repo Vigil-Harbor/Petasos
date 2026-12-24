@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -15,6 +16,7 @@ from tests.hermes_host.capture_browser import (
     _open,
     _playwright,
     _settle,
+    _shot,
 )
 from tests.hermes_host.dashboard_server import TOKEN
 
@@ -64,6 +66,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     case = request["case"]
     report: dict[str, Any] = {"errors": [], "failed_reads": 0, "status_reads": 0}
     state: dict[str, Any] = {"fail": False, "unknown": False, "secret": "signed", "lose": False}
+    state["profiles"] = []
     sync = _playwright()
     with sync.sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
@@ -86,6 +89,9 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             body = response.json()
             if state["unknown"]:
                 body["switches"]["hermes"]["on"] = None
+            body["doctor"]["checks"] += state["profiles"]
+            if any(check["status"] == "warn" for check in state["profiles"]):
+                body["doctor"]["verdict"] = "protected_with_warnings"
             if state["secret"] != "signed":
                 body["record_signing"]["signed"] = False
                 checks = body["doctor"]["checks"]
@@ -120,7 +126,9 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
 
         def refresh(code: str) -> None:
-            page.get_by_role("button", name="Refresh now").click()
+            # Two states can share a chip, so the chip alone does not say the answer is in.
+            with page.expect_response(re.compile(r"/api/plugins/petasos/status(?:\?|$)")):
+                page.get_by_role("button", name="Refresh now").click()
             page.locator(f".petasos [data-petasos-state={code}]").first.wait_for()
             _settle(page, 50)
 
@@ -147,6 +155,34 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             state["unknown"] = False
             refresh("protected")
             report["recovered_rows"] = panel.locator(".petasos-coverage dt").all_text_contents()
+        elif case == "profiles":
+            panel = page.locator(".petasos-verdict")
+
+            def reading() -> dict[str, Any]:
+                return {
+                    "title": panel.locator(".petasos-verdict-title").inner_text(),
+                    "state": panel.locator("[data-petasos-state]").first.inner_text(),
+                    "notes": panel.locator("[data-petasos-profile] p").all_inner_texts(),
+                    "commands": panel.locator("[data-petasos-profile] code").all_inner_texts(),
+                }
+
+            report["none"] = reading()
+            state["profiles"] = [request["linked"]]
+            refresh("protected")
+            report["linked"] = reading()
+            state["profiles"] = [request["linked"], request["old"]]
+            refresh("warn")
+            report["old"] = reading()
+            state["profiles"] = [request["other_warning"], request["old"]]
+            refresh("warn")
+            report["behind"] = reading()
+            if request.get("out"):
+                state["profiles"] = [request["linked"], request["old"]]
+                refresh("warn")
+                _shot(page, Path(request["out"]), "teal-overview-profiles", [])
+                state["profiles"] = [request["linked"]]
+                refresh("protected")
+                _shot(page, Path(request["out"]), "teal-overview-linked-profile", [])
         elif case == "signing":
             _open(page, base, "settings")
             page.locator("#petasos-basic-enabled").wait_for()
@@ -539,19 +575,20 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 re.compile(r"/api/plugins/petasos/" + endpoint + r"(?:\?|$)"), unread_settings
             )
             page.get_by_role("button", name="Refresh now").click()
-            page.wait_for_timeout(300)
             if case == "unreadable_settings":
-                report["correct"] = (
-                    page.locator(".petasos-verdict [data-petasos-state=unconfirmed]").count() > 0
-                )
+                verdict = page.locator(".petasos-verdict [data-petasos-state]").first
+                unconfirmed = page.locator(".petasos-verdict [data-petasos-state=unconfirmed]")
+                unconfirmed.first.wait_for()
+                _settle(page, 50)
+                report["correct"] = verdict.get_attribute("data-petasos-state") == "unconfirmed"
                 page.unroute(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), unread_settings)
                 page.get_by_role("button", name="Refresh now").click()
-                page.wait_for_timeout(300)
-                report["recovered"] = (
-                    page.locator(".petasos-verdict [data-petasos-state=protected]").count() > 0
-                )
+                page.locator(".petasos-verdict [data-petasos-state=protected]").first.wait_for()
+                _settle(page, 50)
+                report["recovered"] = verdict.get_attribute("data-petasos-state") == "protected"
                 report["correct"] = report["correct"] and report["recovered"]
             else:
+                page.wait_for_timeout(300)
                 _open(page, base, "settings")
                 lines = [
                     page.locator("dt")
@@ -892,15 +929,12 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             if request["input"] == "retry":
                 _release(page, "examples")
                 page.get_by_role("button", name="Try again", exact=True).wait_for()
-            editor_toggle = page.get_by_role("button", name="Edit the input", exact=True)
-            if editor_toggle.count():
-                editor_toggle.click()
             kind = request["input"]
             if kind != "tool":
-                page.get_by_role("radio", name="Text", exact=True).click()
                 page.locator("#petasos-try-text").fill("The person's own meeting notes.")
                 locator = page.locator("#petasos-try-text")
             else:
+                page.get_by_role("radio", name="Calls a tool", exact=True).click()
                 page.locator("#petasos-try-tool").fill("terminal")
                 page.locator("#petasos-try-args").fill('{"command":"echo own-input"}')
                 locator = page.locator("#petasos-try-args")
