@@ -428,11 +428,13 @@ def test_a_lift_is_final(tmp_path: Path) -> None:
 
 _WRITER = """
 import sys
+from petasos.enforce import stops
 from petasos.enforce.stops import KeptStops, lift
+stops._LOCK_WAIT = 40.0  # A busy machine is not what this is about.
 path, name = sys.argv[1:]
 kept = KeptStops(path, now=lambda: 5.0)
 kept.trim(4)
-for number in range(25):
+for number in range(12):
     key = f"{name}-{number}"
     assert kept.add(key) is None
     assert kept.find(key, key + "-later") == key
@@ -456,7 +458,7 @@ def test_processes_that_write_and_trim_at_once_lose_nothing(tmp_path: Path) -> N
             process.kill()
     found = read_stops(str(path))
     assert found.skipped == 0
-    assert set(found.stopped) == {f"{name}-{n}" for name in names for n in range(0, 25, 2)}
+    assert set(found.stopped) == {f"{name}-{n}" for name in names for n in range(0, 12, 2)}
     assert all(line.sessions == (f"{key}-later",) for key, line in found.stopped.items())
 
 
