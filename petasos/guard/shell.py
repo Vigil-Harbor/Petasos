@@ -44,6 +44,7 @@ from petasos.guard.shell_parse import (
     _program,
     _python_module,
     _python_selector,
+    _quoted_substitutions,
     _Simple,
     _spelled,
     _strip_wrappers,
@@ -186,6 +187,42 @@ def _shell_change(
     depth: int,
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
+) -> GuardrailHit | None:
+    """Judge ``text`` as written, then without its carriage returns.
+
+    Git Bash drops every carriage return from what it runs, so a line that
+    ends in one, a backslash before one and a word with one inside all read
+    there as if it were not present. A shell that keeps them gets the first
+    reading. The second can only add a hit, and shares the work budgets.
+    A substitution inside double quotes is one word to these readings, so
+    what it runs is judged on its own, one level deeper.
+    """
+    for reading in dict.fromkeys((text, text.replace("\r", ""))):
+        hit = _shell_readings(
+            reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
+        )
+        if hit is not None:
+            return hit
+        for script in dict.fromkeys(_quoted_substitutions(reading)):
+            if depth > _MAX_DEPTH:
+                return GuardrailHit("settings", _TOO_DEEP)
+            hit = _nested(script, owned, surface, rules, env, cwd, depth)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _shell_readings(
+    text: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    plain: tuple[str, ...] | None,
+    quoted: bool,
 ) -> GuardrailHit | None:
     """Judge each whole-text reading, each with its own directory history.
 
@@ -364,7 +401,12 @@ def _each_command(
     chain: tuple[str, ...] | None = None
     scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
+    carried = False
     for command, spelled in commands:
+        # The rest of a Windows line continued with a backslash. A shell that keeps
+        # carriage returns takes it for a command, and an option runs nothing.
+        continued = carried and bool(command.argv) and command.argv[0].startswith("-")
+        carried = bool(command.argv) and command.argv[-1].endswith("\r")
         if command.scope == "(":
             scopes.append((directories, chain))
             chain = None
@@ -384,7 +426,15 @@ def _each_command(
             if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
                 return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
-                command, owned, surface, rules, env, directory, depth=depth, plain=plain
+                command,
+                owned,
+                surface,
+                rules,
+                env,
+                directory,
+                depth=depth,
+                plain=plain,
+                continued=continued,
             )
             if hit is None and spelled is not None:
                 hit = _one_command(
@@ -511,12 +561,15 @@ def _one_command(
     known_program: bool = False,
     plain: tuple[str, ...] | None = None,
     checks_only: bool = False,
+    continued: bool = False,
 ) -> GuardrailHit | None:
     """The first guardrail change ``command`` makes.
 
     ``checks_only`` judges what the command names (its program, rules, flags,
     paths and redirects, and a command it starts) without entering a script
     or program text it carries.
+    ``continued`` says it is an option left over from the line before it, which
+    starts nothing.
 
     ``depth`` counts the steps into nested text that led here, one for each
     (see ``_MAX_DEPTH``). A command at the limit is still judged by what it
@@ -636,6 +689,8 @@ def _one_command(
             found = _native(script, shell, owned, surface, rules, env, cwd, depth + 1)
     if found is not None:
         return found
+    if continued:
+        return None
     for launch in _launches(prepared, program):
         if launch is not prepared and not owned.work.spend_words(len(launch)):
             return GuardrailHit("settings", _TOO_LONG)

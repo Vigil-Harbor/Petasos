@@ -349,10 +349,9 @@ it got in.
   What a string match still does not catch:
 
   - Encoded commands (`base64 -d | sh`), text piped into a shell
-    (`echo '...' | sh`), aliases and shell functions, and command
-    substitution inside double quotes (`"$(...)"`). Nothing is decoded or
-    executed. `eval` of a plain string, `sh -c`, and a substitution written
-    outside quotes are read.
+    (`echo '...' | sh`), and aliases and shell functions. Nothing is decoded
+    or executed. `eval` of a plain string, `sh -c`, and a command
+    substitution, in double quotes or out of them, are read.
   - A shell variable that holds the program (`cmd=hermes; $cmd ...`), and
     arguments supplied when the command runs (`... | xargs hermes plugins
     disable`).
@@ -445,8 +444,9 @@ it got in.
     long option: `--`, a `#`, an expansion (`${X# --check }`), the `\;` or
     `{}` of `find -exec`, or a short option other than `-y` and `-f`, which
     may belong to the program that starts Hermes
-    (`Start-Process ... -RedirectStandardOutput --check`). A variable is
-    passed over only as the value of a long option. So `hermes update --check`,
+    (`Start-Process ... -RedirectStandardOutput --check`). The value
+    of a long option or of `-p` is passed over whatever it holds, a variable
+    included. So `hermes update --check`,
     `hermes update -y --check` and `hermes update --branch "$branch" --check`
     are quiet, and `hermes update -- --check` asks.
 
@@ -454,6 +454,10 @@ it got in.
     judged as it is on its own. A search or a print starts nothing, whatever
     its words say: `grep`, `git grep`, `ag` and `ack`, on their own or after
     `xargs` or `find -exec`.
+
+    Git Bash on Windows drops every carriage return from the text it runs,
+    so text that holds one is read twice: as written, and without them. The
+    second reading can only add a match.
 
     The recogniser does not parse shell comments, and text it cannot fully
     model never removes a match. A word that starts with `#` stays a word,
