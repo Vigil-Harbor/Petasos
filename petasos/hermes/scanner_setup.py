@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -13,7 +14,7 @@ from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import secret_value
 from petasos.scanners.credentials import HF_TOKEN_ENV, HUB_TOKEN_ENV
-from petasos.scanners.prepare import PrepareResult
+from petasos.scanners.prepare import PrepareResult, terminal_attached
 
 _HUB = "https://huggingface.co"
 
@@ -36,6 +37,46 @@ def host_registry(registry: tuple[ScannerSpec, ...]) -> tuple[ScannerSpec, ...]:
         return replace(spec, build=build)
 
     return tuple(bind(spec) for spec in registry)
+
+
+def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
+    """What stops a setup that cannot finish, asked before anything is installed.
+
+    PromptGuard's model needs a token. Without one its packages would be
+    installed alone, and Hermes would hold tool calls for a check that cannot
+    run. In a terminal the setup asks for the token later, so say so first.
+    """
+    if spec.id != "prompt_guard":
+        return None
+    from petasos.scanners import prompt_guard
+    from petasos.scanners.prompt_guard_model import MODEL_PAGE, TOKEN_PAGE
+
+    endpoint = os.environ.get("HF_ENDPOINT", "").strip().rstrip("/")
+    if prompt_guard._snapshot_complete():
+        return None
+    secrets = profile_secrets(home)
+    # Unknown is not absent: the setup itself then says what it needs.
+    if secrets is None or (endpoint in ("", _HUB) and secret_value(secrets, HF_TOKEN_ENV)):
+        return None
+    needs = (
+        "PromptGuard's model needs a Hugging Face read token from an account that Meta has "
+        f"given access to it. Ask for access at {MODEL_PAGE} and create the token at "
+        f"{TOKEN_PAGE}."
+    )
+    if terminal_attached():
+        print(
+            f"{needs} Setup asks for the token after it has installed about a gigabyte of "
+            "packages. If you do not have one yet, press Ctrl-C.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+    retry = command(f"scanner add {spec.id}", home=home)
+    return PrepareResult(
+        "needs_token",
+        f"PromptGuard was not added, and nothing was changed. {needs} Then set Hermes's "
+        f"{HF_TOKEN_ENV} and run {retry}, or run it in a terminal, which asks for the token.",
+    )
 
 
 def prepare_in_runtime(
@@ -119,4 +160,4 @@ def prepare_in_runtime(
     return PrepareResult("failed", f"{spec.label} setup did not finish; run {retry} again.")
 
 
-__all__ = ["host_registry", "prepare_in_runtime"]
+__all__ = ["before_packages", "host_registry", "prepare_in_runtime"]

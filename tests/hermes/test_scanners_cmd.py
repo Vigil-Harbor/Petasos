@@ -289,6 +289,45 @@ def test_packages_without_a_model_name_the_way_back(
     assert (f"scanner remove presidio --home {tmp_path}" in out) is undo
 
 
+@pytest.mark.parametrize("terminal", [False, True])
+def test_prompt_guard_without_a_token_says_so_before_it_installs_anything(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    terminal: bool,
+) -> None:
+    """Its packages without its model would make Hermes hold tool calls."""
+    from petasos.scanners.prepare import PrepareResult
+
+    project = _project(tmp_path)
+    before = project.read_bytes()
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.setattr("petasos.hermes.scanner_setup.terminal_attached", lambda: terminal)
+    monkeypatch.setattr("petasos.hermes.scanner_setup.profile_secrets", lambda home: {})
+    built: list[str] = []
+
+    def rebuild() -> tuple[bool, str]:
+        # A person has read what is needed by now, and can still stop.
+        assert "huggingface.co/settings/tokens" in capsys.readouterr().err
+        built.append("environment")
+        return True, "Rebuilt."
+
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult("ready", "PromptGuard's model is ready."),
+    )
+    code, out = _run(["scanner", "add", "prompt_guard", "--home", str(tmp_path)], capsys)
+    if terminal:
+        assert (code, built) == (0, ["environment"])
+        return
+    assert (code, built) == (2, [])
+    assert project.read_bytes() == before
+    assert "huggingface.co/meta-llama" in out
+    assert f"scanner add prompt_guard --home {tmp_path}" in out
+
+
 def test_runtime_prepare_uses_new_python_and_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

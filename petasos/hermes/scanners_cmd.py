@@ -16,7 +16,7 @@ from petasos.hermes.environment import republish
 from petasos.hermes.file_write import atomic_write
 from petasos.hermes.host import load_module
 from petasos.hermes.invocation import command
-from petasos.hermes.scanner_setup import prepare_in_runtime
+from petasos.hermes.scanner_setup import before_packages, prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.scanners.registry import REGISTRY, spec_for
 
@@ -61,6 +61,8 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             f"Next: {command('hermes install', home=home)}\n",
             2,
         )
+    if present and (missing := before_packages(home, spec)) is not None:
+        return missing.sentence + "\n", 2
     try:
         before = project.read_bytes()
         edit = set_extra(project, spec.extra, label=spec.label, present=present, home=home)
