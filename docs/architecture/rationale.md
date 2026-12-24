@@ -871,13 +871,21 @@ anchor-dense battery; these measurements are not portable CI timing assertions.
 
 A call that ran out of time is never read a second time, on any thread: what did
 not end once may not end again. Once the checks are up, a tool that acts is refused
-under every `fail_mode`, because nothing else in the call was checked either. While
-they start, and after a failed start, the scan and the reading of the command share
-the fifteen seconds, and a command not read by then counts as one the guard cannot
-read. One thread per enforcer checks every call. It cannot be stopped from outside,
-so while one reading hangs, each later call waits its own fifteen seconds and is
-refused, in every conversation that process serves. The next call after the reading
-ends is checked as usual.
+under every `fail_mode`, because nothing else in the call was checked either. So is
+a tool that sends, also one that only reads: what would have left is not known. A
+local read goes on and is recorded.
+
+While the checks start, after a failed start, and after a check that broke, the
+built-in scan, the host's list of what it protects and the reading of the command
+share the fifteen seconds. A call whose checks come up halfway has what is left of
+them for the guard. The reading outside the guard has a thread of its own, so it
+cannot hold up the built-in scan.
+
+A thread cannot be stopped from outside. The guard ends its own reading after five
+seconds, so a call that waits behind one is still answered in its own fifteen. If a
+step without such an end hangs, each later call that needs its thread waits its
+time out and is refused, in every conversation of that profile, with words that
+say an earlier call is in the way. The next call after it ends is checked as usual.
 
 ## Sandbox package indexes
 
