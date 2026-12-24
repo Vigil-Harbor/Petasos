@@ -72,6 +72,11 @@ is `old` and the replay's value is `new`. `events` with `"op": "append"`
 means the replay's event list is the recorded list plus the object in `new`.
 `"op": "prepend"` is the same with the object first.
 
+The `wording` list in `differences.json` names phrases that Petasos words
+differently today. Each is replaced in the recorded outcomes and in the rows
+before they are compared, so the files keep the recorded words. It is for
+punctuation and wording only: a change of a decision needs a row.
+
 ## Adding a scenario
 
 Add one object to the `scenarios` list. Give it a new id, a `categories`
