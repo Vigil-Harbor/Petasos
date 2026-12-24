@@ -54,7 +54,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - The README says what the built-in check finds, what it misses, who decides
   about a flagged terminal command under Hermes's default approval setting, and
-  what to run when Hermes has not loaded Petasos.
+  what to run when Hermes has not loaded Petasos. It opens with the main limit:
+  Petasos does not check chat messages.
 
 - An [upgrade guide](docs/usage/upgrading.md) for people on 0.5: what to run,
   what happens to the old settings, what changes, and how to check that the
@@ -68,8 +69,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - For library users: names that 0.5 exported from `petasos` or
   `petasos.session` and that have moved still import from there, with a
-  `DeprecationWarning` that gives the new import. A removed name raises an
-  `ImportError` that says what replaced it. A 0.5 setting name given to
+  `DeprecationWarning` that gives the new import. A name removed from those two
+  or from `petasos.scanners` raises an `ImportError` that says what replaced it. A 0.5 setting name given to
   `PetasosConfig` or `resolve`, or stored in a configuration, is answered with
   the form to write now.
 
@@ -79,7 +80,9 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - A [public benchmark](bench/README.md) of the built-in check, alone and with
   Presidio, on published attacks and ordinary text, with the steps to rerun it.
-  It lists what Petasos misses.
+  It lists what Petasos misses, how much ordinary text is flagged
+  [at each job and strictness](bench/false-alarms.md), and what an `Enforcer`
+  decides about the tool calls a published set of attacks asks for.
 
 - The [hardening guide](docs/deployment/hardening.md) gives the steps to take
   before leaving an agent unattended, and the
