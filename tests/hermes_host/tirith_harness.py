@@ -24,6 +24,8 @@ SEEN = []
 def pre(tool_name="", args=None, **kwargs):
     if tool_name == "terminal":
         SEEN.append({"hook": "pre", "command": (args or {}).get("command")})
+        if os.environ.get("TIRITH_STANDIN_ASKS") == "1":
+            return {"action": "approve", "message": "stand-in Tirith asks", "rule_key": "tirith"}
 def transform(tool_name="", result=None, **kwargs):
     if tool_name == "terminal" and isinstance(result, str):
         SEEN.append({"hook": "result", "input": result})

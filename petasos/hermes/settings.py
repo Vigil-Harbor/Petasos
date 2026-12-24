@@ -320,6 +320,10 @@ class HermesSettings:
         self._loaded_block = False
         self._fallback_home = resolve_hermes_config_path().path.parent
 
+    def use(self, ctx: ConfigStore) -> None:
+        """Read through ``ctx`` from now on. A plugin reload ends an earlier one."""
+        self._ctx = ctx
+
     def bind_profile(self, home: Path | None) -> None:
         """Read later snapshots from ``home``."""
         self._profile = home

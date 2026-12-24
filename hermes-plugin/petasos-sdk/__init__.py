@@ -12,6 +12,7 @@ nothing here raises: whatever goes wrong ends with tool calls blocked and a
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -144,10 +145,29 @@ try:
 except BaseException as exc:
     _fail(exc)
 
+    # What the real doctor takes, so a script that runs it still gets an answer.
+    _options = (
+        CliArgument("--home"),
+        CliArgument("--profile"),
+        CliArgument("--json", flag=True),
+        CliArgument("--verbose", flag=True),
+    )
+
     @plugin.cli_command("petasos", "Say why Petasos cannot run.")
-    @plugin.cli_command("petasos doctor", "Say why Petasos cannot run.")
+    @plugin.cli_command("petasos doctor", "Say why Petasos cannot run.", arguments=_options)
     def _explain(ctx, values):
-        return CliResult(_state["problem"], 2)
+        problem = _state["problem"]
+        if not values.get("json"):
+            return CliResult(problem, 2)
+        report = {
+            "verdict": "not_protected",
+            "exit_code": 2,
+            "summary": problem,
+            "home": str(_HOME),
+            "checks": [{"id": "plugin_load", "status": "fail", "summary": problem}],
+            "suggestions": [],
+        }
+        return CliResult(json.dumps(report, indent=2), 2)
 else:
     for _command in _commands:
         _declare(_command)

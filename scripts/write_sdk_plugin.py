@@ -18,31 +18,38 @@ SOURCE = ROOT / "petasos"
 TARGET = ROOT / "petasos-sdk"
 # The first Hermes with the public plugin SDK.
 SDK_HERMES = ">=1.1.0"
-_COPIED = (
-    "pyproject.toml",
-    "dashboard/index.js",
-    "dashboard/manifest.json",
-    "dashboard/plugin_api.py",
-)
+_OWN = "__init__.py"
+
+
+def present(directory: Path) -> dict[str, bytes]:
+    """Every file in a plugin directory but its entry, by its path inside it."""
+    return {
+        path.relative_to(directory).as_posix(): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file() and path.name != _OWN and "__pycache__" not in path.parts
+    }
 
 
 def files() -> dict[str, bytes]:
     """The contents each shared file should have."""
-    manifest = (SOURCE / "plugin.yaml").read_text(encoding="utf-8")
+    shared = present(SOURCE)
+    manifest = shared["plugin.yaml"].decode().replace("\r\n", "\n")
     # Hermes compares the hooks of an SDK plugin with its own sorted list.
     hooks, ordered = (
         "".join(f"  - {name}\n" for name in names) for names in (HOOKS, sorted(HOOKS))
     )
-    readme = (SOURCE / "README.md").read_text(encoding="utf-8")
+    readme = shared["README.md"].decode().replace("\r\n", "\n")
     return {
-        **{name: (SOURCE / name).read_bytes() for name in _COPIED},
+        **shared,
         "plugin.yaml": manifest.replace(MIN_HERMES, SDK_HERMES).replace(hooks, ordered).encode(),
         "README.md": readme.replace("hermes-plugin/petasos", "hermes-plugin/petasos-sdk").encode(),
     }
 
 
 def main() -> int:
-    """Write the files and name them."""
+    """Write the files and name them. A file the other directory lost goes here too."""
+    for name in present(TARGET).keys() - files().keys():
+        (TARGET / name).unlink()
     for name, content in files().items():
         path = TARGET / name
         path.parent.mkdir(parents=True, exist_ok=True)

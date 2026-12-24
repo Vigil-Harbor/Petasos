@@ -329,6 +329,25 @@ def test_reload_rebinds_hooks_and_keeps_the_enforcer(
     assert blocked["action"] == "block"
 
 
+def test_a_reload_reads_settings_through_the_new_context(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The context Hermes ended at a reload no longer decides whether Petasos is paused."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    old, new = _Ctx(values={"enabled": False}), _Ctx(values={"enabled": False})
+    try:
+        register(old)
+        assert plugin_mod._registrations[""].enforcer.settle(30)
+        assert _injection(old, call_id="paused") is None
+        register(new)
+        new.values["enabled"] = True
+        blocked = _injection(new, call_id="on")
+    finally:
+        close()
+    assert isinstance(blocked, dict)
+    assert blocked["action"] == "block"
+
+
 def test_each_home_has_its_own_enforcer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Two managers with two homes do not share settings or enforcement state."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))

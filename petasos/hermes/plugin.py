@@ -604,6 +604,7 @@ def register(ctx: PluginContext) -> None:
             created = True
         try:
             reg.context = ctx
+            reg.source.use(ctx)
             if not _already_bound(ctx):
                 reg.attach(ctx)
                 attached = True

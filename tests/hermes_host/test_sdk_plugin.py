@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -68,13 +69,36 @@ def test_commands_tirith_checks_are_left_to_it(sdk: Sandbox) -> None:
     assert "[stand-in Tirith warning]" in facts["both"]
 
 
+def test_turning_petasos_on_works_after_hermes_reloaded_its_plugins(sdk: Sandbox) -> None:
+    """Hermes ends the plugin's settings service at a reload. Petasos must read the new one."""
+    seen = call(sdk, {"action": "unpaused_after_a_reload"}, harness=_HARNESS, timeout=180)
+    assert seen["other"] is True
+    assert seen["paused"] is None and seen["reloaded"] is None, seen
+    assert seen["set"][0] == 0, seen
+    assert seen["on"], seen
+
+
+def test_petasos_beside_a_loaded_tirith(sdk: Sandbox) -> None:
+    """Hermes shows Tirith's hooks the call and the result before an SDK plugin's."""
+    seen = call(sdk, {"action": "beside_tirith"}, harness=_HARNESS, timeout=180)
+    # A command Tirith allows runs without a question, as with the older entry.
+    assert seen["allowed"] == [[], True], seen
+    # Tirith's warning after the JSON does not hide a phrase split over two lines of it.
+    assert seen["split"].startswith("[Petasos]"), seen
+    # Hermes shows one question for a call, and takes Tirith's first.
+    assert [prompt["description"] for prompt in seen["both_ask"]] == ["stand-in Tirith asks"], seen
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_missing_package_blocks_every_call_and_says_why(sdk: Sandbox, enabled: bool) -> None:
     """Hermes would otherwise run the agent unchecked. A paused Petasos stays paused."""
     order = {"action": "missing_package", "enabled": enabled}
     seen = call(sdk, order, harness=_HARNESS, timeout=180)
     assert seen["error"] is None, seen
-    assert "petasos" in seen["commands"]
+    status, printed = seen["doctor"]
+    report = json.loads(printed)
+    assert (status, report["verdict"], report["exit_code"]) == (2, "not_protected", 2)
+    assert "missing, too old or broken" in report["summary"]
     if enabled:
         assert "missing, too old or broken" in seen["block"]
         assert "#hermes-plugin/petasos-sdk --enable --yes-deps --force" in seen["block"]

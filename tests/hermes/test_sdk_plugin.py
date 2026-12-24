@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -10,7 +11,7 @@ import pytest
 
 from petasos.hermes.commands import install_registered_cli
 from petasos.hermes.sdk import SdkHost, commands
-from scripts.write_sdk_plugin import TARGET, files
+from scripts.write_sdk_plugin import TARGET, files, present
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -18,9 +19,17 @@ if TYPE_CHECKING:
 
 def test_the_two_plugin_directories_agree() -> None:
     fix = "Run: python -m scripts.write_sdk_plugin, then commit hermes-plugin/petasos-sdk"
-    for name, content in files().items():
-        committed = (TARGET / name).read_text(encoding="utf-8")
-        assert committed == content.decode().replace("\r\n", "\n"), fix
+    expected, committed = files(), present(TARGET)
+    assert committed.keys() == expected.keys(), fix
+    for name, content in expected.items():
+        assert committed[name].replace(b"\r\n", b"\n") == content.replace(b"\r\n", b"\n"), fix
+
+
+def test_the_fallback_doctor_takes_the_real_ones_options() -> None:
+    entry = (TARGET / "__init__.py").read_text(encoding="utf-8")
+    (doctor,) = (command for command in commands() if command.name == "petasos doctor")
+    declared = re.findall(r'CliArgument\("(--\w+)"', entry)
+    assert declared == [argument["name"] for argument in doctor.arguments]
 
 
 @dataclass

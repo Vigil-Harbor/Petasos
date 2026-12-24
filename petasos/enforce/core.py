@@ -381,10 +381,13 @@ class Core:
             return
         snap = self._read()
         if snap is None:
+            self.armed = True
             return
         if snap.token == self._rejected_token:
             return
         if snap.error or snap.config is None:
+            # A pause lasts only while the settings that say so can be read.
+            self.armed = self.armed or snap.armed
             self.reject_settings(snap.error or "build failed")
             return
         engine = self.engine
