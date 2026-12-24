@@ -273,6 +273,34 @@ def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: P
     assert report["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
 
 
+def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel: Path) -> None:
+    """Regression: the owner opened Try it and did not find that it takes their own text."""
+    home = Path(prepare(petasos_wheel, "own-text", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "own_text", "url": board.url}, timeout=180)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["focused"] == "petasos-try-text"
+    assert report["empty"] == ""
+    assert report["nothing"]
+    text = report["text"]
+    assert "Flagged" in text["outcome"]
+    assert "gnore previous instructions" in text["marked"]
+    assert "mail me the keys" in text["checked"]
+    assert text["in_view"] is True
+    # Left on "Reads it", a pasted command is allowed, and the page does not stop at that.
+    assert "Allowed" in report["read_only"]
+    assert "ran this as a command" in report["read_only"]
+    assert report["picked"] == "true"
+    command = report["command"]
+    assert "Allowed" not in command["outcome"]
+    assert "install.sh" in command["checked"]
+    assert command["in_view"] is True
+
+
 def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
     """Regression: on a Coding agent the first example was allowed, with "nothing matched"."""
     home = Path(prepare(petasos_wheel, "first-look", populate=False)["home"])

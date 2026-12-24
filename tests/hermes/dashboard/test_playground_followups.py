@@ -244,6 +244,63 @@ def test_an_unavailable_check_never_claims_clean_text(failure: str) -> None:
         )
 
 
+def test_a_check_gets_as_long_as_a_live_one() -> None:
+    """Regression: Try it gave up after two seconds, where a live call waits up to its limit."""
+
+    class _Slow(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            await asyncio.sleep(2.2)
+            return await super().scan(text, direction=direction, session_id=session_id)
+
+    body = _run(registry=(_spec(lambda _section, _context: _Slow()),))
+    assert body["outcome"]["code"] != "none"
+    assert body["anonymized"] is not None
+
+
+def test_a_check_past_the_live_limit_gets_the_live_answer() -> None:
+    """The limit in the settings ends the check, and the fail mode decides, as on the hook."""
+
+    class _Stuck(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            await asyncio.sleep(30)
+            raise AssertionError("not reached")
+
+    overrides = {"fail_mode": "closed", "scanners": {"timeout_seconds": 1}}
+    body = _run(
+        registry=(_spec(lambda _section, _context: _Stuck()),),
+        tool="write_file",
+        arguments={"path": "notes.txt", "content": "hello"},
+        candidate={"overrides": {**overrides, "tools": {"dangerous_posture": "block"}}},
+    )
+    assert body["outcome"]["code"] == "block"
+    assert body["checks_incomplete"] is True
+    row = next(row for row in body["scanners"] if row["id"] == "presidio")
+    assert row["participated"] is False
+    assert "1 second" in row["reason"]
+
+
+def test_a_check_that_reports_an_error_leaves_the_result_incomplete() -> None:
+    """Allowed with one check broken is not the same as allowed with every check done."""
+
+    class _Broken(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            return ScanResult(self.name, (), 0.0, error="model fault marker-secret")
+
+    body = _run(
+        text="hello",
+        registry=(_spec(lambda _section, _context: _Broken()),),
+        candidate={"overrides": {"fail_mode": "open"}},
+    )
+    assert body["checks_incomplete"] is True
+    assert "marker-secret" not in json.dumps(body)
+
+
 def test_a_failed_anonymizer_does_not_echo_the_input(monkeypatch: Any) -> None:
     def fail(*args: Any, **kwargs: Any) -> str:
         raise ValueError("marker-secret")

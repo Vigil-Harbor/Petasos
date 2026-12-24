@@ -1615,8 +1615,49 @@
 
 
 
-.petasos-try-desc {
-  font-size: 0.9375rem;
+.petasos-try-box {
+  min-height: 8.5rem;
+  font-size: 1rem;
+}
+
+.petasos-try-use,
+.petasos-try-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.petasos-try-examples {
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.petasos-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.petasos-chip {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--petasos-control-line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.petasos-chip:hover {
+  background: color-mix(in srgb, var(--midground) 10%, transparent);
+}
+
+.petasos-chip-on,
+.petasos-chip-on:hover {
+  border-color: var(--midground);
+  background: color-mix(in srgb, var(--midground) 16%, transparent);
 }
 
 .petasos-trial-line {
