@@ -791,7 +791,10 @@ of two overlapping calls to the same tool, though not its record.
 hidden-instruction findings are low or info; its notice goes where the one for
 `ingest_flagged` goes. It is given beside the warning that a scanner was
 unavailable or that part of a long result was not scanned, never instead of it.
-Neither adds risk by itself. Both go by the rule family,
+When notices about different results reach `frequency.rolling_threshold` within
+`frequency.rolling_window_seconds`, the agent is told that too, and
+`notices_added_up` is recorded once per window. None of the three adds risk, and
+no decision reads the count. They go by the rule family,
 `petasos.syntactic.injection.`, not by single rule ids.
 
 A finding of type `credential` writes the same two events. In a result the agent is
