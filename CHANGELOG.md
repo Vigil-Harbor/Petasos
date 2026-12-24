@@ -116,10 +116,6 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   [guardrail guide](docs/usage/guardrail-integrity.md) starts with what
   Petasos can miss. The plugin README lists what Petasos downloads, reads and
   starts.
-- Library: `compose` with `BuildContext(check_models=True)` compares the files
-  of each prepared Presidio and PromptGuard model with the digests Petasos ships
-  and reports a model that differs as unavailable, without loading it. It is off
-  by default. Doctor makes the same check of the files.
 - For library users: `ApprovalNotice.conversation` names the conversation an
   approval belongs to. An approval row in the event record has a `conversation`
   field when that differs from its `session_id`.
@@ -145,7 +141,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   A changed, added or unreadable file refuses the load; the configured failure
   policy applies, as for a missing model. After the repair command the next
   scan loads the model without a restart. Running setup again also fetches a
-  Presidio model whose files changed, and removes a file added to
+  Presidio model whose files changed, keeping the old copy until the new one is
+  downloaded and verified, and removes a file added to
   PromptGuard's snapshot. It deletes nothing through a link that leads
   PromptGuard's model folder out of the cache, and says to remove the link.
 - When a model is missing or fails its check, the approval prompt, the block
@@ -275,6 +272,21 @@ Found by an outside review of the redesign before release.
   `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
   conversation, and the oldest goes first. `/new` and `/branch` start clean,
   and so does a conversation resumed after Hermes restarts.
+- Personal details rated high or critical are stopped in a call to any tool
+  whose name says that it sends, such as `slack_post_message`, and to Hermes's
+  own messaging tools. 0.5.0 looked only for the exact names in its list. The
+  built-in check does not look for personal details, so this needs the Presidio
+  check. A tool whose name Hermes had to shorten counts as one that sends. A
+  tool whose name does not say that it sends, such as `create_issue`, has to be
+  added to `egress.sink_tools`. The terminal, browser and web tools and the
+  agent's reply in a chat are not covered. Turn off `egress.recognise_tools` to
+  use the list alone. The [egress guide](docs/deployment/banking-egress.md) has
+  the details.
+- A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
+  is stopped too when the call carries such personal details.
+- For scanner authors: a finding of type `credential` is a notice when the agent
+  reads it, and stops a call to a tool that sends, at any severity. It adds no
+  risk. No scanner that comes with Petasos reports one yet.
 
 ### Fixed
 
@@ -393,8 +405,10 @@ Found by an outside review of the redesign before release.
   files and its package from that same checkout.
 - Doctor says when a file of an installed scanner's model is damaged, and names
   the command that replaces it. A Petasos tab in a freshly started dashboard
-  says the same. When a file cannot be read, the report says so, and how to give
-  access back. Doctor waits about 10 seconds for the files to be read, then says
+  says the same. When PromptGuard's files are damaged or removed while it is
+  running, both say so. It works from memory until the next start. When a file
+  cannot be read, the report says so, and how to give access back. The next scan
+  then works, with no restart and no new download. Doctor waits about 10 seconds for the files to be read, then says
   that the model was not checked.
 
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned
