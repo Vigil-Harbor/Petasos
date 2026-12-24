@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from petasos.config.layers import resolve
+from petasos.config.layers import ROLES, resolve
 from petasos.config.schema import ConfigError
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
@@ -50,6 +50,7 @@ from petasos.model import (
 )
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
+from petasos.pipeline.findings import _is_floor_rule
 from petasos.scanners.registry import (
     REGISTRY,
     BuildContext,
@@ -546,6 +547,7 @@ async def _text(
         subject="text_out" if way == "outbound" else "text_in",
     )
     body["checks_incomplete"] = _errored(result)
+    body["turned_off"] = await _turned_off(resolved, text, way or resolved.config.direction)
     body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))
     if decision == "allow" and body["anonymization"]["code"] == "hidden":
         body["outcome"]["sentence"] = (
@@ -582,6 +584,7 @@ async def _tool(
     time_budget: float,
 ) -> dict[str, Any]:
     from petasos.guard.guard import ToolCallGuard
+    from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
     from petasos.guard.tools import READ_ONLY_TOOLS
     from petasos.session.taint import SessionTaintStore
 
@@ -707,6 +710,9 @@ async def _tool(
         redactor,
     )
     body["checks_incomplete"] = timed_out or _errored(pipeline.result)
+    body["turned_off"] = await _turned_off(
+        resolved, render_param_text(dict(arguments)).text, PARAM_SCAN_DIRECTION
+    )
     if deferred_to is not None:
         body["outcome"] = {
             "code": "allow",
@@ -721,6 +727,48 @@ async def _tool(
     body.update(_hidden_text(config, pipeline.result, statuses, timed_out, redactor))
     body["risk"] = _risk(config, tracker, timed_out)
     return body
+
+
+async def _turned_off(resolved: Any, text: str, direction: Direction) -> dict[str, Any] | None:
+    """The basic rules that recognise this input and that these settings ignore.
+
+    The scan drops such a match without a trace, so a page that knew only the
+    findings would say nothing matched. The basic checks run again with no rule
+    turned off; the other checks do not, because they can take seconds.
+    """
+    rules = resolved.config.rules
+    if not rules.suppress or not text:
+        return None
+    every = replace(resolved.config, rules=replace(rules, suppress=()))
+    scan = await Pipeline((), config=every, secrets=Secrets()).inspect(text, direction=direction)
+    seen = {
+        item.rule_id: item.message
+        for item in scan.findings
+        if item.rule_id in rules.suppress
+        and not _is_floor_rule(item.rule_id, direction, rules.injection_floor_scope)
+    }
+    names = sorted(seen)
+    if not names:
+        return None
+    one = len(names) == 1
+    rule, them, are = ("this rule", "it", "is") if one else ("these rules", "them", "are")
+    role = resolved.settings.role
+    if resolved.origin.get("rules.suppress") == "role" and role in ROLES:
+        sentence = f"The {ROLES[role].label} job turns {rule} off"
+        if direction == "outbound" and all(
+            _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in names
+        ):
+            sentence += (
+                " for text the agent writes, so that code and notes quoting such lines do not "
+                f"raise false alarms. {'It' if one else 'They'} {are} still used on text the "
+                "agent reads"
+            )
+    else:
+        sentence = f"These settings turn {rule} off, so Petasos does not act on {them}"
+    return {
+        "rules": [{"rule": name, "sentence": looks_for(name, seen[name])} for name in names],
+        "sentence": sentence + ".",
+    }
 
 
 def _hidden_text(
