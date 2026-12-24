@@ -16,10 +16,12 @@ from petasos.guard.shell_parse import _parse, _strip_wrappers
 from petasos.guard.written import _word_end
 
 if TYPE_CHECKING:
-    from petasos.guard.bounds import _Work
     from petasos.guard.shell_parse import _Simple
 
 _GIVEN = '"$@"'
+# Each function is looked for in the whole text, once for each of them. Past this
+# many characters read, the text is left as it is.
+_MOST_READ = 2_000_000
 _DEFINED = re.compile(
     r"(?:^|(?<=[;&|\s({]))"
     r"(?:function[ \t]+([A-Za-z_][\w-]*)[ \t]*(?:\([ \t]*\))?|([A-Za-z_][\w-]*)[ \t]*\([ \t]*\))"
@@ -34,12 +36,12 @@ _AFTER = re.compile(r"[ \t]*(?:$|[;&|\n)]|\d?>)")
 _CALLS_UNSEEN = frozenset({"alias", "coproc", "declare", "eval", "source", ".", "trap", "typeset"})
 
 
-def calls_written_out(text: str, work: _Work) -> str | None:
+def calls_written_out(text: str) -> str | None:
     """``text`` with no ``"$@"`` left in it, or ``None`` when that is not certain."""
     if _GIVEN not in text:
         return None
     while _GIVEN in text:
-        if not work.spend_path(len(text)):
+        if len(text) * text.count(_GIVEN) ** 2 > _MOST_READ:
             return None
         for match in _DEFINED.finditer(text):
             end = _body_end(text, match.end())
@@ -47,7 +49,7 @@ def calls_written_out(text: str, work: _Work) -> str | None:
                 continue
             name = match.group(1) or match.group(2)
             outside = f"{text[: match.start()]} : {text[end + 1 :]}"
-            written = _inlined(name, text[match.end() : end], outside, work)
+            written = _inlined(name, text[match.end() : end], outside)
             if written is not None:
                 text = written
                 break
@@ -68,7 +70,7 @@ def _body_end(text: str, index: int) -> int:
     return -1
 
 
-def _inlined(name: str, body: str, text: str, work: _Work) -> str | None:
+def _inlined(name: str, body: str, text: str) -> str | None:
     """``text`` with ``body`` in the place of each call of ``name``, or ``None``."""
     inner, commands = _parse(body), _parse(text)
     calls = [command for command in commands if _called(command) == name]
@@ -99,7 +101,7 @@ def _inlined(name: str, body: str, text: str, work: _Work) -> str | None:
             return None
         # ``shift`` drops words from the front, how many is not worked out.
         first = range(len(words) + 1 if shifts else 1)
-        if not work.spend_path(len(first) * (len(body) + end - match.end())):
+        if len(first) * (len(body) + end - match.end()) > _MOST_READ // len(found):
             return None
         bodies = (body.replace(_GIVEN, " ".join(words[at:])) for at in first)
         out += [text[done : match.start()], "{\n", *(f"{each}\n" for each in bodies), "}"]

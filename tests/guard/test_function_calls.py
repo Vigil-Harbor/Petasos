@@ -1,10 +1,10 @@
 """A shell function that runs ``"$@"`` gets the answer of the command it is given."""
 
-import re
 from pathlib import Path
 
 import pytest
 
+from petasos.guard import functions
 from petasos.guard.guardrail import recognize
 from petasos.guard.surface import GuardrailHit
 from petasos.hermes.guardrail import hermes_surface
@@ -108,7 +108,15 @@ def test_a_function_called_in_a_way_not_seen_whole_still_asks(
     assert _hit(tmp_path, command) is not None
 
 
-def test_functions_that_call_each_other_twice_run_out_of_budget(tmp_path: Path) -> None:
+def test_functions_that_call_each_other_twice_do_not_grow_without_end(tmp_path: Path) -> None:
     calls = [f'f{n}() {{ f{n + 1} "$@"; f{n + 1} "$@"; }}' for n in range(40)]
-    script = "\n".join((*calls, 'f40() { "$@"; }', "f0 " + _CHANGE))
-    assert re.search("too long|disable", str(_hit(tmp_path, script)))
+    assert _hit(tmp_path, "\n".join((*calls, 'f40() { "$@"; }', "f0 CHANGE"))) is not None
+
+
+def test_a_script_of_many_functions_is_not_written_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    def parse(_text: str) -> None:
+        raise AssertionError("the text was read")
+
+    monkeypatch.setattr(functions, "_parse", parse)
+    script = "\n".join(f'f{n}() {{ echo {n}; "$@"; }}' for n in range(300)) + "\nf0 make"
+    assert functions.calls_written_out(script) is None

@@ -774,7 +774,7 @@ def unread_hit(
     if _SIGNS.search(text) is None:
         return None
     work = owned.work
-    called = calls_written_out(text, work)
+    called = calls_written_out(text)
     if called is not None:
         hit = work.set_aside(judge(called, depth))
         hit = hit or unread_hit(called, owned, surface, rules, env, cwd, depth=depth, judge=judge)
