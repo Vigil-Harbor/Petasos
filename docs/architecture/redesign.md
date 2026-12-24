@@ -1503,8 +1503,9 @@ tool result, which Petasos never withholds: it is `flag` when a finding
 that is not personal information would block, the same test the result
 hook uses, and `message` is the warning the agent would see above it.
 Text going out is what the agent writes into a tool call, and a call
-carrying it is `block`. The tool is not known for text, so messages name
-it `<tool>`. `outcome` is the decision in words (`code`, `label`,
+carrying it is `block`. Text coming in is judged as what `read_file`
+returned and text going out as what `write_file` was given, so messages name
+those tools. `outcome` is the decision in words (`code`, `label`,
 `sentence`). `guardrail` is the kind of guardrail change the call would make,
 `unread` for a command Petasos could not read, or null, and the sentence then
 gives that reason, and `confidence_help` says what a finding's `confidence`
