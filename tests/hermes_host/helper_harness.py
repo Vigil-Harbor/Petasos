@@ -77,7 +77,9 @@ class _Run:
         return None
 
 
-def _server(run: _Run) -> ThreadingHTTPServer:
+def _server(run: Any) -> ThreadingHTTPServer:
+    """A model on 127.0.0.1 whose replies are ``run.answer(messages)``."""
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

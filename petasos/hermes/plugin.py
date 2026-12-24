@@ -78,8 +78,8 @@ _registrations: dict[str, _Registration] = {}
 _registration_lock = threading.Lock()
 
 
-# Turns and helpers whose ``task_id`` one registration remembers; the oldest goes first.
-_MAX_TASKS = 4096
+# Session and task ids whose conversation one registration remembers; the oldest goes first.
+_MAX_IDS = 8192
 
 
 class PluginContext(Protocol):
@@ -160,27 +160,27 @@ class _Registration:
         self.enforcer = enforcer
         self.source = source
         self.context = ctx
-        self._tasks: dict[str, str] = {}
-        self._tasks_lock = threading.Lock()
+        self._conversations: dict[str, str] = {}
+        self._conversations_lock = threading.Lock()
 
-    def note_task(self, key: str, task_id: str) -> None:
-        """Remember the ``task_id`` that a turn's, or a helper session's, tools carry.
+    def conversation(self, session_id: str, *, root: str = "", task_id: str = "") -> str:
+        """The id Petasos keeps a conversation's risk, stop and approvals under.
 
-        Petasos judges a call by its ``task_id``. The sub-agent hooks do not send
-        one: they name the parent's turn and the helper's session.
+        It is Hermes's ``conversation_id`` (``root``), which outlasts a turn's
+        ``task_id`` and a compacted session's ``session_id``. A helper reports its
+        parent's, so ``subagent_start`` calls this first without one and the helper
+        keeps its own session. A call with only a ``task_id``, which ``execute_code``
+        makes on Hermes 0.23, belongs to the conversation last seen with that id.
         """
-        if not key or not task_id:
-            return
-        with self._tasks_lock:
-            self._tasks.pop(key, None)
-            self._tasks[key] = task_id
-            if len(self._tasks) > _MAX_TASKS:
-                del self._tasks[next(iter(self._tasks))]
-
-    def task_of(self, key: str, default: str) -> str:
-        """The ``task_id`` noted for ``key``, or ``default``."""
-        with self._tasks_lock:
-            return self._tasks.get(key, default)
+        with self._conversations_lock:
+            known = self._conversations.get(session_id or task_id)
+            key = known or root or session_id or task_id
+            for name in {session_id, task_id} - {""}:
+                self._conversations.pop(name, None)
+                self._conversations[name] = key
+            while len(self._conversations) > _MAX_IDS:
+                del self._conversations[next(iter(self._conversations))]
+        return key
 
     def live(self) -> _Registration | None:
         """The registration serving this home now, if ``close`` has not dropped it."""
@@ -198,8 +198,7 @@ class _Registration:
             return {"action": "block", "message": _INTERNAL_BLOCK}
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
-            call = _tool_call(name, resolved_args, task_id, kwargs)
-            reg.note_task(call.turn_id or "", call.session)
+            call = _tool_call(reg, name, resolved_args, task_id, kwargs)
             return directive(reg.enforcer.tool_call(call))
         except Exception:
             logger.exception("Petasos pre_tool_call failed")
@@ -218,7 +217,7 @@ class _Registration:
             return None
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
-            call = _tool_call(name, resolved_args, task_id, kwargs)
+            call = _tool_call(reg, name, resolved_args, task_id, kwargs)
             return reg.enforcer.tool_result(call, result, timeout=_result_timeout())
         except Exception:
             logger.exception("Petasos transform_tool_result failed")
@@ -238,7 +237,7 @@ class _Registration:
             return
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
-            call = _tool_call(name, resolved_args, task_id, kwargs)
+            call = _tool_call(reg, name, resolved_args, task_id, kwargs)
             text = result if isinstance(result, str) else ""
             duration = duration_ms if type(duration_ms) is int else 0
             reg.enforcer.tool_finished(call, text, duration_ms=duration)
@@ -258,10 +257,7 @@ class _Registration:
     def subagent_start(
         self,
         parent_session_id: str = "",
-        parent_turn_id: str = "",
-        parent_subagent_id: str = "",
         child_session_id: str = "",
-        child_subagent_id: str = "",
         **kwargs: object,
     ) -> None:
         del kwargs
@@ -269,16 +265,10 @@ class _Registration:
         if reg is None:
             return
         try:
-            # Hermes runs a helper's tools with its subagent id as ``task_id``. Any
-            # other parent called ``delegate_task`` in the turn named here, so that
-            # call has already shown the parent's ``task_id``.
-            session = _text(child_session_id)
-            child = _text(child_subagent_id) or session
-            parent = _text(parent_subagent_id) or reg.task_of(
-                _text(parent_turn_id), _text(parent_session_id)
+            reg.enforcer.subagent_started(
+                reg.conversation(_text(child_session_id)),
+                reg.conversation(_text(parent_session_id)),
             )
-            reg.note_task(session, child)
-            reg.enforcer.subagent_started(child, parent)
         except Exception:
             logger.exception("Petasos subagent_start failed")
 
@@ -288,8 +278,7 @@ class _Registration:
         if reg is None:
             return
         try:
-            session = _text(child_session_id)
-            reg.enforcer.subagent_stopped(reg.task_of(session, session))
+            reg.enforcer.subagent_stopped(reg.conversation(_text(child_session_id)))
         except Exception:
             logger.exception("Petasos subagent_stop failed")
 
@@ -467,6 +456,7 @@ def host_info() -> HostInfo:
 
 
 def _tool_call(
+    reg: _Registration,
     tool_name: object,
     args: object,
     task_id: object,
@@ -483,7 +473,9 @@ def _tool_call(
     return ToolCall(
         tool=tool_name if isinstance(tool_name, str) else "",
         args=copied,
-        session=task_id if isinstance(task_id, str) else "",
+        session=reg.conversation(
+            _text(host_session), root=_text(kwargs.get("conversation_id")), task_id=_text(task_id)
+        ),
         turn_id=turn if isinstance(turn, str) else None,
         tool_call_id=call_id if isinstance(call_id, str) else None,
         host_session=host_session if isinstance(host_session, str) else None,

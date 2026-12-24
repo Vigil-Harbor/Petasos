@@ -358,6 +358,15 @@ A helper's tool calls reach `pre_tool_call` with `task_id` set to its
 v1.1.0, for a helper and for a helper's own helper, with Hermes's agents and a
 scripted model server on 127.0.0.1 (`tests/hermes_host/test_helpers.py`).
 
+A kanban worker's turns share a `session_id` and a `conversation_id`, and each
+has a new `task_id`. Ran on the same three versions for a goal card
+(`tests/hermes_host/test_turns.py`). **Read** in `agent/prompt_cache_scope.py`:
+`conversation_id` also outlasts a compaction that rotates the session id, `/new`
+and `/branch` start a new one, and a helper reports its parent's. On v0.23.1 a
+tool called from inside `execute_code` sends its `task_id` and no session or
+conversation id (`tools/code_execution_rpc.py`, `tools/code_kernel.py`); from
+v1.0.7 it can send all three.
+
 `pre_approval_request` kwargs: `command`, `description`, `pattern_key`,
 `pattern_keys`, `session_key`, `surface`, `turn_id`, `tool_call_id`,
 `telemetry_schema_version`. `post_approval_response` adds `choice`.
@@ -1658,7 +1667,7 @@ had to do or expect.
 | `hermes dashboard` makes sure a gateway is running. See "The dashboard and the gateway" below. | v1.0.0 | `dashboard.sessions: legacy` in the home's `config.yaml` prevents it. |
 | The dashboard calls itself deprecated, in favour of `hermes webapp` and Hermes Desktop. | v1.0.0 | The Petasos tab still loads in the dashboard. It was not looked for in the other two. |
 | Dashboard pages no longer carry the session token. A one-use link from `POST /api/webapp/window-ticket` signs in one browser tab, and the token is kept in that tab's session storage. | after v1.0.0 | Clearing session storage signs the tab out. |
-| A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. |
+| A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. Without one of them, even a bare `hermes config set` starts that process. |
 | In one run, `torch` kept PyPI as its source in the lock file when an extra index offering it was set only for a later `scanner add`. | seen on v1.0.7 | `torch` is already in the lock Hermes ships. The scanner test now sets the index for every step and passes; that does not show what decides the source. The same test passed on v0.23.1 with the index set only for the later step. |
 
 The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
