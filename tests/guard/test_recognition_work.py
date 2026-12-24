@@ -202,8 +202,8 @@ def test_find_pays_for_each_command_before_copying_it(tmp_path: Path, part: str)
             tracemalloc.stop()
 
     held(1)
-    # Copying every suffix first takes sixteen times the memory for four times the text.
-    assert held(1600) < 6 * held(400)
+    # Copying every suffix first takes over seven times the memory for four times the text.
+    assert held(400) < 4 * held(100)
 
 
 @pytest.mark.parametrize("part", ["-exec x ", "-execdir x "])

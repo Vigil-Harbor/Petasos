@@ -7,11 +7,12 @@ import os
 import shlex
 import sys
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from petasos.guard import guardrail, shell_parse
+from petasos.guard.bounds import _TOO_LONG, _Work
 from petasos.guard.guardrail import recognize
 from petasos.guard.paths import normalize_path_text
 from petasos.guard.shell_parse import _parse
@@ -1676,7 +1677,6 @@ def _steps(run: Callable[[], object]) -> int:
 @pytest.mark.parametrize(
     ("start", "repeated", "end"),
     [
-        ("echo ", "config ", ""),
         ("", "echo config; ", "echo config"),
         ("", "h config; ", "h config"),
         ("", "! ", "hermes"),
@@ -1684,14 +1684,11 @@ def _steps(run: Callable[[], object]) -> int:
         ("env ", "-u X ", ""),
         ("", "f=a; g=$f; ", "$g"),
         ("", "for i in a; do $i; done; ", ""),
-        ("", "echo a > f; sh f; ", ""),
         ("echo x ", "| cat ", "| sh"),
-        ("", "printf %s a | sh | ", "cat"),
         ("echo ", "$x ", ""),
         ("cat <<A\n", "cout << b;\n", ""),
     ],
     ids=[
-        "config-words",
         "echo-segments",
         "unknown-segments",
         "bang",
@@ -1699,9 +1696,7 @@ def _steps(run: Callable[[], object]) -> int:
         "env-options",
         "variables",
         "loops",
-        "written-scripts",
         "pipes",
-        "shells-in-a-pipe",
         "unset-variables",
         "shifts-in-a-document",
     ],
@@ -1715,7 +1710,42 @@ def test_recognition_cost_stays_linear_in_command_length(
 
     steps(1)  # Anything worked out once per process is not counted below.
     fixed = steps(1)
-    once, twice = steps(1000) - fixed, steps(2000) - fixed
-    # Twice the text takes at most about twice the steps; a quadratic step takes four times.
-    assert once >= 1000
-    assert twice < 2.5 * once
+    once, twice = steps(250) - fixed, steps(500) - fixed
+    # Twice the text takes 2.02 times the steps at most, and a quadratic step four times.
+    assert once >= 250
+    assert twice < 2.15 * once
+    # Past the budget nothing more is read, so the two sizes would prove nothing.
+    hit = _hit(tmp_path, "terminal", {"command": start + repeated * 500 + end})
+    assert hit is None or hit.target != _TOO_LONG
+
+
+@pytest.mark.parametrize(
+    ("start", "repeated", "end"),
+    [
+        ("echo ", "config ", ""),
+        ("", "echo a > f; sh f; ", ""),
+        ("", "printf %s a | sh | ", "cat"),
+    ],
+    ids=["config-words", "written-scripts", "shells-in-a-pipe"],
+)
+def test_text_that_is_read_again_for_each_part_ends_at_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str, repeated: str, end: str
+) -> None:
+    """Each part of these is read with all before it, so the work grows as a square."""
+    init = _Work.__init__
+
+    def small(self: _Work, words: int = 1_000, *args: Any, **kwargs: Any) -> None:
+        init(self, words, *args, **kwargs)
+
+    monkeypatch.setattr(_Work, "__init__", small)
+    hits: list[GuardrailHit | None] = []
+
+    def steps(times: int) -> int:
+        command = start + repeated * times + end
+        return _steps(lambda: hits.append(_hit(tmp_path, "terminal", {"command": command})))
+
+    steps(1)
+    once, twice = steps(100), steps(200)
+    assert [hit and hit.target for hit in hits] == [None, _TOO_LONG, _TOO_LONG]
+    # What is left is one look at the words. A reading that is not paid for shows here.
+    assert twice < 1.5 * once
