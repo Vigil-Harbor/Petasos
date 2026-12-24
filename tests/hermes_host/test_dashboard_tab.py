@@ -192,6 +192,7 @@ def test_overview_names_another_profile_that_is_not_checked(
     # The warning is the headline, and is not said twice.
     assert report["old"]["title"] == old["summary"], report
     assert report["old"]["notes"] == [linked["summary"]], report
+    assert report["old"]["commands"] == [old["next_step"], linked["next_step"]], report
     # Behind another warning it is still said.
     assert report["behind"]["title"] == "Something else.", report
     assert report["behind"]["notes"] == [old["summary"]], report
@@ -227,7 +228,9 @@ def test_overview_repeats_what_doctor_says_of_real_profiles(petasos_wheel: Path)
     assert "Profile work is a link to a folder outside this Hermes home" in said
     assert "Petasos is not turned on in profile writer" in said
     assert "Profile coder" not in said
+    # Each of the three has its own command to copy, the headline's first.
     assert len(report["commands"]) == 3, report
+    assert "profiles/coder" in report["commands"][0], report
 
 
 @pytest.mark.parametrize(
