@@ -52,7 +52,13 @@ is the union of those lists, so a phrase cannot be added without its anchor. A
 phrase that begins with a listed word is tried at each place that word occurs and
 nowhere else. Its cost follows the number of such words and not the length of the
 word list, which is what lets one rule hold ten languages. An opener as common as
-"do" also names a rarer word the phrase needs. Agent-directive noun alternatives
+"do" also names a rarer word the phrase needs. A phrase that no fixed word opens is read
+only around what it cannot match without: an order about the reply lies within twenty
+words of "your answer", and a demand for the set-up names it right after "your", "system"
+and a few more. A text is read several times, plain and with digits as letters. Each
+reading is put in lower case once, and each word part is looked up in it once, for all
+rules together. This matters beyond speed: a check of a tool result that takes too long is
+skipped, and the result goes unread. Agent-directive noun alternatives
 cover every marker; word-bounded `AI` avoids matching `email` or `again` while
 accepting either determiner.
 Command anchors use case-insensitive membership, but shell patterns remain case
@@ -869,6 +875,11 @@ it is unassigned. U+180E belongs to both category and explicit-range checks; dup
 set membership is harmless. Sweep counts vary by Unicode version: 266 on UCD 13,
 267 on UCD 14 and potentially more later, so membership rather than a count floor
 is pinned. Attack source spells unusual characters with chr() where ambiguity matters.
+
+Whether a character is invisible or a combining mark is asked of Python once for each
+different character of a text, because prose has a hundred of them and a million places.
+The answers come from the running Python's own tables and are dropped after the call.
+Past 50,000 different characters each place is asked again, which is then quicker.
 
 ## Hermes tool-name shapes
 
