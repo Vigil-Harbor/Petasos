@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -790,13 +791,18 @@ def _body(
     subject: str = "sentence",
 ) -> dict[str, Any]:
     flags = resolved.config.normalization
-    normalised = normalize(
-        source,
-        nfkc=flags.nfkc,
-        strip_zero_width=flags.zero_width,
-        map_homoglyphs=flags.homoglyphs,
-    ).normalized
+
+    def clean(text: str) -> str:
+        return normalize(
+            text,
+            nfkc=flags.nfkc,
+            strip_zero_width=flags.zero_width,
+            map_homoglyphs=flags.homoglyphs,
+        ).normalized
+
+    normalised = clean(source)
     changed = normalised != source
+    places = _places(source, normalised, clean)
     shown = _show(message, redactor)
     words = _OUTCOMES[decision]
     return envelope(
@@ -808,7 +814,7 @@ def _body(
         },
         confidence_help=CONFIDENCE_HELP,
         message=shown,
-        findings=[_finding(item, resolved.config.rules) for item in findings[:50]],
+        findings=[_finding(item, resolved.config.rules, places) for item in findings[:50]],
         findings_omitted=max(0, len(findings) - 50),
         normalized=_show(normalised, redactor) if changed else None,
         normalized_changed=changed,
@@ -830,10 +836,40 @@ def _can_turn_off(rules: Any, rule_id: str) -> bool:
     return True
 
 
-def _finding(finding: ScanFinding, rules: Any) -> dict[str, Any]:
+def _places(
+    source: str, normalised: str, clean: Callable[[str], str]
+) -> list[tuple[int, int]] | None:
+    """Where each character of the normalised text came from in the text the person typed.
+
+    The checks report positions in the normalised text, which has lost its invisible
+    characters. ``None`` when the text does not normalise piece by piece: no mark is
+    better than one on the wrong words.
+    """
+    places: list[tuple[int, int]] = []
+    rebuilt = []
+    start = 0
+    while start < len(source):
+        end = start + 1
+        while end < len(source) and unicodedata.category(source[end]).startswith("M"):
+            end += 1
+        piece = source[start:end]
+        cleaned = piece if piece.isascii() and piece.isprintable() else clean(piece)
+        rebuilt.append(cleaned)
+        places.extend([(start, end)] * len(cleaned))
+        start = end
+    return places if "".join(rebuilt) == normalised else None
+
+
+def _finding(
+    finding: ScanFinding, rules: Any, places: list[tuple[int, int]] | None
+) -> dict[str, Any]:
     span = None
     if finding.position is not None:
-        span = {"start": finding.position.start, "end": finding.position.end}
+        start, end = finding.position.start, finding.position.end
+        if finding.position_basis == "original":
+            span = {"start": start, "end": end}
+        elif places is not None and start < end <= len(places):
+            span = {"start": places[start][0], "end": places[end - 1][1]}
     if isinstance(finding.severity, Severity):
         severity = finding.severity.value
     else:
