@@ -84,6 +84,8 @@ class Rehearsed:
 
     ``decision`` is for a tool call. ``returned`` is a tool result as the agent would
     get it. ``result`` is ``None`` when no text was scanned or the time ran out.
+    ``kinds`` is every kind of guardrail change the call makes, in the order of the
+    question a person gets. Its event names only the first.
     """
 
     decision: Decision | None
@@ -93,6 +95,7 @@ class Rehearsed:
     timed_out: bool
     events: tuple[Mapping[str, object], ...]
     tracker: FrequencyTracker
+    kinds: tuple[str, ...] = ()
 
 
 class _Events:
@@ -102,6 +105,16 @@ class _Events:
     def emit(self, event: Mapping[str, object]) -> bool:
         self.kept.append(event)
         return True
+
+
+def _kinds(core: Any, seen: object) -> tuple[str, ...]:
+    """What the question lists, or what the scan recognised when nobody is asked."""
+    for open_asks in core.grants._asked.values():
+        for kinds in open_asks.values():
+            return tuple(kinds)
+    first = getattr(seen, "guardrail_kind", None)
+    also = (name for name, _target in getattr(seen, "guardrail_also", ()))
+    return tuple(dict.fromkeys((first, *also))) if isinstance(first, str) else ()
 
 
 def rehearse(
@@ -163,6 +176,7 @@ def rehearse(
             timed_out=late,
             events=tuple(events.kept),
             tracker=engine.tracker,
+            kinds=_kinds(core, keeping.seen),
         )
     finally:
         enforcer.close()
