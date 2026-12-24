@@ -8,7 +8,7 @@ Run `hermes petasos doctor`. Add `--verbose` for paths, versions and each resolv
 
 ## Change protection
 
-Use `hermes petasos config set role coding` to select a job, or `hermes petasos config set level strict` to choose strictness. These are examples; consult [jobs and strictness](jobs-and-strictness.md) before choosing. The command uses Hermes's settings writer and tells you when a change applies. Use Settings for lists and groups.
+Use `hermes petasos config set role coding` to select a job, or `hermes petasos config set level strict` to choose strictness. These are examples; consult [jobs and strictness](jobs-and-strictness.md) before choosing. The command uses Hermes's settings writer and tells you when a change applies. It does not take a list; the [configuration guide](configuration.md) says where to set one.
 
 Run `hermes petasos config set enabled false` to pause protection and `hermes petasos config set enabled true` to resume. Paused calls pass unchecked and are recorded. Hermes must still load the plugin for its switch to matter.
 

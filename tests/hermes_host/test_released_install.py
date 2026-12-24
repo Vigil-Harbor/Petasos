@@ -169,8 +169,9 @@ def test_the_readme_command_protects_a_fresh_home(
     assert installed.returncode == 0, _said(installed)
     release.assert_source_of(home)
     _assert_protected(petasos_wheel, home, release.version)
+    # The person's first look: protected, with nothing left to do.
     doctor = _hermes(petasos_wheel, home, ["petasos", "doctor"])
-    assert doctor.returncode in (0, 1), _said(doctor)
+    assert doctor.returncode == 0, _said(doctor)
 
 
 def test_the_released_installer_protects_a_fresh_home(
