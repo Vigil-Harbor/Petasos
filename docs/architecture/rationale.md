@@ -198,7 +198,10 @@ rule is about text the reader cannot see. The finding stays LOW, and the decoded
 text goes through the injection rules separately. It names the place and quotes nothing,
 because whoever reads the quote could decode a key from it. Up to 0.5.0 it held the first
 50 characters. Base32 is not decoded, and the body of a private key without its header is
-random bytes to this rule. With the header, the credential rule reports it.
+random bytes to this rule. An encoded run inside what the credential rule reports as a key
+is no second finding: the comment in an OpenSSH key is readable text, and reading such a file
+twelve times used to add up to a stopped command. A run too long to decode is reported all
+the same.
 
 ## Control bytes
 
@@ -222,7 +225,17 @@ in a longer text, a phrase stretched by more than 4,096 spaces with a byte at on
 Tool results are not affected, since they are scanned in pieces of 65,536 characters.
 
 What a tool is given is different: a command or a file name has no reason to hold a
-control byte, so there every one stops the call, stray or not.
+control byte, so there every one stops the call, stray or not. An argument that is a
+structure, `{"issue": {"text": ...}}` or a list, is scanned as JSON with its escapes turned
+back, so a byte or an invisible character in a key or a value at any depth counts as it
+does in plain text. On 8,493 ordinary texts and 3,285 attacks the rules answered the same
+for the text alone and for the text two levels down.
+
+A string in such a structure can be a JSON text itself. That one only writes an escape: a
+saved notebook holds the six characters `\u001b` for a colour, and pushing it sends no
+escape byte. These texts are read as deep as in a result, so hidden words in them are found,
+but a control character written there is left out of the reading and stops nothing by
+itself. Deeper ones, and a plain argument that is JSON, are read as they are written.
 
 **A text that comes in is read as it is shown.** A command's output holds colours, "erase
 to the end of the line" and, from `find -print0`, a NUL after each name. In an incoming
@@ -235,10 +248,20 @@ other lines or set a window title still act, and so do the backspaces of a print
 A host may hand a result over as JSON, where a control byte is written `\u0001` and an
 invisible character can be `\u200b`. The result scan turns these back before it reads, so
 they get what the raw characters get. It does so when the whole result is one JSON document
-of up to 1,000,000 characters, and in a string of it that is a JSON document itself, and in
-a string of that one. JSON nested deeper than those three is read as it is written, and the
-agent is told that the result could not be checked. These are not turned back: JSON Lines,
-JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+of up to 1,000,000 characters, in a string of it that is a JSON document itself, and so on
+four documents deep. A fifth one is read as it is written. If it holds a backslash, an escape
+may be left in it, and the agent is told that the result could not be checked; if not, there
+is nothing to turn back and nothing is said. Of 567 public ordinary results none is more than
+one deep. Inside three more, as a host, a gateway and a web service may add, 18 would have
+been told as unchecked with a limit of three, and none is with four. These are not turned
+back: JSON on a line with other text, and longer results. An escaped backslash before `u0001` is text.
+
+JSON Lines in a result is read the same way, also in a string of JSON. The JSON the text
+starts with is turned back, one document or several, and after it every line that is JSON as
+a whole. Each line is judged by itself, so a record after a line that is not JSON is turned
+back too, and the line that is not JSON is read as it is written. So is a document spread over
+several lines when a line that is not JSON comes before it, and JSON Lines over 1,000,000
+characters. A phrase split over two records is not put together, as it is not in plain text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
@@ -1004,7 +1027,9 @@ is refused, in every state and under every `fail_mode`: the check ran out of tim
 raised, returned an error, was skipped or could not start. A question to a person is
 refused as well, because a yes would send what nobody checked. That includes the
 question about a command that sends a key or credential file: such a call counts as
-sending, whatever its tool, also when Hermes would ask instead of Petasos.
+sending, whatever its tool, also when Hermes would ask instead of Petasos. The rule
+is asked before the question is made. So Activity shows no question that nobody saw,
+and with nobody there the agent is not told that a person could approve the call.
 
 The rule is one function, `only_checked` in `petasos/enforce/calls.py`, and every
 answer passes through it on its way out of `Enforcer.tool_call`. These are the ways
@@ -1154,7 +1179,7 @@ or plugin, whatever `tools.enabled` says. With the switch off the guard still
 derives tier 3 and still recognises a guardrail change, so the enforcer's
 `tools.self_change` floor runs as it does with the switch on: `never` refuses,
 `approve` asks, an unattended host or an auto-approved key refuses, and a live
-session grant covers. A recognition failure follows the same failure policy.
+session grant covers a turn a person is present in. A recognition failure follows the same failure policy.
 The switch still turns off what it was for: the parameter scan, tiers 1 and 2,
 and the fan-out limit. A call that is not a guardrail change gets the
 feature-off result unchanged.
