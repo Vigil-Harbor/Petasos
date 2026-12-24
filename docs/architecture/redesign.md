@@ -1509,8 +1509,10 @@ those tools. `outcome` is the decision in words (`code`, `label`,
 `sentence`). `guardrail` is the kind of guardrail change the call would make,
 `unread` for a command Petasos could not read, or null, and the sentence then
 gives that reason, and `confidence_help` says what a finding's `confidence`
-measures. `message` is what the model would see, after redaction, or
-empty on allow. `span` is null when the
+measures. `message` is all of what the model would see, after redaction, or
+empty on allow. The page cannot know where the agent will be, so it answers
+as in a chat with nobody there to ask, and `sentence` says when the terminal
+or a person in the conversation changes the answer. `span` is null when the
 finding has no position. `normalized` is the normalised input when it
 differs, otherwise null. `scanners` lists the syntactic scanner and each
 registry entry that was considered. `participated` is false for `off`,
