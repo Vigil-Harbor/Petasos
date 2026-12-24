@@ -1,6 +1,9 @@
 """Expose bounded session risk, audit, alert and lineage helpers."""
 
+from typing import TYPE_CHECKING
+
 from petasos.model import Alert, AuditEvent
+from petasos.moved import old_name
 from petasos.session.alerting import AlertManager
 from petasos.session.audit import AuditEmitter
 from petasos.session.escalation import (
@@ -30,3 +33,9 @@ __all__ = [
     "evaluate_escalation",
     "evaluate_tier",
 ]
+
+
+if not TYPE_CHECKING:
+    # Hidden from type checkers, which should report the old import.
+    def __getattr__(name: str) -> object:
+        return old_name(__name__, name)
