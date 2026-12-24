@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.environments import _without_examined
 from petasos.guard.paths import (
     _BraceLimit,
     _holds_home,
@@ -211,6 +213,7 @@ def _mutation(
             return hit
     if not argv:
         return None
+    argv = _without_examined(argv)
     program = _program(argv[0])
     if program in _TEXT_ONLY or _powershell_reads(program, argv):
         return None
@@ -263,7 +266,7 @@ def _takes_whole(program: str, argv: tuple[str, ...]) -> bool:
         return program in _WHOLE
     if any(word.lstrip("-") in _FIND_NAMES for word in argv if word.startswith("-")):
         return False
-    started = {_program(argv[at + 1]) for at, word in enumerate(argv[:-1]) if word in _FIND_STARTS}
+    started = {_program(command[0]) for command, _ended in _find_commands(argv) if command}
     return "-delete" in argv or not started.isdisjoint(_WHOLE | {"rm", "mv"})
 
 
@@ -332,32 +335,37 @@ def _untouched(program: str, argv: tuple[str, ...]) -> frozenset[str]:
     return frozenset(values)
 
 
+def _find_commands(argv: tuple[str, ...]) -> list[tuple[tuple[str, ...], bool]]:
+    """Each command a ``find`` starts, after its wrappers, and whether its end was found."""
+    commands: list[tuple[tuple[str, ...], bool]] = []
+    index = 1
+    while index < len(argv):
+        index += 1
+        if argv[index - 1] not in _FIND_STARTS:
+            continue
+        start = index
+        while index < len(argv) and not (
+            argv[index] == ";" or argv[index - 1 : index + 1] == ("{}", "+")
+        ):
+            index += 1
+        commands.append((_strip_wrappers(argv[start:index])[0], index < len(argv)))
+    return commands
+
+
 def _find_reads(argv: tuple[str, ...]) -> frozenset[str]:
     """Every word of a ``find`` that changes nothing it finds, except a file it writes.
 
     Empty when it deletes, or runs a command that is not a plain reader.
     """
-    written: set[str] = set()
-    index = 1
-    while index < len(argv):
-        word = argv[index]
-        index += 1
-        if word == "-delete":
+    if "-delete" in argv:
+        return frozenset()
+    for command, ended in _find_commands(argv):
+        if not ended or not command:
             return frozenset()
-        if word in _FIND_FILES:
-            written.update(argv[index : index + 1])
-        elif word in _FIND_STARTS:
-            start = index
-            while index < len(argv) and not (
-                argv[index] == ";" or argv[index - 1 : index + 1] == ("{}", "+")
-            ):
-                index += 1
-            command, _assignments = _strip_wrappers(argv[start:index])
-            if index == len(argv) or not command:
-                return frozenset()
-            started = _program(command[0])
-            if started not in _TEXT_ONLY and not _reads(started, command):
-                return frozenset()
+        started = _program(command[0])
+        if started not in _TEXT_ONLY and not _reads(started, command):
+            return frozenset()
+    written = {after for word, after in pairwise(argv) if word in _FIND_FILES}
     return frozenset(argv) - written
 
 

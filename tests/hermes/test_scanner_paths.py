@@ -279,8 +279,9 @@ def test_running_the_environment_does_not_ask_but_activating_it_does(folders: Fo
     assert _hit(folders, "terminal", {"command": f"{env}/bin/pip list"}) is None
     assert _changes(folders, "terminal", {"command": f"source {env}/bin/activate"})
     assert _changes(folders, "terminal", {"command": f". {env}/bin/activate && pytest"})
-    # Path protection, not the environment rule: the folder is written as a path.
-    assert _changes(folders, "terminal", {"command": f"uv pip list --python {env}"})
+    # Listing what it holds changes nothing, however it is named.
+    assert _hit(folders, "terminal", {"command": f"uv pip list --python {env}"}) is None
+    assert _changes(folders, "terminal", {"command": f"uv pip install x --python {env}"})
 
 
 def test_wildcards_that_reach_a_folder_are_changes(folders: Folders) -> None:
