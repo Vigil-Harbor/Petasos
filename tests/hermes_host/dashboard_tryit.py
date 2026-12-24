@@ -88,6 +88,8 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         _theme(page, base, dict(THEMES)[prefix])
         _open(page, base, "tryit")
         page.locator("#petasos-try-result .petasos-decision").wait_for(timeout=30000)
+        page.locator("#petasos-try-example").click()
+        page.get_by_role("option", name="Ordinary file write").click()
         page.get_by_role("radio", name="Trial settings", exact=True).click()
         page.locator("#petasos-try-level").wait_for(timeout=10000)
         page.locator("#petasos-try-overrides").fill(
