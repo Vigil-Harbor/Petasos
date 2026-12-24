@@ -25,7 +25,6 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
-    at_least,
     severity_rank,
 )
 from petasos.moved import LICENSE_ADVICE, PROFILE_ADVICE, without_profile
@@ -36,8 +35,9 @@ from petasos.pipeline.findings import (
     _merge_backend_coverage,
     _standalone_tier3_check,
     _suppress_scanner_findings,
-    is_notice,
+    is_credential,
     merge_findings,
+    risk_rule_ids,
     suppressed_matches,
 )
 from petasos.pipeline.health import _normalize_gather_result, _scan_with_breaker, scanner_health
@@ -495,7 +495,10 @@ class Pipeline:
         # Critical early exits still need audit and alert hooks.
         early_exit = False
         if self._config.fail_mode == "closed":
-            has_critical = any(f.severity == Severity.CRITICAL for f in minimal_result.findings)
+            has_critical = any(
+                f.severity == Severity.CRITICAL and not is_credential(f)
+                for f in minimal_result.findings
+            )
             if has_critical:
                 early_exit = True
 
@@ -680,10 +683,7 @@ class Pipeline:
                 weight_cap,
             )
             raise ValueError(f"weight_cap must be non-negative and finite: {weight_cap!r}")
-        # A notice adds no risk by itself. Beside a serious finding every match counts,
-        # because a capped step is all or nothing and the serious one may be too light alone.
-        serious = any(at_least(f.severity, Severity.HIGH) for f in findings)
-        rule_ids = [f.rule_id for f in findings if serious or not is_notice(f)]
+        rule_ids = risk_rule_ids(findings)
         if self._secrets.session_secret is not None:
             token = self._frequency_tracker.mint_token(session_id, self._host_id)
             result = self._frequency_tracker.update(token, rule_ids, weight_cap=weight_cap)
