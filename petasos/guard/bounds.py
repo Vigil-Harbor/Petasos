@@ -32,6 +32,8 @@ _FOLDER_COST = 4
 # Characters of the paths worked out (each path written, with the working
 # directory it is read against). A path already worked out costs nothing.
 _PATH_BUDGET = 1_000_000
+# Texts with a word of a list written into them (see ``listed``) one recognition reads.
+_LISTED_BUDGET = 200
 # One recognition stops after this long, whatever its budgets have left. It is a
 # third of the enforcer's limit for a whole evaluation, so a slow machine ends in
 # a question here and not in a call that was never judged.
@@ -89,6 +91,7 @@ class _Work:
     path_chars: int = _PATH_BUDGET
     # When the reading stops, on the monotonic clock.
     until: float = field(default_factory=lambda: time.monotonic() + _MOST_SECONDS)
+    listed: int = field(default=_LISTED_BUDGET, init=False)
     # Characters held by the cache of worked-out paths.
     retained: int = 0
     # Set once an entry larger than the whole cache was met. The cache is then

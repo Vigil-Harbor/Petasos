@@ -19,6 +19,7 @@ Every answer here can only add a match to the ones the plain reading gives.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -28,6 +29,7 @@ from petasos.guard.code_text import code_hit
 from petasos.guard.decoded import encoded_command
 from petasos.guard.directories import at_and_below, holding
 from petasos.guard.functions import calls_written_out
+from petasos.guard.listed import listed_readings
 from petasos.guard.mutations import _INTERPRETERS, _READERS, _TEXT_ONLY, _mutation
 from petasos.guard.native_shell import _native_script, _native_shell
 from petasos.guard.options import _asks_help, _passes, _readings
@@ -307,6 +309,10 @@ class _Reader:
         script = _c_argument(argv) if _program(argv[0]) in _SHELLS else None
         if script is not None:
             hit = self._script(script, level) if _MARK.search(script) else None
+            given = argv[argv.index(script) + 2 :]
+            if hit is None and given and "$" in script:
+                words = " ".join(map(_quoted, given))
+                hit = self._line((f"set -- {words}\n{script}",), level)
             # A shell the script starts reads what is piped to this one.
             reads = any(c.argv and _program(c.argv[0]) in _FED for c in _parse(script))
             return self._piped(feeding) if hit is None and feeding and reads else hit
@@ -780,6 +786,47 @@ def _encoded_flag(argv: tuple[str, ...]) -> int:
     return 0
 
 
+def _may_reach(word: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
+    """Whether ``word`` can be a protected path, a folder above one, or a part of its name."""
+    plain = re.sub(r"""['"]""", "", word)
+    if not plain or any(char in plain for char in "$`%{"):
+        return True
+    name = plain.replace("\\", "/").replace(":", "").strip("./").casefold()
+    places = [
+        place.replace("\\", "/").replace(":", "").casefold()
+        for place in (*owned.paths, *owned.roots, *owned.spelled)
+    ]
+    if any(name in place for place in places):
+        return True
+    if any(char in name for char in "*?["):
+        # Where it is used from is not known, so it counts by its names.
+        held = {part for place in places for part in place.split("/")}
+        if all(fnmatch.filter(held, part) for part in name.split("/")):
+            return True
+    return _match_path(plain, owned, env, cwd, tree=True) is not None
+
+
+def reaching(
+    text: str, owned: _Owned, env: Mapping[str, str], cwd: str
+) -> Callable[[Iterable[str]], list[str]]:
+    """What keeps the words of a list in ``text`` that can reach something protected."""
+    steps_out = ".." in text
+
+    def pick(words: Iterable[str]) -> list[str]:
+        kept: dict[str, None] = {}
+        depths: set[int] = set()
+        for word in words:
+            deep = len(re.findall(r"[/\\]+", word))
+            # ``$d/..`` steps out of any folder. Relative ones as deep lead to the same place.
+            out = steps_out and (word.strip("'\"")[:1] in {"/", "~"} or deep not in depths)
+            if out or _may_reach(word, owned, env, cwd):
+                kept[word] = None
+                depths.add(deep)
+        return list(kept)
+
+    return pick
+
+
 def unread_hit(
     text: str,
     owned: _Owned,
@@ -818,6 +865,20 @@ def unread_hit(
         hit = judge(latest, depth)
         if hit is not None:
             return hit
+
+    try:
+        for source in dict.fromkeys((read.text, latest)):
+            for listed in listed_readings(source, reaching(text, owned, env, cwd)):
+                work.listed -= 1
+                if work.listed < 0:
+                    return GuardrailHit("settings", _TOO_LONG)
+                hit = work.set_aside(judge(listed, depth)) or unread_hit(
+                    listed, owned, surface, rules, env, cwd, depth=depth, judge=judge
+                )
+                if hit is not None:
+                    return hit
+    except _TooManyLevels:
+        return GuardrailHit("settings", _TOO_DEEP)
 
     def deeper(script: str) -> GuardrailHit | None:
         if depth < _MAX_DEPTH:

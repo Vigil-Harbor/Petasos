@@ -71,7 +71,7 @@ from petasos.guard.surface import (
     GuardrailSurface,
     library_rules,
 )
-from petasos.guard.unread import unread_hit
+from petasos.guard.unread import reaching, unread_hit
 from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
@@ -1239,7 +1239,7 @@ def _native(
     worked out once per pipeline, from its end.
     """
     try:
-        readings = _native_readings(script, shell, owned.work)
+        readings = _native_readings(script, shell, owned.work, reaching(script, owned, env, cwd))
         for at, reading in enumerate(readings):
             pipelines = _native_parse(reading, shell, env, owned.work)
             hit = _native_pipelines(pipelines, shell, owned, surface, rules, env, cwd, depth)

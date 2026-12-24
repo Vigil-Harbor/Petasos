@@ -22,12 +22,14 @@ _GIVEN = '"$@"'
 # Each function is looked for in the whole text, once for each of them. Past this
 # many characters read, the text is left as it is.
 _MOST_READ = 2_000_000
-_DEFINED = re.compile(
+_NAMED = (
     r"(?:^|(?<=[;&|\s({]))"
     r"(?:function[ \t]+([A-Za-z_][\w-]*)[ \t]*(?:\([ \t]*\))?|([A-Za-z_][\w-]*)[ \t]*\([ \t]*\))"
-    r"\s*\{(?=\s)"
 )
-_PIECE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*\}|[{}'\"]", re.DOTALL)
+_DEFINED = re.compile(_NAMED + r"\s*\{(?=\s)")
+_PIECE = re.compile(
+    r"(?<!\S)#[^\n]*|'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*\}|[{}'\"]", re.DOTALL
+)
 # What may stand in front of a call. A pipe or a ``<`` hands it text to read.
 _BEFORE = re.compile(r"(?:^|[;&\n({!]|\|\||\b(?:then|do|else|elif|if|while|until))$")
 _FED = re.compile(r"(?<!\|)\|&?[\s\\]*$")

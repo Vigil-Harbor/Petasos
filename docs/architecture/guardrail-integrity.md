@@ -504,6 +504,19 @@ be involved, `"$@"` counts as any word of the text, as in point 2. A function th
 wraps the program it is named after (`hermes() { command hermes "$@"; }`) is read
 the same way.
 
+A value that stands in the same command is read where the command uses it
+(`petasos/guard/listed.py`). `for d in a DIR; do rm -rf "$d"; done` is read once with
+each word of the list, and `f() { rm -rf "$1"; }; f DIR` with the words of the call.
+So are the words after `set --` and after a script given to `sh -c`, the words of an
+array, and what an `echo`, a `printf`, a here-string or a here-document hands to
+`read` or `mapfile`. In a PowerShell script the same holds for variables, `foreach`,
+`$_` and the parameters of a function (`petasos/guard/powershell_text.py`), and a
+command inside `{ }` is read as one of its own. Only a word that can reach something
+protected is read this way. One call gets at most 200 such readings, and past that a
+person is asked. Three forms stay quiet when the value is a folder above the Hermes
+home: a name read through another (`${!1}`), a list split by a changed `IFS`, and a
+script that `find -exec` starts with arguments of its own.
+
 These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
 `$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
 and it can hold a whole command line that an earlier call set. With any argument

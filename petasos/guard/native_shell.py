@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING
 from petasos.guard.bounds import _Work
 from petasos.guard.cmd_text import filled, written_out
 from petasos.guard.mutations import _PS_READS
+from petasos.guard.powershell_text import values_written_out
 from petasos.guard.shell_parse import _program, _Simple
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 
 _NATIVE_SHELLS = frozenset({"cmd", "powershell", "pwsh"})
@@ -158,9 +159,17 @@ def _powershell_script(
     return None
 
 
-def _native_readings(script: str, shell: str, work: _Work) -> list[str]:
-    """``script``, and for cmd what it puts together itself written out beside it."""
-    return written_out(script, lambda size: _charge(work, size)) if shell == "cmd" else [script]
+def _native_readings(
+    script: str, shell: str, work: _Work, pick: Callable[[Iterable[str]], list[str]]
+) -> list[str]:
+    """``script``, and beside it with the values it sets itself written out."""
+
+    def charge(size: int) -> None:
+        _charge(work, size)
+
+    if shell == "cmd":
+        return written_out(script, charge)
+    return values_written_out(script, charge, pick)
 
 
 def _native_reads(shell: str, argv: tuple[str, ...], later_passive: bool) -> bool:
