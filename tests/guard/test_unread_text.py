@@ -21,7 +21,7 @@ from petasos.enforce import (
     ToolCall,
 )
 from petasos.guard import guardrail, written
-from petasos.guard.bounds import _QUESTIONS, _TOO_DEEP, _UNREAD
+from petasos.guard.bounds import _QUESTIONS, _TOO_DEEP, _UNREAD, UNREAD_KIND
 from petasos.guard.guard import ToolCallGuard
 from petasos.guard.guardrail import recognize
 from petasos.guard.surface import GuardrailHit
@@ -543,7 +543,7 @@ def test_nesting_no_bound_was_written_for_is_a_question(
         raise RecursionError
 
     monkeypatch.setattr(guardrail, "_first_change", too_deep)
-    assert _hit(tmp_path, "ls") == GuardrailHit("settings", _TOO_DEEP)
+    assert _hit(tmp_path, "ls") == GuardrailHit(UNREAD_KIND, _TOO_DEEP)
 
 
 def test_a_long_encoded_string_is_read_once(tmp_path: Path) -> None:

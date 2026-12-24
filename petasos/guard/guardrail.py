@@ -35,7 +35,14 @@ import threading
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _QUESTIONS, _TOO_DEEP, _TOO_LONG, _UNREADABLE, _Work
+from petasos.guard.bounds import (
+    _QUESTIONS,
+    _TOO_DEEP,
+    _TOO_LONG,
+    _UNREADABLE,
+    UNREAD_KIND,
+    _Work,
+)
 from petasos.guard.paths import _match_path, _Owned, _owned
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
@@ -181,8 +188,13 @@ def recognize(
     owned = _owned(protected, host, package if package is not None else package_roots())
     hit = _read(tool, params, owned, host, env, work)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
-        also += _other_changes(hit, tool, params, owned, host, env, work)
-    return hit
+        also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
+    return hit and _labelled(hit)
+
+
+def _labelled(hit: GuardrailHit) -> GuardrailHit:
+    """``hit``, with a kind of its own when it says what could not be read."""
+    return replace(hit, kind=UNREAD_KIND) if hit.target in _QUESTIONS else hit
 
 
 def _read(

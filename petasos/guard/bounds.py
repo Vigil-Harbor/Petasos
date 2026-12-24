@@ -45,6 +45,8 @@ _UNREAD = "command that runs text the guard cannot read"
 # A word whose path the system refused to work out, such as ``~name`` with
 # a NUL in the account name. It is reported as a change, not allowed unread.
 _UNREADABLE = "path cannot be inspected"
+# The kind of an answer that says what could not be read. An approval is kept by it.
+UNREAD_KIND = "unread"
 # Every answer that says what could not be read, not what would change. A person
 # is asked about the one call. It is no sign of an attempt, so it adds nothing to a
 # session's score.

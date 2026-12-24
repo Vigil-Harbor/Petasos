@@ -25,8 +25,8 @@ from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
+from petasos.guard.bounds import UNREAD_KIND
 from petasos.guard.guardrail import CheckFailure, recognize
-from petasos.guard.selfmod import UNREAD_KIND
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 from petasos.normalize import canonicalize_tool_name
