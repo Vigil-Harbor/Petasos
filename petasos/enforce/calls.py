@@ -137,8 +137,23 @@ def _basic_checked(call: ToolCall) -> bool:
         return True  # The gate tries, fails and says so.
 
 
-def _partly_checked_reason(why: str) -> str:
-    return f"read-only tool; arguments not fully scanned: {why}"
+def _note_partly_checked(core: Core, call: ToolCall, session_id: str) -> None:
+    """Record a call that goes ahead although a scanner failed on its arguments.
+
+    A scanner that stays down fails every call, so once a session is enough, for
+    calls that read and for calls that act.
+    """
+    reads = _read_only(call.tool)
+    reason = "arguments not fully scanned: a scanner failed"
+    _marker(
+        core,
+        latch=_latch_key(call, session_id),
+        session_id=session_id,
+        tool=call.tool,
+        event_type="passed_unchecked",
+        reason=f"read-only tool; {reason}" if reads else reason,
+        cause=":scanner:read" if reads else ":scanner:act",
+    )
 
 
 def _noting_unchecked(
@@ -425,12 +440,17 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 tool=call.tool,
                 event_type="passed_unchecked",
                 param_scan_degraded=True,
-                reason=_partly_checked_reason(reason),
+                reason=f"read-only tool; arguments not fully scanned: {reason}",
             )
         return decision
 
     try:
-        return _decide_evaluated(core, call, session_id, result)
+        decision = _decide_evaluated(core, call, session_id, result)
+        # Last, so a call that something else stopped is not recorded as let through.
+        # A person who is asked about one call has a record of that.
+        if isinstance(decision, Allow) and getattr(result, "param_scan_incomplete", False) is True:
+            _note_partly_checked(core, call, session_id)
+        return decision
     except Exception:
         held = _held_finding(core, call, result) if core.fail_mode == "open" else None
         if held is None:
@@ -533,17 +553,6 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
     if not _dangerous(call.tool):
-        if getattr(result, "param_scan_degraded", False) is True:
-            # A scanner that stays down fails every read, so once a session is enough.
-            _marker(
-                core,
-                latch=_latch_key(call, session_id),
-                session_id=session_id,
-                tool=call.tool,
-                event_type="passed_unchecked",
-                reason=_partly_checked_reason("a scanner failed"),
-                cause=":scanner",
-            )
         return Allow()
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
@@ -596,9 +605,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
             session_id,
             degraded_pending_key(call.host_session, call.turn_id, call.tool_call_id),
         )
-    if decision is None:
-        return Allow()
-    return decision
+    return decision or Allow()
 
 
 def _guardrail_or_fallback(
