@@ -38,6 +38,8 @@ For terminal commands that Hermes will judge itself, Petasos records what it fou
 
 When a second plugin that checks commands, such as Tirith, asks about the same call, Hermes shows only that plugin's question. Petasos's own question is not shown, so your answer covers both. If you allow it for the session, later calls that plugin would ask about also run without Petasos's question. A call Petasos refuses is still refused.
 
+A change to Petasos's or Hermes's own guardrails, a command Petasos cannot read, and one that sends a key or credential file to another machine still need a yes to Petasos's own question. When Hermes shows the other plugin's question instead, Petasos refuses that call, whatever you answered.
+
 ## What Petasos does on your machine
 
 ### Network calls to third-party services

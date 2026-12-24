@@ -11,6 +11,8 @@ provides_hooks:
   - subagent_start
   - subagent_stop
   - transform_tool_result
+provides_middleware:
+  - tool_execution
 config_schema:
   enabled:
     type: bool

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.config.sections import PetasosConfig
 from petasos.enforce.approvals import redact_display_text
+from petasos.enforce.asks import Asks
 from petasos.enforce.book import Book
 from petasos.enforce.engine import (
     Engine,
@@ -106,6 +107,7 @@ class Core:
         self.book = Book(self.clock, self.limits.log_every_s, logger)
         self.grants = Grants()
         self.replays = Replays(self.clock)
+        self.asks = Asks()
         self.check_failures = CheckFailures()
         self.phase = Phase.STARTING
         self.init_error: str | None = None
@@ -246,6 +248,8 @@ class Core:
                 event["deferred_to"] = kwargs["deferred_to"]
             if "decision" in kwargs:
                 event["decision"] = kwargs["decision"]
+            if "refused" in kwargs:
+                event["refused"] = kwargs["refused"]
             if kwargs.get("host_refuses") is True:
                 event["host_refuses"] = True
             # The host's ids for the call, when it supplied them, tie an attempt

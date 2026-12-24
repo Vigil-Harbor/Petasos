@@ -30,6 +30,7 @@ from petasos.guard.bounds import UNREAD_KIND
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
@@ -143,6 +144,11 @@ class Grants:
                 del self._asked[session_id]
             return kinds
 
+    def asked(self, session_id: str, generation: int) -> tuple[str, ...]:
+        """The kinds of change an open ask is about."""
+        with self._lock:
+            return self._asked.get(session_id, {}).get(generation, ())
+
     def accept(
         self, session_id: str, kind: str, now: float, seconds: float, until_wall: float
     ) -> None:
@@ -166,6 +172,21 @@ class Grants:
         """True when any session still has a grant."""
         with self._lock:
             return any(now < mono for mono, _wall in self._until.values())
+
+
+def needs_own_yes(rule_key: str) -> bool:
+    """Whether only a yes to Petasos's own question counts: a guardrail change or an upload."""
+    return rule_key.startswith((_RULE_PREFIX, f"{UPLOAD_RULE}."))
+
+
+def covered_since(core: Core, rule_key: str) -> bool:
+    """Whether session answers given after this question cover all it asked about."""
+    parsed = parse_rule_key(rule_key)
+    if parsed is None:
+        return False
+    generation, session_id = parsed
+    kinds, now = core.grants.asked(session_id, generation), core.clock.monotonic()
+    return bool(kinds) and all(core.grants.live(session_id, kind, now) for kind in kinds)
 
 
 def parse_rule_key(key: str) -> tuple[int, str] | None:
@@ -669,6 +690,17 @@ def refused_message(tool: str, kind: str = "") -> str:
         f"{_PREFIX} Tool '{tool}' was NOT executed. "
         "Changing Petasos or Hermes guardrails from the agent was refused. "
         "The operator makes those changes from outside the agent."
+    )
+
+
+def not_asked_message(tool: str) -> str:
+    """The refusal when nobody said yes to Petasos's own question about a call that needs it."""
+    return (
+        f"{_PREFIX} Tool '{tool}' was NOT executed. "
+        "It may change Petasos or Hermes guardrails, or send a key or credential file to another "
+        "machine, and a person has to say yes to Petasos's own question about that. Nobody did, "
+        "usually because another plugin asked first. The person can do it outside the agent, in "
+        "their own terminal."
     )
 
 

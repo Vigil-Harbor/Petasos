@@ -90,6 +90,7 @@ _KIND_LABELS = MappingProxyType(
         "block": "Blocked: conversation too risky",
         "tier3": "Conversation stopped",
         "approval": "Asked a person",
+        "not_asked": "Petasos's question was not answered",
         "deferred": "Left for another check",
         "bypassed_disarmed": "Let through while paused",
         "selfmod_attempt": "Attempt to change the guardrails",
@@ -196,6 +197,10 @@ def outcome(
         if choice in _APPROVED:
             return {"code": "approved", "label": "Person said yes"}
         return {"code": "answered", "label": "Answered"}
+    if kind == "not_asked":
+        if event.get("refused") is True:
+            return {"code": "blocked", "label": "Blocked"}
+        return {"code": "unchecked", "label": "Ran without Petasos's question"}
     if kind == "deferred":
         owner = _text(event.get("deferred_to"))
         label = f"Left for {owner}" if owner else "Hermes will ask"
@@ -412,6 +417,14 @@ def describe_event(
                 return f"A person let the agent {doing}."
             return f"A person allowed {subject}."
         return "Recorded the answer to an approval request."
+    if kind == "not_asked":
+        what = (
+            "Petasos wanted to ask a person about this call, and nobody said yes to its question. "
+            "Another plugin may have asked first; Hermes shows only one question for each call. "
+        )
+        if event.get("refused") is True:
+            return what + "The call could change the guardrails, so Petasos refused it."
+        return what + "The call went ahead."
     if tool:
         return f"Recorded a Petasos event for {tool}."
     return "Recorded a Petasos event."

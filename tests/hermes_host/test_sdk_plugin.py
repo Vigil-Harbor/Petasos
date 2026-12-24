@@ -89,6 +89,25 @@ def test_petasos_beside_a_loaded_tirith(sdk: Sandbox) -> None:
     assert [prompt["description"] for prompt in seen["both_ask"]] == ["stand-in Tirith asks"], seen
 
 
+def test_only_a_yes_to_petasos_lets_a_guardrail_change_through(sdk: Sandbox) -> None:
+    """The older plugin's question is shown first, and a person says yes to every one."""
+    harness = _HARNESS.with_name("own_question_harness.py")
+    seen = call(sdk, {"place": "before"}, harness=harness, timeout=180)
+    print(seen)
+    steps = seen["steps"]
+    for name in ("only_the_other_asks", "both_ask_about_a_risky_call"):
+        assert steps[name]["asked"][0] == "the other plugin asks", (name, steps[name])
+        assert steps[name]["ran"], (name, steps[name])
+    # With the other plugin silent, Petasos's own question is shown, and the yes counts.
+    (asked,) = steps["change_and_the_other_is_silent"]["asked"]
+    assert asked.startswith("Petasos asks")
+    assert steps["change_and_the_other_is_silent"]["ran"]
+    for name in ("change_and_the_other_asks", "upload"):
+        assert steps[name]["asked"] == ["the other plugin asks"], (name, steps[name])
+        assert not steps[name]["ran"], (name, steps[name])
+        assert "Petasos's own question" in steps[name]["result"], (name, steps[name])
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_missing_package_blocks_every_call_and_says_why(sdk: Sandbox, enabled: bool) -> None:
     """Hermes would otherwise run the agent unchecked. A paused Petasos stays paused."""

@@ -59,6 +59,10 @@ class SdkHost:
         """Keep ``handler`` for :meth:`deliver`."""
         self.hooks.setdefault(name, []).append(handler)
 
+    def wrap_tool(self, handler: Callable[..., object]) -> None:
+        """Keep the check that runs after Hermes's questions and before the tool."""
+        self.register_hook("before_run", handler)
+
     def has_plugin(self, plugin_id: str) -> bool:
         """Whether another plugin runs in this home."""
         return plugin_loaded(plugin_id)

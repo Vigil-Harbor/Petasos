@@ -25,6 +25,11 @@ When a second plugin that checks commands, such as Tirith, asks about the same c
 Hermes shows only that plugin's question. Petasos's own question is not shown, so your \
 answer covers both. If you allow it for the session, later calls that plugin would ask \
 about also run without Petasos's question. A call Petasos refuses is still refused.
+
+A change to Petasos's or Hermes's own guardrails, a command Petasos cannot read, and one that \
+sends a key or credential file to another machine still need a yes to Petasos's own \
+question. When Hermes shows the other plugin's question instead, Petasos refuses that \
+call, whatever you answered.
 """
 
 
@@ -45,6 +50,7 @@ def files() -> dict[str, bytes]:
     hooks, ordered = (
         "".join(f"  - {name}\n" for name in names) for names in (HOOKS, sorted(HOOKS))
     )
+    ordered += "provides_middleware:\n  - tool_execution\n"
     readme = shared["README.md"].decode().replace("\r\n", "\n")
     readme = readme.replace(_ONE_QUESTION, _ONE_QUESTION + _ANOTHER_ASKS)
     return {

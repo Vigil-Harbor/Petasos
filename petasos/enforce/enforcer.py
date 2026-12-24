@@ -4,7 +4,7 @@ One ``Enforcer`` owns its pipeline, its loops, and its counters. Two
 enforcers in one process do not share them. Construct it, call ``start``,
 and pass each host hook to the matching method.
 
-Threading. ``start`` returns before initialisation finishes. ``tool_call``,
+Threading. ``start`` returns before initialisation finishes. ``tool_call``, ``before_run``,
 ``tool_result``, ``tool_finished``, ``session_started``, ``subagent_started``,
 ``subagent_stopped``, ``session_branched``, ``approval_requested``, ``approval_answered``,
 ``refresh``, ``status``, and ``session_tier`` may run at the same time, on
@@ -22,6 +22,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
+from petasos.enforce.asks import before_run
 from petasos.enforce.calls import _terminated, add_call_notice, decide
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
@@ -141,6 +142,7 @@ class Enforcer:
                 decision = Allow()
             else:
                 decision = decide(self._core, call)
+                self._core.asks.note(call, decision)
                 with self._core.replays.lock:
                     self._core.replays.finish(key, reservation, decision)
         except Exception as exc:
@@ -150,6 +152,17 @@ class Enforcer:
             if decision is None:
                 decision = self._failed_call(call)
         return _CLOSED_CALL if self._core._closed else decision
+
+    def before_run(self, call: ToolCall) -> Block | None:
+        """Refuse a guardrail change nobody said yes to, once the host is done asking.
+
+        For a host that can stop a call after its questions. Never raises.
+        """
+        try:
+            return before_run(self._core, call)
+        except Exception as exc:
+            logger.error("Petasos before_run failed: %s", exc, exc_info=True)
+            return _CLOSED_CALL
 
     def tool_result(
         self, call: ToolCall, result: object, *, timeout: float | None = None

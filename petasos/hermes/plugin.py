@@ -17,6 +17,7 @@ a manager and calls ``register`` again. The table below is how a repeated
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import sys
@@ -244,6 +245,22 @@ class _Registration:
             logger.exception("Petasos pre_tool_call failed")
             return {"action": "block", "message": _INTERNAL_BLOCK}
 
+    def before_run(
+        self, tool_name: str = "", args: object = None, task_id: str = "", **kwargs: object
+    ) -> str | None:
+        """The result to give instead of running the tool, once Hermes is done asking."""
+        reg = self.live()
+        if reg is None:
+            return json.dumps({"error": _INTERNAL_BLOCK})
+        try:
+            name, resolved_args = resolve_tool_call(tool_name, args)
+            call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
+            refusal = reg.enforcer.before_run(call)
+            return None if refusal is None else json.dumps({"error": refusal.message})
+        except Exception:
+            logger.exception("Petasos before_run failed")
+            return json.dumps({"error": _INTERNAL_BLOCK})
+
     def transform_tool_result(
         self,
         tool_name: str = "",
@@ -353,6 +370,10 @@ class _Registration:
         _try_register(ctx, "subagent_stop", self.subagent_stop)
         ctx.register_hook("pre_approval_request", self.pre_approval_request)
         ctx.register_hook("post_approval_response", self.post_approval_response)
+        # Only an SDK plugin's wrapper runs after Hermes's questions.
+        wrap = getattr(ctx, "wrap_tool", None)
+        if callable(wrap):
+            wrap(self.before_run)
 
 
 def directive(decision: Decision) -> dict[str, str] | None:
@@ -466,6 +487,9 @@ def question_hidden_by() -> str:
     """
     key = str(resolve_hermes_config_path().path.parent.resolve())
     reg = _registrations.get(key)
+    if hasattr(reg.context if reg else None, "wrap_tool"):
+        # Hermes puts SDK plugins last, but ``before_run`` sees which question was answered.
+        return ""
     checks = [] if reg is None else _hook_callbacks(reg.context, "pre_tool_call")
     if checks and _is_ours(checks[0]):
         return ""

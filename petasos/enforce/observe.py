@@ -119,6 +119,7 @@ def approval_requested(core: Core, notice: ApprovalNotice) -> None:
     """Record an approval request. The choice is always empty."""
     core.observe(announce=False)
     core.replays.request(notice)
+    core.asks.heard(notice)
     _emit(core, "request", notice, None)
 
 
@@ -134,6 +135,7 @@ def approval_answered(core: Core, notice: ApprovalNotice) -> None:
     except Exception as exc:
         logger.debug("PETASOS_DEGRADED_PENDING apply failed error=%r", exc)
     core.replays.answer(notice)
+    core.asks.heard(notice)
     try:
         note_answer(core, notice)
     except Exception as exc:

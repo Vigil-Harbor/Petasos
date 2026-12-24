@@ -18,6 +18,7 @@ from pathlib import Path
 
 from hermes_sdk import CliArgument, CliResult, Plugin, approval, session, subagent, tool
 from hermes_sdk.hooks import ReplaceResult, RequestApproval, ToolBlock
+from hermes_sdk.middleware import Return, tool_execution
 
 plugin = Plugin()
 
@@ -85,6 +86,13 @@ def before_call(ctx, event):
     if answer["action"] == "approve":
         return RequestApproval(answer["message"], answer.get("rule_key"))
     return ToolBlock(answer["message"])
+
+
+@plugin.middleware(tool_execution)
+def before_run(ctx, event, next_call):
+    """Refuse a guardrail change when nobody said yes to Petasos's own question about it."""
+    refusal = _deliver("before_run", event)
+    return next_call() if refusal is None else Return(refusal)
 
 
 @plugin.on(tool.transform_result)
