@@ -385,7 +385,9 @@ work is paid from the same budgets as every other reading.
 
   - A script this command does not write: `make`, a git hook, `BASH_ENV`,
     `PYTHONSTARTUP`, or `sh job.sh` where an earlier call wrote `job.sh`.
-    What a file says is not judged when it is written either.
+    This is a limit of reading one command at a time: nothing in the
+    command says what the file holds. What a file says is not judged when
+    it is written either.
   - What a program prints, when a shell runs it: `eval "$(tool init)"` and
     `curl ... | bash` hold nothing the guard could match. The
     dangerous-command rules refuse the second.

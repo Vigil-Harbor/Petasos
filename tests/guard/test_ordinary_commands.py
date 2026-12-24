@@ -6,7 +6,7 @@ import pytest
 
 from petasos.guard.guardrail import recognize
 from petasos.hermes.guardrail import hermes_surface
-from tests.guard.ordinary_commands import GENERAL, HERMES
+from tests.guard.ordinary_commands import GENERAL, HERMES, KNOWN_ASKS
 
 
 def _asks(tmp_path: Path, commands: list[str]) -> list[str]:
@@ -40,6 +40,11 @@ def test_ordinary_hermes_commands_do_not_ask(tmp_path: Path) -> None:
 
 def test_ordinary_text_put_together_as_it_runs_does_not_ask(tmp_path: Path) -> None:
     assert _asks(tmp_path, list(GENERAL)) == []
+
+
+def test_the_listed_ordinary_commands_still_ask(tmp_path: Path) -> None:
+    # One that goes quiet belongs in the lists above.
+    assert _asks(tmp_path, list(KNOWN_ASKS)) == list(KNOWN_ASKS)
 
 
 @pytest.mark.parametrize("after", [1, 2])

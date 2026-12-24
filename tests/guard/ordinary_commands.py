@@ -219,3 +219,10 @@ GENERAL = (
     "print(subprocess.run(['git','status'],capture_output=True).stdout.decode())\n"
     "PY",
 )
+
+# Ordinary commands that do ask, each with why. Counted here so the list cannot
+# grow unseen: a false ask is accepted, a miss is not.
+KNOWN_ASKS = (
+    # ``"$@"`` may hold any word of the text, and the text names a Hermes update.
+    'retry() { "$@" || "$@"; }; retry hermes update --check',
+)
