@@ -157,6 +157,8 @@ _FETCHES = frozenset(
     | {"recv", "reget", "rename", "rm", "rmdir", "user", "version"}
 )
 _RUNS = frozenset({"-c", "-e", "--exec", "--sh-exec"})
+# One plain folder name.
+_STEP = re.compile(r"[\w-][\w.-]*")
 _VARIABLE = re.compile(r"\$\{?!?([A-Za-z_][A-Za-z0-9_]*)")
 _SPLIT = re.compile(r"[\s\"'`=@:,;()<>{}|&]+")
 _SOCKET = ("/dev/tcp/", "/dev/udp/")
@@ -350,6 +352,8 @@ class _Reader:
         self.set: dict[str, str] = {}
         self.home = env.get("HOME") or os.path.expanduser("~")
         self.folder = folder
+        # The last folder ``cd`` worked out. It has no ``..`` or doubled slash left.
+        self.tidy = ""
         self.work = work
         self.disk = disk
         self.own = own
@@ -454,7 +458,7 @@ class _Reader:
             carried = carried.joined(item)
         if program in {"cd", "pushd"}:
             if len(argv) > 1 and argv[-1] != "-":
-                self.folder = self._place(argv[-1])
+                self.folder = self.tidy = self._place(argv[-1])
             return _EMPTY
         if program in _DECLARE:
             for word in argv[1:]:
@@ -806,6 +810,9 @@ class _Reader:
         text = _expand_vars(word, self.env)
         if text == "~" or text.startswith(("~/", "~\\")):
             text = self.home + text[1:]
+        if self.folder is self.tidy and _STEP.fullmatch(text) and self.folder[-1:] not in "/:.":
+            # Many ``cd`` in a row would each read the whole, ever longer path again.
+            return f"{self.folder}/{text}"
         return posixpath.normpath(os.path.join(self.folder, text).replace("\\", "/"))
 
     def _file(self, word: str, bundles: bool = False) -> int:
