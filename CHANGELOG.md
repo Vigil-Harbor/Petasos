@@ -394,7 +394,7 @@ Found by an outside review of the redesign before release.
   fifteen seconds, and a call whose answer comes later is refused. Petasos
   does not put a flagged command of more than 10,000 characters to Hermes,
   because that could take many seconds. It asks a person itself, and Hermes
-  may then ask again. This is the exception to not being asked twice.
+  may then ask again. This is one exception to not being asked twice.
 - Log lines, warnings and messages no longer hold a long dash. A log line with
   a `PETASOS_` marker has a hyphen between spaces where it had the dash, and
   its fields are unchanged. A log search that includes the dash needs the
