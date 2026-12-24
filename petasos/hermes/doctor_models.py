@@ -12,14 +12,14 @@ import stat
 import threading
 import time
 from contextvars import copy_context
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.hermes.invocation import command, quote_path
 from petasos.model import ScanResult
 from petasos.scanners import presidio_model, prompt_guard
-from petasos.scanners.model_check import fault_of
+from petasos.scanners.model_check import fault_of, is_unreadable
 
 if TYPE_CHECKING:
     from petasos.scanners.registry import Composition, ScannerStatus
@@ -38,15 +38,17 @@ _starting = threading.Lock()
 class ModelNote:
     """What the report says about one scanner's model.
 
-    ``unfinished`` means the read of a scanner in use is still going on, so
-    nothing is known to be wrong. Otherwise the scanner cannot run, and ``fix``
-    is what repairs it, or finds out why.
+    ``unfinished`` means the read is still going on, so nothing is known to be
+    wrong. ``running`` means the scanner works from memory and its next start
+    cannot use the files. Otherwise the scanner cannot run. ``fix`` is what
+    repairs either.
     """
 
     summary: str
     meaning: str = ""
     fix: str = ""
     unfinished: bool = False
+    running: bool = False
 
 
 class _Read(threading.Thread):
@@ -65,7 +67,11 @@ class _Read(threading.Thread):
 
     def _read(self) -> None:
         try:
-            self.note = _look(self.status, self.scanner)
+            note = _look(self.status, self.scanner)
+            loaded = getattr(self.scanner, "model_loaded", None)
+            if note is not None and callable(loaded) and loaded():
+                note = _still_running(note)
+            self.note = note
         except Exception as exc:
             reason = str(exc).strip() or type(exc).__name__
             self.note = ModelNote(
@@ -115,13 +121,7 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
         until = max(read.started + wait, asked + min(wait, GLANCE))
         read.join(max(0.0, until - time.monotonic()))
         if read.is_alive() and read.status.state != "active":
-            # A file this account may not read looks missing until the look at it ends.
-            notes[scanner_id] = ModelNote(
-                f"{read.status.label} is installed but cannot use its model, and doctor "
-                "could not finish checking why.",
-                "Reading the model's files took too long.",
-                f"Run {command('doctor')} again.",
-            )
+            notes[scanner_id] = _repair(read.status, _cause(read.status, read.status.reason))
         elif read.is_alive():
             notes[scanner_id] = ModelNote(
                 f"{read.status.label} is in use, but its model was not checked for damage.",
@@ -135,6 +135,8 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
 
 
 def _cause(status: ScannerStatus, reason: str | None) -> str | None:
+    if is_unreadable(status.id, reason):
+        return "unreadable"
     fault = fault_of(ScanResult(status.id, (), error=reason))
     return None if fault is None else fault.cause
 
@@ -147,20 +149,27 @@ def _look(status: ScannerStatus, scanner: object) -> ModelNote | None:
     cause = _cause(status, reason)
     if cause is None:
         return ModelNote(reason) if isinstance(reason, str) and reason else None
-    model = "English model" if status.id == "presidio" else "model"
     places = _folders(status.id)
     blocked = None if places is None else _blocked(places[0])
     if places is not None and blocked is not None:
         return ModelNote(
-            f"{status.label} is installed but a file of its {model} cannot be read.",
+            _unreadable(status),
             f"This account has no permission to read {blocked}. The file may be undamaged.",
             _give_access(places[1], blocked),
         )
     return _repair(status, cause)
 
 
-def _repair(status: ScannerStatus, cause: str) -> ModelNote:
+def _repair(status: ScannerStatus, cause: str | None) -> ModelNote:
     model = "its English model" if status.id == "presidio" else "its model"
+    if cause == "unreadable":
+        places = _folders(status.id)
+        where = "the model's folder" if places is None else str(places[1])
+        return ModelNote(
+            _unreadable(status),
+            "The file may be undamaged.",
+            f"Give this account permission to read {where}, then run {command('doctor')} again.",
+        )
     wrong = (
         f"{model} is missing"
         if cause == "missing"
@@ -171,17 +180,33 @@ def _repair(status: ScannerStatus, cause: str) -> ModelNote:
     )
 
 
+def _unreadable(status: ScannerStatus) -> str:
+    """The scanner's own words for it, which its next scan reports too."""
+    words = (
+        presidio_model.MODEL_UNREADABLE if status.id == "presidio" else prompt_guard._UNREADABLE
+    )
+    return words.partition(";")[0] + "."
+
+
+def _still_running(note: ModelNote) -> ModelNote:
+    later = (
+        "The scanner works from memory for now. The next start cannot use the files on the disk."
+    )
+    return replace(
+        note,
+        summary=note.summary.replace(" is installed but ", " is running, but ", 1),
+        meaning=f"{later} {note.meaning}".strip(),
+        running=True,
+    )
+
+
 def _folders(scanner_id: str) -> tuple[Path, Path] | None:
     """The folder the scanner reads, and the one that holds all of that model's files."""
     if scanner_id == "prompt_guard":
         # On Linux and macOS the snapshot holds links into the repository folder.
         return Path(prompt_guard._snapshot_dir()), Path(prompt_guard.repository_directory())
-    try:
-        release = presidio_model.release_for(presidio_model.installed_spacy())
-        folder = None if release is None else presidio_model._destination(release)
-    except Exception:
-        return None
-    return None if folder is None else (folder, folder)
+    found = presidio_model.model_folder()
+    return None if found is None else (found[0], found[0])
 
 
 def _blocked(folder: Path) -> Path | None:

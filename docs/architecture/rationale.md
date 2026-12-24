@@ -668,17 +668,24 @@ unpacked tree, so an added file fails as well as a changed one; PromptGuard
 ships the digests of its five files and ignores only the repository's own
 documentation files that another tool may fetch beside them.
 
-A failure found after every file was read is remembered against a signature
-of the folder's entries (size, modification time and inode, links followed).
-While the signature is unchanged, a later load refuses again without hashing
-a gigabyte; once anything changes, as a repair does, the next load checks
-afresh. The failure is never latched for the life of the process, so a repair
-works without a restart. A read error is not remembered, because nothing
-proved the files wrong and access may return. The refusal reports cause
-`None`, which keeps the scanner registered so `fail_mode` decides the call,
-the same as a missing model. PromptGuard keeps that memory in its existing
-`_LOAD_ERROR` global rather than adding module state; Presidio keeps it on the
-instance beside its load error.
+A failure found after every file was read is remembered against a signature of
+the folder's entries (size, modification time, inode and mode, links followed).
+While the signature is unchanged, a later load refuses again without hashing a
+gigabyte; once anything changes, as a repair does, the next load checks afresh.
+The failure is never latched for the life of the process, so a repair works
+without a restart. A read error is not remembered, because nothing proved the
+files wrong and access may return. The refusal reports cause `None`, which keeps
+the scanner registered so `fail_mode` decides the call, the same as a missing
+model. PromptGuard keeps that memory in its existing `_LOAD_ERROR` global rather
+than adding module state; Presidio keeps it on the instance beside its load
+error.
+
+An unreadable model has its own text, the same in a report and in a scan, since
+preparing it again is not the repair. Two losses of access are not seen until
+the next load: one a Windows access list holds, and a lock another Windows
+process has on part of a file, since taking a signature opens nothing. Setup
+keeps the old folder until a replacement is verified, so a repair without a
+network loses nothing.
 
 This refines the earlier decision to cache ML scanner load failures
 (2026-05-24): a model fault is cached by the folder's signature rather than by
