@@ -15,11 +15,14 @@ from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
-from petasos.pipeline.findings import is_credential
+from petasos.guard.uploads import upload_finding
+from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.findings import apply_rules, is_credential
 
 if TYPE_CHECKING:
     import logging
 
+    from petasos.config.sections import RulesConfig
     from petasos.enforce.messages import ContentBlockPath
     from petasos.model import ScanFinding
 
@@ -49,6 +52,7 @@ def scan_fallback(
     is_dangerous: _Dangerous,
     session_id_for: Callable[[], str],
     scanner_for: Callable[[], Any],
+    rules: RulesConfig | None = None,
     run: _Run,
     logger: logging.Logger,
     emit: _Emit,
@@ -60,11 +64,12 @@ def scan_fallback(
     tool, as it does once the pipeline is up. A sending tool that only reads is
     stopped for what would leave through it and for nothing else.
 
-    ``is_dangerous`` is called outside the scan's own error boundary, so an
-    unclassifiable name propagates. A scan that raises, or a scan result that
-    carries an error and no blocking finding, is ``errored`` and returns no
-    block. A blocking finding returns ``blocked`` and has already been logged
-    and emitted.
+    The syntactic scanner runs with its own settings here. ``rules`` applies to
+    the upload rule, which can be turned off. ``is_dangerous`` is called outside
+    the scan's own error boundary, so an unclassifiable name propagates. A scan
+    that raises, or a scan result that carries an error and no blocking finding,
+    is ``errored`` and returns no block. A blocking finding returns ``blocked``
+    and has already been logged and emitted.
     """
     dangerous = is_dangerous(tool_name)
     credentials: tuple[ScanFinding, ...] = ()
@@ -86,11 +91,14 @@ def scan_fallback(
         if not rendered.text:
             return FallbackScan("clean", None)
         result = run(scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
-        credentials = tuple(f for f in result.findings if is_credential(f))
+        findings = result.findings
+        upload = upload_finding(canonicalize_tool_name(tool_name), args)
+        if upload is not None:
+            sent = (upload,)
+            findings += sent if rules is None else apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
+        credentials = tuple(f for f in findings if is_credential(f))
         found = tuple(
-            f
-            for f in result.findings
-            if not is_credential(f) and (dangerous or f.finding_type == "pii")
+            f for f in findings if not is_credential(f) and (dangerous or f.finding_type == "pii")
         )
         path: ContentBlockPath = "init"
         if not any(blocks(f.severity) for f in found):
