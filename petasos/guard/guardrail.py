@@ -399,12 +399,8 @@ def _path_change(
     above = _program(tool) in _TREE_TOOLS
     # A path in a helper's task is something it is told. What it does is judged itself.
     fields = params.items() if _program(tool) == "delegate_task" else _fields(params)
-    for key, value in fields:
-        if key not in _PATH_KEYS:
-            continue
-        for item in value if isinstance(value, (list, tuple)) else (value,):
-            if not isinstance(item, str):
-                continue
+    for held in _texts_in([value for key, value in fields if key in _PATH_KEYS]):
+        for item in (held,) if isinstance(held, str) else held:
             hit = _match_path(item, owned, env, cwd, above=above, wild=True, tree=above)
             if hit is not None:
                 return hit
@@ -466,12 +462,26 @@ def _command_texts(params: Mapping[str, object]) -> list[tuple[str | tuple[str, 
 
     Argument vectors keep each element as a word and have no plain-text exemption.
     """
-    texts: list[tuple[str | tuple[str, ...], bool]] = []
-    for key, value in _fields(params):
-        if key not in _COMMAND_KEYS:
-            continue
+    held = [value for key, value in _fields(params) if key in _COMMAND_KEYS]
+    return [(text, isinstance(text, str)) for text in dict.fromkeys(_texts_in(held))]
+
+
+def _texts_in(values: list[object]) -> list[str | tuple[str, ...]]:
+    """Every string in ``values``, at any depth. The words of one list stay together."""
+    found: list[str | tuple[str, ...]] = []
+    pending = [*values]
+    seen: set[int] = set()
+    for value in pending:
         if isinstance(value, str):
-            texts.append((value, True))
-        elif isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
-            texts.append((tuple(value), False))
-    return texts
+            found.append(value)
+        elif id(value) in seen:
+            continue
+        elif isinstance(value, Mapping):
+            pending += value.values()
+        elif isinstance(value, (list, tuple)):
+            if any(isinstance(item, str) for item in value):
+                words = (item for item in value if isinstance(item, (str, int, float)))
+                found.append(tuple(w if isinstance(w, str) else str(w) for w in words))
+            pending += (item for item in value if not isinstance(item, str))
+        seen.add(id(value))
+    return found

@@ -626,7 +626,8 @@ last name, however the path to it is spelled.
     call is read at every depth, but only `command`, `cmd`, `code`, `script` and
     `input` hold commands and only names such as `path` and `file_path` hold
     paths. So `{"steps": [{"command": "..."}]}` is read and
-    `{"steps": ["..."]}` is not. No tool that Hermes 1.1.0 ships runs a command
+    `{"steps": ["..."]}` is not. Under such a name every string counts, at any
+    depth: `{"command": {"text": "..."}}` is read too. No tool that Hermes 1.1.0 ships runs a command
     given that way. Its `tool_call` runs each inner call through the hook, and
     `manage_connections` shows the program it would start to a person first.
   - A command typed into a running process in pieces, over several calls. What
