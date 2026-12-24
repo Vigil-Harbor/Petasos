@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from tests.hermes_host.capture_round import run_browser
-from tests.hermes_host.client import sandbox_env
+from tests.hermes_host.client import invoke, sandbox_env
 from tests.hermes_host.dashboard_server import start, stop
-from tests.hermes_host.demo_home import choose, prepare, prepare_trial
+from tests.hermes_host.demo_home import DEMO_HARNESS, choose, prepare, prepare_trial
 from tests.hermes_host.marks import requires_hermes_sandbox
 
 if TYPE_CHECKING:
@@ -311,6 +311,45 @@ def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: 
     assert "It cannot see the cause" in unlisted
     for cause in ("switched off", "after this dashboard started", "failed to load"):
         assert cause in unlisted
+
+
+def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> None:
+    """Regression: a Coding agent's rule read "On", and a notice about reading opened Outbound."""
+    home = Path(prepare(petasos_wheel, "notices", populate=False)["home"])
+    drove = invoke(petasos_wheel, {"action": "notices"}, home=home, harness=DEMO_HARNESS)
+    assert drove["blocked"] is False
+    assert "may be a hidden instruction" in drove["read"]
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "notices", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert "Noticed, not stopped" in report["written"]
+    assert "Told the agent" in report["read"]
+    for seen in ("written", "read"):
+        rule = report[f"{seen}_rule"]
+        assert "Turned off for text the agent writes" in rule
+        assert "It stays on for text the agent reads" in rule
+        assert "Turn this rule off" not in rule
+    assert "direction=outbound" in report["written_try"]
+    assert "direction=inbound" in report["read_try"]
+
+
+def test_a_rule_names_the_job_it_follows_and_offers_only_what_works(petasos_wheel: Path) -> None:
+    """Regression: an unsaved Coding job was called General, and "Report it without blocking"
+    was offered for a rule whose severity no setting can lower."""
+    home = Path(prepare(petasos_wheel, "rule-owner", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "rule_owner", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert "more serious, and never less." in report["saved"]
+    assert "Report it without blocking" not in report["saved"]
+    assert "Coding" in report["staged"]
+    assert "General" not in report["staged"]
 
 
 def test_readme_loop_records_real_results_without_adding_activity(

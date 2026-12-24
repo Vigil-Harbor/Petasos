@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import re
 import sys
-from itertools import pairwise
+from fnmatch import fnmatchcase
+from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
@@ -16,9 +17,12 @@ from petasos.guard.paths import (
     _links_carried,
     _match_path,
     _names_made_link,
+    _note_born,
     _note_carried,
+    _note_gone,
     _note_link,
     _Owned,
+    _surely_folder,
     _Unreadable,
 )
 from petasos.guard.program import _code_names_path
@@ -26,7 +30,7 @@ from petasos.guard.shell_parse import _program, _strip_wrappers
 from petasos.guard.surface import GuardrailHit
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from petasos.guard.paths import _Links
 
@@ -111,7 +115,8 @@ _INTERPRETERS = frozenset(
         "sed",
     }
 )
-_GNU_COPIES = sys.platform in {"linux", "win32"}
+# Where ``cp`` is the GNU one.
+_GNU = frozenset({"linux", "win32"})
 _COPY_TARGETS = frozenset({"cp", "mv", "install", "ln"})
 # Their ``-p`` names the interpreter to use.
 _PYTHON_RUNNERS = frozenset({"pip", "pipx", "tox", "uv", "uvx", "virtualenv"})
@@ -196,8 +201,25 @@ _PS_WRITES = frozenset(
         "set-item",
     }
 )
-_SED_READS = frozenset({"-n", "-E", "-r", "-e", "--quiet", "--silent"})
-_SED_PICKS = re.compile(r"(?:[0-9$]+(?:,[0-9$]+)?|/[A-Za-z0-9 _.^$-]*/)?!?[pdq=]")
+# The forms of ``find`` that are known to only read (see ``_find_prints``). The
+# programs have no option that writes a file, so their options need no reading.
+_FIND_PLAIN = frozenset(
+    {"!", "(", ")", "-H", "-L", "-P", "-a", "-and", "-empty", "-not", "-o", "-or", "-print"}
+) | {"-print0", "-prune"}
+_FIND_VALUES = frozenset(
+    {"-iname", "-ipath", "-maxdepth", "-mindepth", "-mmin", "-mtime", "-name", "-newer", "-path"}
+) | {"-size", "-type"}
+_PRINTERS = frozenset(
+    {"basename", "cat", "dirname", "echo", "egrep", "fgrep", "grep", "head", "ls", "md5sum"}
+) | {"sha1sum", "sha256sum", "sha512sum", "stat", "tail", "wc"}
+_SED_FLAGS = re.compile(r"-[nEr]*e?|--quiet|--silent")
+_SED_PICKS = re.compile(r"(?:[0-9]+(?:,[0-9]+)?|/[A-Za-z0-9 _.-]*/)?!?[pdq=]")
+# Short options of ``cp -r`` and ``mv`` that do not change where a folder lands.
+_PLAIN_COPY = re.compile(r"-[Raprfivnu]+")
+_PLAIN_REMOVE = re.compile(r"-[rRfivdI]+")
+# Programs that take away what they name.
+_REMOVES = frozenset({"del", "erase", "rd", "remove-item", "ri", "rm", "rmdir", "unlink"})
+_MORE = re.compile(r"[*?\[{$`]")
 _NAME_END = re.compile(r"[=<>!~\[;@\s]")
 
 
@@ -225,7 +247,7 @@ def _mutation(
         return _dd_hit(argv, owned, env, cwd)
     if program in _COPIES or program == "mv":
         return _copy_hit(argv, owned, env, cwd, moves=program == "mv")
-    if _reads(program, argv):
+    if _reads(program, argv) or (owned.straight and _find_prints(argv)):
         return None
     words = _operands(argv)
     if program in _VERB_PROGRAMS:
@@ -237,22 +259,58 @@ def _mutation(
         hit = _match_path(landing, owned, env, cwd, above=True, hedge=False, tree=True)
         if hit is not None:
             return hit
+    if program in _REMOVES or program == "mkdir":
+        note = _note_born if program == "mkdir" else _note_gone
+        try:
+            for word in words:
+                note(owned, word, env, cwd)
+        except _Unreadable:
+            return GuardrailHit("settings", _UNREADABLE)
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
-        if program in {"rm", "unlink"}:
+        if owned.straight and _removes_plainly(argv, word):
             links = "removed"
         tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
         # Removing a link this call made leaves what it leads to alone.
         made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
-        hit = _match_path(word, owned, env, cwd, above=True, links=links, made=made, tree=tree)
+        unlinks = program in {"rm", "unlink"} and _plain_name(word)
+        hit = _match_path(
+            word,
+            owned,
+            env,
+            cwd,
+            above=True,
+            links=links,
+            made=made,
+            tree=tree,
+            unlinks=unlinks,
+        )
         if hit is not None:
             return hit
+    pair = _moved_into(program, argv)
+    if pair is not None:
+        return _note_links(argv, pair[1], [pair[0]], None, owned, env, cwd)
     if program in _INTERPRETERS:
         for word in argv[1:]:
             hit = _code_names_path(word, owned, env, cwd)
             if hit is not None:
                 return hit
     return None
+
+
+def _plain_name(word: str) -> bool:
+    """A path with no wildcard, brace, variable or slash at its end that could name more."""
+    return not word.endswith(("/", "\\", ".")) and not _MORE.search(word)
+
+
+def _removes_plainly(argv: tuple[str, ...], word: str) -> bool:
+    """``rm`` or ``unlink`` in a form read whole, and ``word`` one plain name in it."""
+    flags = [other for other in argv[1:] if other.startswith("-")]
+    return (
+        argv[0] in {"rm", "unlink"}
+        and _plain_name(word)
+        and all(_PLAIN_REMOVE.fullmatch(flag) for flag in flags)
+    )
 
 
 def _takes_whole(program: str, argv: tuple[str, ...]) -> bool:
@@ -292,9 +350,18 @@ def _left_in_place(program: str, argv: tuple[str, ...]) -> tuple[frozenset[str],
         )
         named = [after for word, after in pairs if not word.startswith("--ref")]
         return frozenset(models.difference(named)), None
-    start = 2 if program == "gio" and argv[1].lower() == "move" else 1
-    if program not in {"mi", "move", "move-item"} and start == 1:
+    pair = _moved_into(program, argv)
+    if pair is None:
         return frozenset(), None
+    source, folder = pair
+    return frozenset({folder}), os.path.join(folder, os.path.basename(source.rstrip("/\\")))
+
+
+def _moved_into(program: str, argv: tuple[str, ...]) -> tuple[str, str] | None:
+    """The source and folder of a move by PowerShell, cmd or ``gio``, in the forms read whole."""
+    start = 2 if program == "gio" and argv[1:2] and argv[1].lower() == "move" else 1
+    if program not in {"mi", "move", "move-item"} and start == 1:
+        return None
     words = [word for word in argv[start:] if word.lower() not in _MOVE_SWITCHES]
     names = [word.lower() for word in words]
     if len(words) == 4 and names[0] in _MOVE_SOURCES and names[2] == "-destination":
@@ -302,9 +369,8 @@ def _left_in_place(program: str, argv: tuple[str, ...]) -> tuple[frozenset[str],
     elif len(words) == 3 and names[1] == "-destination":
         words = [words[0], words[2]]
     if len(words) != 2 or words[0] == words[1] or any(word.startswith("-") for word in words):
-        return frozenset(), None
-    source, folder = words
-    return frozenset({folder}), os.path.join(folder, os.path.basename(source.rstrip("/\\")))
+        return None
+    return words[0], words[1]
 
 
 def _above_home(word: str, env: Mapping[str, str], cwd: str) -> bool:
@@ -369,19 +435,59 @@ def _find_reads(argv: tuple[str, ...]) -> frozenset[str]:
         if not ended or not command:
             return frozenset()
         started = _program(command[0])
-        prints = started in _TEXT_ONLY or _reads(started, command) or _sed_prints(command)
-        if not prints:
+        if started not in _TEXT_ONLY and not _reads(started, command):
             return frozenset()
     written = {after for word, after in pairwise(argv) if word in _FIND_FILES}
     return frozenset(argv) - written
 
 
+def _find_prints(argv: tuple[str, ...]) -> bool:
+    """Whether ``argv`` is a ``find`` that only prints, with every word of it known.
+
+    Each command it starts is one of ``_PRINTERS`` or a ``sed`` that picks
+    lines. A word the shell could turn into others says no, and so does any
+    option not listed here: the paths are then judged as for any program.
+    """
+    if argv[0] != "find":
+        return False
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        index += 1
+        if word in _FIND_STARTS:
+            start = index
+            while index < len(argv) and argv[index] != ";" and argv[index - 1] != "{}":
+                index += 1
+            command = argv[start:index]
+            if argv[index : index + 1] not in {(";",), ("+",)} or not _prints(command):
+                return False
+            index += 1
+        elif word in _FIND_VALUES:
+            value = argv[index] if index < len(argv) else "$"
+            index += 1
+            if not {"$", "`", "{"}.isdisjoint(value):
+                return False
+            # Without quotes the shell may put the name of a file here.
+            if any(fnmatchcase(option, value) for option in _FIND_WRITES):
+                return False
+        elif word not in _FIND_PLAIN and (word.startswith("-") or _MORE.search(word)):
+            return False
+    return True
+
+
+def _prints(command: tuple[str, ...]) -> bool:
+    if not command or any(_MORE.search(word) for word in command if word != "{}"):
+        return False
+    return command[0] in _PRINTERS or _sed_prints(command)
+
+
 def _sed_prints(argv: tuple[str, ...]) -> bool:
     """``sed`` with one script that only picks lines to print, by number or plain text."""
-    if _program(argv[0]) != "sed":
-        return False
-    words = [word for word in argv[1:] if word not in _SED_READS]
-    return bool(words) and _SED_PICKS.fullmatch(words[0]) is not None and words[1:] == ["{}"]
+    words = list(argv[1:])
+    while words and _SED_FLAGS.fullmatch(words[0]):
+        words.pop(0)
+    picks = len(words) == 2 and _SED_PICKS.fullmatch(words[0]) is not None
+    return argv[0] == "sed" and picks and words[1] == "{}"
 
 
 def _written_as_path(word: str) -> bool:
@@ -404,14 +510,16 @@ def _reads(program: str, argv: tuple[str, ...]) -> bool:
         return False
     if program in {"jq", "yq"} and _in_place(argv):
         return False
-    if program != "find" or _FIND_WRITES.isdisjoint(argv):
-        return True
-    return _FIND_FILES.isdisjoint(argv) and bool(_find_reads(argv))
+    writing = program == "find" and any(word in _FIND_WRITES for word in argv[1:])
+    return not writing
 
 
 def _in_place(argv: tuple[str, ...]) -> bool:
     for word in argv[1:]:
         if word in _IN_PLACE or word.startswith("--in-place=") or word.startswith("--inplace="):
+            return True
+        # Short options can be written together (``yq -Pi``).
+        if word.startswith("-") and not word.startswith("--") and "i" in word:
             return True
     return False
 
@@ -454,17 +562,20 @@ def _copy_hit(
         # ``ln file`` puts the link in the working directory.
         sources, destination = [destination], "./"
     # What this takes away from where it stands, or gives a second name.
-    doubled = sources if moves or removes_source or linking == "hard" else []
+    doubled: Iterable[str] = sources if moves or removes_source or linking == "hard" else []
     if moves and destination is not None and (not sources or _swaps(argv, destination)):
         doubled = [*sources, destination]
     if _program(argv[0]) == "rsync" and not _dry_run(argv):
         # Files that match one there are linked to it, not copied.
         # A relative folder is read from the destination, which may not be there
-        # yet, so the working directory's reading is kept too.
+        # yet, so the working directory's reading is kept too. An option's value
+        # can stand last, so each word that may be the destination is tried.
         pairs = zip(argv, (*argv[1:], ""), strict=True)
         models = [after for word, after in pairs if word == "--link-dest"]
         models += [word.partition("=")[2] for word in argv if word.startswith("--link-dest=")]
-        doubled += [*models, *(os.path.join(destination or "", model) for model in models)]
+        models, places = list(dict.fromkeys(models)), dict.fromkeys((*sources, destination or ""))
+        beneath = (os.path.join(place, model) for model in models for place in places)
+        doubled = chain(doubled, models, beneath)
     for source in doubled:
         hit = _match_path(source, owned, env, cwd, above=True, tree=True)
         if hit is not None:
@@ -476,7 +587,7 @@ def _copy_hit(
     made = argv not in owned.makers
     replaces = _replaces_link(argv)
     links: _Links = "replaced" if replaces else "entered"
-    hit = _match_path(destination, owned, env, cwd, links=links, wild=True, made=made)
+    hit = _match_path(destination, owned, env, cwd, links=links, wild=True, made=made, reader=argv)
     if hit is not None:
         return hit
     # ``rsync --delete`` removes what the source does not have.
@@ -486,9 +597,12 @@ def _copy_hit(
         and not _dry_run(argv)
     )
     for source in sources:
-        landed = os.path.join(destination, _name_there(argv, source))
+        name = os.path.basename(source)
+        if not name and _keeps_name(argv, destination, source, owned, env, cwd):
+            name = os.path.basename(_unslashed(source))
+        landed = os.path.join(destination, name)
         hit = _match_path(
-            landed, owned, env, cwd, above=True, hedge=False, made=made, tree=mirrors
+            landed, owned, env, cwd, above=True, hedge=False, made=made, tree=mirrors, reader=argv
         )
         if hit is not None:
             return hit
@@ -497,14 +611,33 @@ def _copy_hit(
     return None
 
 
-def _name_there(argv: tuple[str, ...], source: str) -> str:
-    """The name ``source`` takes in the folder it is put in. Empty when its contents go there.
+def _keeps_name(
+    argv: tuple[str, ...],
+    destination: str,
+    source: str,
+    owned: _Owned,
+    env: Mapping[str, str],
+    cwd: str,
+) -> bool:
+    """Whether ``source``, written with a slash at its end, lands under its own name.
 
-    ``cp -r notes/ x`` makes ``x/notes``, except with the ``cp`` of BSD and
-    macOS, which copies what ``notes`` holds, as ``rsync`` does everywhere.
+    ``cp -r notes/ x`` makes ``x/notes`` when ``x`` is a folder. The ``cp`` of
+    BSD and macOS copies what ``notes`` holds instead, as ``-T`` and ``rsync``
+    do. Anything but the plain form of ``cp`` or ``mv`` says no.
     """
-    named = _program(argv[0]) == "mv" or (_program(argv[0]) == "cp" and _GNU_COPIES)
-    return os.path.basename(source.rstrip("/") if named else source)
+    if not owned.straight or argv[0] not in {"cp", "mv"} or sys.platform not in _GNU:
+        return False
+    flags = [word for word in argv[1:] if word.startswith("-")]
+    return (
+        all(_PLAIN_COPY.fullmatch(flag) for flag in flags)
+        and _plain_name(_unslashed(source))
+        and not _MORE.search(destination)
+        and _surely_folder(owned, destination, env, cwd)
+    )
+
+
+def _unslashed(source: str) -> str:
+    return source.rstrip("/\\" if sys.platform == "win32" else "/")
 
 
 def _swaps(argv: tuple[str, ...], destination: str) -> bool:
@@ -523,7 +656,11 @@ def _note_links(
 ) -> GuardrailHit | None:
     """Keep the links to protected paths that this copy, move or ``ln`` leaves behind."""
     try:
-        enters = destination.endswith("/") or _is_folder(destination, env, cwd)
+        # A folder the call itself makes does not settle it: a loop may run the
+        # ``mkdir`` later.
+        there = _is_folder(destination, env, cwd)
+        there = there and _surely_folder(owned, destination, env, cwd)
+        enters = destination.endswith("/") or there
         for source in sources:
             # Text alone does not say whether a missing destination is a folder.
             spots = [] if enters and not _replaces_link(argv) else [destination]
@@ -536,11 +673,78 @@ def _note_links(
                 for spot in spots:
                     if not _note_link(owned, spot + beneath, target, env, cwd, maker=argv):
                         return GuardrailHit("settings", _UNREADABLE)
-            if linking != "symbolic":
-                _note_carried(owned, destination, source, env, cwd, maker=argv)
+            if _takes_links(argv, linking):
+                within, itself = _lands(argv, destination, source, len(sources), owned, env, cwd)
+                _note_carried(
+                    owned,
+                    destination,
+                    source,
+                    env,
+                    cwd,
+                    within=within,
+                    itself=itself,
+                    maker=argv,
+                )
+        if linking is None:
+            for source in sources:
+                _note_gone(owned, source, env, cwd)
     except _Unreadable:
         return GuardrailHit("settings", _UNREADABLE)
     return None
+
+
+def _takes_links(argv: tuple[str, ...], linking: str | None) -> bool:
+    """Whether a copy or move takes the links inside a folder along as links.
+
+    The last option decides: ``cp -aL`` writes what they lead to, ``cp -La``
+    keeps them. A dry run of ``rsync`` takes nothing.
+    """
+    program = _program(argv[0])
+    if program == "rsync":
+        copies = "L" in _short_letters(argv) or "--copy-links" in argv
+        return linking == "kept" and not copies and not _dry_run(argv)
+    if program != "cp" or linking != "kept":
+        return linking != "symbolic"
+    kept = True
+    for word in argv[1:]:
+        if word == "--":
+            break
+        if word.startswith("--"):
+            if word.startswith("--deref"):
+                kept = False
+            elif word.startswith(("--a", "--no-d")):
+                kept = True
+        elif word.startswith("-"):
+            for letter in word[1:]:
+                if letter in "St":
+                    break
+                kept = letter != "L" if letter in "LPad" else kept
+    return kept
+
+
+def _lands(
+    argv: tuple[str, ...],
+    destination: str,
+    source: str,
+    count: int,
+    owned: _Owned,
+    env: Mapping[str, str],
+    cwd: str,
+) -> tuple[bool, bool]:
+    """Whether ``source`` lands in ``destination`` under its name, and whether as it.
+
+    Both when neither the text nor the disk settles it.
+    """
+    slash = source.endswith(("/", "\\"))
+    contents = os.path.basename(source.rstrip("/\\")) in {"", ".", ".."}
+    if _program(argv[0]) == "rsync":
+        return not (slash or contents), slash or contents
+    if contents or _replaces_link(argv):
+        return False, True
+    if count > 1 or _surely_folder(owned, destination, env, cwd):
+        # The ``cp`` of BSD and macOS copies what a source with a slash holds.
+        return True, slash and _program(argv[0]) == "cp" and sys.platform not in _GNU
+    return True, True
 
 
 def _linking(argv: tuple[str, ...]) -> str | None:

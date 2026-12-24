@@ -31,7 +31,7 @@ import logging
 import os
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE
@@ -99,6 +99,8 @@ _WRITE_TOOLS = frozenset(
 _OUT_OF_ORDER = re.compile(
     r"\b(?:for|while|until|select|function|trap)\b|\(\s*\)|(?<![&>])&(?![&>])"
 )
+# What fills in words or commands that are not in the text.
+_FILLED_IN = re.compile(r"`|\$\(|[<>]\(|\b(?:alias|eval|parallel|source|xargs)\b")
 # Tools that remove or move a whole directory, so a directory that holds a
 # protected path counts.
 _TREE_TOOLS = frozenset({"chmod", "delete_file", "move_file"})
@@ -171,9 +173,11 @@ def recognize(
     env = os.environ if environ is None else environ
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
+    owned = replace(owned, straight=_runs_straight(params))
     hit = _first_change(tool, params, owned, host, env, work)
-    if hit is None and owned.makers and _runs_out_of_order(params):
-        # A command written before a link was made may run after it.
+    moved = owned.makers or owned.others or owned.carried or owned.carried_wild
+    if hit is None and moved and _runs_out_of_order(params):
+        # A command written before a link was made or moved may run after it.
         hit = _first_change(tool, params, owned, host, env, work)
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
@@ -183,6 +187,14 @@ def recognize(
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
     return hit
+
+
+def _runs_straight(params: Mapping[str, object]) -> bool:
+    """Whether every command in the call runs once, in order, as it is written."""
+    return not _runs_out_of_order(params) and not any(
+        _FILLED_IN.search(text if isinstance(text, str) else " ".join(text))
+        for text, _written in _command_texts(params)
+    )
 
 
 def _runs_out_of_order(params: Mapping[str, object]) -> bool:

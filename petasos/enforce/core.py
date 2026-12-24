@@ -11,16 +11,20 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.sections import PetasosConfig
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.book import Book
+from petasos.enforce.decisions import is_egress_sink
 from petasos.enforce.engine import (
     Engine,
+    _names,
     apply_snapshot,
     build_engine,
+    link_helper,
     syntactic_scanner,
     validate_snapshot,
 )
@@ -53,6 +57,7 @@ logger = logging.getLogger("petasos.enforce")
 
 _UNSET = object()
 _DEFAULT_FAIL = "degraded"
+_MAX_EARLY_LINKS = 10_000
 
 
 class Phase(Enum):
@@ -105,6 +110,9 @@ class Core:
         self.phase = Phase.STARTING
         self.init_error: str | None = None
         self.engine: Engine | None = None
+        # Helpers that started, or stopped (no parent), before there was an engine.
+        self._early_links: deque[tuple[str, str | None]] = deque(maxlen=_MAX_EARLY_LINKS)
+        self._links_lock = threading.Lock()
         self.armed = True
         self._applied_armed = True
         self.fail_mode = _DEFAULT_FAIL
@@ -268,6 +276,14 @@ class Core:
         ):
             self._rejection = detail
 
+    def is_sending(self, tool_name: str) -> bool:
+        """True for a tool that sends data out, before the pipeline exists too."""
+        if self.engine is not None:
+            return is_egress_sink(tool_name, self.engine.egress)
+        snap = self._pending
+        config = snap.config if snap is not None else None
+        return is_egress_sink(tool_name, _names((config or PetasosConfig()).egress.sink_tools))
+
     def fallback_scanner(self) -> Scanner:
         """The syntactic scanner used before the pipeline exists."""
         with self._fallback_lock:
@@ -333,7 +349,11 @@ class Core:
                 origin=snap.origin if snap is not None and snap.error is None else None,
                 check_failures=self.check_failures,
             )
-            self.engine = engine
+            with self._links_lock:
+                for child, parent in self._early_links:
+                    link_helper(engine, child, parent)
+                self._early_links.clear()
+                self.engine = engine
             self.fail_mode = engine.fail_mode()
             self.phase = Phase.READY
         except Exception as exc:
@@ -346,6 +366,15 @@ class Core:
         finally:
             if owns_build:
                 self._init_done.set()
+
+    def link_helper(self, child: str, parent: str | None) -> None:
+        """Link ``child`` to ``parent``, or end its link. Held until there is an engine."""
+        with self._links_lock:
+            if self.engine is None:
+                self._early_links.append((child, parent))
+                return
+            engine = self.engine
+        link_helper(engine, child, parent)
 
     def _observe(self, *, announce: bool) -> None:
         if self._closed:

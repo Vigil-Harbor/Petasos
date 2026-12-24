@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from petasos.config.floors import INJECTION_FAMILY, INJECTION_PREFIX
 from petasos.model import (
     ScanCoverage,
     ScanFinding,
@@ -15,12 +16,12 @@ from petasos.model import (
     at_least,
     severity_rank,
 )
-from petasos.scanners.minimal.taxonomy import _ALL_INJECTION_IDS, _STRUCTURAL_RULE_IDS
+from petasos.scanners.minimal.taxonomy import _STRUCTURAL_RULE_IDS
 
 _logger = logging.getLogger("petasos.pipeline")
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from petasos.config.sections import RulesConfig
     from petasos.model import Direction, FloorScope
@@ -76,10 +77,53 @@ def _is_floor_rule(
         return True
     if rule_id.startswith(_SELFMOD_RULE_PREFIX):
         return True
-    if rule_id in _ALL_INJECTION_IDS:
+    if rule_id.startswith(INJECTION_PREFIX):
         # See docs/architecture/rationale.md, "Finding suppression floors".
         return not (scope == "inbound" and direction == "outbound")
     return False
+
+
+def is_credential(finding: ScanFinding) -> bool:
+    """True for something that looks like a key, token or password, at any severity."""
+    return finding.finding_type == "credential"
+
+
+def is_notice(finding: ScanFinding) -> bool:
+    """True for a credential, or a hidden-instruction finding of low or info severity.
+
+    It is recorded, told to the agent when it reads one, and adds no risk. See
+    docs/architecture/rationale.md, "Findings that are only a notice".
+    """
+    return (
+        is_credential(finding)
+        or finding.rule_id.startswith(INJECTION_PREFIX)
+        and finding.severity
+        in (
+            Severity.LOW,
+            Severity.INFO,
+        )
+    )
+
+
+def risk_rule_ids(findings: Sequence[ScanFinding]) -> list[str]:
+    """The rules of ``findings`` that count toward the conversation's risk.
+
+    A notice adds none by itself. Beside a serious finding every match counts,
+    because a capped step is all or nothing and the serious one may be too light alone.
+    A credential never counts, however serious its rule says it is.
+    """
+    risky = [f for f in findings if not is_credential(f)]
+    serious = any(at_least(f.severity, Severity.HIGH) for f in risky)
+    return [f.rule_id for f in risky if serious or not is_notice(f)]
+
+
+def is_turned_off(
+    rule_id: str, suppress: Collection[str], direction: Direction, scope: FloorScope
+) -> bool:
+    listed = rule_id in suppress or (
+        INJECTION_FAMILY in suppress and rule_id.startswith(INJECTION_PREFIX)
+    )
+    return listed and not _is_floor_rule(rule_id, direction, scope)
 
 
 def _suppress_scanner_findings(
@@ -100,11 +144,7 @@ def _suppress_scanner_findings(
     out: list[ScanResult] = []
     for r in results:
         kept = tuple(
-            f
-            for f in r.findings
-            if not (
-                f.rule_id in suppress_rules and not _is_floor_rule(f.rule_id, direction, scope)
-            )
+            f for f in r.findings if not is_turned_off(f.rule_id, suppress_rules, direction, scope)
         )
         if len(kept) != len(r.findings):
             dropped = sorted({f.rule_id for f in r.findings} - {f.rule_id for f in kept})
@@ -122,9 +162,7 @@ def suppressed_matches(
     found: dict[SuppressedMatch, None] = {}
     for finding in (f for r in results for f in r.findings):
         rule_id = finding.rule_id
-        if rule_id in rules.suppress and not _is_floor_rule(
-            rule_id, direction, rules.injection_floor_scope
-        ):
+        if is_turned_off(rule_id, rules.suppress, direction, rules.injection_floor_scope):
             found[SuppressedMatch(rule_id, "rules.suppress")] = None
         elif rules.confidence_floor > 0.0 and finding.confidence < rules.confidence_floor:
             found[SuppressedMatch(rule_id, "rules.confidence_floor")] = None
@@ -135,8 +173,26 @@ _STANDALONE_TIER3_CRITICAL_COUNT = 3
 
 
 def _standalone_tier3_check(findings: tuple[ScanFinding, ...]) -> bool:
-    critical_count = sum(1 for f in findings if f.severity == Severity.CRITICAL)
+    critical_count = sum(
+        1 for f in findings if f.severity == Severity.CRITICAL and not is_credential(f)
+    )
     return critical_count >= _STANDALONE_TIER3_CRITICAL_COUNT
+
+
+def _one_per_place(credentials: list[ScanFinding]) -> list[ScanFinding]:
+    """The strongest of the credential findings that overlap, in text order."""
+    kept: list[ScanFinding] = []
+    end = -1
+    for f in sorted(credentials, key=lambda f: f.position.start if f.position else -1):
+        if f.position is None or not kept or f.position.start >= end:
+            kept.append(f)
+        elif (severity_rank(f.severity), f.confidence) > (
+            severity_rank(kept[-1].severity),
+            kept[-1].confidence,
+        ):
+            kept[-1] = f
+        end = max(end, f.position.end if f.position else -1)
+    return list(dict.fromkeys(kept))
 
 
 def merge_findings(
@@ -153,10 +209,14 @@ def merge_findings(
     if not all_findings:
         return ()
 
+    # Kept beside whatever else they overlap. A command that carries a key is both.
+    credentials = _one_per_place([f for f in all_findings if is_credential(f)])
     originals: dict[tuple[str, int | None, int | None], ScanFinding] = {}
     positioned: list[ScanFinding] = []
     unpositioned: list[ScanFinding] = []
     for f in all_findings:
+        if is_credential(f):
+            continue
         if f.scanner_name == "semgrep" and f.position_basis == "original":
             originals.setdefault(
                 (
@@ -172,7 +232,7 @@ def merge_findings(
             unpositioned.append(f)
 
     if not positioned:
-        return tuple(unpositioned) + tuple(originals.values())
+        return (*unpositioned, *originals.values(), *credentials)
 
     positioned.sort(key=lambda f: f.position.start)  # type: ignore[union-attr]
 
@@ -205,7 +265,7 @@ def merge_findings(
             current = nxt
 
     surviving.append(current)
-    return tuple(surviving) + tuple(unpositioned) + tuple(originals.values())
+    return (*surviving, *unpositioned, *originals.values(), *credentials)
 
 
 def _compute_safe(

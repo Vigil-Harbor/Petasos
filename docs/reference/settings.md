@@ -251,7 +251,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `rules.suppress` — Rules turned off
 
-Rules that are ignored completely: they do not block, are not recorded, and do not raise the risk score. One rule id per line. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
+Rules that do not block, are not recorded, and do not raise the risk score. One rule id per line. A hidden-instruction rule turned off here is still noted in Activity, and to the agent where its result allows, when it matches text the agent sends out; petasos.syntactic.injection.* names all of them. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -259,7 +259,7 @@ Rules that are ignored completely: they do not block, are not recorded, and do n
 
 ### `rules.severity_overrides` — Rules with a different severity
 
-Make a rule count as more or less serious. Low and info findings are reported without blocking.
+Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding. A key or token never adds risk, and a tool that sends data out may not carry one whatever severity its rule has.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -269,7 +269,7 @@ Entry labels: Rule id; Severity.
 
 ### `rules.confidence_floor` — Ignore weak matches below
 
-Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored. 0 keeps everything.
+Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored, also when a key or personal details would leave. 0 keeps everything.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -496,7 +496,7 @@ How many helper-to-parent links Petasos remembers at once.
 
 ### `tools.lineage.edge_ttl_seconds` — Link lifetime (seconds)
 
-How long a helper's link to the conversation that launched it is kept.
+How long a helper takes on the risk of the conversation that launched it. If that conversation is stopped, the helper is stopped too, however old the link is.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -561,7 +561,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `egress.sink_tools` — Tools that send data out
 
-Tools that send content off the machine, such as email or a web request. One per line.
+Tools that send content off the machine, such as email or a web request. One per line. A call to one is stopped when a check finds what looks like a key, token or password in it, or a personal detail rated high or critical, such as an email address, phone number, card number or ID number. A name, place or date is rated medium and does not stop it. In a call to any other tool a key is only recorded in Activity. That includes a key in an address given to a browser or web tool, unless you add that tool here.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

@@ -50,7 +50,7 @@ from petasos.model import (
 )
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
-from petasos.pipeline.findings import _is_floor_rule
+from petasos.pipeline.findings import _is_floor_rule, is_credential, is_turned_off, risk_rule_ids
 from petasos.scanners.registry import (
     REGISTRY,
     BuildContext,
@@ -527,8 +527,11 @@ async def _text(
         message = _OUTCOMES["none"]["sentence"]
     elif inbound and flagged:
         decision = "flag"
-        top = worst(flagged)
-        message = format_result_notice("findings", _ANY_TOOL, top, len(flagged))
+        serious = tuple(item for item in flagged if not is_credential(item))
+        top = worst(serious or flagged)
+        message = format_result_notice(
+            "findings" if serious else "credential", _ANY_TOOL, top, len(serious or flagged)
+        )
     elif not inbound and unsafe:
         decision = "block"
         message = format_content_block("non_pii_param", _ANY_TOOL, blocking or findings)
@@ -546,6 +549,11 @@ async def _text(
         redactor,
         subject="text_out" if way == "outbound" else "text_in",
     )
+    if decision == "flag" and all(is_credential(item) for item in flagged):
+        body["outcome"]["sentence"] = (
+            "The agent would get this text with a notice above it that asks it not to repeat "
+            "the key. It adds nothing to the conversation's risk score."
+        )
     body["checks_incomplete"] = _errored(result)
     body["turned_off"] = await _turned_off(resolved, text, way or resolved.config.direction)
     body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))
@@ -562,9 +570,7 @@ async def _text(
         try:
             # Weight cap only. This guard is not asked to recognise a tool call.
             guard = ToolCallGuard(pipeline, tracker, resolved.config, protected_paths=lambda: ())
-            tracker.update(
-                _SESSION, [f.rule_id for f in findings], weight_cap=guard.scan_weight_cap
-            )
+            tracker.update(_SESSION, risk_rule_ids(findings), weight_cap=guard.scan_weight_cap)
         except ValueError:
             # Guard-only validation must not discard an already completed text check.
             risk_unavailable = True
@@ -652,8 +658,6 @@ async def _tool(
             else:
                 decision = "approve"
                 message = "A person must approve this guardrail change before it runs."
-        elif not is_dangerous(tool, read_only):
-            decision = "allow"
         else:
             sinks = _names(config.egress.sink_tools)
             namespaces = _names(config.egress.taint_namespaces)
@@ -682,6 +686,7 @@ async def _tool(
                 command_checker=command_checker,
                 command_prompt_name="Hermes",
                 command_guardian_name=GUARDIAN_NAME,
+                dangerous=is_dangerous(tool, read_only),
             )
             deferred = next(
                 (event for event in events if event.get("event_type") == "deferred"), None
@@ -744,8 +749,7 @@ async def _turned_off(resolved: Any, text: str, direction: Direction) -> dict[st
     seen = {
         item.rule_id: item.message
         for item in scan.findings
-        if item.rule_id in rules.suppress
-        and not _is_floor_rule(item.rule_id, direction, rules.injection_floor_scope)
+        if is_turned_off(item.rule_id, rules.suppress, direction, rules.injection_floor_scope)
     }
     names = sorted(seen)
     if not names:

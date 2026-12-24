@@ -16,6 +16,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any, cast
 
+from petasos.config.floors import INJECTION_PREFIX
 from petasos.enforce.approvals import command_excerpt, degraded_pending_key
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import (
@@ -37,14 +38,22 @@ from petasos.enforce.guardrail import (
     refused_message,
     ruling_for,
 )
-from petasos.enforce.messages import format_block_message, format_content_block
+from petasos.enforce.messages import (
+    format_block_message,
+    format_call_notice,
+    format_content_block,
+    shorten_rule_id,
+)
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.findings import is_credential, is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
 
@@ -182,7 +191,96 @@ def _noting_unchecked(
     return decision
 
 
-def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
+def _notice_key(call: ToolCall, session_id: str) -> tuple[str, str]:
+    # Without the host's call id, the next result of the same tool in the
+    # conversation is the best match there is.
+    who = _latch_key(call, session_id) or ""
+    return who, call.tool_call_id or f"tool:{canonicalize_tool_name(call.tool)}"
+
+
+def _note_own_text(
+    core: Core, call: ToolCall, session_id: str, result: Any, decision: Decision
+) -> None:
+    """Record hidden-instruction text, or a credential, that did not stop the call.
+
+    A credential is only recorded: a command that uses a key is ordinary work.
+    For hidden instructions the agent may be told with the call's own result: see
+    :func:`add_call_notice`.
+    Text a read-only tool was given is a query, not something the agent wrote.
+    """
+    if isinstance(decision, Block):
+        core.book.set_noticed(_notice_key(call, session_id), False)
+        return
+    # A read-only tool can be the one that sends the key off, in a search for it.
+    keys = [f.rule_id for f in result.findings if is_credential(f)]
+    _note_keys(core, call, session_id, keys, decision)
+    rules: list[str] = []
+    if not _read_only(call.tool):
+        rules = [
+            match.rule_id
+            for match in getattr(result, "suppressed", ())
+            if match.setting == "rules.suppress" and match.rule_id.startswith(INJECTION_PREFIX)
+        ]
+        rules += [f.rule_id for f in result.findings if is_notice(f) and not is_credential(f)]
+    core.book.set_noticed(_notice_key(call, session_id), bool(rules))
+    if rules:
+        _emit_noticed(core, call, session_id, "hidden-instruction wording", rules)
+
+
+def _note_keys(
+    core: Core, call: ToolCall, session_id: str, rules: Sequence[str], decision: Decision
+) -> None:
+    if rules and not isinstance(decision, Block):
+        _emit_noticed(core, call, session_id, "what looks like a key, token or password", rules)
+
+
+def _emit_noticed(
+    core: Core, call: ToolCall, session_id: str, what: str, rules: Sequence[str]
+) -> None:
+    names = ", ".join(shorten_rule_id(rule) for rule in rules)
+    core.emit(
+        session_id=session_id,
+        tool=call.tool,
+        event_type="noticed_in_call",
+        rule_id=rules[0],
+        reason=f"{what} in the arguments, not stopped: {names}",
+        tool_call_id=call.tool_call_id,
+        turn_id=call.turn_id,
+    )
+
+
+# A host reads these results itself to learn whether the change landed, and keeps
+# one plugin's version of a result. See docs/architecture/rationale.md,
+# "Findings that are only a notice".
+_SAVES_TEXT = frozenset(
+    canon
+    for canon in (canonicalize_tool_name(name) for name in ("write_file", "patch", "skill_manage"))
+    if canon
+)
+
+
+def add_call_notice(
+    core: Core, call: ToolCall, result: object, annotated: str | None
+) -> str | None:
+    """Put the notice a call left behind in front of its result, once.
+
+    ``annotated`` is the result as the result scan leaves it, or ``None`` for
+    unchanged. A result that is not text cannot carry the notice. The result of
+    a tool that saves the agent's text gets it only when Petasos changes that
+    result anyway; the record is written either way.
+    """
+    session_id = core.book.session_id(call.session, call.agent)
+    if not core.book.take_noticed(_notice_key(call, session_id)):
+        return annotated
+    if not core.armed or not isinstance(result, str):
+        return annotated
+    if annotated is None and canonicalize_tool_name(call.tool) in _SAVES_TEXT:
+        return None
+    text = result if annotated is None else annotated
+    return f"{format_call_notice(call.tool)}\n\n{text}"
+
+
+def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[str, ...]]:
     def run(coro: Any) -> Any:
         return core.run(coro)
 
@@ -191,6 +289,7 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
             call.tool,
             call.args,
             is_dangerous=_dangerous,
+            is_sending=core.is_sending,
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
             run=run,
@@ -199,8 +298,8 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
         )
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
-        return None, None
-    return scanned.block, scanned.outcome
+        return None, None, ()
+    return scanned.block, scanned.outcome, scanned.credentials
 
 
 def _fallback(
@@ -357,7 +456,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     event_type="init_failed",
                     reason=_FAILED_PREFIX + detail,
                 )
-            block, outcome = _scan(core, call)
+            block, outcome, keys = _scan(core, call)
             decision = _guardrail_or_fallback(
                 core,
                 call,
@@ -372,6 +471,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     block_reason=_FAILED_BLOCK,
                 ),
             )
+            _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
             )
@@ -385,7 +485,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 event_type="cold_start_degraded",
                 reason=reason,
             )
-        block, outcome = _scan(core, call)
+        block, outcome, keys = _scan(core, call)
         if block is not None or outcome != "clean" or core.phase is not Phase.READY:
             decision = _guardrail_or_fallback(
                 core,
@@ -401,6 +501,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     block_reason=_COLD_BLOCK,
                 ),
             )
+            _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why="scanners not up"
             )
@@ -450,6 +551,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
         # A person who is asked about one call has a record of that.
         if isinstance(decision, Allow) and getattr(result, "param_scan_incomplete", False) is True:
             _note_partly_checked(core, call, session_id)
+        _note_own_text(core, call, session_id, result, decision)
         return decision
     except Exception:
         held = _held_finding(core, call, result) if core.fail_mode == "open" else None
@@ -494,15 +596,20 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
         return Block(format_block_message(result, call.tool))
     if result.guardrail_kind:
         return Block(refused_message(call.tool))
-    if not dangerous:
+    engine = core.engine
+    listed = engine is not None and is_egress_sink(call.tool, engine.egress)
+    if not dangerous and not listed:
         return None
-    blocking = [f for f in result.findings if blocks(f.severity)]
+    blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
     other = tuple(f for f in blocking if f.finding_type != "pii")
-    if other:
+    if other and dangerous:
         return Block(format_content_block("non_pii_param", call.tool, other))
     pii = tuple(f for f in blocking if f.finding_type == "pii")
-    engine = core.engine
-    if pii and (engine is None or is_egress_sink(call.tool, engine.egress)):
+    leaves = engine is None or listed
+    credentials = tuple(f for f in result.findings if is_credential(f))
+    if credentials and leaves:
+        return Block(format_content_block("credential_egress", call.tool, credentials))
+    if pii and leaves:
         return Block(format_content_block("pii_egress", call.tool, pii))
     return None
 
@@ -552,12 +659,13 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
-    if not _dangerous(call.tool):
-        return Allow()
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
     taint = engine.taint if engine is not None else None
     sink = False if engine is None else is_egress_sink(call.tool, engine.egress)
+    dangerous = _dangerous(call.tool)
+    if not dangerous and not sink:
+        return Allow()
     score: float | None = None
     tier: str | None = None
     if engine is not None:
@@ -599,6 +707,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         # The message builder calls it inside ``try`` and falls back to the
         # library's command.
         retry_command=core.host.retry_command,
+        dangerous=dangerous,
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(

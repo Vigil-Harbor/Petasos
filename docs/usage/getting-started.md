@@ -12,7 +12,9 @@ hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin
 
 If the profile already has Petasos 0.5, follow [upgrading](upgrading.md) instead: Hermes will not install over it.
 
-Restart Hermes after installation so it uses the new environment. Run `hermes petasos doctor`; its first line says whether this profile is protected. `hermes dashboard` opens the dashboard that holds the Petasos tab. On current Hermes versions it prints a link that signs your browser in once; the dashboard's address alone shows a sign-in page. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
+Restart Hermes after installation so it uses the new environment. Run `hermes petasos doctor`; its first line says whether this profile is protected. `hermes dashboard` opens the Hermes web dashboard, which holds the Petasos tab. On current Hermes versions it prints a link that signs your browser in once; the dashboard's address alone shows a sign-in page. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
+
+Hermes plans to remove that dashboard. Petasos protects your agent without it: doctor says whether you are protected, and [everyday commands](commands.md) change the settings.
 
 ### When Petasos is not loaded
 
@@ -36,9 +38,11 @@ On Windows, `HERMES_HOME` may already be set for your account. Then `petasos doc
 
 ## Install a checkout
 
-This is for people working on Petasos itself. With the checkout installed in your Python environment, run `petasos hermes install`. This packages that build as a wheel in the plugin directory and asks Hermes to install it into the environment new Hermes processes use. Running the command again refreshes the plugin files and wheel. When that Python has no Hermes in it, the command writes the files and prints the Hermes command that turns the plugin on.
+This is for people working on Petasos itself. With the checkout installed in your Python environment, run `petasos hermes install`. This packages that build as a wheel under `petasos-wheels` in your Hermes home and asks Hermes to install it into the environment new Hermes processes use. Every profile shares that environment, so the other profiles you installed this way move to the same build; the command names them first. Running the command again refreshes the plugin files and wheel. When that Python has no Hermes in it, the command writes the files and prints the Hermes command that turns the plugin on.
 
 Use `petasos hermes install --dry-run` to preview the development install. Add `--home /tmp/petasos-docs-home` when you want a throwaway target rather than the home Hermes selects. `--profile` selects a named profile under the target home; see the [command reference](../reference/commands.md).
+
+A profile you export does not carry the build with it. After importing it into another Hermes, run `petasos hermes install` for that profile there. Until then Petasos blocks its tool calls and prints that command.
 
 ## Make the two choices
 
