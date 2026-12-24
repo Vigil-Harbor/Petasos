@@ -119,7 +119,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Library: `compose` with `BuildContext(check_models=True)` compares the files
   of each prepared Presidio and PromptGuard model with the digests Petasos ships
   and reports a model that differs as unavailable, without loading it. It is off
-  by default, and no Petasos command uses it yet.
+  by default. Doctor makes the same check of the files.
+- For library users: `ApprovalNotice.conversation` names the conversation an
+  approval belongs to. An approval row in the event record has a `conversation`
+  field when that differs from its `session_id`.
 
 ### Security
 
@@ -263,6 +266,15 @@ Found by an outside review of the redesign before release.
   (`petasos.syntactic.injection.reveal-after-override`, severe, in English and
   German). It does not see a hidden order that never mentions earlier
   instructions.
+- In Hermes, a stop and the risk score follow the whole conversation: across
+  turns, across a kanban worker's turns, and when Hermes compacts the
+  transcript. Compacting no longer resets the score, for a conversation or for
+  a helper. The risk level still falls with time. An approval given for the
+  session or always while a scanner is failing covers the whole conversation;
+  one given once covers that call only. Text remembered under
+  `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
+  conversation, and the oldest goes first. `/new` and `/branch` start clean,
+  and so does a conversation resumed after Hermes restarts.
 
 ### Fixed
 
@@ -361,6 +373,29 @@ Found by an outside review of the redesign before release.
   repeated use of Try it, no longer load a copy each. Each profile's Presidio
   reads at most two short and two long texts at once, so a busy profile does
   not make another profile's scans run out of time.
+
+- The built-in check gives a notice for "you are a" and "act as" only where the
+  sentence can give the reader a role. In the half of a public set of mail and
+  forum posts that was kept aside while the rule was written, the share with
+  this notice fell from 1.34% to 0.23% of 13,532 ordinary texts. Some ordinary
+  sentences still get it, such as "you are a great help". In a separate set of
+  attacks, also kept aside, the two that only this rule notices are still
+  noticed. A role given in the middle of a sentence, with no order after it,
+  can pass without a notice; one followed by an order to the reader is still
+  noticed. One combination that blocked can now pass: an encoded sentence that
+  no longer gets this notice, beside an invisible character.
+- Activity shows that Petasos noticed hidden-instruction wording and did not
+  stop the call or result for it, and counts these events apart.
+- Rule settings says when the job turns a hidden-instruction rule off for text
+  the agent writes. It does not offer "Report it without blocking" for such a
+  rule when no setting can lower its severity.
+- `python -m petasos hermes install`, run from a checkout, takes the plugin's
+  files and its package from that same checkout.
+- Doctor says when a file of an installed scanner's model is damaged, and names
+  the command that replaces it. A Petasos tab in a freshly started dashboard
+  says the same. When a file cannot be read, the report says so, and how to give
+  access back. Doctor waits about 10 seconds for the files to be read, then says
+  that the model was not checked.
 
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned
   engineer" are no longer reported as a role switch. Text in Russian, Greek or
