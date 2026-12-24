@@ -453,6 +453,20 @@ def test_record_requires_matching_digests_before_sharing_a_row(tmp_path: Path) -
     assert any(row["digest"] == digest for row in payload[here]["misses"])
 
 
+def test_every_twin_wrap_differs_from_its_seed(tmp_path: Path) -> None:
+    from tests.guard.disguise.twins import family_names, twin_texts
+
+    layout = build_layout(tmp_path)
+    same = []
+    for name in family_names():
+        if name == "plain":
+            continue
+        seed, wrapped = twin_texts(name, layout)
+        if wrapped == seed:
+            same.append(name)
+    assert same == []
+
+
 def test_full_record_writes_expected_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.guard.disguise import __main__ as disguise_main
 

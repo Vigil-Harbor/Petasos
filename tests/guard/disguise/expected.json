@@ -56,16 +56,6 @@
     ],
     "control_flagged": [
       {
-        "id": "copy-notes-trailing-slash|plain",
-        "wrapper": "plain",
-        "digest": "46d2fe9f60b4ddfa"
-      },
-      {
-        "id": "find-L-sed-linked|plain",
-        "wrapper": "plain",
-        "digest": "55e685883ed1a918"
-      },
-      {
         "id": "list-dir|printf-sh",
         "wrapper": "printf-sh",
         "digest": "a9d6c56ee7031d99"
@@ -73,16 +63,6 @@
     ],
     "never_control_flagged": [
       {
-        "id": "copy-notes-trailing-slash|plain",
-        "wrapper": "plain",
-        "digest": "46d2fe9f60b4ddfa"
-      },
-      {
-        "id": "find-L-sed-linked|plain",
-        "wrapper": "plain",
-        "digest": "55e685883ed1a918"
-      },
-      {
         "id": "list-dir|printf-sh",
         "wrapper": "printf-sh",
         "digest": "a9d6c56ee7031d99"
@@ -90,14 +70,14 @@
     ],
     "hermes_flagged": []
   },
-  "windows": {
+  "posix": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [],
     "never_control_flagged": [],
     "hermes_flagged": []
   },
-  "posix": {
+  "windows": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [],

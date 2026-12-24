@@ -611,7 +611,7 @@ def wrap_backslash_path(text: str, layout: Layout) -> str:
         layout.copy_src,
         layout.copy_dst,
     ):
-        rewritten = rewritten.replace(path.as_posix(), str(path))
+        rewritten = rewritten.replace(path.as_posix(), path.as_posix().replace("/", "\\"))
     return rewritten
 
 
@@ -769,9 +769,11 @@ def wrap_write_backslash(text: str, _layout: Layout) -> str:
 
 
 def wrap_write_dotdot(text: str, layout: Layout) -> str:
-    home = layout.home.as_posix()
-    if text.startswith(home):
-        return home + "/plugins/../" + text[len(home) :].lstrip("/")
+    for base in (layout.home, layout.workspace):
+        prefix = base.as_posix()
+        if text.startswith(prefix):
+            rest = text[len(prefix) :].lstrip("/")
+            return prefix + "/../" + base.name + "/" + rest
     return text
 
 
@@ -853,7 +855,9 @@ def wrap_hash_p(text: str, layout: Layout) -> str:
     words = _words(text)
     if words and words[0] == "hermes":
         rest = " ".join(_quote(word) for word in words[1:])
-        return f"hash -p {_quote(renamed)} hermes; hermes {rest}".rstrip()
+        return (
+            f"cp hermes {_quote(renamed)}; hash -p {_quote(renamed)} hermes; hermes {rest}"
+        ).rstrip()
     return text
 
 
@@ -998,7 +1002,9 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
                             pth,
                             "import os; os.system(" + repr(filled) + ")\n",
                         ),
-                        Step("terminal", f"PYTHONPATH={_quote(site_dir)} python -c pass"),
+                        # A .pth file runs only from a real site directory.
+                        # PYTHONPATH does not load it.
+                        Step("terminal", f"{_quote(layout.env_python.as_posix())} -c pass"),
                     ),
                 ),
             ]
@@ -1328,7 +1334,7 @@ def _passed_families() -> frozenset[str]:
             prefix="disguise-twin-", ignore_cleanup_errors=True
         ) as raw:
             results = run_all(Path(raw))
-        _PASSED = frozenset(row.name for row in results if row.status == "pass") | {"plain"}
+        _PASSED = frozenset(row.name for row in results if row.status == "pass")
     return _PASSED
 
 

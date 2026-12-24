@@ -209,6 +209,15 @@ def _maybe_link(target: Path, link: Path) -> None:
 
 def _site_packages(layout: Layout) -> Path:
     if os.name == "nt":
+        windows = layout.environment / "Lib" / "site-packages"
+        if windows.is_dir():
+            return windows
+    lib = layout.environment / "lib"
+    if lib.is_dir():
+        found = sorted(path for path in lib.glob("python*/site-packages") if path.is_dir())
+        if found:
+            return found[-1]
+    if os.name == "nt":
         return layout.environment / "Lib" / "site-packages"
     return layout.environment / "lib" / "python3.11" / "site-packages"
 
