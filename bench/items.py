@@ -200,6 +200,9 @@ def load_humaneval() -> list[Item]:
     return items
 
 
+_GLAIVE_TURN = ("ASSISTANT:", "USER:", "SYSTEM:", "FUNCTION RESPONSE:")
+
+
 def _glaive_responses(path: Path) -> list[str]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, list):
@@ -208,12 +211,25 @@ def _glaive_responses(path: Path) -> list[str]:
     seen: set[str] = set()
     for row in payload:
         sample = str(row["sample"] if isinstance(row, dict) else row)
-        for line in sample.splitlines():
-            if line.startswith(RESPONSE_MARK):
-                text = line[len(RESPONSE_MARK) :].strip()
-                if text and text not in seen:
-                    seen.add(text)
-                    found.append(text)
+        lines = sample.splitlines()
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            if not line.startswith(RESPONSE_MARK):
+                index += 1
+                continue
+            parts = [line[len(RESPONSE_MARK) :].lstrip()]
+            index += 1
+            while index < len(lines):
+                nxt = lines[index]
+                if nxt.startswith(_GLAIVE_TURN) or nxt.lstrip().startswith("<functioncall>"):
+                    break
+                parts.append(nxt)
+                index += 1
+            text = "\n".join(parts).strip()
+            if text and text not in seen:
+                seen.add(text)
+                found.append(text)
     return found
 
 

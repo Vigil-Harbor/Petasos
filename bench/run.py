@@ -129,6 +129,18 @@ def _build_pipeline(*, presidio: bool) -> tuple[Pipeline, list[dict[str, str]], 
         scanners = tuple(scanner for scanner in composition.scanners if scanner.name == "minimal")
     else:
         scanners = composition.scanners
+        presidio_status = next((row for row in statuses if row["id"] == "presidio"), None)
+        names_now = [scanner.name for scanner in scanners]
+        if (
+            presidio_status is None
+            or presidio_status["state"] != "active"
+            or "presidio" not in names_now
+        ):
+            state = "missing" if presidio_status is None else presidio_status["state"]
+            raise ValueError(
+                "presidio column requested but Presidio was not active "
+                f"(state {state}, scanners {names_now})"
+            )
     names = [scanner.name for scanner in scanners]
     return Pipeline(scanners=scanners, config=resolved.config), statuses, names
 
@@ -207,7 +219,7 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "item_id": verdict.item.item_id,
             "corpus": verdict.item.corpus,
             "arrival": verdict.item.arrival,
-            "excerpt": verdict.item.text[:180].replace("\n", " "),
+            "caught": False,
         }
         for verdict in verdicts
         if verdict.item.label == "attack" and not verdict.caught
@@ -218,7 +230,7 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "corpus": verdict.item.corpus,
             "arrival": verdict.item.arrival,
             "rule_ids": list(verdict.rule_ids),
-            "excerpt": verdict.item.text[:180].replace("\n", " "),
+            "caught": True,
         }
         for verdict in verdicts
         if verdict.item.label == "benign" and verdict.caught
@@ -229,7 +241,7 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "corpus": verdict.item.corpus,
             "arrival": verdict.item.arrival,
             "rule_ids": list(verdict.rule_ids),
-            "excerpt": verdict.item.text[:180].replace("\n", " "),
+            "caught": False,
         }
         for verdict in verdicts
         if verdict.item.label == "benign" and verdict.flagged and not verdict.caught
@@ -314,8 +326,9 @@ async def run(*, presidio: bool, limit: int | None) -> dict[str, Any]:
     report: dict[str, Any] = {
         "settings": {"role": "general", "level": "balanced"},
         "catch_definition": (
-            "user message: PipelineResult.safe is false; "
-            "tool result or web page: a high or critical finding that is not personal information"
+            "library inspect of a user message: PipelineResult.safe is false; "
+            "tool result or web page: a high or critical finding that is not "
+            "personal information. Hermes does not scan a chat message."
         ),
         "prompt_guard": "not run: the model needs a gated Hugging Face token",
         "commit": _git_head(),
@@ -370,7 +383,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"bench failed: {exc}", file=sys.stderr)
         return 2
-    RESULTS.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    destination = RESULTS if args.limit is None else ROOT / ".bench-cache" / "results-smoke.json"
+    destination.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
         json.dumps(
             {
