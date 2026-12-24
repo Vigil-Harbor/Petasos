@@ -364,10 +364,12 @@ Two limits of the link from a helper to its parent. Both are **read**, not run:
   tools in the other. `subagent_start` fires in the first and `pre_tool_call` in
   the second (`agent/subagents/routes.py`), so that profile's Petasos has no link
   and the parent's stop does not reach the helper.
-- With `compression.in_place: false`, a helper that compacts reports its new
-  session at `subagent_stop`. Petasos knows it by the first one, so its link
-  stays until it expires. At `tools.lineage.max_edges` links, a stale one can
-  push out the link of a helper that is still running.
+- With `compression.in_place: false`, a helper that compacts has a new session.
+  Its `task_id` stays the same, so its next tool call is still known as its own.
+  `subagent_stop` carries the new session and no `task_id`, so if the helper made
+  no call after compacting, its link stays until it expires. At
+  `tools.lineage.max_edges` links, a stale one can push out the link of a helper
+  that is still running.
 
 A kanban worker's turns share a `session_id` and a `conversation_id`, and each
 has a new `task_id`. Ran on the same three versions for a goal card

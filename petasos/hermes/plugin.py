@@ -170,16 +170,19 @@ class _Registration:
 
         It is Hermes's ``conversation_id`` (``root``), which outlasts a turn's
         ``task_id`` and a compacted session's ``session_id``. A helper reports its
-        parent's, so it is judged under its own session instead. A call with only a
+        parent's, so it is judged under its own first session instead, and its
+        ``task_id`` finds that again after it compacts. A call with only a
         ``task_id``, which ``execute_code`` makes on Hermes 0.23, belongs to the
         conversation last seen with that id.
         """
         name = session_id or task_id
         with self._ids_lock:
             known = self._ids.get(name, "")
-            helper = known == name
-            key = known if helper else root or known or name
-            for each in {session_id, task_id} - {""}:
+            helper = next(
+                (k for k in (known, self._ids.get(task_id, "")) if self._is_helper(k)), ""
+            )
+            key = helper or root or known or name
+            for each in {session_id, task_id, helper} - {""}:
                 # An ordinary conversation is found again from ``root``, so it is not stored.
                 if helper or each != key:
                     self._remember(each, key)
@@ -199,8 +202,11 @@ class _Registration:
         if len(self._ids) <= _MAX_IDS:
             return
         # A stopped helper that is forgotten would be judged as its parent, and allowed.
-        spare = (n for n, k in self._ids.items() if n != k or not self._stopped(n))
+        spare = (n for n, k in self._ids.items() if not (self._is_helper(k) and self._stopped(k)))
         del self._ids[next(spare, next(iter(self._ids)))]
+
+    def _is_helper(self, key: str) -> bool:
+        return bool(key) and self._ids.get(key) == key
 
     def _stopped(self, session_id: str) -> bool:
         return self.enforcer.session_tier(session_id) == "tier3"
