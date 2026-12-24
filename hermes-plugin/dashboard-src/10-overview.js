@@ -179,6 +179,31 @@ function CoverageRows(props) {
   return h(KeyValues, { className: "petasos-coverage", rows: rows });
 }
 
+// What doctor says about this Hermes's other profiles. "Covers" speaks for this profile only, so
+// an unchecked neighbour is named under it. A warning can already be the headline; it is not repeated.
+function OtherProfiles(props) {
+  var checks = ((props.status.doctor && props.status.doctor.checks) || []).filter(function (check) {
+    return (
+      (check.id === "other_profiles" || String(check.id).indexOf("profile_") === 0) &&
+      (check.status === "info" || check.status === "warn") &&
+      check.summary !== props.headline
+    );
+  });
+  if (!checks.length) return null;
+  return h(
+    "div",
+    { className: "petasos-profiles" },
+    checks.map(function (check) {
+      return h(
+        "div",
+        { key: check.id, className: "petasos-fixbox", "data-petasos-profile": check.status },
+        h("p", null, check.summary, check.meaning ? h("span", { className: "petasos-secondary" }, " " + check.meaning) : null),
+        check.next_step ? h(Command, { value: check.next_step, label: "Copy the command for this note" }) : null
+      );
+    })
+  );
+}
+
 function HeldFix(props) {
   var row = props.row;
   var coverage = props.status.coverage || {};
@@ -293,6 +318,7 @@ function VerdictPanel(props) {
     verdict.stepText ? h("p", { className: "petasos-verdict-reason" }, h("strong", null, "Next step: "), verdict.stepText) : null,
     verdict.held ? h(HeldFix, { row: verdict.held, status: status }) : null,
     showCoverage ? h(CoverageRows, { status: status, paused: paused, onShowChecks: props.onShowChecks }) : null,
+    showCoverage ? h(OtherProfiles, { status: status, headline: verdict.title }) : null,
     props.waiting
       ? h("p", { className: "petasos-secondary", role: "status" }, "What is running is shown again once Petasos confirms the change.")
       : null,
@@ -944,7 +970,7 @@ function GetStarted(props) {
         {
           n: 2,
           done: Boolean(start.tried),
-          title: "Try an example",
+          title: "Try it with your own text",
           action: h(
             Btn,
             {
@@ -956,7 +982,7 @@ function GetStarted(props) {
             start.tried ? "Open Try it again" : "Open Try it"
           ),
         },
-        "Try it runs a sample attack through the checks and shows what Petasos would do with it. Nothing is run or recorded. This step is done once a check has finished."
+        "Type or paste any text in Try it and see what Petasos would do with it. Nothing is run or recorded. This step is done once a check has finished."
       )
     )
   );
