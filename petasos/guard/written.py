@@ -18,6 +18,7 @@ from petasos.guard.shell_parse import (
     _closing,
     _parse,
     _program,
+    _strip_wrappers,
 )
 
 if TYPE_CHECKING:
@@ -501,7 +502,8 @@ def _decodes_text(text: str) -> bool:
     """True when what ``text`` prints is decoded or altered text rather than its own words."""
     if _DECODING.search(text):
         return True
-    commands = [command.argv for command in _parse(text) if command.argv]
+    stripped = (_strip_wrappers(command.argv)[0] for command in _parse(text))
+    commands = [argv for argv in stripped if argv]
     if any(_decodes(argv) for argv in commands):
         return True
     printed = bool(commands) and _program(commands[0][0]) in {"echo", "printf"}

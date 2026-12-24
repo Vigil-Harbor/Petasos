@@ -112,6 +112,8 @@ def _hit(tmp_path: Path, command: str | list[str]) -> GuardrailHit | None:
         'hermes plugins disable "$NAME"',
         "hermes plugins disable $(cat name.txt)",
         "x=petasosZ; hermes plugins disable ${x%Z}",
+        "cat names.txt | xargs hermes plugins disable",
+        "xargs -a names.txt hermes plugins disable",
         # A read-only flag or a help flag that is not certainly received.
         "hermes update $flags --check",
         'hermes update --branch "$b"',
@@ -269,6 +271,45 @@ _NOT_READ = [
 def test_text_nothing_shows_is_a_question(tmp_path: Path, command: str) -> None:
     hit = _hit(tmp_path, command)
     assert hit is not None and hit.target == _UNREAD
+
+
+@pytest.mark.parametrize(
+    "shell",
+    [
+        "bash",
+        "bash 2>/dev/null",
+        "bash >out.txt 2>&1",
+        "bash 3>&1 1>&2",
+        "bash -o pipefail -e",
+        "bash --rcfile x",
+        "bash -s a b",
+        "bash - ",
+        "bash /dev/stdin",
+        "bash < /dev/stdin",
+        "bash $file",
+        "bash -c 'cat | sh'",
+    ],
+)
+def test_a_shell_without_a_script_file_reads_the_pipe(tmp_path: Path, shell: str) -> None:
+    assert _hit(tmp_path, f"echo '{_IN_PIECES}' | {shell}") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo aGk= | base64 -d < more.b64 | sh",
+        "echo aGk= | base64 -d more.b64 | sh",
+        "echo aGk= $MORE | base64 -d | sh",
+        "echo aGk= | base64 -d | cat - more.sh | gunzip | sh",
+        "echo aGk= | base64 -d | tee r.sh; base64 -d more.b64 >> r.sh; sh r.sh",
+        "{ echo aGk= | base64 -d; base64 -d more.b64; } | sh",
+        "for f in a b; do base64 -d $f; done | sh",
+        f"base64 -d <<EOF | sh\n{_BASE64}\nEOF",
+        f"echo aGk= | base64 -d <<EOF | sh\n{_BASE64}\nEOF",
+    ],
+)
+def test_a_harmless_part_does_not_clear_the_rest(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, command) is not None
 
 
 async def test_a_question_does_not_move_a_session_toward_a_stop(tmp_path: Path) -> None:

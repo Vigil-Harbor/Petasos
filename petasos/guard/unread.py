@@ -85,7 +85,7 @@ _CODE_BINDS = re.compile(r"(?<!\w)([A-Za-z_]\w*)[ \t]*=(?!=)([^\n;]*)")
 _MOST_CALLS = 200
 # Text with none of these runs nothing but the words it holds.
 _SIGNS = re.compile(
-    r"[$`|>!]|<<<|<\(|alias|env|-[eEr]|awk|trap|ssh|cp|mv|ln|install|copy|move|mklink|parallel|su"
+    r"[$`|>!]|<<<|<\(|alias|env|-[eEr]|awk|trap|ssh|cp|mv|ln|install|copy|move|mklink|parallel|su|xargs"
 )
 
 
@@ -207,7 +207,8 @@ class _Reader:
             return None
         if (native := _native_shell(argv[0])) is not None:
             if native != "cmd" and (at := _encoded_flag(argv)):
-                read = encoded_command(argv[at + 1]) if at + 1 < len(argv) else None
+                apart = ":" not in argv[at] and at + 1 < len(argv)
+                read = encoded_command(argv[at + 1]) if apart else None
                 if read is None:
                     return GuardrailHit("settings", _UNREAD)
                 return self.judge(f"{argv[0]} -Command {_quoted(read)}")
@@ -298,7 +299,10 @@ class _Reader:
         """A shell: a script argument, or what is piped into it."""
         script = _c_argument(argv) if _program(argv[0]) in _SHELLS else None
         if script is not None:
-            return self._script(script, level) if _MARK.search(script) else None
+            hit = self._script(script, level) if _MARK.search(script) else None
+            # A shell the script starts reads what is piped to this one.
+            reads = any(c.argv and _program(c.argv[0]) in _FED for c in _parse(script))
+            return self._piped(feeding) if hit is None and feeding and reads else hit
         for word in argv[1:]:
             hit = None
             if _MARK.fullmatch(word):
@@ -351,6 +355,9 @@ class _Reader:
             return GuardrailHit("settings", _UNREAD)
         words = [word for argv in feeding for word in argv]
         if feeding[0][0] in {"}", "done", "fi", "esac"}:
+            # Any command of the block may have printed it.
+            if _decodes_text(self.text.text):
+                return GuardrailHit("settings", _UNREAD)
             words.append(chr(_FIRST_MARK))
         printed = _program(feeding[0][0]) in {"echo", "printf"}
         only = [word for word in feeding[0][1:] if not word.startswith(("-", "%"))]
@@ -383,7 +390,8 @@ class _Reader:
         said = None if text is None else text.split("\n")
         if said is None:
             words = [word for fed in feeding for word in fed]
-            source = _Source("\n".join(words), decoded=any(_decodes(fed) for fed in feeding))
+            decodes = any(_decodes(fed) for fed in feeding)
+            source = _Source("\n".join(words), decoded=decodes, outside=True)
             said = [self.text.mark(source)]
         for line in said:
             if not self.owned.work.spend_words(len(inner) + 1):
@@ -639,7 +647,8 @@ def _runs_file(argv: tuple[str, ...]) -> bool:
         return False
     words = iter(argv[1:])
     for word in words:
-        if isinstance(word, _HereString):
+        if isinstance(word, _HereString) or not word or word.isdigit():
+            # A number is the descriptor in front of a redirect (``bash 2>&1``).
             continue
         if word in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
             next(words, None)
@@ -693,7 +702,7 @@ def _split_string(argv: tuple[str, ...]) -> tuple[str, ...]:
 def _encoded_flag(argv: tuple[str, ...]) -> int:
     """Where PowerShell is given ``-EncodedCommand`` or a prefix of it, or 0."""
     for index, word in enumerate(argv[1:], start=1):
-        key = word[1:].casefold()
+        key = word[1:].casefold().partition(":")[0]
         if word[:1] in {"-", "/"} and key and ("encodedcommand".startswith(key) or key == "ec"):
             return index
         if word[:1] in {"-", "/"} and key and "command".startswith(key):
