@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+import threading
 from contextvars import ContextVar
 from dataclasses import fields, replace
 from functools import partial
@@ -477,12 +478,29 @@ def test_the_settings_named_beside_a_key_have_those_names() -> None:
     assert f'"{labels["tools.enabled"]}"' in _CHECKS
 
 
+@pytest.mark.parametrize("kept", [None, "", threading.local()], ids=["absent", "module", "thread"])
+def test_a_hermes_that_keeps_the_person_for_the_whole_process_is_not_told_of_one(
+    monkeypatch: pytest.MonkeyPatch, kept: object
+) -> None:
+    """The page runs in the dashboard's process, so what it says there must end with it."""
+    told: list[bool] = []
+    _install(monkeypatch, mode=lambda: "smart", presence=lambda _callback=None: (None, 0, 0, 0))
+    context = sys.modules["tools.approval_context"]
+    monkeypatch.setattr(context, "set_hermes_interactive_context", told.append, raising=False)
+    if kept is not None:
+        monkeypatch.setattr(context, "_hermes_interactive_ctx", kept, raising=False)
+    sentence = _ask("terminal", command="rm -rf ~/projects")["outcome"]["sentence"]
+    assert told == []
+    assert "cannot ask Hermes what it does with a person in the conversation" in sentence
+
+
 def test_a_long_command_is_not_put_to_hermes_twice(monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression: Hermes took 25 seconds over 70,000 characters, and the page waited."""
     asked: list[str] = []
     _install(monkeypatch, mode=lambda: "smart", presence=lambda _callback=None: (None, 0, 0, 0))
     context = sys.modules["tools.approval_context"]
     monkeypatch.setattr(context, "set_hermes_interactive_context", asked.append, raising=False)
+    monkeypatch.setattr(context, "_hermes_interactive_ctx", ContextVar("unused"), raising=False)
     short = _ask("terminal", command="rm -rf ~/projects")["outcome"]["sentence"]
     assert len(asked) == 1
     assert "too long" not in short
@@ -516,6 +534,9 @@ def test_who_is_asked_is_the_adapters_own_answer(
         "set_hermes_interactive_context",
         there.set,
         raising=False,
+    )
+    monkeypatch.setattr(
+        sys.modules["tools.approval_context"], "_hermes_interactive_ctx", there, raising=False
     )
     command = "rm -rf ~/projects"
     sentence = _ask("terminal", command=command)["outcome"]["sentence"]

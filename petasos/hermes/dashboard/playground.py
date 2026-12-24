@@ -16,7 +16,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -548,26 +548,29 @@ def _name_the_terminal(body: dict[str, Any], there: dict[str, Any]) -> None:
         )
 
 
-def _judge_with_a_person(judge: Callable[[str], CommandJudge], command: str) -> CommandJudge:
+def _judge_with_a_person(
+    judge: Callable[[str], CommandJudge], command: str
+) -> CommandJudge | None:
     """What ``judge`` answers for ``command`` when a person is in the conversation.
 
-    Hermes keeps that fact in the running context, so a copy of the context is asked and
-    nothing else in this process sees it. A Hermes that cannot be told so answers nobody.
+    This runs in Hermes's own dashboard process, so that a person is there is said only
+    inside a copy of the running context. ``None`` when Hermes keeps the fact anywhere
+    else: saying it would then hold for all that runs here afterwards.
     """
-    present = getattr(
-        load_module("tools.approval_context"), "set_hermes_interactive_context", None
-    )
-    if not callable(present):
+    hermes = load_module("tools.approval_context")
+    if hermes is None:
         return CommandJudge.NOBODY
-
-    def ask() -> CommandJudge:
-        present(True)
-        return judge(command)
-
+    present = getattr(hermes, "set_hermes_interactive_context", None)
+    if not callable(present) or not isinstance(
+        getattr(hermes, "_hermes_interactive_ctx", None), ContextVar
+    ):
+        return None
+    inside = copy_context()
     try:
-        return copy_context().run(ask)
+        inside.run(present, True)
+        return inside.run(judge, command)
     except Exception:
-        return CommandJudge.NOBODY
+        return None
 
 
 _TOO_LONG_TO_ASK = (
@@ -576,8 +579,16 @@ _TOO_LONG_TO_ASK = (
 )
 
 
-def _with_a_person(refused: bool, judge: CommandJudge) -> str:
+_CANNOT_ASK = (
+    " The page cannot ask Hermes what it does with a person in the conversation, which can be "
+    "something else."
+)
+
+
+def _with_a_person(refused: bool, judge: CommandJudge | None) -> str:
     """How Hermes settles a command it checks too, when a person is in the conversation."""
+    if judge is None:
+        return _CANNOT_ASK
     if refused and judge is CommandJudge.PERSON:
         return " That is so where nobody can be asked. A person in the conversation is asked."
     if not refused and judge is CommandJudge.GUARDIAN:
