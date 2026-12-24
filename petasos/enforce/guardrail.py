@@ -349,7 +349,7 @@ def ruling_for(
     kinds = tuple(dict.fromkeys(name for name, _target in asking))
     kind = kinds[0]
     texts = [_shown(core, text) for _name, text in asking]
-    shown = "; ".join(text for text, _redaction in texts)
+    shown = "; ".join(dict.fromkeys(text for text, _redaction in texts))
     redaction = next((state for _text, state in texts if state != "unchanged"), "unchanged")
     ahead = hidden_by(core.host)
     if ahead:
@@ -778,14 +778,21 @@ def _ask(tool: str, target: str, kinds: tuple[str, ...]) -> str:
     what = "; ".join(_KIND_WORDS[kind] for kind in changes if kind in _KIND_WORDS)
     covers = f": {what}" if what else ""
     these = "this kind" if len(changes) == 1 else "these kinds"
-    once = {
-        "upload": " It also sends a file of Hermes or Petasos to another machine.",
-        UNREAD_KIND: " Petasos could not read the rest of this command.",
-    }
-    rest = "".join(said for kind, said in once.items() if kind in kinds)
-    rest += " That part is allowed for this one call." if rest else ""
+    before, rest = f"changing guardrails with '{tool}'", ""
+    if "upload" in kinds:
+        # What leaves the machine is what the person has to read first.
+        before = (
+            f"'{tool}' sends a file of Hermes or Petasos to another machine and may change "
+            "guardrails"
+        )
+        rest = " The part that sends is allowed for this one call."
+    if UNREAD_KIND in kinds:
+        rest += (
+            " Petasos could not read the rest of this command. "
+            "That part is allowed for this one call."
+        )
     return (
-        f"Petasos asks for approval before changing guardrails with '{tool}'. "
+        f"Petasos asks for approval before {before}. "
         f"Target: {target}. "
         f"A session approval covers later changes of {these} in this conversation, "
         f"until it expires{covers}.{rest}"

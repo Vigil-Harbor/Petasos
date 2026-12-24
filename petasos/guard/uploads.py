@@ -36,6 +36,7 @@ from petasos.guard.credentials import (
     _VALUES,
     _disk_kind,
     _file_kind,
+    _takes_sent,
     _wild_kind,
 )
 from petasos.guard.mutations import _READERS
@@ -323,8 +324,8 @@ def _followed(
         for commands in _readings(text):
             reader = _Reader(env, start, work, found, own=own)
             unread = unread or reader.judge(commands)
-            if reader.sender:
-                # The disk is asked only about a call that holds a sending program.
+            if reader.sender or found:
+                # The disk is asked only about a call that sends, or may send, something.
                 reader = _Reader(env, start, work, found, own=own, disk=True)
                 unread = unread or reader.judge(commands)
     return found, unread
@@ -615,7 +616,7 @@ class _Reader:
                     role = "identifies"
                 elif name == "--form-string":
                     role = "text"
-                elif name.startswith("--up"):
+                elif _takes_sent("curl", name):
                     role = "file"
                 else:
                     value = rest
@@ -628,7 +629,7 @@ class _Reader:
                         value = word[place:] or None
                         role = (
                             "file"
-                            if letter == "T"
+                            if _takes_sent("curl", f"-{letter}")
                             else "keeps"
                             if letter in _CURL_KEEPS
                             else "identifies"
@@ -661,7 +662,7 @@ class _Reader:
         sent = _NONE
         for index, word in enumerate(argv[1:], start=1):
             name, glued, rest = word.partition("=")
-            if name.startswith(("--post-f", "--body-f")):
+            if _takes_sent("wget", name):
                 after = argv[index + 1] if index + 1 < len(argv) else ""
                 sent = _most(sent, self._named([rest if glued else after]))
             named = _WGET_IDENTIFIES.fullmatch(name) or _WGET_IDENTIFIES.fullmatch(argv[index - 1])

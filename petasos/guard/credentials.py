@@ -81,10 +81,18 @@ _KNOWN = KEY_NAMES | VALUE_NAMES | KEY_FOLDERS | VALUE_FOLDERS
 _GLOB = re.compile(r"[*?\[]")
 _MAX_MATCHES = 10_000
 _MAX_LINKS = 64
+# The options that take a file and send it, in the shortest form each program accepts.
+# The upload rule reads the same table.
+_CURL_SENDS = ("-T", "--up")
+_WGET_SENDS = ("--body-f", "--post-f")
 _SENDS = {
-    "curl": frozenset({"-T", "--upload-file"}),
-    "wget": frozenset({"--body-file", "--post-file"}),
+    "curl": _CURL_SENDS,
+    "curlie": _CURL_SENDS,
+    "wget": _WGET_SENDS,
+    "wget2": _WGET_SENDS,
 }
+# Letters that may stand before ``-T`` in one word (``-sT``). None takes a value or writes.
+_CURL_PLAIN = re.compile(r"-[#0-46afgGiIjklLnNqsSvZ]+(?=T)")
 # A ``.pem`` whose name says that it is a certificate or a public key.
 _PUBLIC_PEM = re.compile(
     r"(?:.*[-_.])?(?:ca|cacert|ca-?(?:bundle|cert|chain)|cert|chain|fullchain"
@@ -114,24 +122,36 @@ def _file_kind(path: str) -> int:
     return _VALUES if ("/" + "/".join(parts)).endswith(VALUE_PATHS) else _NONE
 
 
+def _takes_sent(program: str, option: str) -> bool:
+    """Whether ``option`` of ``program`` is followed by a file that is sent."""
+    return option.startswith("-") and any(
+        option.startswith(known) if known.startswith("--") else option == known
+        for known in _SENDS.get(program, ())
+    )
+
+
 def _without_sent(argv: tuple[str, ...]) -> tuple[str, ...]:
     """``argv`` of ``curl`` or ``wget`` without the credential file it is told to send.
 
     What is left tells a file that is only sent from one that also changes.
     """
-    options = _SENDS.get(_program(argv[0])) if argv else None
-    if options is None:
+    program = _program(argv[0]) if argv else ""
+    if program not in _SENDS:
         return argv
     kept: list[str] = []
     index = 0
     while index < len(argv):
         word = argv[index]
         name, _equals, value = word.partition("=")
+        if not word.startswith("--"):
+            word = _CURL_PLAIN.sub("-", word)
+            name, value = word[:2], word[2:]
         index += 1
-        if word in options and index < len(argv) and _file_kind(argv[index]):
+        sent = _takes_sent(program, name)
+        if sent and name == word and index < len(argv) and _file_kind(argv[index]):
             index += 1
-        elif name not in options or not _file_kind(value):
-            kept.append(word)
+        elif not sent or not _file_kind(value):
+            kept.append(argv[index - 1])
     return tuple(kept)
 
 

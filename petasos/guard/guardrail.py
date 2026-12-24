@@ -290,9 +290,20 @@ def _read(
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
-    if hit is None and "upload" not in owned.found:
-        return owned.sent[0] if owned.sent else _own_file_sent(tool, params, owned, env, work)
-    return hit
+    if hit is not None:
+        return hit
+    sent = _own_file_sent(tool, params, owned, env, work)
+    if sent is not None and "upload" not in owned.found:
+        return sent
+    # What is read and was not seen to leave still asks. The file that leaves asked once.
+    return next(
+        (
+            read
+            for read in owned.read
+            if read.kind not in owned.found and (sent is None or read.target != sent.target)
+        ),
+        None,
+    )
 
 
 def _own_file_sent(

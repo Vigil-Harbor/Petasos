@@ -61,6 +61,12 @@ class _HereString(str):
     __slots__ = ()
 
 
+class _Input(str):
+    """The word after ``<``: a file the shell opens to read, whatever the program is."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class _Simple:
     argv: tuple[str, ...]
@@ -186,6 +192,7 @@ def _parse(
     here = False
     inputs: list[str] = []
     reads = False
+    opens = False
     document: bool | None = None
     # The word that ends each, the two ways to read it, and the command it is for.
     documents: list[tuple[str, bool, bool, int]] = []
@@ -223,6 +230,7 @@ def _parse(
         if reads:
             inputs.append(word)
             reads = False
+            word = _Input(word) if opens else word
         words.append(_HereString(word) if here else word)
         here = False
 
@@ -388,6 +396,7 @@ def _parse(
             redirect = char == ">"
             here = operator.startswith("<<<")
             reads = operator in {"<", "<>"}
+            opens = operator == "<"
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.

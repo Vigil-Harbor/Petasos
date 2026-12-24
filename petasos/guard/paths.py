@@ -122,8 +122,9 @@ class _Owned:
     # several starting words, and the same words come round again. The cache
     # of answers keeps at most ``_SEEN_LIMIT`` characters.
     work: _Work = field(default_factory=_Work, compare=False, repr=False)
-    # A protected file the call only sends (see ``GuardrailHit.sent``).
-    sent: list[GuardrailHit] = field(default_factory=list, compare=False, repr=False)
+    # A protected file that a command is handed and cannot change that way: one it is
+    # told to send, or one behind ``<``.
+    read: list[GuardrailHit] = field(default_factory=list, compare=False, repr=False)
     seen: dict[_SeenKey, GuardrailHit | None] = field(
         default_factory=dict, compare=False, repr=False
     )
@@ -149,7 +150,7 @@ class _Owned:
         """Drop what a reading noted of the call's own links, folders and answers."""
         for noted in (self.made, self.others, self.carried, self.carried_wild):
             noted.clear()
-        for places in (self.gone, self.born, self.makers, self.sent):
+        for places in (self.gone, self.born, self.makers, self.read):
             places.clear()
         self.relinked()
 

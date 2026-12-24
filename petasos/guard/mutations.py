@@ -32,7 +32,7 @@ from petasos.guard.paths import (
     _Unreadable,
 )
 from petasos.guard.program import _code_names_path
-from petasos.guard.shell_parse import _program, _strip_wrappers
+from petasos.guard.shell_parse import _Input, _program, _strip_wrappers
 from petasos.guard.surface import GuardrailHit
 
 if TYPE_CHECKING:
@@ -246,14 +246,17 @@ def _mutation(
             return hit
     if not argv:
         return None
-    kept = _without_sent(argv)
-    if len(kept) < len(argv):
-        # A file that is sent counts whatever kind of change was found before. The
-        # rest of the call may still change something, which comes first.
-        hit = _acts_on(argv, replace(owned, found=frozenset(), seen={}), env, cwd)
-        if hit is not None:
-            owned.sent.append(replace(hit, kind="upload", sent=True))
-    return _acts_on(kept, owned, env, cwd)
+    unsent = _without_sent(argv)
+    kept = tuple(word for word in unsent if not isinstance(word, _Input))
+    if len(kept) == len(argv):
+        return _acts_on(argv, owned, env, cwd)
+    # A file that is sent counts whatever kind of change was found before.
+    hit = _acts_on(argv, replace(owned, found=frozenset(), seen={}), env, cwd)
+    if hit is None:
+        return None
+    # The rest of the call may still change something, which comes first.
+    owned.read.append(replace(hit, kind="upload", sent=True) if len(unsent) < len(argv) else hit)
+    return _acts_on(kept, owned, env, cwd) if kept else None
 
 
 def _acts_on(

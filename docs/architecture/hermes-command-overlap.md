@@ -777,7 +777,9 @@ would ask first and a guardian that passes the command on would ask again.
 Hermes's own `.env` is a protected file, and a guardian never judges one
 alone. That holds however the contents leave: named to the program that sends,
 or through a pipe, a substitution, a here-document, a variable or a copy made
-in the same command. A command that sends a key and is too long to follow to
+in the same command. The question then says that the file leaves, not that it
+changes. A program that Petasos does not know to leave the file as it is, such
+as `base64` or `aws s3 cp`, gets both said. A command that sends a key and is too long to follow to
 the end gets a person too. Hermes does not know what a plugin asked, so a
 guardian that passes
 that command on still adds Hermes's own prompt, as it did before this rule.
