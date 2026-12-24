@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from petasos.config.schema import ReconfigureResult
     from petasos.config.secrets import Secrets
-    from petasos.enforce.types import HostInfo
+    from petasos.enforce.types import Clock, HostInfo
     from petasos.guard.guardrail import CheckFailures
     from petasos.model import Scanner
 
@@ -146,6 +146,7 @@ def build_engine(
     secrets: Secrets,
     *,
     host: HostInfo,
+    clock: Clock,
     scanners: Sequence[Scanner],
     registry: tuple[ScannerSpec, ...],
     logger: logging.Logger,
@@ -155,6 +156,7 @@ def build_engine(
 ) -> Engine:
     """Compose scanners and construct the pipeline, guard, and stores.
 
+    Scores, lineage and alert windows are timed by ``clock``.
     ``secret_invalid`` selects the base64 warning. A missing secret uses the
     unset warning. Both are boot-only.
     """
@@ -172,18 +174,19 @@ def build_engine(
         present.add(extra.name)
     lineage: LineageRegistry | None
     if host.subagent_hooks:
-        registry_live = LineageRegistry(config)
+        registry_live = LineageRegistry(config, monotonic=clock.monotonic)
         lineage = registry_live
         tracker = FrequencyTracker(
             config,
             secrets=secrets,
             is_pinned=registry_live.is_pinned,
             on_terminate=registry_live.unregister,
+            monotonic=clock.monotonic,
         )
         logger.info("Petasos sub-agent lineage active")
     else:
         lineage = None
-        tracker = FrequencyTracker(config, secrets=secrets)
+        tracker = FrequencyTracker(config, secrets=secrets, monotonic=clock.monotonic)
         logger.info("Petasos sub-agent lineage inactive (sub-agent hooks unavailable)")
     pipeline = Pipeline(
         chosen,
