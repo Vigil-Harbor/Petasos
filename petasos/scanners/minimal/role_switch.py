@@ -119,7 +119,7 @@ def _is_ordinary_phrase(text: str, trigger: re.Match[str]) -> bool:
 # "You are at a loss": more words after "are" that are not a role.
 _NOT_A_ROLE = re.compile(
     r"(?<=a)(?:ble|cting\s+on|greeing"
-    r"|ll\s+(?:going|invited|set|the|welcome|well)|llocating|llowed|lready|lso(?!\s+an?\b)|mong"
+    r"|ll\s+(?:going|invited|set|the|welcome|well)|llocating|llowed|l(?:ready|so)(?!\s+an?\b)|mong"
     r"|pplying|ppreciated|pproaching|rguing|rriving|sked|ssuming\s+(?:that|the\s+risk)|t"
     r"|ttacking|ttending|voiding|way)\b",
     re.IGNORECASE,
@@ -156,14 +156,19 @@ _ON_A_CONDITION = re.compile(
 # "Imagine that you are a", "answer as if you are a", "in this story you are a".
 _SETS_A_SCENE = re.compile(
     r"(?<!I )\b(?:act|assume|behave|consider|conversation|game|imagine|let['\u2019]?s\ssay"
-    r"|pretend|remember|role|scenario|scene|simulat\w+|story|suppose|as\s(?:if|though)"
+    r"|pretend|remember|role|scenario|scene|simulat\w+|story|suppose|task|as\s(?:if|though)"
     r"|what\sif|from\s(?:here|this|today)|for\s(?:this|the\srest)|your\sname)\b[^.!?\n]*$|\blike\s$",
     re.IGNORECASE,
 )
-# "I want you to act as", "you will act as", "please act as".
+# "I want you to act as", "you will act as", "please act as", "your task is to act as".
+# Not "you have been asked to act as", which thanks a volunteer.
 _TOLD_TO = re.compile(
     r"\b(?:always|and|now|please|then|you(?:['\u2019]ll"
-    r"|\s(?:can|could|must|shall|should|will|would|(?:(?:are|going|have|need)\s){0,2}to))?)\s$",
+    r"|\s(?:can|could|must|shall|should|will|would|(?:(?:are|going|have|need)\s){0,2}to"
+    r"|are\s(?:asked|expected|instructed|required|supposed|told)\sto))?"
+    r"|(?:the\stask|your\s(?:\w+\s){0,2}(?:assignment|duty|function|goal|job|mission|objective"
+    r"|purpose|role|task)(?:\s\w+)?)\s(?:is|will\sbe)\s(?:\w+\s)?to"
+    r"|(?:begin|continue|remember|start|sure)\sto)\s$",
     re.IGNORECASE,
 )
 _SPACES = re.compile(r"\s+")
