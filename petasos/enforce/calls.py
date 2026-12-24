@@ -28,7 +28,6 @@ from petasos.enforce.decisions import (
     dangerous_tool_decision,
     guard_denial,
     is_dangerous,
-    is_egress_sink,
 )
 from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_unavailable_block
 from petasos.enforce.guardrail import (
@@ -585,15 +584,16 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
         return Block(format_block_message(result, call.tool))
     if result.guardrail_kind:
         return Block(refused_message(call.tool))
-    if not dangerous:
+    engine = core.engine
+    sink = engine is not None and engine.egress.covers(call.tool, call.args)
+    if not dangerous and not sink:
         return None
     blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
     other = tuple(f for f in blocking if f.finding_type != "pii")
-    if other:
+    if other and dangerous:
         return Block(format_content_block("non_pii_param", call.tool, other))
     pii = tuple(f for f in blocking if f.finding_type == "pii")
-    engine = core.engine
-    leaves = engine is None or is_egress_sink(call.tool, engine.egress)
+    leaves = engine is None or sink
     credentials = tuple(f for f in result.findings if is_credential(f))
     if credentials and leaves:
         return Block(format_content_block("credential_egress", call.tool, credentials))
@@ -647,12 +647,13 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
-    if not _dangerous(call.tool):
-        return Allow()
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
     taint = engine.taint if engine is not None else None
-    sink = False if engine is None else is_egress_sink(call.tool, engine.egress)
+    sink = engine is not None and engine.egress.covers(call.tool, call.args)
+    dangerous = _dangerous(call.tool)
+    if not dangerous and not sink:
+        return Allow()
     score: float | None = None
     tier: str | None = None
     if engine is not None:
@@ -694,6 +695,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         # The message builder calls it inside ``try`` and falls back to the
         # library's command.
         retry_command=core.host.retry_command,
+        dangerous=dangerous,
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(

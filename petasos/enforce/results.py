@@ -32,7 +32,6 @@ from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
 
 if TYPE_CHECKING:
-    from petasos.enforce.engine import Engine
     from petasos.enforce.types import ToolCall
     from petasos.scanners.model_check import ModelFault
 
@@ -189,6 +188,18 @@ def transform(
             None,
         )
     findings = () if scan is None else scan.findings
+    frequency = engine.config.frequency
+
+    def count_notice() -> int:
+        if not armed:
+            return 0
+        return core.book.notices.add(
+            session_id,
+            hashlib.sha256(result.encode(errors="replace")).hexdigest(),
+            limit=frequency.rolling_threshold,
+            window_s=frequency.rolling_window_seconds,
+        )
+
     if cause is None:
         if scan is not None and getattr(scan, "inspect_failed", False):
             cause = "inspect_error"
@@ -262,6 +273,8 @@ def transform(
                 emit=core.emit,
                 faults=faults,
                 retry_command=core.host.retry_command,
+                count_notice=count_notice,
+                window_s=frequency.rolling_window_seconds,
             )
 
     if scan is None:
@@ -287,19 +300,9 @@ def transform(
         # A finding supplies the banner, but the scanner still needs repair.
         faults=faults,
         retry_command=core.host.retry_command,
-        count_notice=lambda: _count_notice(engine, session_id, result) if armed else 0,
-        window_s=engine.config.frequency.rolling_window_seconds,
+        count_notice=count_notice,
+        window_s=frequency.rolling_window_seconds,
     )
-
-
-def _count_notice(engine: Engine, session_id: str, text: str) -> int:
-    tracker = engine.tracker
-    session = (
-        tracker.mint_token(session_id, engine.pipeline.host_id)
-        if tracker.requires_token
-        else session_id
-    )
-    return tracker.count_notice(session, hashlib.sha256(text.encode(errors="replace")).hexdigest())
 
 
 def finished(core: Core, call: ToolCall, result: str, duration_ms: int) -> None:

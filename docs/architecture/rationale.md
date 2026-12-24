@@ -209,12 +209,17 @@ a notice for text coming in.
 The cost is plain. Sixteen low findings in a row used to end a conversation at tier
 three, and now any number of them does not. That is the design: one of them says too
 little to act on. Many of them close together say more, so they are counted, not
-scored. The count uses the slow-drip window. Each different tool result counts once.
-At the limit the agent and the record are told so, once per window, and commands
-Petasos would have left to the host's own judge are decided here. No ordinary call
-stops. Notices spaced so that fewer than the limit fall inside one window never reach
-it. Text the agent wrote itself does not count: a day of writing tests that quote
-attacks is not a drip.
+scored. The count uses the slow-drip window and limit. Each different tool result
+counts once. At the limit the agent and the record are told so, once per window. That
+is all it does: the count is kept apart from the risk score and the slow-drip check,
+and no decision about a call reads it. It works with the risk score turned off too.
+Notices spaced so that fewer than the limit fall inside one window never reach it.
+
+Writing text does not count, but reading it back does. An agent that writes ten tests
+quoting attacks and then reads all ten within the window is told. Petasos does not try
+to leave its own text out: the host returns a file with line numbers and in pages, so
+it no longer looks like what was written, and a page that repeats the agent's words
+would be left out as well.
 
 The coding role does not block hidden-instruction text the agent writes, because
 code, tests and documents quote it. It is noticed all the same. The match is made

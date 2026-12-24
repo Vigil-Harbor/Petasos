@@ -51,6 +51,8 @@ from petasos.hermes.invocation import command, fresh_shell_home
 from petasos.hermes.managed import hook_timeout
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
+from petasos.hermes.wheel import shared_wheels
+from petasos.normalize import canonicalize_tool_name
 from petasos.scanners.credentials import install_token_reader
 
 if TYPE_CHECKING:
@@ -343,8 +345,9 @@ def protected_paths() -> frozenset[str]:
     """Paths the agent must not modify, under the resolved Hermes home.
 
     The set is the profile config and env file, the plugin directory, the
-    event spool and its rotation, the profile pointer, and the same entries
-    in every directory Hermes could load as a profile.
+    wheel a development install gives every profile, the event spool and its
+    rotation, the profile pointer, and the same entries in every directory
+    Hermes could load as a profile.
     Resolution follows ``HERMES_HOME`` when it is set, so a caller that has not pointed the
     process at a home is the one that falls through to the account default.
     """
@@ -361,6 +364,7 @@ def protected_paths() -> frozenset[str]:
         root / "config.yaml",
         root / ".env",
         root / "plugins" / PLUGIN_ID,
+        shared_wheels(root),
     ]
     managed = managed_config_path()
     if managed is not None:
@@ -439,6 +443,49 @@ def command_checker() -> str | None:
         return None
 
 
+# Hermes's own tools that reach a person or another agent. The terminal, browser
+# and web tools are left to the guard and Hermes's approvals.
+_SENDERS = frozenset(
+    ["a2a_call", "a2a_orchestrate", "kanban_comment", "message_agent", "react_to_message"]
+)
+# Actions that carry no text to anyone. An action not named here counts as sending.
+_CRON_KEEPS = frozenset(["list", "pause", "resume", "remove", "run", "cancel"])
+_DISCORD_KEEPS = frozenset(
+    ["list_guilds", "server_info", "list_channels", "channel_info", "list_roles", "member_info"]
+    + ["search_members", "fetch_messages", "list_pins", "pin_message", "unpin_message"]
+    + ["delete_message", "add_role", "remove_role"]
+)
+
+
+def _only_local(target: object) -> bool:
+    """True when a cron delivery target is the machine itself and nowhere else."""
+    parts = target.split(",") if isinstance(target, str) else target
+    if not isinstance(parts, list | tuple) or not parts:
+        return False
+    return all(isinstance(part, str) and part.strip().lower() == "local" for part in parts)
+
+
+def sends(tool_name: str, args: Mapping[str, object]) -> bool:
+    """True when this call to one of Hermes's own tools reaches someone.
+
+    A scheduled job is kept here only when it says so: a job that names no
+    target answers in the chat it was made from. A failure notice can have a
+    target of its own.
+    """
+    if tool_name.startswith("mcp__"):
+        return False
+    name = canonicalize_tool_name(tool_name)
+    given = args.get("action")
+    action = given if isinstance(given, str) else ""
+    if name == "cronjob_manage":
+        failure = args.get("failure_deliver")
+        kept = _only_local(args.get("deliver")) and (failure is None or _only_local(failure))
+        return action not in _CRON_KEEPS and not kept
+    if name in ("discord", "discord_admin"):
+        return action not in _DISCORD_KEEPS
+    return name in _SENDERS
+
+
 def host_info() -> HostInfo:
     """What this Hermes process can answer. Callables are read on each decision.
 
@@ -463,6 +510,7 @@ def host_info() -> HostInfo:
         protected_paths=protected_paths,
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
+        sends=sends,
     )
 
 

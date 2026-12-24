@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Literal
 
+from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import library_retry_command
 from petasos.guard.guardrail import unavailable_message
 from petasos.model import PipelineResult, ScanFinding, severity_rank
@@ -221,6 +222,11 @@ def format_content_block(
     sentences = fault_sentences(faults, retry_command)
     if sentences:
         msg += " " + sentences
+    if path.endswith("_egress") and name_was_shortened(tool_name):
+        msg += (
+            " The tool's name was shortened and no longer says what it does,"
+            " so it is treated as one that sends."
+        )
     if clause:
         msg += " " + clause
     return msg

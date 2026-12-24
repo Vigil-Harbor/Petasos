@@ -71,7 +71,8 @@ class RulesConfig:
         label="Ignore weak matches below",
         help=(
             "Each finding carries a match strength from 0 to 1. Findings weaker than "
-            "this are ignored. 0 keeps everything."
+            "this are ignored, also when a key or personal details would leave. "
+            "0 keeps everything."
         ),
     )
     injection_floor_scope: Literal["all", "inbound"] = setting(

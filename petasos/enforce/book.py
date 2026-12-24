@@ -72,6 +72,41 @@ class KeyCadence:
             return True
 
 
+class NoticeCount:
+    """How many different texts in one conversation carried a notice lately.
+
+    Kept apart from the risk tracker, so that no decision can read it. A
+    conversation holds at most as many texts as the limit.
+    """
+
+    def __init__(self, clock: Clock, cap: int) -> None:
+        self._clock = clock
+        self._cap = cap
+        self._lock = threading.Lock()
+        self._texts: dict[str, dict[str, float]] = {}
+        self._told: dict[str, float] = {}
+
+    def add(self, session: str, text_id: str, *, limit: int, window_s: float) -> int:
+        """Count one text. The answer is ``limit`` when it is reached, once per window, or 0."""
+        now = self._clock.monotonic()
+        with self._lock:
+            held = self._texts.pop(session, {})
+            texts = {seen: at for seen, at in held.items() if now - at <= window_s}
+            texts.setdefault(text_id, now)
+            while len(texts) > limit:
+                del texts[next(iter(texts))]
+            self._texts[session] = texts
+            if len(self._texts) > self._cap:
+                oldest = next(iter(self._texts))
+                del self._texts[oldest]
+                self._told.pop(oldest, None)
+            told = self._told.get(session)
+            if len(texts) < limit or (told is not None and now - told <= window_s):
+                return 0
+            self._told[session] = now
+            return limit
+
+
 class Book:
     """The counters and latches one enforcer keeps beside its pipeline."""
 
@@ -84,6 +119,7 @@ class Book:
         self.reconfigured = Cadence(clock, interval)
         self.cold_fail = Cadence(clock, interval)
         self.ingest_unscanned = KeyCadence(clock, interval, _MAX_SESSIONS)
+        self.notices = NoticeCount(clock, _MAX_SESSIONS)
         self._bypass: dict[str, int] = {}
         self._agents: dict[int, tuple[weakref.ReferenceType[object], str]] = {}
         # Filled by weak-reference callbacks, which can run on any thread at any

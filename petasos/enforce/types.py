@@ -177,6 +177,10 @@ def library_retry_command(scanner_id: str) -> str:
     return f"petasos scanner prepare {scanner_id}"
 
 
+def _sends_nothing(_tool: str, _args: Mapping[str, object]) -> bool:
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class HostInfo:
     """What the host can do, and how the enforcer should ask it.
@@ -193,6 +197,8 @@ class HostInfo:
     ``protected_paths`` is the set of filesystem paths the agent must not
     modify. ``retry_command`` takes a scanner id and returns the command that
     repairs that scanner's model; the default is the library's.
+    ``sends`` takes a tool's name and its arguments, and says whether that call to
+    one of the host's own tools reaches a person or another agent.
     """
 
     host_id: str = "petasos"
@@ -211,6 +217,7 @@ class HostInfo:
     protected_paths: Callable[[], frozenset[str]] = _no_paths
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
+    sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
 
 
 @dataclass(frozen=True, slots=True)

@@ -19,6 +19,7 @@ from petasos.enforce.messages import (
     format_result_notice,
     many_notices_sentence,
 )
+from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import CommandJudge
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
 from petasos.normalize import canonicalize_tool_name
@@ -195,6 +196,10 @@ def approve_decision(
     return Approve(message, rule_key)
 
 
+def _name_note(tool_name: str) -> str:
+    return " (the host shortened this tool's name)" if name_was_shortened(tool_name) else ""
+
+
 def dangerous_tool_decision(
     tool_name: str,
     args: Any,
@@ -219,8 +224,12 @@ def dangerous_tool_decision(
     score: float | None = None,
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
+    dangerous: bool = True,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
+
+    With ``dangerous`` false the tool only reads. Then nothing but what would
+    leave through it is considered, and that only when ``egress`` is true.
 
     ``None`` means the call proceeds. Taint, non-PII findings, a credential or PII
     leaving through an egress sink, a degraded parameter scan, and command-rule
@@ -248,7 +257,7 @@ def dangerous_tool_decision(
     if egress and namespaces and taint_store is not None:
         tainted_ns = taint_store.tainted_source(session_id, args)
         if tainted_ns is not None:
-            reason = f"source-taint egress: {tainted_ns} -> {tool_name}"
+            reason = f"source-taint egress: {tainted_ns} -> {tool_name}" + _name_note(tool_name)
             logger.warning(
                 "PETASOS_QUARANTINE tool=%s session=%s — %s", tool_name, session_id, reason
             )
@@ -260,7 +269,7 @@ def dangerous_tool_decision(
             )
             return Block(format_content_block("taint_egress", tool_name, ()))
 
-    if other:
+    if other and dangerous:
         top = worst(other)
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
@@ -293,7 +302,7 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
+            reason=top.message + _name_note(tool_name),
         )
         return Block(format_content_block("credential_egress", tool_name, credentials))
 
@@ -312,9 +321,12 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
+            reason=top.message + _name_note(tool_name),
         )
         return Block(format_content_block("pii_egress", tool_name, tuple(pii)))
+
+    if not dangerous:
+        return None
 
     if result.param_scan_degraded:
         if always_approved("petasos.degraded"):

@@ -258,6 +258,40 @@ def test_host_info_hands_over_the_shared_guardrail_surface(
     assert any(rule.label == "hermes plugins disable" for rule in surface.commands)
 
 
+@pytest.mark.parametrize(
+    ("tool", "args", "expected"),
+    [
+        ("cronjob_manage", {"action": "create", "deliver": "local"}, False),
+        ("cronjob_manage", {"action": "create", "deliver": ["local"]}, False),
+        ("cronjob_manage", {"action": "create", "deliver": "local, Local"}, False),
+        ("cronjob_manage", {"action": "list"}, False),
+        # With no target the job answers in the chat it was made from.
+        ("cronjob_manage", {"action": "create"}, True),
+        ("cronjob_manage", {"action": "update", "deliver": ""}, True),
+        ("cronjob_manage", {"action": "create", "deliver": "local,telegram"}, True),
+        ("cronjob_manage", {"action": "create", "deliver": ["local", "all"]}, True),
+        (
+            "cronjob_manage",
+            {"action": "create", "deliver": "local", "failure_deliver": "telegram:1"},
+            True,
+        ),
+        ("cronjob_manage", {"action": ["create"], "deliver": None}, True),
+        ("discord", {"action": "create_thread", "name": "x"}, True),
+        ("discord", {"action": "fetch_messages"}, False),
+        ("discord", {"action": "search_members"}, False),
+        ("discord_admin", {"action": "pin_message"}, False),
+        ("discord_admin", {"action": "an_action_added_later"}, True),
+        ("message_agent", {}, True),
+        ("mcp__other__message_agent", {}, False),
+        ("terminal", {"command": "ls"}, False),
+    ],
+)
+def test_whether_hermes_s_own_tool_sends_can_depend_on_the_arguments(
+    tool: str, args: dict[str, object], expected: bool
+) -> None:
+    assert host_info().sends(tool, args) is expected
+
+
 def test_host_info_reads_the_faked_modules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
