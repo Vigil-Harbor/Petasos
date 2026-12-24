@@ -11,9 +11,17 @@ import glob
 import os
 import re
 from itertools import islice
+from pathlib import Path
+from typing import TYPE_CHECKING
 
+from petasos.guard import disk
 from petasos.guard.paths import _native_drive
 from petasos.guard.shell_parse import _program
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from petasos.guard.bounds import _Work
 
 # How much of a credential a text holds. One value picked out of a settings
 # file is what a request header is for; the whole file is not.
@@ -143,17 +151,35 @@ def _wild_kind(path: str) -> int:
     return kind
 
 
-def _disk_kind(place: str) -> int:
+def _matches(folder: str, parts: tuple[str, ...], work: _Work) -> Iterator[str]:
+    """``glob.iglob`` of ``parts`` beneath ``folder``, with one look for each folder read."""
+    if not parts:
+        yield folder
+        return
+    at = next((index for index, part in enumerate(parts) if _GLOB.search(part)), None)
+    place = os.path.join(folder, *parts[:at])
+    if at is None:
+        if disk.look(work, os.path.lexists, place, False):
+            yield place
+        return
+    pattern = os.path.join(glob.escape(place), parts[at])
+    for match in disk.look(work, glob.glob, pattern, []):
+        yield from _matches(match, parts[at + 1 :], work)
+
+
+def _disk_kind(place: str, work: _Work) -> int:
     """The kind of ``place`` by where it leads, and of what a wildcard matches there."""
     native = _native_drive(place) if os.name == "nt" else place
     try:
         if not _GLOB.search(native):
-            return _file_kind(os.path.realpath(native))
+            return _file_kind(disk.look(work, os.path.realpath, native, native))
         kind = _NONE
-        for index, match in enumerate(islice(glob.iglob(native), _MAX_MATCHES)):
+        path = Path(native)
+        matches = _matches(path.anchor, path.parts[1:], work)
+        for index, match in enumerate(islice(matches, _MAX_MATCHES)):
             kind = max(kind, _file_kind(match))
             if index < _MAX_LINKS:
-                kind = max(kind, _file_kind(os.path.realpath(match)))
+                kind = max(kind, _file_kind(disk.look(work, os.path.realpath, match, match)))
             if kind == _KEY:
                 return kind
         return kind
