@@ -26,9 +26,11 @@ An `ERROR` line gives the reason Hermes could not load the plugin, for example a
 
 ## Install a checkout
 
-This is for people working on Petasos itself. With the checkout installed in your Python environment, run `petasos hermes install`. This packages that build as a wheel in the plugin directory and asks Hermes to install it into the environment new Hermes processes use. Running the command again refreshes the plugin files and wheel. When that Python has no Hermes in it, the command writes the files and prints the Hermes command that turns the plugin on.
+This is for people working on Petasos itself. With the checkout installed in your Python environment, run `petasos hermes install`. This packages that build as a wheel under `petasos-wheels` in your Hermes home and asks Hermes to install it into the environment new Hermes processes use. Every profile shares that environment, so the other profiles you installed this way move to the same build; the command names them first. Running the command again refreshes the plugin files and wheel. When that Python has no Hermes in it, the command writes the files and prints the Hermes command that turns the plugin on.
 
 Use `petasos hermes install --dry-run` to preview the development install. Add `--home /tmp/petasos-docs-home` when you want a throwaway target rather than the home Hermes selects. `--profile` selects a named profile under the target home; see the [command reference](../reference/commands.md).
+
+A profile you export does not carry the build with it. After importing it into another Hermes, run `petasos hermes install` for that profile there. Until then Petasos blocks its tool calls and prints that command.
 
 ## Make the two choices
 
