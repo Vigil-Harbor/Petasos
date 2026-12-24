@@ -143,7 +143,8 @@ def _config(sandbox: Path, home: Path) -> dict[str, Any]:
     """The home's config, without the default plugins Hermes adds in the background.
 
     Hermes v1.0 installs its own default plugins from a detached process and
-    lists them under ``_default_plugins_installed``. Only those names are left out.
+    lists them under ``_default_plugins_installed``. It turns each one on before
+    it lists it, so the names are given here too. Only those are left out.
     """
     config = _process(
         sandbox,
@@ -153,7 +154,8 @@ def _config(sandbox: Path, home: Path) -> dict[str, Any]:
         "from utils import fast_safe_load\n"
         f"print(json.dumps(fast_safe_load(Path({str(home / 'config.yaml')!r}).read_text())))\n",
     )
-    defaults = config.pop("_default_plugins_installed", [])
+    defaults = {"google", "hermes-mobile-app-connector", "qqbot", "weixin"}
+    defaults.update(config.pop("_default_plugins_installed", []))
     plugins = config["plugins"]
     plugins["enabled"] = [name for name in plugins["enabled"] if name not in defaults]
     return config
