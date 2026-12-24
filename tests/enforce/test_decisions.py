@@ -686,6 +686,26 @@ def test_guardian_ownership_requires_a_readable_tier_below_tier1(
         assert events == []
 
 
+@pytest.mark.parametrize("tier", ["none", "tier1", None])
+def test_an_upload_beside_another_finding_is_judged_like_the_other(tier: str | None) -> None:
+    findings = [
+        _finding(f"petasos.syntactic.command.{slug}", finding_type="command")
+        for slug in ("credential-upload", "destructive-recursive")
+    ]
+    decision, _, _ = _decide(
+        _guard(*findings), posture="approve", approve=True, judge=CommandJudge.GUARDIAN, tier=tier
+    )
+    assert (decision is None) is (tier == "none")
+    alone, _, _ = _decide(
+        _guard(findings[0]),
+        posture="approve",
+        approve=True,
+        judge=CommandJudge.GUARDIAN,
+        tier=tier,
+    )
+    assert (alone is None) is (tier is not None)
+
+
 @pytest.mark.parametrize("tier", ["none", "tier1", "tier2", "tier3", None])
 @pytest.mark.parametrize("slug", ["pipe-to-shell", "decode-exec", "fetch-exec"])
 def test_loaded_checker_keeps_its_three_rules_at_every_tier(tier: str | None, slug: str) -> None:

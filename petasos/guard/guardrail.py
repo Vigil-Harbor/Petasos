@@ -239,6 +239,8 @@ def _read(
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
+    if hit is None and owned.sent and "upload" not in owned.found:
+        return owned.sent[0]
     return hit
 
 
