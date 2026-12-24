@@ -491,6 +491,33 @@ approved at line 1110. Permanent allowlist short-circuit is lines
 1112–1114, and the key is `plugin_rule:<rule_key>` (lines 1262–1264).
 Yolo is frozen from `HERMES_YOLO_MODE` at import (`approval.py` line 48).
 
+**What marks a turn, run** on v1.1.0, v1.0.7 and v0.23.1
+(`tests/hermes_host/test_unattended.py`). Hermes keeps "this is a cron job" and
+"this came from a webhook" with the turn, in `gateway/session_context.py`, and
+falls back to the environment variable only when the turn has no value. A gateway
+serves chats and cron jobs in one process, so the environment does not tell them
+apart. From v1.0.7 a turn that Hermes starts itself, such as when a background
+process ends, is unattended too. `_unattended_contexts()` lists what applies to the
+current turn, and `_presence()` says whether anyone can answer. Petasos asks both,
+through `tools.approval`. When nobody can answer, it refuses every call it would
+have asked about, whatever the mode says, and records `unattended`. Two kinds of
+call are not its question. One the operator allowed permanently in Hermes runs. A
+terminal command it leaves to Tirith or to Hermes's own check stays theirs, but not
+in a turn where Hermes would answer yes by itself: with `unattended_mode: approve`
+Petasos refuses a pipe-to-shell command in a background-completion turn before
+Tirith can judge it.
+
+**A `/loop` turn.** To Hermes a tick of a `/loop` in a gateway chat is an ordinary
+turn: `turn_origin()` is `None` and `_presence()` says a person can answer. From
+v1.0.7 `loop_tick_id(event)` in `gateway/run_loop_acceptance.py` names the tick a
+turn's event runs as, from its message id or its metadata. A tick whose prompt is a
+slash command has the metadata entry with an empty value, and the helper returns
+`None` for it, so Petasos looks for the entry too. v0.23.1 and v0.23.4 have no such
+helper. Read, not run: a `/loop` in the classic CLI, the terminal UI, the desktop app
+or the dashboard is submitted like a typed prompt, with no mark
+(`hermes_cli/cli_loops_mixin.py`, `tui_gateway/session_notifications.py`), and
+`turn_origin()` names neither a `/goal` continuation nor a heartbeat.
+
 **For section 7.** Replace the sentence that an approval mode of
 `approve` grants the directive, including for the researcher. Upstream
 has no such mode and no built-in researcher profile. `HostInfo` should

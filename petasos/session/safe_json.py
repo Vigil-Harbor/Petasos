@@ -10,6 +10,10 @@ _DEFAULT_MAX_DEPTH = 32
 _DEFAULT_MAX_SIZE = 1_000_000
 
 _JSON_START = re.compile(r'\s*[{\["]')
+_SPACE = re.compile(r"\s*")
+_JSON = json.JSONDecoder()
+# A line that can be JSON with an escape in it. The other lines cost no parse.
+_LINE = re.compile(r'(?<![^\r\n])[^\S\r\n]*[{\["][^\r\n]*')
 # One escape, or a run of the ``\uXXXX`` kind, whose surrogates belong in pairs. An
 # escaped backslash is taken first, so the ``u0001`` after it stays plain text.
 _ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
@@ -127,22 +131,55 @@ def _quoted(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _is_document(text: str) -> bool:
+def _document(text: str) -> list[tuple[int, int]]:
+    """All of ``text`` when it is one JSON document, and otherwise nothing."""
     if _JSON_START.match(text) is None:
-        return False
+        return []
     try:
         json.loads(text)
     except (ValueError, RecursionError):
-        return False
-    return True
+        return []
+    return [(0, len(text))]
+
+
+def _json_end(text: str) -> int:
+    """Where the JSON at the start of ``text`` ends: one document, or several."""
+    end = 0
+    while start := _SPACE.match(text, end):
+        try:
+            _, end = _JSON.raw_decode(text, start.end())
+        except (ValueError, RecursionError):
+            break
+    return end
+
+
+def _json_parts(text: str) -> list[tuple[int, int]]:
+    """Where ``text`` is JSON that holds an escape: at its start, and in later lines.
+
+    The JSON at the start may run over many lines. After it, each line is judged by
+    itself and counts when all of it is JSON, whatever the lines around it are.
+    """
+    end = _json_end(text)
+    parts = [(0, end)] if "\\" in text[:end] else []
+    for line in _LINE.finditer(text, end):
+        written = line.group()
+        if "\\" in written and not written[_json_end(written) :].strip():
+            parts.append(line.span())
+    return parts
 
 
 def _unescaped(
-    document: str, most: int, *, sent: bool = False, inner: bool = False
+    text: str,
+    parts: list[tuple[int, int]],
+    most: int,
+    *,
+    sent: bool = False,
+    inner: bool = False,
 ) -> tuple[str, bool]:
-    """``document`` with its escapes made real, and whether that reached every one.
+    """``text`` with the escapes in ``parts`` made real, and whether that reached every one.
 
-    A string that is a JSON document itself is read the same way, ``most`` deep.
+    ``parts`` are JSON. A string that holds such parts itself is read the same way,
+    ``most`` deep. With ``sent`` a string counts only when it is one JSON document.
     ``sent`` is for a value a tool is given: a line break is then only that, without
     the space before it, so a command continued on the next line reads as one. Such
     a value holds no control byte where a JSON text within it merely writes one, as
@@ -150,6 +187,7 @@ def _unescaped(
     """
     whole = True
     short = _SHORT if sent else _WRITTEN_SHORT
+    parts_of = _document if sent else _json_parts
 
     def unescape(escape: re.Match[str]) -> str:
         code = escape.group(1)
@@ -168,15 +206,20 @@ def _unescaped(
         if "\\" not in written:
             return written
         held = str(json.loads(written, strict=False)).encode("utf-8", "replace").decode()
-        if "\\" in held and _is_document(held):
+        if "\\" in held and (inside := parts_of(held)):
             if most > 1:
-                text, reached = _unescaped(held, most - 1, sent=sent, inner=True)
+                real, reached = _unescaped(held, inside, most - 1, sent=sent, inner=True)
                 whole = whole and reached
-                return f'"{_quoted(text)}"'
+                return f'"{_quoted(real)}"'
             whole = False
         return _ESCAPE.sub(unescape, written)
 
-    return _STRING.sub(read, document), whole
+    done: list[str] = []
+    last = 0
+    for start, end in parts:
+        done += text[last:start], _STRING.sub(read, text[start:end])
+        last = end
+    return "".join(done) + text[last:], whole
 
 
 def sent_json(value: Any) -> str:
@@ -187,4 +230,4 @@ def sent_json(value: Any) -> str:
     text = safe_json_dumps(value)
     if "\\" not in text or len(text) > _DEFAULT_MAX_SIZE:
         return text
-    return _unescaped(text, _MOST_DOCUMENTS, sent=True)[0]
+    return _unescaped(text, [(0, len(text))], _MOST_DOCUMENTS, sent=True)[0]
