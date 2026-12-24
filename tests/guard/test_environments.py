@@ -159,7 +159,7 @@ def test_listing_a_named_environment_is_free(layout: Layout) -> None:
         f"uv --offline pip show x --python {env}/bin/python",
         f"nice uv pip check --python {env} | head",
         f"pip --python {env}/bin/python list",
-        f"pip --python={env}/bin/python --no-color show x",
+        f"pip --no-color --python={env}/bin/python show x",
         f"python -m pip --python {env}/bin/python list",
     ):
         assert _hit(layout, command) is None, command
