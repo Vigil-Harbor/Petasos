@@ -76,7 +76,7 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
+      reason: "Actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {
@@ -792,7 +792,8 @@ function WhoPanel(props) {
     { title: "Who can change these settings", description: "An agent should not be able to switch off its own guardrails." },
     h(KeyValues, {
       rows: [
-        ["The agent", who.agent],
+        // Paused, a tool call is let through before anything looks at what it changes.
+        ["The agent", props.status.paused ? "While protection is paused, Petasos does not stop the agent from changing these settings. Once you resume: " + who.agent : who.agent],
         ["You", who.you],
         ["Administrator", who.administrator || admin],
         ["Two switches", who.switches],

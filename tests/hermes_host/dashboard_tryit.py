@@ -112,6 +112,7 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         result = page.locator("#petasos-try-result")
         result.get_by_text("Loading for").wait_for(timeout=20000)
         report["half"] = result.inner_text()
+        report["top"] = result.evaluate("node => node.getBoundingClientRect().top")
         if out is not None:
             page.mouse.move(2, HEIGHT - 2)
             _shot(page, out, f"{prefix}-tryit-half", report["shots"])
