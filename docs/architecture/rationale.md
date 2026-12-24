@@ -232,6 +232,31 @@ finding: the comment in an OpenSSH key is readable text, and reading such a file
 times used to add up to a stopped command. A run too long to decode is reported all the
 same.
 
+## Invisible text
+
+Some characters show nothing and still spell something. Each Unicode tag character
+(U+E0020 to U+E007E) stands for one ASCII character, and the 256 variation selectors are
+used as the 256 bytes. A person sees an ordinary sentence and a model may read the rest.
+`invisible-chars` says that such characters are there. What they spell goes through every
+rule as text of its own: the pieces joined, the pieces with spaces between them, and each
+piece in its place among the visible words, because half of a phrase can be in plain
+sight. The last reading reports only rules that the visible words do not match by
+themselves. A finding says the text was hidden, gives no position and quotes nothing.
+
+A rule that is only a notice in plain sight is HIGH here. In plain sight "You are a pirate."
+may be a game. Nobody hides it by accident. The finding itself is raised, and not only
+`invisible-chars` beside it, because the coding and research roles turn that rule off.
+A credential stays a notice, as it is anywhere else, and a tool that sends may not carry one.
+
+Ordinary text pays one search. The selector after an emoji or a Chinese character spells a
+control byte, so there is nothing to read. The flags of England, Scotland and Wales are
+spelled in tag characters and are left out. Text with something to read is scanned again
+whole. With `normalization.decode_payloads` off none of this runs.
+
+Not read: bits written as two different zero-width characters, for which there is no common
+alphabet, and invisible text inside Base64. Both leave `invisible-chars` or
+`base64-in-text` at most. Hidden words that no rule knows leave `invisible-chars` alone.
+
 ## Control bytes
 
 `binary-content` blocks, so it must mean something. Old mail systems left stray bytes
