@@ -290,14 +290,26 @@ def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: 
     api.write_text("raise ImportError('a broken install')\n", encoding="utf-8")
     board = start(petasos_wheel, home)
     try:
-        text = run_browser(petasos_wheel, {"action": "not_served", "url": board.url})["text"]
+        # Hermes's own list says it is on; then the same page when the list says off, or nothing.
+        on, off, unlisted = (
+            run_browser(petasos_wheel, {"action": "not_served", "url": board.url, **listed})[
+                "text"
+            ]
+            for listed in ({}, {"listed": "disabled"}, {"listed": ""})
+        )
     finally:
         assert stop(board.pid)
-    assert "Treat protection as off" in text
-    assert "It cannot see the cause" in text
+    for text in (on, off, unlisted):
+        assert "Treat protection as off" in text
+    assert "Hermes says Petasos is switched on" in on
+    assert "switched off" not in on
+    assert on.index("failed to load") < on.index("after this dashboard started")
+    assert "hermes plugins doctor petasos" in on
+    assert "Hermes says Petasos is switched off" in off
+    assert "failed to load" not in off
+    assert "It cannot see the cause" in unlisted
     for cause in ("switched off", "after this dashboard started", "failed to load"):
-        assert cause in text
-    assert "hermes plugins doctor petasos" in text
+        assert cause in unlisted
 
 
 def test_readme_loop_records_real_results_without_adding_activity(

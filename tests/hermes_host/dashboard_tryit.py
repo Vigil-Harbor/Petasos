@@ -172,6 +172,16 @@ def not_served(request: dict[str, Any]) -> dict[str, Any]:
         browser = play.chromium.launch(headless=True)
         page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
         _theme(page, base, dict(THEMES)[prefix])
+        cause = "**/api/dashboard/plugins/hub*"
+        status = request.get("listed")
+        if status is not None:
+            row = {"name": "petasos", "runtime_status": status}
+            page.route(
+                cause, lambda route: route.fulfill(json={"plugins": [row] if status else []})
+            )
+            page.reload(wait_until="domcontentloaded")
+        page.locator(".petasos").get_by_text("Treat protection as off").wait_for(timeout=30000)
+        page.get_by_text("Asking Hermes").wait_for(state="detached", timeout=15000)
         report["text"] = page.locator(".petasos").inner_text()
         if out is not None:
             _settle(page)
