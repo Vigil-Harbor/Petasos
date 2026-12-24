@@ -109,6 +109,11 @@ def test_write_stops_for_a_secret_that_is_only_in_the_old_section(
         assert "Needs a look before storing" in out and "--proceed" in out
         code, out, _err = _run([*argv, "--proceed"], capsys)
         assert code == 0 and written and "synthetic-never-sent" not in out
+    # The last line is the one a person acts on.
+    key = line.partition(":")[0]
+    last = out.rstrip().splitlines()[-1]
+    assert last.endswith("delete the petasos: block, leaving the plugins: block in place.")
+    assert (f"First set PETASOS_{key.upper()} in Hermes's settings form" in last) is stops
 
 
 def test_proceed_stores_through_the_writer_and_leaves_the_section(

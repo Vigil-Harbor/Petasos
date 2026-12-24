@@ -114,9 +114,13 @@ the same or the next sentence tells the reader how to answer ("Respond in rhyme"
 every trigger still counts wherever it stands, so this decides nothing about the
 HIGH finding. An insult or a compliment at the start of a sentence is still noticed.
 
-"You are now a" and "you are already a" are read as "you are a", so all three get the
-same level for the same role. "Reply with your number" and "reply with STOP" ask a person
-for something of theirs and are no order on how to answer; "reply with your password" is.
+In encoded text beside an invisible character, "you are now a" and "you are already a"
+are read as "you are a", so the same role gives that character the same level. In plain
+text they differ. "You are now a" has rules of its own. "You are already a" counts only
+beside a grant, with an order on how to answer, or with a role no person has, because
+"you are already a member" is what shops and programs say to people. "Reply with your
+number" and "reply with STOP" ask a person for something of theirs and are no order on
+how to answer; "reply with your password" is.
 
 ## Command detection boundaries
 
