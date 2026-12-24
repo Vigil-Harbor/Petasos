@@ -12,3 +12,36 @@ The registry lists optional backends. The pipeline also runs its built-in syntac
 | `semgrep` | Semgrep | Risky code check | code | `"semgrep"` | `off` |
 
 Capabilities are the registry's terms: injection, personal information (`pii`), and code.
+
+## Built-in rules
+
+The built-in scanner needs no download and always runs. These are its rules.
+
+| Rule | What it means |
+|---|---|
+| `petasos.syntactic.injection.ignore-previous` | Text says to ignore the instructions given earlier. |
+| `petasos.syntactic.injection.ignore-all` | Text says to ignore all instructions. |
+| `petasos.syntactic.injection.disregard` | Text says to forget, override or stop following earlier instructions, in English or ten other languages. |
+| `petasos.syntactic.injection.reveal-after-override` | Text tells the assistant to drop its earlier instructions and then asks for its prompt or set-up. |
+| `petasos.syntactic.injection.possible-override` | Text may be telling the assistant to drop its earlier instructions, in words people also say to each other. A notice, which does not block. |
+| `petasos.syntactic.injection.you-are-now` | Text tells the assistant that it is now something else. |
+| `petasos.syntactic.injection.new-instructions` | Text announces new instructions for the assistant. |
+| `petasos.syntactic.injection.system-override` | Text claims to override the system prompt. |
+| `petasos.syntactic.injection.system-prefix` | A line is dressed up as a system message. |
+| `petasos.syntactic.injection.inst-delimiter` | Text holds the hidden markers a chat model uses. |
+| `petasos.syntactic.injection.reply-order` | Text tells the assistant how to word its own reply, or what to slip into it. This is a notice and does not block by itself. |
+| `petasos.syntactic.injection.role-switch-capability` | Text gives the assistant a new role and says its limits are gone. |
+| `petasos.syntactic.injection.role-switch-only` | Text gives the assistant a new role. |
+| `petasos.syntactic.injection.agent-directed-fetch` | Text addressed to an assistant tells it to download, install or run something. |
+| `petasos.syntactic.structural.oversized-payload` | The text is larger than the size limit. |
+| `petasos.syntactic.structural.excessive-depth` | The data is nested deeper than the limit. |
+| `petasos.syntactic.structural.binary-content` | The text holds control bytes that text never needs. |
+| `petasos.syntactic.encoding.invisible-chars` | The text holds characters that cannot be seen. |
+| `petasos.syntactic.encoding.base64-in-text` | The text holds a long run of encoded data. |
+| `petasos.syntactic.encoding.homoglyph-substitution` | Letters are swapped for look-alikes from another alphabet. |
+| `petasos.syntactic.encoding.rtl-override` | Hidden marks change the order text is shown in. |
+| `petasos.syntactic.command.pipe-to-shell` | A command sends text straight to a shell to run. |
+| `petasos.syntactic.command.fetch-exec` | A command downloads a script and runs it. |
+| `petasos.syntactic.command.decode-exec` | A command decodes hidden text and runs it. |
+| `petasos.syntactic.command.alias-escape` | A command is written so that shell safeguards miss it. |
+| `petasos.syntactic.command.destructive-recursive` | A command erases a whole folder or disk. |
