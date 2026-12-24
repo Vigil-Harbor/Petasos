@@ -55,12 +55,13 @@ def _run(sandbox: Path, body: str, **extra: str) -> tuple[int, list[str], str]:
     """Run ``body`` as a harness test file. Returns the homes left, without their ids."""
     suite = sandbox.parent / "test_suite.py"
     suite.write_text(body, encoding="utf-8")
+    env = os.environ | {"PETASOS_HERMES_SANDBOX": str(sandbox), homes.KEEP_ENV: ""} | extra
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     command += ["-p", "tests.hermes_host.conftest", "--rootdir", str(sandbox.parent), str(suite)]
     done = subprocess.run(
         command,
         cwd=ROOT,
-        env=os.environ | {"PETASOS_HERMES_SANDBOX": str(sandbox)} | extra,
+        env=env,
         capture_output=True,
         text=True,
         timeout=60,
@@ -198,11 +199,51 @@ def test_deletion_stays_directly_inside_the_sandbox_homes(sandbox: Path, tmp_pat
     assert (outside / "one").is_dir()
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_dashboard_log_goes_with_its_home_unless_tmp_is_a_link(
+    sandbox: Path, tmp_path: Path, linked: bool
+) -> None:
+    logs = tmp_path.resolve() / "scratch-disk" if linked else sandbox / "tmp"
+    logs.mkdir()
+    if linked:
+        (sandbox / "tmp").symlink_to(logs)
+    log = logs / "dashboard-served-0-9119.log"
+    log.touch()
+    home = sandbox / "homes" / "served-0"
+    home.mkdir()
+    assert homes.remove(sandbox, home) == ""
+    assert not home.exists()
+    assert log.exists() is linked
+
+
+def test_an_interrupted_deletion_is_finished_at_the_end_of_the_run(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(homes, "_locks", {})
+    monkeypatch.setattr(homes, "_created", [])
+    monkeypatch.delenv(homes.KEEP_ENV, raising=False)
+    home = sandbox / "homes" / "large-0"
+    home.mkdir()
+    homes.record(sandbox, home)
+
+    def interrupted(_path: Path) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr("shutil.rmtree", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            homes.release("")
+    homes.settle()
+    homes._locks[sandbox].close()
+    assert not home.exists()
+
+
 def test_a_copied_sandbox_starts_without_the_source_homes(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prep._write_manifest(sandbox, {"tag": prep.DEFAULT_TAG})
     (sandbox / "homes" / "old-0" / "installs").mkdir(parents=True)
+    (sandbox / "hermes_home" / "plugins").mkdir(parents=True)
     # Only the sandbox's own directory of that name is left out.
     (sandbox / "src" / "homes").mkdir(parents=True)
     monkeypatch.setattr(prep, "_confirm", lambda _dest: None)
@@ -210,4 +251,5 @@ def test_a_copied_sandbox_starts_without_the_source_homes(
     dest = sandbox.parent / "copy"
     prep.copy_sandbox(sandbox, dest)
     assert not (dest / "homes").exists()
+    assert not (dest / "hermes_home").exists()
     assert (dest / "src" / "homes").is_dir()

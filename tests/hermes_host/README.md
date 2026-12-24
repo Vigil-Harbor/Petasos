@@ -112,10 +112,11 @@ removes it (`homes.py`):
 - `capture_round.py` removes its homes unless the capture failed.
   `demo_home.py` leaves its home for you; the five-home limit applies to it.
 
-Only a direct child of `<sandbox>/homes` is ever deleted, never through a link,
-and never while a running process names it. Hermes 1.x installs its default
-plugins from a detached process that can outlive a test, so a run waits up to a
-minute at its end for such homes to come free.
+Only a direct child of `<sandbox>/homes`, and that home's dashboard logs in
+`<sandbox>/tmp`, are ever deleted: never through a link, and never while a
+running process names the home. Hermes 1.x installs its default plugins from a
+detached process that can outlive a test, so a run waits up to a minute at its
+end for such homes to come free.
 
 `bin/with-sandbox` is what selects the home. It reads
 `PETASOS_HERMES_HOME`, resolves it, and refuses to run when that path is

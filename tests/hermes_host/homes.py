@@ -46,7 +46,6 @@ def release(name: str) -> None:
     ``settle`` waits for the last of them.
     """
     for entry in [*_busy, *(entry for entry in _created if entry[0] == name)]:
-        (_busy if entry in _busy else _created).remove(entry)
         made_by, sandbox, home = entry
         if os.environ.get(KEEP_ENV):
             reason = f"{KEEP_ENV} is set"
@@ -54,6 +53,8 @@ def release(name: str) -> None:
             reason = "failed"
         else:
             reason = remove(sandbox, home)
+        # Only now, so an interrupted deletion is tried again at the end of the run.
+        (_busy if entry in _busy else _created).remove(entry)
         if reason == _IN_USE:
             _busy.append(entry)
         elif reason:
@@ -96,8 +97,10 @@ def remove(sandbox: Path, home: Path) -> str:
         shutil.rmtree(home)
     except OSError as exc:
         return f"could not be removed: {exc}"
-    for log in (sandbox / "tmp").glob(f"dashboard-{home.name}*.log"):
-        log.unlink(missing_ok=True)
+    logs = homes.with_name("tmp")
+    if logs.resolve() == logs:  # a linked tmp keeps its logs elsewhere: leave them
+        for log in logs.glob(f"dashboard-{home.name}*.log"):
+            log.unlink(missing_ok=True)
     return ""
 
 

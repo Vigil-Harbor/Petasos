@@ -361,8 +361,8 @@ def copy_sandbox(source: Path, dest: Path) -> None:
     caches = shutil.ignore_patterns("__pycache__", "*.pyc")
 
     def skipped(directory: str, names: list[str]) -> set[str]:
-        # The source's test homes and scratch files are large and mean nothing in a copy.
-        own = {"homes", "homes.lock", "tmp"} if Path(directory) == source else set()
+        # The source's Hermes homes and scratch files mean nothing in a copy.
+        own = {"hermes_home", "homes", "homes.lock", "tmp"} if Path(directory) == source else set()
         return caches(directory, names) | own
 
     # No shared hardlinks; never follow links back into the original.
