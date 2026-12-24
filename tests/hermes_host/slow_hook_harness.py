@@ -113,6 +113,7 @@ def run(kind: str, *, only: str = "") -> dict[str, Any]:
     slow = plugin / "check"
     slow.write_text("3", "utf-8")
     write("slow")
+    minute = time.monotonic() + manager._hook_timeout_suppression_seconds
     slow.unlink()
     time.sleep(4)  # The slow hook has finished, and it would be quick now.
     write("next")
@@ -126,9 +127,9 @@ def run(kind: str, *, only: str = "") -> dict[str, Any]:
         timeout=60,
     )
     calls |= json.loads(other.stdout)["calls"]
-    time.sleep(manager._hook_timeout_suppression_seconds - 10)
+    time.sleep(minute - 5 - time.monotonic())
     write("before_a_minute")
-    time.sleep(10)
+    time.sleep(minute + 1 - time.monotonic())
     write("after_a_minute")
     # A hook that never comes back, with the minute cut out.
     manager._hook_timeout_suppression_seconds = 0
