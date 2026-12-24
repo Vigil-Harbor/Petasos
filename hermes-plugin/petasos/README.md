@@ -21,7 +21,9 @@ hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin
 Then:
 
 1. Run `hermes petasos doctor`. The first line should say "Protected." If it does not, the report gives the next step. If Hermes does not know the command, run `hermes plugins doctor petasos`; it says why Hermes could not load Petasos.
-2. Open the Petasos tab in Hermes's dashboard and choose the agent's job and the strictness. Until you do, Petasos runs with the general job at balanced strictness.
+2. Open the Petasos tab in the Hermes web dashboard (`hermes dashboard`) and choose the agent's job and the strictness. Until you do, Petasos runs with the general job at balanced strictness.
+
+Hermes plans to remove that dashboard. Petasos protects your agent without it: `hermes petasos doctor` says whether you are protected, and `hermes petasos config set` changes the settings.
 
 Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` looks for reworded attacks with a model from Meta, which will miss some, and needs a Hugging Face account. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
 

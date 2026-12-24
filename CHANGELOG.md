@@ -78,10 +78,16 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - For library users: names that 0.5 exported from `petasos` or
   `petasos.session` and that have moved still import from there, with a
-  `DeprecationWarning` that gives the new import. A name removed from those two
-  or from `petasos.scanners` raises an `ImportError` that says what replaced it. A 0.5 setting name given to
-  `PetasosConfig` or `resolve`, or stored in a configuration, is answered with
-  the form to write now.
+  `DeprecationWarning` that gives the new import, and so does `merge_findings`
+  from `petasos.pipeline`. A name removed from `petasos`, `petasos.session` or
+  `petasos.scanners` raises an `ImportError` that says what replaced it. The
+  errors for a 0.5 setting that is passed, read or stored in a configuration,
+  for a removed `Pipeline` or `PetasosConfig` method, and for a `profile=`
+  argument say it too.
+
+- For library users: `Enforcer.session_branched(child, parent)` lets a host say
+  that one conversation was copied from another. A copy of a stopped
+  conversation is stopped.
 
 - For library users: `PipelineResult.suppressed` names each rule that matched
   and that the settings told Petasos to ignore, with the setting that did it. It
@@ -89,7 +95,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - A [public benchmark](bench/README.md) of the built-in check, alone and with
   Presidio, on published attacks and ordinary text, with the steps to rerun it.
-  It lists what Petasos misses, how much ordinary text is flagged
+  It lists what Petasos misses, how much ordinary text is noticed
   [at each job and strictness](bench/false-alarms.md), and what an `Enforcer`
   decides about the tool calls a published set of attacks asks for.
 
@@ -219,11 +225,12 @@ Found by an outside review of the redesign before release.
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,
   such as a profile name after `-p`, is not taken for a command word.
-- In Hermes, stopping a conversation also stops the helpers it started, and the
-  helpers they started. A helper shares its parent's risk level, so a risky
-  command from a helper can ask a person when its parent is already at the first
-  risk level. The link between them lasts for `tools.lineage.edge_ttl_seconds`,
-  one hour by default. A helper sent to another Hermes profile is judged by that
+- Stopping a conversation also stops every helper below it, for as long as the
+  conversation stays stopped. A helper started under a stopped conversation
+  starts stopped. A helper shares its parent's risk level, so a risky command
+  from a helper can ask a person when its parent is already at the first risk
+  level. It takes on that risk for `tools.lineage.edge_ttl_seconds`, one hour by
+  default. In Hermes, a helper sent to another Hermes profile is judged by that
   profile's own Petasos.
 - When the installed `petasos` package is missing, too old for the Hermes plugin
   or cannot start, the plugin blocks tool calls and says why. The message names
@@ -238,6 +245,11 @@ Found by an outside review of the redesign before release.
 
 ### Fixed
 
+- `petasos hermes install` can protect a second Hermes profile. It keeps its
+  wheel once for the whole home, in `petasos-wheels/`, and the profiles that use
+  such a wheel move to a new build together. An agent needs approval to change
+  that folder. A profile imported into another Hermes needs the command run
+  again there.
 - `hermes petasos unpin --write` says that the pin is removed.
 - `petasos hermes install --released --run` reports when Hermes saved the plugin
   but did not turn it on.
@@ -382,6 +394,8 @@ Found by an outside review of the redesign before release.
 
 ### Changed
 
+- The Hermes plugin asks for its own version of `petasos` or a later one, so a
+  Hermes home with more than one profile can update them one at a time.
 - A hidden-instruction finding of low or info severity is told to the agent in
   softer words and recorded in Activity. It adds no risk to the conversation
   unless the same text holds a serious finding. This applies in every job.
