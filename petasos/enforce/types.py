@@ -181,6 +181,10 @@ def library_retry_command(scanner_id: str) -> str:
     return f"petasos scanner prepare {scanner_id}"
 
 
+def _nothing_ahead() -> str:
+    return ""
+
+
 def _sends_nothing(_tool: str, _args: Mapping[str, object]) -> bool:
     return False
 
@@ -203,6 +207,9 @@ class HostInfo:
     repairs that scanner's model; the default is the library's.
     ``sends`` takes a tool's name and its arguments, and says whether that call to
     one of the host's own tools reaches a person or another agent.
+    ``question_hidden_by`` says in words whose question a person could see instead of
+    Petasos's own, and is empty when there is none. When that cannot be told, answer
+    ``another plugin``: a guardrail change or an upload is then refused.
     """
 
     host_id: str = "petasos"
@@ -222,6 +229,7 @@ class HostInfo:
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
     sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
+    question_hidden_by: Callable[[], str] = _nothing_ahead
 
 
 @dataclass(frozen=True, slots=True)

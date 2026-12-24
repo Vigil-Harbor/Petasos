@@ -31,6 +31,7 @@ from petasos.enforce.decisions import (
 )
 from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_unavailable_block
 from petasos.enforce.guardrail import (
+    hidden_by,
     hit_for,
     note_blocked,
     note_covered,
@@ -715,6 +716,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         own_file=getattr(result, "guardrail_sent", False),
         dangerous=dangerous,
         nobody=nobody,
+        hidden_by=lambda: hidden_by(core.host),
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(

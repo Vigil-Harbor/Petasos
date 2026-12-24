@@ -1798,6 +1798,40 @@ one here.
 **Read, not confirmed:** the gateway passes its session id as the `task_id` of
 every turn (`gateway/run_turn_runner.py`). Confirming it needs a gateway.
 
+## 24. Two plugins and one question, 2026-12-24
+
+**Read** in `hermes_cli/plugins.py`, `_get_pre_tool_call_directive_details`, in
+v0.23.1, v0.23.4, v1.0.7 and v1.1.0. Every plugin's `pre_tool_call` check runs. A
+block from any of them wins over a question from another. When more than one asks,
+Hermes shows the question of the first in its list, and a yes to it lets the call
+through. The others are not shown and their plugins are not told. The list is in the
+order the plugins loaded: by name, all in one list, those that ship with Hermes too. A
+plugin named in another's `requires_plugins` loads before it
+(`hermes_cli/plugins_manifest.py`, `resolve_plugin_load_order`). `register_hook` takes
+no place in line.
+
+**Ran** on all four versions: a plugin whose check comes first and returns nothing
+does not hide a question. Petasos's was shown.
+
+So Petasos refuses a guardrail change when its own check is not first. It only reads
+the list. This is what was in it on a default install, **run** with Petasos and
+Hermes's own default plugins loaded:
+
+| Hermes | Default plugins | Another check ahead of Petasos |
+|---|---|---|
+| v1.1.0, v1.0.7 | google, hermes-mobile-app-connector, qqbot, weixin | none. The connector registers its check as `on_tool_start` here, which only watches. |
+| v0.23.4 | google, qqbot, weixin. The connector asks for v0.23.6. | none |
+| v0.23.1 | installs none by itself. google and weixin load there. | none |
+
+Two plugins that ship with Hermes have a `pre_tool_call` check and are off until a
+person enables them. By **reading** v1.1.0, neither can ask: `disk-cleanup` returns
+nothing, and `security-guidance` returns nothing, or a block with
+`SECURITY_GUIDANCE_BLOCK` set. By name, the first loads before Petasos and the second
+after. Petasos keeps no list of plugins that never ask, so with `disk-cleanup` on it
+refuses. With `security-guidance` on it asks as before: **ran** on all four versions.
+`tests/hermes_host/test_own_question.py` runs `disk-cleanup` on and off, a plugin that
+loads first and asks, and one that loads after.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.
