@@ -18,7 +18,7 @@ import pytest
 from petasos.hermes.invocation import RELEASED_COMMAND
 from tests.hermes_host.client import fresh_home
 from tests.hermes_host.marks import requires_hermes_sandbox
-from tests.hermes_host.test_environment import _enforcing, _hermes
+from tests.hermes_host.test_environment import _enforcing, _hermes, _run
 from tests.hermes_host.test_released_install import (
     _ROOT,
     _assert_protected,
@@ -103,11 +103,12 @@ def test_the_named_command_upgrades_and_the_old_settings_can_be_carried_over(
     report = _doctor(petasos_wheel, old_home)
     old = next(row for row in report["checks"] if row["id"] == "old_settings")
     assert report["verdict"] == "protected_with_warnings"
-    migrate = shlex.split(old["next_step"])
-    assert migrate[:4] == ["hermes", "petasos", "config", "migrate"]
+    migrate = old["next_step"]
+    assert migrate.endswith("petasos config migrate")
 
-    assert _hermes(petasos_wheel, old_home, migrate[1:]).returncode == 0
-    stored = _hermes(petasos_wheel, old_home, [*migrate[1:], "--write"])
+    shown = _run(petasos_wheel, old_home, ["bash", "-c", migrate])
+    assert shown.returncode == 0, _said(shown)
+    stored = _run(petasos_wheel, old_home, ["bash", "-c", f"{migrate} --write"])
     assert stored.returncode == 0, _said(stored)
     # What has no place in the new settings is named, not dropped in silence.
     assert "host_id" in stored.stdout

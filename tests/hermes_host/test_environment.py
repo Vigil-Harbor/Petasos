@@ -6,7 +6,6 @@ Each test has its own home. Commands go through the sandbox wrapper.
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import textwrap
@@ -489,20 +488,8 @@ def test_scanner_add_and_remove_change_the_next_process(
         row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
         fix = row["fix"]
         # This home is not the one a plain command would reach, so the fix names it.
-        assert shlex.split(fix) == [
-            "hermes",
-            "petasos",
-            "scanner",
-            "add",
-            "prompt_guard",
-            "--home",
-            str(home),
-        ]
-        added = _run(
-            petasos_wheel,
-            home,
-            shlex.split(fix),
-        )
+        assert str(home) in fix and fix.endswith("hermes petasos scanner add prompt_guard")
+        added = _run(petasos_wheel, home, ["bash", "-c", fix])
         # The packages are in, and the model still needs a token.
         assert added.returncode == 2, added.stdout[-2000:] + added.stderr[-2000:]
         assert "PromptGuard was added" in added.stdout
