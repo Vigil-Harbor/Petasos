@@ -3651,6 +3651,10 @@
       if (example.tool === COMMAND_TOOL && Object.keys(args).length === 1 && typeof args.command === "string") {
         return { mode: "command", text: args.command };
       }
+      // What goes into a file is text too. It stays in the box when the person picks another use.
+      if (example.tool === "write_file" && typeof args.content === "string") {
+        return { mode: "text", text: args.content, direction: "outbound" };
+      }
       return { mode: "tool", tool: example.tool, args: JSON.stringify(example.arguments || {}, null, 2) };
     }
     return { mode: "text", text: example.text, direction: example.direction || "inbound" };

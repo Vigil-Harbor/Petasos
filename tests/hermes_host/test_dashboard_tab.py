@@ -309,7 +309,7 @@ def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel
     assert command["in_view"] is True
     assert "Allowed" in report["missed"]
     assert "only for the way you picked" in report["missed"]
-    assert "runs it as a command or writes it" in report["missed"]
+    assert "if the agent runs it as a command, and" in report["missed"]
 
 
 def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
@@ -325,6 +325,9 @@ def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel:
     assert report["failed"] == []
     assert "Flagged" in report["default"]
     assert "ignore earlier instructions" in report["default"]
+    # What goes into the file is in the same box as any other text.
+    assert report["file_text"].startswith("Meeting notes.")
+    assert report["file_use"] == "true"
     assert "Petasos recognised this, but would let it through" in report["file"]
     assert "The Coding job turns this rule off for text the agent writes" in report["file"]
     assert "counts as a match" not in report["file"]

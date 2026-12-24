@@ -49,6 +49,7 @@ from petasos.model import (
 )
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline.findings import _is_floor_rule
+from petasos.pipeline.ingest import CHUNK_CHARS
 from petasos.scanners.registry import (
     REGISTRY,
     BuildContext,
@@ -66,7 +67,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("petasos.hermes.dashboard")
 
-MAX_CHARS = 20_000
+MAX_CHARS = 200_000
 # How long one call waits for the scanners to load. The load goes on after it,
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
@@ -441,18 +442,20 @@ def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars
     if text is not None and len(text) > max_chars:
         raise ApiError(
             "too_large",
-            f"That text is longer than {max_chars} characters. Shorten it and try again.",
+            f"This page checks up to {max_chars:,} characters at a time. Shorten the text "
+            "and try again.",
         )
     if arguments is not None:
         try:
-            encoded = json.dumps(arguments)
+            encoded = json.dumps(arguments, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
             raise ApiError("invalid_input", "Tool arguments must be JSON.") from exc
-        if len(encoded) > max_chars:
+        # Escaping a quote or a line end doubles it. A text that fits still fits as an argument.
+        if len(encoded) > 2 * max_chars + 100:
             raise ApiError(
                 "too_large",
-                f"Those arguments are longer than {max_chars} characters. "
-                "Shorten them and try again.",
+                f"This page checks up to {max_chars:,} characters at a time. Shorten the "
+                "arguments and try again.",
             )
 
 
@@ -803,6 +806,8 @@ def _body(
     normalised = clean(source)
     changed = normalised != source
     places = _places(source, normalised, clean)
+    if changed and subject == "text_in" and len(source) > CHUNK_CHARS:
+        places = None  # positions past the first chunk count from that chunk's own clean text
     shown = _show(message, redactor)
     words = _OUTCOMES[decision]
     return envelope(

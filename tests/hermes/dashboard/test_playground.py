@@ -65,6 +65,19 @@ def test_the_mark_is_on_the_words_the_person_typed(
     assert typed[span["start"] : span["end"]] == marked
 
 
+@pytest.mark.parametrize("before", ["Status is good.\n", 'He said "ja" \u00e9\u200b.\n'])
+def test_a_match_deep_in_a_long_text_is_found_and_never_marked_wrongly(before: str) -> None:
+    """A live check reads far past the first pages of a result, so this one does too."""
+    typed = before * (150_000 // len(before)) + _INJECTION
+    for use in ({"text": typed, "direction": "inbound"}, {"text": typed, "direction": "outbound"}):
+        answer = _run(**use)
+        assert answer["findings"], use["direction"]
+        for finding in answer["findings"]:
+            span = finding["span"]
+            assert span is None or typed[span["start"] : span["end"]] == _INJECTION
+    assert _run(tool="terminal", arguments={"command": typed})["findings"]
+
+
 def test_text_going_out_is_blocked_and_a_coding_role_lets_it_through() -> None:
     """Text the agent writes into a tool call blocks that call; coding quiets it outbound only."""
     blocked = _run(text=_INJECTION, direction="outbound")
