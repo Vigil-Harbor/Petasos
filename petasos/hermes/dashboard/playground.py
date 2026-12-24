@@ -764,7 +764,7 @@ def _risk(
         tier = None
     else:
         shown_score = score
-        sentence = f"This input alone scores {score:g}: {label.lower()}."
+        sentence = f"A conversation with only this input would score {score:g}: {label.lower()}."
     limits = config.escalation
     threshold_sentence = (
         f"A conversation comes under closer watch at {limits.tier1:g}, has tool calls "

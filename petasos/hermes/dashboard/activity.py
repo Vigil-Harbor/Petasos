@@ -59,7 +59,7 @@ _FIGURES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("stopped", "Conversation stopped", ("stopped",)),
     ("asked", "Asked a person", ("asked", "attempt_asked")),
     ("flagged", "Flagged to the agent", ("flagged",)),
-    ("allowed", "Let through while paused", ("allowed",)),
+    ("allowed", "Noted while paused", ("allowed",)),
     ("declined", "Not approved", ("declined",)),
     ("approved", "Person said yes", ("approved",)),
     ("deferred", "Left for another check", ("deferred",)),

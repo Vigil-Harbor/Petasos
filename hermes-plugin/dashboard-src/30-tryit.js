@@ -327,25 +327,29 @@ function OutcomeHead(props) {
 function CompareCell(props) {
   var run = props.run;
   var found = (run.findings || []).length ? run.findings : ignoredIn(run);
+  // The notice under the comparison says it for the trial, with a way to its settings.
+  var saidBelow = props.which === "trial" && ignoredIn(run).length > 0 && !(run.findings || []).length;
   return h(
     "div",
     { className: "petasos-compare-cell", "data-petasos-run": props.which },
     h("p", { className: "petasos-label" }, props.label),
     h(Status, { tone: outcomeTone(run.outcome.code), large: true, state: run.outcome.code }, run.outcome.label || ""),
     props.brief ? null : h("p", { className: "petasos-decision-text" }, run.outcome.sentence),
-    h(
-      "p",
-      { className: "petasos-compare-note" },
-      sentenceCase(matchWords(run)) +
-        (found.length
-          ? ": " +
-            found
-              .map(function (item) {
-                return item.sentence;
-              })
-              .join(" ")
-          : ".")
-    ),
+    saidBelow
+      ? null
+      : h(
+          "p",
+          { className: "petasos-compare-note" },
+          sentenceCase(matchWords(run)) +
+            (found.length
+              ? ": " +
+                found
+                  .map(function (item) {
+                    return item.sentence;
+                  })
+                  .join(" ")
+              : ".")
+        ),
     props.paused ? h("p", { className: "petasos-compare-note" }, props.paused) : null
   );
 }

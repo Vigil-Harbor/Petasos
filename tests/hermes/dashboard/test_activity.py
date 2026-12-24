@@ -546,7 +546,7 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
     changed = next(event for event in events if event["event_type"] == "settings_changed")
     assert "When the agent tries to change its own guardrails" in changed["summary"]
     assert changed["summary"].startswith("Changed ")
-    assert "no approval to change guardrails" in changed["summary"]
+    assert "does not say who made this change" in changed["summary"]
     assert changed["review_action"] == "Review current settings"
     assert "attack" not in changed["summary"].casefold()
 
@@ -572,6 +572,14 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
 )
 def test_a_settings_change_says_what_changed_in_words(event: dict[str, Any], said: str) -> None:
     assert said in describe_event({"event_type": "settings_changed", **event})
+
+
+def test_an_unanswered_request_is_not_a_person_refusing() -> None:
+    event = {"event_type": "approval", "phase": "response", "tool": "terminal"}
+    timed_out = describe_event({**event, "choice": "timeout"})
+    assert "Nobody answered" in timed_out
+    assert "did not let" not in timed_out
+    assert "did not let" in describe_event({**event, "choice": "deny"})
 
 
 def test_an_unchecked_call_says_how_many_it_stands_for() -> None:

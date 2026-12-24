@@ -116,7 +116,7 @@ def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> No
     assert "Nobody could be asked" in activity
     assert "not allowed to change its own guardrails" in activity
     assert "Changed " in activity
-    assert "The agent had no approval to change guardrails" in activity
+    assert "The record does not say who made this change" in activity
     assert "signatures verified" in activity
     assert "Signed ·" not in activity
     assert "Conversation risk" in activity
@@ -211,7 +211,7 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
     for state in report["states"]:
         assert state["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
         assert "conversation risk" in state["result"].casefold()
-        assert "This input alone scores 0: normal." in state["result"]
+        assert "A conversation with only this input would score 0: normal." in state["result"]
         assert "closer watch at 15" in state["result"]
         assert "blocked at 30" in state["result"]
         assert "stopped at 50" in state["result"]

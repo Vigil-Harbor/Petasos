@@ -55,14 +55,14 @@ DESCRIPTIONS = {
         "shows Basic checks as Paused and the extra checks as Not installed or Off."
     ),
     "03-overview-choice-preview": (
-        "The job switched to Research but not applied: the new job's description under the "
-        "control, and a panel saying when the change applies, the settings it changes folded "
-        "away, what Relaxed strictness trades in one sentence, and buttons: Apply Research "
-        "with Balanced, Try it first, Cancel."
+        "The job switched to Research but not applied: Research is outlined, not filled, and "
+        "the text under it says General is still in use. A panel says when the change "
+        "applies, the settings it changes folded away, what Relaxed strictness trades in one "
+        "sentence, and has buttons: Apply Research with Balanced, Try it first, Cancel."
     ),
     "04-activity-list": (
         "Activity over all time: range, search and filters; the count of events and blocked "
-        "tool calls with the time zone named once; one sentence per event saying what the "
+        "events with the time zone named once; one sentence per event saying what the "
         "agent tried to do, with the tool and conversation on one line beneath, a 24-hour "
         "time, severity as a word (Conversation risk, or No rule, where a rank does not "
         "apply) and an outcome badge; a badge of how many signatures were verified, with "
@@ -91,11 +91,10 @@ DESCRIPTIONS = {
         "Settings."
     ),
     "09-settings-override": (
-        "Settings, Tool calls: Config's field layout; under each control one line with the "
-        "value and where it comes from (On · Default; Ask a person for approval · Your "
-        "setting · Reset to Block it); a tool exemption staged and not saved, with Undo; an "
-        "empty mapping with Add; the count of unsaved changes beside Discard all, Try it "
-        "first and Save."
+        "Settings, Tool calls: Config's field layout; under each control one line saying "
+        "where its value comes from (On · Default; Your setting · Reset); a tool exemption "
+        "staged and not saved, with Undo; an empty mapping with Add; the count of unsaved "
+        "changes beside Discard all, Try it first and Save, which stay in view."
     ),
     "10-settings-error": (
         "Settings, Escalation: stop-the-conversation set to 20, below its floor; the field "

@@ -835,6 +835,8 @@ function revealInView(element, where) {
   var frame = node.getBoundingClientRect();
   var offset = box.top - frame.top;
   if (where === "center") offset -= (frame.height - box.height) / 2;
+  // Only as far as it takes to show the last line, and never when it already shows.
+  else if (where === "end") offset = Math.max(0, Math.min(offset - 16, box.bottom - frame.bottom + 16));
   else offset -= 16;
   node.scrollTop += offset;
 }

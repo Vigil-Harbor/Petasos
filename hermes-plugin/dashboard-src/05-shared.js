@@ -252,7 +252,7 @@ function groupEvents(events) {
       event.summary,
       event.session_id || "",
       event.tool || "",
-      (event.outcome && event.outcome.code) || "",
+      (event.outcome && event.outcome.label) || "",
       String(event.severity || "").toLowerCase(),
       (event.integrity && event.integrity.status) || "",
     ].join("|");
@@ -263,6 +263,16 @@ function groupEvents(events) {
     }
   });
   return groups;
+}
+
+// How many tool calls a group's records are about. One call can leave two: the attempt, and what stopped it.
+function callsIn(events) {
+  var ids = Object.create(null);
+  var known = events.every(function (event) {
+    if (event.tool_call_id) ids[event.tool_call_id] = true;
+    return Boolean(event.tool_call_id);
+  });
+  return known ? Object.keys(ids).length : events.length;
 }
 
 // Staged settings survive a reload, including Hermes's own reload after a sign-in.

@@ -803,9 +803,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid var(--petasos-line);
-  background: color-mix(in srgb, var(--midground) 4%, transparent);
   font-size: 0.9rem;
 }
 
@@ -849,6 +846,13 @@
 
 .petasos-opt-name {
   font-weight: 600;
+}
+
+/* A choice being previewed is outlined. Filled means in use. */
+.petasos-choose-pending .petasos-segment-on {
+  background: transparent;
+  color: var(--petasos-ink);
+  box-shadow: inset 0 0 0 2px currentColor;
 }
 
 .petasos-opt-on {
@@ -1455,7 +1459,7 @@
 .petasos-event-header,
 .petasos-event {
   display: grid;
-  grid-template-columns: 8.5rem minmax(0, 1fr) 7rem 11rem 1rem;
+  grid-template-columns: 8.5rem minmax(0, 1fr) 8.5rem 10rem 1rem;
   align-items: center;
   gap: 1rem;
 }
@@ -1679,6 +1683,15 @@
   min-width: 0;
 }
 
+.petasos .petasos-compare-cell > .petasos-status {
+  justify-self: start;
+  align-self: start;
+}
+
+.petasos-datetime .petasos-label {
+  font-size: 0.875rem;
+}
+
 .petasos-compare-cell + .petasos-compare-cell {
   padding-left: 1.25rem;
   border-left: 1px solid var(--color-border);
@@ -1828,6 +1841,19 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem 1.5rem;
+}
+
+/* While something is unsaved, the count and Save stay in view down a long section. */
+.petasos-toolbar-staged {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 0.6rem 0;
+  background: var(--background-base, var(--background));
+}
+
+.petasos-toolbar-staged ~ * .petasos-sections {
+  top: 4.5rem;
 }
 
 .petasos-settings-toolbar .petasos-search {

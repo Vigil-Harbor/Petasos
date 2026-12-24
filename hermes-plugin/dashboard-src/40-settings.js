@@ -354,13 +354,15 @@ function FieldRow(props) {
     if (change) parts.push("was " + stateWords(row, change.before));
     action = h(Btn, { ghost: true, compact: true, onClick: props.onUnstage }, "Undo");
   } else {
-    parts.push(stateWords(row, props.value), originText(saved.origin, stored, catalog));
+    // The control shows a single value itself; a switch, a list and a mapping need it in words.
+    if (row.type === "bool" || isList(row) || isMapping(row)) parts.push(stateWords(row, props.value));
+    parts.push(originText(saved.origin, stored, catalog));
     var target = saved.origin === "override" ? saved.reset_to : null;
     if (target && !props.disabled) {
       action = h(
         Btn,
         { ghost: true, compact: true, onClick: props.onReset, "aria-label": "Reset " + rowLabel(row) + " to " + showValue(target.value, row) },
-        sameValue(target.value, saved.value) ? "Use the inherited value" : "Reset to " + stateWords(row, target.value)
+        sameValue(target.value, saved.value) ? "Reset (same value)" : "Reset to " + stateWords(row, target.value)
       );
     }
   }
@@ -1167,7 +1169,7 @@ function Settings(props) {
   var staged = changeCount + topChanges;
   var toolbar = h(
     "div",
-    { className: "petasos-settings-toolbar", role: "toolbar", "aria-label": "Settings", ref: toolbarRef },
+    { className: cn("petasos-settings-toolbar", !empty && "petasos-toolbar-staged"), role: "toolbar", "aria-label": "Settings", ref: toolbarRef },
     h(
       "div",
       { className: "petasos-search" },

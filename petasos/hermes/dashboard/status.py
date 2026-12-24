@@ -22,6 +22,7 @@ from petasos.hermes.dashboard.words import (
     PIN_SCOPE,
     PROTECTION_SCOPE,
     WHO_CAN_CHANGE,
+    WITHOUT_CHECK,
     choices_note,
 )
 from petasos.hermes.doctor import examine, report_payload
@@ -331,6 +332,7 @@ def coverage(
             "state": row.get("state"),
             "operating": row.get("operating"),
             "covers": _covers(row.get("id"), specs),
+            "without": _without(row.get("id"), specs),
         }
         if row.get("state") == "active":
             running.append(entry)
@@ -367,6 +369,13 @@ def _name(row: dict[str, Any]) -> str:
     if not isinstance(purpose, str) or not purpose or purpose == label:
         return label if isinstance(label, str) else ""
     return f"{purpose} ({label})" if isinstance(label, str) and label else purpose
+
+
+def _without(scanner_id: object, specs: dict[str, ScannerSpec]) -> str:
+    """What goes unseen while this check is not running, or empty for a check with no words."""
+    spec = specs.get(scanner_id) if isinstance(scanner_id, str) else None
+    found = sorted(spec.detects) if spec is not None else []
+    return " ".join(WITHOUT_CHECK[name] for name in found if name in WITHOUT_CHECK)
 
 
 def _covers(scanner_id: object, specs: dict[str, ScannerSpec]) -> str:

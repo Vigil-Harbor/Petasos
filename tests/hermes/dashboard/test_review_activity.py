@@ -153,7 +153,7 @@ def test_identified_call_can_pair_across_an_interleaved_call(tmp_path: Path) -> 
 
 def test_timeout_is_not_labelled_as_a_person_refusing(tmp_path: Path) -> None:
     page = _read(tmp_path / "events", [_row("guardrail", decision="denied", scope="timeout")])
-    assert page["events"][0]["outcome"] == {"code": "declined", "label": "Approval timed out"}
+    assert page["events"][0]["outcome"] == {"code": "declined", "label": "Not approved in time"}
 
 
 @pytest.mark.parametrize(
@@ -313,4 +313,4 @@ def test_an_unanswered_host_prompt_is_not_a_person_refusing(tmp_path: Path) -> N
         tmp_path / "events",
         [dict(event_type="approval", phase="response", choice="timeout", session_id="c")],
     )
-    assert page["events"][0]["outcome"] == {"code": "declined", "label": "Approval timed out"}
+    assert page["events"][0]["outcome"] == {"code": "declined", "label": "Not approved in time"}

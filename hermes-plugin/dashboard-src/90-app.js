@@ -536,13 +536,14 @@ function PetasosTab() {
               {
                 type: "button",
                 className: "petasos-statechip",
-                "aria-label": "Protection: " + verdict.word + ". Open Overview.",
+                "aria-label": "Protection: " + verdict.word + (verdict.scope ? ", " + verdict.scope : "") + ". Open Overview.",
                 onClick: function () {
                   go("overview");
                 },
               },
               h("span", { className: "petasos-statechip-label", "aria-hidden": true }, "Protection"),
-              h(Status, { tone: verdict.tone, state: verdict.code }, verdict.word)
+              h(Status, { tone: verdict.tone, state: verdict.code }, verdict.word),
+              verdict.scope ? h("span", { className: "petasos-statechip-label", "aria-hidden": true }, verdict.scope) : null
             )
           : null,
         dirty && view !== "settings"

@@ -316,8 +316,8 @@ def _capture_theme(
     _shot(page, out, f"{prefix}-01-overview-protected", shots)
 
     page.locator("#petasos-choose-job-research").click()
+    # The tab brings the preview into view itself.
     page.locator(".petasos-preview .petasos-when").first.wait_for(timeout=15000)
-    _scroll_to(page, ".petasos-topbar")
     _settle(page)
     _shot(page, out, f"{prefix}-03-overview-choice-preview", shots)
     page.locator(".petasos-preview").get_by_role("button", name=_named("Cancel")).click()

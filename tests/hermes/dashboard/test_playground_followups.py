@@ -289,7 +289,7 @@ def test_input_risk_uses_library_weights_thresholds_and_a_fresh_tracker() -> Non
             {"label": "Tool calls blocked", "score": 40},
             {"label": "Conversation stopped", "score": 60},
         ]
-        assert risk["sentence"] == "This input alone scores 5: normal."
+        assert risk["sentence"] == "A conversation with only this input would score 5: normal."
         assert risk["threshold_sentence"] == (
             "A conversation comes under closer watch at 20, has tool calls blocked at 40, "
             "and is stopped at 60."
@@ -357,7 +357,10 @@ def test_the_score_reaches_a_named_stage_using_the_librarys_weights(tmp_path: Pa
     )
     assert body["risk"]["score"] == 35
     assert body["risk"]["tier"] == "Tool calls blocked"
-    assert body["risk"]["sentence"] == "This input alone scores 35: tool calls blocked."
+    assert (
+        body["risk"]["sentence"]
+        == "A conversation with only this input would score 35: tool calls blocked."
+    )
 
 
 def test_guard_only_settings_cannot_discard_a_text_result() -> None:

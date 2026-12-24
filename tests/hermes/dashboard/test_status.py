@@ -387,3 +387,12 @@ def test_a_check_added_since_the_dashboard_started_asks_for_a_restart(
     fix = "hermes petasos scanner add presidio"
     listed = module.coverage([dict(row, operating=shown, fix=fix)], [])
     assert listed["missing"][0]["command"] is None
+
+
+def test_every_optional_check_says_what_goes_unseen_without_it() -> None:
+    from petasos.hermes.dashboard.status import coverage
+    from petasos.scanners.registry import REGISTRY
+
+    rows = [{"id": spec.id, "label": spec.id, "state": "not_installed"} for spec in REGISTRY]
+    missing = coverage(rows, [])["missing"]
+    assert {row["id"] for row in missing if not row["without"]} <= {"syntactic"}

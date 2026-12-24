@@ -105,6 +105,8 @@ function verdictOf(status) {
       word: "Check failed",
       title: consequence.title || (check && check.summary) || (first.name || first.label) + " cannot run",
       reason: (check && check.summary ? check.summary + " " : "") + (consequence.sentence || ""),
+      // A check is set up when an agent starts, so a running one is not waiting for it yet.
+      timing: "This is true for an agent started since the setting was saved. One that was already running works as before until it restarts.",
       held: first,
     };
   }
@@ -132,6 +134,8 @@ function verdictOf(status) {
     word: "On",
     title: title,
     reason: "",
+    // Where only the badge is shown, it says how much is on.
+    scope: coverage.complete ? "" : running <= 1 ? "basic checks only" : plural(coverage.missing.length, "check") + " not running",
   };
 }
 
@@ -164,7 +168,7 @@ function CoverageRows(props) {
       h(
         "span",
         null,
-        plural(missing.length, "optional check") + " · ",
+        plural(missing.length, (missing.length < coverage.missing.length ? "other " : "") + "optional check") + " · ",
         h(LinkButton, { onClick: props.onShowChecks }, missing.length === 1 ? "What it adds" : "What these add")
       ),
     ]);
@@ -284,6 +288,7 @@ function VerdictPanel(props) {
       : null,
     verdict.reason ? h("p", { className: "petasos-verdict-reason" }, verdict.reason) : null,
     verdict.stepText ? h("p", { className: "petasos-verdict-reason" }, h("strong", null, "Next step: "), verdict.stepText) : null,
+    verdict.timing ? h("p", { className: "petasos-secondary" }, verdict.timing) : null,
     verdict.held ? h(HeldFix, { row: verdict.held, status: status }) : null,
     showCoverage ? h(CoverageRows, { status: status, paused: paused, onShowChecks: props.onShowChecks }) : null,
     props.waiting
@@ -316,7 +321,7 @@ function ChoiceControl(props) {
   })[0];
   return h(
     "div",
-    { className: "petasos-choose", id: id + "-field" },
+    { className: cn("petasos-choose", props.chosen !== props.current && "petasos-choose-pending"), id: id + "-field" },
     h("p", { className: "petasos-label", id: id + "-label" }, props.label),
     h(Segmented, {
       id: id,
@@ -332,10 +337,10 @@ function ChoiceControl(props) {
     h(
       "p",
       { className: "petasos-choose-desc", id: id + "-desc" },
-      selected ? selected.description : "",
       props.chosen !== props.current && saved
-        ? h("span", { className: "petasos-secondary" }, " Saved: " + saved.label + ".")
-        : null
+        ? h("strong", null, "Not applied yet. " + saved.label + " is still in use. ")
+        : null,
+      selected ? selected.description : ""
     ),
     h(
       Disclosure,
@@ -555,11 +560,20 @@ function ChoicePreview(props) {
       )
     );
   }
+  // What would change opens below the choice: bring it, and its buttons, into view.
+  var ready = Boolean(previewed);
+  useEffect(
+    function () {
+      var panel = document.getElementById("petasos-preview");
+      if (ready && panel) revealInView(panel, "end");
+    },
+    [ready]
+  );
   var candidate = JSON.stringify(pending);
   var suggestedLevel = suggestion ? levelOf(catalog, suggestion) : null;
   return h(
     "section",
-    { className: "petasos-preview", "aria-labelledby": "petasos-preview-title" },
+    { className: "petasos-preview", id: "petasos-preview", "aria-labelledby": "petasos-preview-title" },
     h("h3", { className: "petasos-preview-title", id: "petasos-preview-title" }, sentenceCase("Change the " + parts.join(" and ")) + "?"),
     body,
     suggestion
@@ -686,7 +700,7 @@ function RecentPanel(props) {
                   "span",
                   { className: "petasos-mini-text" },
                   event.headline || event.summary,
-                  group.events.length > 1 ? h("span", { className: "petasos-repeat" }, " ×" + group.events.length) : null,
+                  callsIn(group.events) > 1 ? h("span", { className: "petasos-repeat" }, " ×" + callsIn(group.events)) : null,
                   event.headline && event.explanation ? h("span", { className: "petasos-event-explain petasos-block" }, event.explanation) : null
                 ),
                 h(Status, { tone: outcomeTone(outcome.code), state: outcome.code }, outcome.label || "Recorded"),
@@ -745,9 +759,11 @@ function ChecksPanel(props) {
           ),
           added
             ? h("p", { className: "petasos-secondary" }, "Added. Restart Hermes with Restart Gateway in the sidebar, and restart this dashboard, to use it.")
-            : !basic && check
+            : !basic && (info.held || !info.without) && check
               ? h("p", { className: "petasos-secondary" }, check.summary)
-              : null,
+              : info.without && (row.operating || {}).code !== "checking"
+                ? h("p", { className: "petasos-secondary" }, info.without)
+                : null,
           fixable
             ? h(
                 Disclosure,

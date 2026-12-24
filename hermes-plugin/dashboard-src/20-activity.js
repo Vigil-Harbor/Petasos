@@ -563,7 +563,9 @@ function EventGroup(props) {
       h(
         "span",
         { className: "petasos-repeat" },
-        "Repeated " + count + " times, " + listTime(last.timestamp) + " to " + listTime(first.timestamp)
+        callsIn(group.events) === 1
+          ? count + " records of one call"
+          : "Repeated " + plural(callsIn(group.events), "time") + ", " + listTime(last.timestamp) + " to " + listTime(first.timestamp)
       ),
       h(
         "button",

@@ -171,9 +171,9 @@ def outcome(
         choice = _text(event.get("choice")).lower()
         if choice == "timeout":
             # Nobody answered; that is not a person refusing.
-            return {"code": "declined", "label": "Approval timed out"}
+            return {"code": "declined", "label": "Not approved in time"}
         if choice in _DECLINED:
-            return {"code": "declined", "label": "Person said no"}
+            return {"code": "declined", "label": "Not approved"}
         if choice in _APPROVED:
             return {"code": "approved", "label": "Person said yes"}
         return {"code": "answered", "label": "Answered"}
@@ -325,6 +325,9 @@ def describe_event(
             return f"Asked a person before running {subject}."
         verdict = outcome(event)["code"]
         if verdict == "declined":
+            if _text(event.get("choice")).lower() == "timeout":
+                asked = f"let the agent {doing}" if doing else f"run {subject}"
+                return f"Asked a person whether to {asked}. Nobody answered in time."
             if doing:
                 return f"A person did not let the agent {doing}."
             return f"A person said no to {subject}."
@@ -350,7 +353,7 @@ def _guardrail_name(event: Mapping[str, object] | None) -> str:
 def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
     name = _guardrail_name(event)
     if name == "denied":
-        label = "Approval timed out" if event.get("scope") == "timeout" else "Person said no"
+        label = "Not approved in time" if event.get("scope") == "timeout" else "Not approved"
         return {"code": "declined", "label": label}
     if name in _GUARDRAIL_BLOCKED:
         return {"code": "blocked", "label": "Blocked"}
@@ -411,6 +414,7 @@ def _until_clause(raw: object) -> str:
 
 # A settings change names this many settings, then counts the rest.
 _NAMED_SETTINGS = 3
+_UNNAMED = "The record does not say who made this change."
 _SETTINGS = MappingProxyType({row.path: row for row in leaves(PetasosConfig)})
 
 
@@ -434,8 +438,8 @@ def _settings_sentence(event: Mapping[str, object]) -> str:
         to = f" to “{shown[now]}”" if shown and isinstance(now, str) and now in shown else ""
         what = f"Changed {listed}{f' and {more} more' if more else ''}{to}."
     if event.get("approval_live") is True:
-        return f"{what} The agent had approval to change guardrails at the time."
-    return f"{what} The agent had no approval to change guardrails at the time."
+        return f"{what} {_UNNAMED} The agent had approval for guardrail changes at the time."
+    return f"{what} {_UNNAMED} The agent had not been given approval to."
 
 
 def _stop_reason(follower: Mapping[str, object] | None) -> str:
@@ -463,6 +467,22 @@ def selfmod_target(event: Mapping[str, object]) -> str:
     return ""
 
 
+# What goes unseen while an optional check is not running. The basic checks have
+# no rule for personal details, and match hidden instructions by their wording.
+WITHOUT_CHECK = MappingProxyType(
+    {
+        "injection": (
+            "Without it, a hidden instruction is caught only when its wording matches a "
+            "built-in rule."
+        ),
+        "pii": "Without it, email addresses, phone numbers and card numbers are not looked for.",
+        "code": (
+            "Without it, code the agent writes is not checked for security mistakes, only for "
+            "dangerous commands."
+        ),
+    }
+)
+
 # What each optional check adds, by the capability the registry lists for it.
 # The status names a missing check by what it would add, and the product second.
 CAPABILITY_WORDS = MappingProxyType(
@@ -480,7 +500,9 @@ BASIC_CHECKS_COVER = "Hidden instructions, dangerous commands and disguised text
 CHECKS_NOTE = "Basic checks are built in. Extra checks add a model or a code checker."
 
 # See docs/architecture/rationale.md, "Hermes protection coverage".
-PROTECTION_SCOPE = "Every agent Hermes starts from this profile, except in safe mode."
+PROTECTION_SCOPE = (
+    "Every agent Hermes starts from this profile, unless it was started with --safe-mode."
+)
 
 
 def headline_of(summary: str) -> tuple[str, str]:
