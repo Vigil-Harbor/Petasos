@@ -74,7 +74,12 @@ RATE_LIMITED_RESULT = FrequencyUpdateResult(
 
 
 class FrequencyTracker:
-    """Bound session state and retain terminated-session tombstones."""
+    """Bound session state and retain terminated-session tombstones.
+
+    ``monotonic`` returns the seconds that scores decay by and sessions expire
+    on. An owner that has a clock passes its reading here. Without one, the
+    tracker reads ``time.monotonic``.
+    """
 
     def __init__(
         self,
@@ -83,7 +88,9 @@ class FrequencyTracker:
         is_pinned: Callable[[str], bool] | None = None,
         on_terminate: Callable[[str], None] | None = None,
         secrets: Secrets | None = None,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
+        self._monotonic = monotonic
         held = secrets if secrets is not None else Secrets()
         frequency = config.frequency
         sessions = config.sessions
@@ -136,6 +143,10 @@ class FrequencyTracker:
     def config(self) -> PetasosConfig:
         """The config tree this tracker reads."""
         return self._config
+
+    def monotonic(self) -> float:
+        """The reading of the clock this tracker keeps time by."""
+        return time.monotonic() if self._monotonic is None else self._monotonic()
 
     def apply_config(self, new_config: PetasosConfig) -> None:
         """Apply validated risk settings while preserving sessions and token binding.
@@ -240,7 +251,7 @@ class FrequencyTracker:
             raise ValueError(f"weight_cap must be non-negative and finite: {weight_cap!r}")
         with self._lock:
             session_id = self._resolve_session_id(session)
-            now = time.monotonic()
+            now = self.monotonic()
 
             # See docs/architecture/rationale.md, "Lineage lock order".
             n = len(self._ttl_deque)
