@@ -110,7 +110,7 @@ class TestFeatureGate:
 
         assert result.allowed is True
         assert result.selfmod_target is not None
-        assert result.guardrail_kind == "settings"
+        assert result.guardrail_kind == "files"
         assert result.selfmod_finding is not None
         assert recorded == ["petasos.selfmod.config_write"]
         state = tracker.get_state("s1")
