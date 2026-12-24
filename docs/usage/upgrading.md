@@ -73,7 +73,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
 | Profiles (`profile_name`) | A [job](jobs-and-strictness.md). `code_generation` is now `coding` and `customer_service` is `support`. `general`, `research` and `admin` keep their names. |
 | The console's strength presets | Strictness: relaxed, balanced or strict. |
 | The flat `petasos:` section in `config.yaml` | Settings held by Hermes under `plugins.entries.petasos.settings`, changed in the tab or with `hermes petasos config set`. |
-| LLM Guard and LlamaFirewall | PromptGuard, for injection only. |
+| LLM Guard and LlamaFirewall | PromptGuard, for injection. The built-in check finds invisible characters, keys and tokens in place of LLM Guard's. |
 | License keys, `PETASOS_LICENSE_KEY` | Nothing. Every feature was and is free. |
 
 Some things have no replacement: LLM Guard's toxicity and topic detectors, LlamaFirewall's alignment check and CodeShield, the console's list of past refusals, and editing one profile from another profile's dashboard. The full list of console features is in [console retirement](../architecture/console-retirement.md).
@@ -236,7 +236,7 @@ If you wrote your own code around `ToolCallGuard`, look at `Enforcer` first: it 
 | `TierThresholds` | `escalation.tier1`, `escalation.tier2` and `escalation.tier3` in the settings |
 | `LicenseClaims`, `LicenseState`, `LicenseValidator`, `validate_license`, `Pipeline.activate`, `Pipeline.deactivate` | Delete the call. No feature needs a license. |
 | `build_scanners`, `ScannerBuildStatus`, `ScannerOutcome` | `compose`: see [building the scanners](#building-the-scanners) |
-| `LlmGuardScanner`, `LlamaFirewallScanner` | `PromptGuardScanner`, for injection only |
+| `LlmGuardScanner`, `LlamaFirewallScanner` | `PromptGuardScanner`, for injection. The built-in check finds invisible characters, keys and tokens in place of LLM Guard's. |
 
 ### Modules that are gone
 

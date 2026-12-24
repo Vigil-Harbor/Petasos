@@ -46,7 +46,9 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The suite takes 7 to 8 minutes here (measured 2026-12-23), and jobs on a
+    # busy runner were being stopped at 10.
+    timeout-minutes: 25
     strategy:
       matrix:
         # The master ruleset requires each cell by its check name, `test (3.11)`
