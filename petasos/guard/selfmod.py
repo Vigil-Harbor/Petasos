@@ -8,7 +8,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from petasos.guard.bounds import _QUESTIONS
+from petasos.guard.bounds import _QUESTIONS, OutOfTime, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.paths import normalize_path_text
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
@@ -72,6 +72,7 @@ def _owned_paths(raw_entries: list[str]) -> frozenset[str]:
 
 def _surface(self: ToolCallGuard) -> GuardrailSurface:
     """The host's command patterns, or an empty surface when none was supplied."""
+    start_step()
     supplier = self._guardrail_surface
     if supplier is None:
         return GuardrailSurface()
@@ -88,6 +89,7 @@ def selfmod_target_paths(self: ToolCallGuard) -> frozenset[str]:
     set is discovered from the host layout, which is what existing callers
     still get.
     """
+    start_step()
     cached = self._selfmod_owned_cache
     try:
         # Suppliers may change profiles without a settings reload; unchanged
@@ -157,11 +159,14 @@ def _classify_selfmod(
         if canon_pre_alias in _READ_ONLY_CANON:
             return None
         others: list[GuardrailHit] = []
+        protected = self.selfmod_target_paths()
+        surface = self._surface()
+        start_step()
         hit = recognize(
             canon_pre_alias,
             tool_params,
-            protected=self.selfmod_target_paths(),
-            surface=self._surface(),
+            protected=protected,
+            surface=surface,
             also=others,
         )
         if hit is not None:
@@ -219,5 +224,7 @@ def _classify_selfmod(
                     return _SelfmodMatch(rule_id="petasos.selfmod.config_ref", target=entry)
 
         return None
+    except OutOfTime:
+        raise
     except Exception as exc:
         return CheckFailure(f"{type(exc).__name__}: {exc}")

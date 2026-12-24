@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
+from petasos.guard.bounds import OutOfTime, start_step
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.scanners.model_check import fault_of
 from petasos.session.safe_json import safe_json_dumps, sent_json
@@ -83,6 +84,8 @@ class ParamScan(NamedTuple):
     incomplete: bool = False
     suppressed: tuple[SuppressedMatch, ...] = ()
     failed: tuple[str, ...] = ()
+    # The built-in check read all of the parameters, or there was no text in them.
+    checked: bool = False
 
 
 async def _scan_params(
@@ -93,11 +96,12 @@ async def _scan_params(
     # See docs/architecture/rationale.md, "Parameter scan degradation".
     try:
         if not tool_params:
-            return ParamScan()
+            return ParamScan(checked=True)
 
+        start_step()
         rendered = render_param_text(tool_params)
         if not rendered.text:
-            return ParamScan()
+            return ParamScan(checked=True)
         if rendered.truncated:
             _logger.warning(
                 "param text exceeds length cap (%d > %d chars), truncating; session=%s",
@@ -118,6 +122,7 @@ async def _scan_params(
             )
         )
         try:
+            start_step()
             if prepared is None:
                 result = await self._pipeline.inspect(
                     param_text,
@@ -162,7 +167,14 @@ async def _scan_params(
             bool(failed),
             result.suppressed,
             failed,
+            not rendered.truncated
+            and any(
+                scan.scanner_name == "minimal" and scan.error is None
+                for scan in result.scanner_results
+            ),
         )
+    except OutOfTime:
+        raise
     except Exception:
         _logger.exception("_scan_params failed unexpectedly, marking unsafe")
         return ParamScan(unsafe=True, degraded=True, incomplete=True)
