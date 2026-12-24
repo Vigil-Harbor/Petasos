@@ -2,7 +2,7 @@
 
 Petasos is a safety check for agents running in [Hermes Agent](https://github.com/NousResearch/hermes-agent). Before a tool call runs, it looks for commands that would wipe your files or run a downloaded or encoded script, and for changes to the agent's own protection. A match needs approval first or is blocked. It also puts a warning on web pages and files that contain a well-known attack phrase.
 
-**It does not check chat messages.** An attack pasted or sent into a conversation reaches your agent unchecked; Petasos checks only the tool calls that follow. It also misses attacks worded as ordinary requests, so give your agent only the access its work needs. The [benchmark](bench/README.md) shows what it catches and what gets past.
+**It does not check chat messages.** An attack pasted or sent into a conversation reaches your agent unchecked. Petasos checks the tool calls that follow and the text those tools return. It also misses attacks worded as ordinary requests, so give your agent only the access its work needs. The [benchmark](bench/README.md) shows what it catches and what gets past.
 
 Install it from your terminal, then restart Hermes:
 
@@ -26,7 +26,7 @@ Hermes already screens dangerous terminal commands. Petasos also checks the othe
 
 - **Checks each tool call before it runs.** Its rules cover commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. The job you pick decides whether a match is put to you or blocked. When nobody is there to answer, it is blocked.
 - **Leaves some terminal commands to Hermes.** When Hermes will judge the same command itself, Petasos records what it found and lets Hermes decide, so you are not asked twice. Hermes's default setting sends the command to a model, which judges it before a person is asked. Once a conversation looks risky, Petasos asks you itself.
-- **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), the built-in check blocked no ordinary text and put a warning on none.
+- **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), at default settings, the built-in check took none of 1,469 ordinary texts for an attack. It noted a few of them at a lower severity.
 - **Adds up warning signs.** Past a limit, tool calls stop for that conversation.
 - **Guards its own settings.** When Petasos recognises the agent trying to switch off or loosen its protection, the change needs your approval or is refused. A disguised attempt can get past it.
 - **Keeps a record.** The Petasos tab in Hermes's dashboard lists what was flagged, asked and blocked.
