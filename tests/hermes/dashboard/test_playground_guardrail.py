@@ -103,6 +103,7 @@ async def test_a_hermes_guardrail_command_previews_as_the_live_policy(
     if expected == "approve":
         assert body["outcome"]["label"] == "Asks a person"
         assert "asks for approval before changing guardrails" in body["message"]
+        assert body["outcome"]["sentence"].startswith("This would ")
     elif mode == "never":
         assert "NOT executed" in body["message"]
     else:
@@ -136,3 +137,6 @@ async def test_a_command_petasos_cannot_read_is_a_question_and_not_a_change(
     assert "guardrail" not in body["message"].casefold()
     assert body["risk"]["score"] == 0
     assert body["findings"] == []
+    assert body["guardrail"] == "unread"
+    assert body["outcome"]["sentence"].startswith("Petasos could not read this command in full.")
+    assert "does not show" in body["outcome"]["sentence"]

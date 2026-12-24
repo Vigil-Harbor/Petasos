@@ -1505,7 +1505,9 @@ hook uses, and `message` is the warning the agent would see above it.
 Text going out is what the agent writes into a tool call, and a call
 carrying it is `block`. The tool is not known for text, so messages name
 it `<tool>`. `outcome` is the decision in words (`code`, `label`,
-`sentence`), and `confidence_help` says what a finding's `confidence`
+`sentence`). `guardrail` is the kind of guardrail change the call would make,
+`unread` for a command Petasos could not read, or null, and the sentence then
+gives that reason, and `confidence_help` says what a finding's `confidence`
 measures. `message` is what the model would see, after redaction, or
 empty on allow. `span` is null when the
 finding has no position. `normalized` is the normalised input when it
