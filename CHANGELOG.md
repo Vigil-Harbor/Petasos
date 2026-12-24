@@ -265,18 +265,18 @@ Found by an outside review of the redesign before release.
   `base64 -d notes.b64 | sh` or `bash -c "$BUILD"`. Ordinary commands of that
   shape ask too, such as `exec "$SHELL"` or `git log | $PAGER`. So does a
   command that is too long or nested too deeply to read. The reading has five
-  seconds, and checks the clock between its steps. When the time is up and part
-  of the command is still unread, Petasos asks. The reading can run past five
-  seconds: a look at the disk is not cut short, and `rm` and `mkdir` look up
-  all their names before the clock is checked again. A command that has been
-  read to its end keeps its answer, however late. The answer covers that one
-  call, also when it is given for the session. The question adds no risk, so
-  asking it again and again does not stop the conversation, and Activity
-  records `unread_text`. When nobody can be asked, or `tools.self_change` is
-  `never` as in the support job, the command is blocked. Petasos still does not
-  see what is in a script that an earlier call wrote, what `make` or a git hook
-  runs, or what a program prints when a shell runs it, as in `eval "$(tool
-  init)"` or `sh -c "$(cat file)"`.
+  seconds, and checks the clock between its steps and before each look at the
+  disk. When the time is up and part of the command is still unread, Petasos
+  asks. A look at the disk that has begun is not cut short, so on a slow disk
+  the question can come later than that. A command that has been read to its
+  end keeps its answer, however late. The answer covers that one call, also
+  when it is given for the session. The question adds no risk, so asking it
+  again and again does not stop the conversation, and Activity records
+  `unread_text`. When nobody can be asked, or `tools.self_change` is `never` as
+  in the support job, the command is blocked. Petasos still does not see what
+  is in a script that an earlier call wrote, what `make` or a git hook runs, or
+  what a program prints when a shell runs it, as in `eval "$(tool init)"` or
+  `sh -c "$(cat file)"`.
 - Petasos asks before a terminal command sends a file it knows as a key or
   credential file to another machine, as in `scp ~/.ssh/id_ed25519 host:` or
   `scp .env host:`. It knows a file by its name, its folder or where a link
