@@ -11,7 +11,7 @@ import os
 import stat
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,13 +34,16 @@ class ModelNote:
     """What the report says about one scanner's model.
 
     ``unfinished`` means the read is still going on, so nothing is known to be
-    wrong. Otherwise the scanner cannot run, and ``fix`` is what repairs it.
+    wrong. ``running`` means the scanner works from memory and its next start
+    cannot use the files. Otherwise the scanner cannot run. ``fix`` is what
+    repairs either.
     """
 
     summary: str
     meaning: str = ""
     fix: str = ""
     unfinished: bool = False
+    running: bool = False
 
 
 class _Read(threading.Thread):
@@ -53,7 +56,11 @@ class _Read(threading.Thread):
 
     def run(self) -> None:
         try:
-            self.note = _look(self.status, self.scanner)
+            note = _look(self.status, self.scanner)
+            loaded = getattr(self.scanner, "model_loaded", None)
+            if note is not None and callable(loaded) and loaded():
+                note = _still_running(note)
+            self.note = note
         except Exception as exc:
             reason = str(exc).strip() or type(exc).__name__
             self.note = ModelNote(
@@ -150,6 +157,16 @@ def _repair(status: ScannerStatus, cause: str | None) -> ModelNote:
     )
     return ModelNote(
         f"{status.label} is installed but {wrong}.", fix=command(f"scanner add {status.id}")
+    )
+
+
+def _still_running(note: ModelNote) -> ModelNote:
+    later = "It works from memory for now. The next start cannot use the files on the disk."
+    return replace(
+        note,
+        summary=note.summary.replace(" is installed but ", " is running, but ", 1),
+        meaning=f"{later} {note.meaning}".strip(),
+        running=True,
     )
 
 

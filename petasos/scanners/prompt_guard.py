@@ -99,8 +99,8 @@ _MODEL: tuple[Any, Any] | None = None
 _LOAD_ERROR: _LoadFailure | None = None
 _LOAD_STARTED: float | None = None
 _FALLBACK_WARNED = False
-# What ``check_model`` last found, for a snapshot that still has that signature.
-# A load never relies on it: a load checks the files itself.
+# What ``check_model`` or a load last found, for a snapshot that still has that
+# signature. A load never relies on it: a load checks the files itself.
 _REPORTED: tuple[str, Signature, bool] | None = None
 _LOAD_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
@@ -378,7 +378,7 @@ def _check_snapshot(*, allow_model_download: bool) -> None:
     snapshot's signature. A read error is not remembered. Caller holds
     ``_LOAD_LOCK``.
     """
-    global _LOAD_ERROR
+    global _LOAD_ERROR, _REPORTED
     folder = Path(_snapshot_dir())
     altered = _altered_message(allow_model_download=allow_model_download)
     try:
@@ -390,6 +390,8 @@ def _check_snapshot(*, allow_model_download: bool) -> None:
     if not matches:
         _LOAD_ERROR = _LoadFailure(altered, None, current)
         raise _ScanRefused(altered)
+    # So a report after the load asks only for sizes and times.
+    _REPORTED = (str(folder), current, True)
 
 
 def _ensure_model(*, allow_model_download: bool = True) -> None:
@@ -532,18 +534,27 @@ class PromptGuardScanner:
         """Cheap backend-presence probe. Never imports the backend."""
         return _availability(allow_model_download=self._allow_model_download)
 
+    def model_loaded(self) -> bool:
+        """Whether this process holds the model, and so needs its files no more."""
+        return _MODEL is not None
+
     def check_model(self) -> str | None:
         """What is wrong with the downloaded model's files, or ``None``.
 
         Reads every file, about a gigabyte, once per snapshot signature. ``None``
-        too when the model is not complete, which ``availability`` reports, and
-        when this process has already loaded it. A snapshot checked before is
-        answered for from memory, without opening a file. Anything else can wait
-        on a slow disk, so a report calls this with a deadline.
+        too when the model is not complete, which ``availability`` reports. A
+        snapshot checked before is answered for from memory, without opening a
+        file. Anything else can wait on a slow disk, so a report calls this with
+        a deadline.
+
+        With the model loaded, this is about the files the next start will read:
+        scans go on from memory, whatever this says.
         """
         global _REPORTED
-        if _MODEL is not None or not _snapshot_complete():
-            return None
+        if not _snapshot_complete():
+            if _MODEL is None:
+                return None
+            return _absent_message(allow_model_download=self._allow_model_download)
         folder = _snapshot_dir()
         altered = _altered_message(allow_model_download=self._allow_model_download)
         current = _snapshot_signature()

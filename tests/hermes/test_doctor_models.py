@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import subprocess
@@ -17,6 +18,7 @@ from petasos.hermes import doctor_models
 from petasos.hermes.dashboard.catalog import required_consequences
 from petasos.hermes.doctor_advice import scanner_report
 from petasos.scanners import prompt_guard as pg
+from petasos.scanners.model_check import ModelFile
 from petasos.scanners.registry import REGISTRY, ScannerSpec
 
 if TYPE_CHECKING:
@@ -138,6 +140,43 @@ def test_a_model_file_without_read_permission_is_not_called_damaged(
     assert "damaged or was changed" not in check.summary and str(refused) in check.meaning
     assert "permission to read" in check.next_step and "scanner add" not in check.next_step
     assert row["fix"] == check.next_step and not suggestions
+
+
+@pytest.mark.parametrize("fault", ["damaged", "missing"])
+def test_files_that_go_bad_under_a_loaded_model_are_reported_with_the_repair(
+    fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pg._reset_for_tests()
+    file = _snapshot(tmp_path, monkeypatch)
+    content = ModelFile("", 1, hashlib.sha256(b"x").hexdigest())
+    monkeypatch.setattr(
+        pg, "MODEL_FILES", tuple(replace(content, name=f.name) for f in pg.MODEL_FILES)
+    )
+    # The real scanner, with the load every process makes and no backend.
+    monkeypatch.setattr(pg, "_availability", lambda **_: (True, None, None))
+    monkeypatch.setattr(pg, "_load", lambda **_: (object(), object()))
+    registry = tuple(spec for spec in REGISTRY if spec.id == "prompt_guard")
+    try:
+        pg._ensure_model(allow_model_download=False)
+        with monkeypatch.context() as patched:
+            patched.setattr(pg, "file_matches", lambda *_: pytest.fail("read a gigabyte again"))
+            line, row, _ = _line(registry, model_wait=20)
+        assert line.status == "ok" and row["state"] == "active"
+
+        if fault == "damaged":
+            file.write_bytes(b"y")
+            os.utime(file, ns=(1, 1))
+        else:
+            file.unlink()
+        line, row, _ = _line(registry, model_wait=20)
+        assert line.status == "warn" and row["state"] == "active"
+        assert "is running, but" in line.summary and "next start cannot use" in line.meaning
+        assert line.next_step.endswith("scanner add prompt_guard")
+
+        file.write_bytes(b"x")
+        assert _line(registry, model_wait=20)[0].status == "ok"
+    finally:
+        pg._reset_for_tests()
 
 
 @pytest.mark.parametrize("at_start", [False, True])
