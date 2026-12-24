@@ -176,12 +176,27 @@ def _says_something(self: MinimalScanner, text: str) -> bool:
 
 
 def _encoded_text(self: MinimalScanner, text: str) -> re.Match[str] | None:
-    """The first run that encodes text, or that is too long to be sure it does not."""
+    """The first run that encodes text, or that is too long to be sure it does not.
+
+    The body of a private key is reported as the key. Its comment is readable text
+    too, and is no second finding.
+    """
     read = 0
+    claimed: list[tuple[int, int]] | None = None
     for run in _BASE64_PATTERN.finditer(text):
         length = len(run.group())
         read += length
-        if length > _MOST_OF_A_RUN or read > _MOST_DECODED or _encodes_text(self, run.group()):
+        if length > _MOST_OF_A_RUN or read > _MOST_DECODED:
+            return run
+        if not _encodes_text(self, run.group()):
+            continue
+        if claimed is None:
+            claimed = [
+                (c.start, c.end)
+                for c in find_credentials(text)
+                if c.rule_id not in self._suppress_rules
+            ]
+        if not any(start <= run.start() and run.end() <= end for start, end in claimed):
             return run
     return None
 

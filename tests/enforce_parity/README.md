@@ -134,6 +134,13 @@ applies it on that step. A step that only names a home changes nothing.
   `scanner_timeout_seconds + 5`, so it cannot fire without waiting at least
   five seconds. A scanner that exceeds its own timeout returns inside the
   pipeline. With the syntactic floor still healthy, the result is unchanged.
+- Escapes inside a JSON result. The reference plugin scanned the text as it
+  came, where a line break in a JSON string is a backslash and `n`. The enforcer
+  makes the escapes real first, in a JSON document and in every record of a JSON
+  Lines result, and not in the lines that are not JSON. So it can flag a phrase that
+  was split over two lines, as it does in plain text. No recorded scenario has
+  such a result, so `differences.json` cannot hold a row for it.
+  `tests/enforce/test_result_lines.py` covers it.
 - Fan-out windows expiring. The window is 60s of `time.monotonic()` with
   no seam. Every scenario stays inside one window.
 - Frequency half-life decay and alert cooldowns across a long gap. The

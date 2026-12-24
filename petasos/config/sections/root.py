@@ -116,7 +116,8 @@ class PetasosConfig:
         label="If a check breaks",
         help=(
             "What happens when an optional check crashes or times out. The basic "
-            "checks always run either way."
+            "checks always run either way. Whatever you choose, a call that sends data out is "
+            "refused, and nobody is asked, when its check for keys did not finish."
         ),
         choice_labels={
             "open": "Let the text through",

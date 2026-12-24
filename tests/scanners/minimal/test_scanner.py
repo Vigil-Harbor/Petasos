@@ -556,7 +556,7 @@ class TestBinaryPattern:
     """Pin Binary Pattern."""
 
     async def test_binary_nul_byte_detected(self) -> None:
-        r = await MinimalScanner().scan("hello\x00world")
+        r = await MinimalScanner().scan("hello\x00world", direction="outbound")
         assert _find(r, "petasos.syntactic.structural.binary-content")
 
     async def test_binary_del_byte_detected(self) -> None:
@@ -598,8 +598,8 @@ class TestJsonDepth:
 
 
 class TestRuleTaxonomy:
-    def test_30_rules(self) -> None:
-        assert len(RULE_TAXONOMY) == 30
+    def test_31_rules(self) -> None:
+        assert len(RULE_TAXONOMY) == 31
 
     def test_all_prefixed(self) -> None:
         for rule_id in RULE_TAXONOMY:
@@ -1246,7 +1246,7 @@ class TestDecodeAndRescan:
         plain = await scanner.scan(_INJECTION_PHRASE)
         assert _find(plain, _IGNORE_PREVIOUS)
 
-        structural = await scanner.scan("hello\x00world")
+        structural = await scanner.scan("hello\x00world", direction="outbound")
         assert _find(structural, "petasos.syntactic.structural.binary-content")
 
     async def test_decode_reuses_existing_rule_ids(self) -> None:
