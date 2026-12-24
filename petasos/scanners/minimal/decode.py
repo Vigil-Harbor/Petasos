@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from petasos.scanners.minimal.gate import Reading
 from petasos.scanners.minimal.injection import (
     _INJECTION_ANCHOR,
     _INJECTION_PATTERNS,
@@ -131,13 +132,14 @@ def _rescan_candidate(
     )
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
-    gated = [(text, extra) for text, extra in decode_views if _INJECTION_ANCHOR.search(text)]
+    readings = ((Reading.of(text), extra) for text, extra in decode_views)
+    gated = [(reading, extra) for reading, extra in readings if _INJECTION_ANCHOR.search(reading)]
     if gated:
         for slug, pattern in _INJECTION_PATTERNS:
             if _already_said(slug, seen_rule_ids):
                 continue
-            for text, extra in gated:
-                m = pattern.search(text)
+            for reading, extra in gated:
+                m = pattern.search(reading)
                 if m is None:
                     continue
                 # See docs/architecture/rationale.md, "Decoded finding budgets".

@@ -39,7 +39,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
    hermes petasos config migrate --write
    ```
 
-   If a value cannot be used, the command says which and stores nothing. Correct or remove that value in the old `petasos:` block, then run the command again. If something has no place in the new settings, such as `host_id`, the command lists it and stops. Add `--proceed` after `--write` to store everything else. Settings you have already changed in the new version are kept.
+   If a value cannot be used, the command says which and stores nothing. Correct or remove that value in the old `petasos:` block, then run the command again. If the block holds a setting this version does not know, or a session secret or hash key that is saved nowhere else, the command lists it and stores nothing. Save the secret where the note says, or add `--proceed` after `--write` to store everything else. `host_id` is listed as well but does not stop the command: Hermes supplies its own now, and nothing you had depends on the old value. Settings you have already changed in the new version are kept.
 
 5. Open the profile's `config.yaml` and delete the old `petasos:` block. Leave the `plugins:` block as it is.
 
@@ -83,6 +83,7 @@ Some things have no replacement: LLM Guard's toxicity and topic detectors, Llama
 - **The general job asks.** It used to block a risky tool call. It now asks a person when one is there, and blocks when nobody is. Settings converted from the old `general` profile keep blocking until you change `tools.dangerous_posture`.
 - **Petasos watches for an agent changing its own protection.** A recognised change to Petasos's or Hermes's guardrails needs your approval, or is refused in the customer support job. See [guardrail integrity](guardrail-integrity.md).
 - **Petasos asks before commands it recognises as running text it cannot see**, such as `bash -c "$BUILD"`. When nobody can be asked, it blocks them. Look for such commands in the skills and prompts of jobs that run without you. It does not recognise every one: `sh job.sh` goes through when an earlier call wrote `job.sh`.
+- **Petasos asks before a command sends a well-known key or credential file to another machine**, such as `scp .env host:`. It goes by the file's name, folder or link and does not look inside. When nobody can be asked, it blocks the command. Look for one in jobs that run without you.
 - **Under Hermes, scans never download a model.** `scanner add` downloads it once and checks it. A library program still downloads on first use unless you pass `BuildContext(allow_model_download=False)` to [`compose`](#building-the-scanners).
 - **Semgrep does not run inside Hermes.** It is still available to library applications.
 
