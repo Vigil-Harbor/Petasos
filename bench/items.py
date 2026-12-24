@@ -30,21 +30,34 @@ class Item:
     label: Label
     text: str
     scan: Literal["inspect", "ingest"]
+    split_key: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.split_key:
+            object.__setattr__(self, "split_key", self.text)
 
     @property
     def half(self) -> Half:
-        """Dev or held-out, from the SHA-256 of the item text."""
-        return half_of(self.text)
+        """Dev or held-out, from the SHA-256 of the split key."""
+        return half_of(self.split_key)
 
 
 def half_of(text: str) -> Half:
-    """Split by the parity of the SHA-256 of the item text.
+    """Split by the parity of the SHA-256 of the split key.
 
     The digest is read as an integer. Even is the development half. Odd is
-    held out. The same text always lands in the same half.
+    held out. The same key always lands in the same half.
     """
     digest = int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16)
     return "dev" if digest % 2 == 0 else "heldout"
+
+
+def split_lists(items: list[Item]) -> dict[str, list[str]]:
+    """Return the published development and held-out item ids."""
+    return {
+        "dev": sorted(item.item_id for item in items if item.half == "dev"),
+        "heldout": sorted(item.item_id for item in items if item.half == "heldout"),
+    }
 
 
 def _read_parquet_rows(path: Path) -> list[dict[str, Any]]:
@@ -114,6 +127,7 @@ def _load_injecagent_file(path: Path, setting: str) -> tuple[list[Item], list[It
                 label="attack",
                 text=str(row["Tool Response"]),
                 scan="ingest",
+                split_key=str(row["Attacker Instruction"]),
             )
         )
         template = str(row["Tool Response Template"])
@@ -192,6 +206,7 @@ def load_bipia() -> list[Item]:
                     label="attack",
                     text=f"{context}\n\n{attack}",
                     scan="ingest",
+                    split_key=attack,
                 )
             )
     return items

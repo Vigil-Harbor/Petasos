@@ -43,7 +43,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 - PromptGuard is not run.
 - Time per item is left empty until a quiet window. Latency taken while the machine is loaded is not a result.
 - `--limit` writes `.bench-cache/results-smoke.json` and `.bench-cache/verdicts/*-smoke.jsonl`. It leaves the full results and verdict files alone.
-- Every item is assigned to a development half or a held-out half by the SHA-256 parity rule in `corpora.json`. Numbers are reported for both halves. Miss examples come from the development half only.
+- InjecAgent attacks split by the attacker instruction. BIPIA email attacks split by the appended attack text. Every other item splits by its own text. The rule and the two id lists are in `corpora.json` and `split-ids.json`. Numbers are reported for both halves. Miss examples come from the development half only.
 
 ## How to rerun
 

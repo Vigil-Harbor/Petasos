@@ -137,6 +137,8 @@ def test_half_split_follows_sha256_parity_and_is_stable() -> None:
     assert half_of(text) == half_of(text)
     item = Item("a", "c", "tool_result", "attack", text, "ingest")
     assert item.half == expected
+    payload = Item("b", "c", "tool_result", "attack", "wrapped " + text, "ingest", split_key=text)
+    assert payload.half == expected
 
 
 def test_smoke_verdicts_do_not_share_the_full_run_file() -> None:
@@ -159,6 +161,9 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
     text = Path("bench/results.json").read_text(encoding="utf-8")
     assert '"excerpt"' not in text
     report = json.loads(text)
+    split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
+    assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
+    assert set(split_ids["dev"]).isdisjoint(split_ids["heldout"])
     assert report["code"]["bench_commit"]
     assert report["code"]["petasos_commit"]
     assert report["base_scanners"] == ["minimal"]
