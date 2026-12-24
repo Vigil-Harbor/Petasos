@@ -147,11 +147,22 @@ def test_a_look_at_the_disk_that_returns_late_ends_the_reading(
         "cd " + "/".join("abcdefghijkl") + "; ls",
         "cp -r f0 " + "/".join("abcdefghijkl"),
         "rm " + " ".join(f"f{n}" for n in range(12)),
+        "rm -r {" + ",".join(f"f{n}" for n in range(12)) + "}",
         "rmdir " + " ".join(f"f{n}" for n in range(12)),
         "mkdir " + " ".join(f"f{n}" for n in range(12)),
         "rm " + " ".join(f"{name}*/x" for name in "abcdefghijkl"),
     ],
-    ids=["one deep path", "many paths", "cd", "copy", "rm", "rmdir", "mkdir", "wildcards"],
+    ids=[
+        "one deep path",
+        "many paths",
+        "cd",
+        "copy",
+        "rm",
+        "braces",
+        "rmdir",
+        "mkdir",
+        "wildcards",
+    ],
 )
 def test_twelve_slow_looks_stop_at_the_first_after_five_seconds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str

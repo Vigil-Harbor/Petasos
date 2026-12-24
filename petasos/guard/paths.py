@@ -1087,11 +1087,13 @@ def _holds_anywhere(candidate: str, owned: _Owned, *, glob: bool) -> str | None:
     )
 
 
-def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
+def _holds_home(raw: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
     """Whether ``raw`` names the account's home or a directory above it."""
-    home = _parts(normalize_path_text(env.get("HOME") or os.path.expanduser("~")))
+    account = _clean(env.get("HOME") or os.path.expanduser("~"))
+    home = _parts(_leads(account, owned.places, owned.work))
     return any(
-        _covers(_parts(_resolved(item)), home, whole=False) and len(_parts(item)) <= len(home)
+        _covers(_parts(_leads(item, owned.places, owned.work)), home, whole=False)
+        and len(_parts(item)) <= len(home)
         for variant in _brace_variants(raw)
         for item in _written_paths(variant, env, cwd, hedge=False)
     )
