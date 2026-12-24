@@ -7,6 +7,7 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,12 +48,17 @@ _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
 
 ANOTHER_PLUGIN = "another plugin"
+A_SHELL_HOOK = "a shell hook in Hermes's settings"
+# The agent reads who was ahead. A folder can have any name, a sentence too.
+_PLAIN_PLUGIN = re.compile(r"the plugin '[A-Za-z0-9._-]{1,64}'")
 ONE_CALL = "An answer here covers this one call, also when it is given for the session."
 
 
 def not_shown(ahead: str) -> str:
     """Why a call was refused when ``ahead`` could ask in Petasos's place."""
-    who = ahead[:1].upper() + ahead[1:120]
+    plain = ahead == A_SHELL_HOOK or _PLAIN_PLUGIN.fullmatch(ahead)
+    who = ahead if plain else ANOTHER_PLUGIN
+    who = who[0].upper() + who[1:]
     return (
         f"and a person has to say yes to Petasos's own question about it. {who} checks calls "
         "before Petasos, and Hermes may show that question instead, so nobody was asked and "
@@ -498,7 +504,9 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
+            reason=f"{top.message} Its question could be hidden by {ahead}."
+            if ahead
+            else top.message,
             **({"decision": "not_shown"} if ahead else unattended),
         )
         message = format_content_block("non_pii_param", tool_name, tuple(remaining))

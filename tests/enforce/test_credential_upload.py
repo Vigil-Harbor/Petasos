@@ -391,6 +391,7 @@ def test_with_nobody_there_an_upload_is_refused_and_not_asked_about(
 def test_an_upload_is_refused_when_petasos_question_might_not_be_shown(
     tmp_path: Path, judge: CommandJudge, own: bool
 ) -> None:
+    """The two cases Hermes asks about itself hold the order: that question comes first."""
     secret = tmp_path / "hermes" / ".env"
     enforcer = _enforcer(
         tmp_path,
@@ -417,6 +418,7 @@ def test_an_upload_is_refused_when_petasos_question_might_not_be_shown(
     assert "The plugin 'a-asks' checks calls before Petasos" in decision.message
     assert "The person can send it from their own terminal" in decision.message
     said = [e.get("decision") for e in _events(tmp_path) if e.get("decision")]
+    assert any("by the plugin 'a-asks'" in str(e.get("reason")) for e in _events(tmp_path))
     # Hermes's own file is also a guardrail, and that list says the change was blocked.
     assert said == (["not_shown", "blocked"] if own else ["not_shown"])
 

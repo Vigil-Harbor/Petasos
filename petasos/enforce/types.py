@@ -209,7 +209,8 @@ class HostInfo:
     one of the host's own tools reaches a person or another agent.
     ``question_hidden_by`` says in words whose question a person could see instead of
     Petasos's own, and is empty when there is none. When that cannot be told, answer
-    ``another plugin``: a guardrail change or an upload is then refused.
+    ``another plugin``: a guardrail change or an upload is then refused. The record for
+    the person has the answer as it is; the agent reads only a plain plugin name of it.
     """
 
     host_id: str = "petasos"

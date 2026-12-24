@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from petasos.enforce import Allow, Approve, Block, Enforcer
-from petasos.enforce.decisions import ANOTHER_PLUGIN
+from petasos.enforce.decisions import A_SHELL_HOOK, ANOTHER_PLUGIN
 from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 from petasos.hermes.guardrail import hermes_surface
 from petasos.hermes.home import (
@@ -132,8 +132,8 @@ def _home_key(ctx: object) -> str:
         return str(home)
 
 
-def _hook_callbacks(ctx: object, name: str) -> list[object]:
-    """Callbacks already stored for ``name`` on this context's manager.
+def _hook_list(ctx: object, name: str) -> object:
+    """What this context's manager stores for ``name``.
 
     Hermes keeps them on the manager. A test double keeps them on the context.
     """
@@ -141,12 +141,7 @@ def _hook_callbacks(ctx: object, name: str) -> list[object]:
     hooks = getattr(manager, "_hooks", None)
     if not isinstance(hooks, dict):
         hooks = getattr(ctx, "hooks", None)
-    if not isinstance(hooks, dict):
-        return []
-    found = hooks.get(name)
-    if isinstance(found, list):
-        return list(found)
-    return []
+    return hooks.get(name) if isinstance(hooks, dict) else None
 
 
 def _is_ours(callback: object) -> bool:
@@ -463,14 +458,16 @@ def question_hidden_by() -> str:
     Hermes shows one question for each call: the first one asked, in the order of its
     list of checks. Petasos reads that list and never changes it. It cannot tell whether
     a check ahead of its own would ask, so any check there counts, and so does a list it
-    cannot read.
+    cannot read or one that changes while it is read.
     """
     key = str(resolve_hermes_config_path().path.parent.resolve())
     reg = _registrations.get(key)
-    checks = [] if reg is None else _hook_callbacks(reg.context, "pre_tool_call")
-    if checks and _is_ours(checks[0]):
-        return ""
-    return _owner(checks[0]) if checks else ANOTHER_PLUGIN
+    found = None if reg is None else _hook_list(reg.context, "pre_tool_call")
+    if type(found) is not list or not (checks := list(found)):
+        return ANOTHER_PLUGIN
+    if len(found) != len(checks) or found[0] is not checks[0]:
+        return ANOTHER_PLUGIN
+    return "" if _is_ours(checks[0]) else _owner(checks[0])
 
 
 def _owner(callback: object) -> str:
@@ -478,12 +475,11 @@ def _owner(callback: object) -> str:
     module = getattr(callback, "__module__", None)
     parts = module.split(".") if isinstance(module, str) else []
     if parts[:2] == ["agent", "shell_hooks"]:
-        return "a shell hook in Hermes's settings"
+        return A_SHELL_HOOK
     file = getattr(sys.modules.get(".".join(parts[:2])), "__file__", None)
     if parts[:1] != ["hermes_plugins"] or not isinstance(file, str):
         return ANOTHER_PLUGIN
-    name = Path(file).parent.name
-    return f"the plugin '{name}'" if name.isprintable() else ANOTHER_PLUGIN
+    return f"the plugin '{Path(file).parent.name}'"
 
 
 def command_checker() -> str | None:
@@ -662,7 +658,8 @@ def _log_resolution() -> None:
 
 
 def _already_bound(ctx: object) -> bool:
-    return any(_is_ours(callback) for callback in _hook_callbacks(ctx, "pre_tool_call"))
+    found = _hook_list(ctx, "pre_tool_call")
+    return isinstance(found, list) and any(_is_ours(callback) for callback in list(found))
 
 
 def register(ctx: PluginContext) -> None:

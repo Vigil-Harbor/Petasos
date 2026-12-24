@@ -375,6 +375,12 @@ def test_petasos_names_the_plugin_whose_question_could_be_shown_instead(
 
     def shell(**_kwargs: Any) -> None: ...
 
+    class Unsteady(list[Any]):
+        """Gives Petasos's check first when it is read through, and another one by index."""
+
+        def __iter__(self) -> Any:
+            return reversed(list(super().__iter__()))
+
     named.__module__ = "hermes_plugins.a_asks.checks"
     shell.__module__ = "agent.shell_hooks"
     assert question_hidden_by() == "another plugin"
@@ -395,6 +401,7 @@ def test_petasos_names_the_plugin_whose_question_could_be_shown_instead(
             ([lambda **_k: ours()], "another plugin"),
             ([], "another plugin"),
             ((ours,), "another plugin"),
+            (Unsteady([named, ours]), "another plugin"),
             (None, "another plugin"),
         ):
             hooks["pre_tool_call"] = found

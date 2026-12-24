@@ -352,12 +352,14 @@ def ruling_for(
             kind=kind,
             target=shown,
             redaction=redaction,
+            ahead=ahead,
         )
         logger.info(
-            "PETASOS_GUARDRAIL decision=not_shown tool=%s session=%s kind=%s",
+            "PETASOS_GUARDRAIL decision=not_shown tool=%s session=%s kind=%s ahead=%r",
             call.tool,
             session_id,
             kind,
+            ahead,
         )
         return Ruling(
             Block(_not_shown(call, shown, kinds, ahead)),
@@ -794,6 +796,7 @@ def _emit(
     rule_id: str | None = None,
     tool: str | None = None,
     redaction: str = "unchanged",
+    ahead: str = "",
 ) -> None:
     _emit_raw(
         core,
@@ -810,7 +813,7 @@ def _emit(
             "rule_id": rule_id,
             "severity": _severity(name),
             "tier": None,
-            "reason": _reason(name, kind, target, until, scope),
+            "reason": _reason(name, kind, target, until, scope, ahead),
             "direction": "tool_call",
             "param_scan_degraded": False,
             "bypassed_count": None,
@@ -836,7 +839,9 @@ def _severity(name: str) -> str | None:
     return None
 
 
-def _reason(name: str, kind: str, target: str, until: float | None, scope: str | None) -> str:
+def _reason(
+    name: str, kind: str, target: str, until: float | None, scope: str | None, ahead: str
+) -> str:
     if name == "blocked":
         what = "unread command" if kind == UNREAD_KIND else "guardrail change"
         return f"{what} stopped by content or session policy ({kind}): {target}".strip()
@@ -845,7 +850,7 @@ def _reason(name: str, kind: str, target: str, until: float | None, scope: str |
     if name == "unattended":
         return f"guardrail unattended ({kind}): {target}".strip()
     if name == "not_shown":
-        return f"guardrail question could be hidden by another plugin's ({kind}): {target}".strip()
+        return f"guardrail question could be hidden by {ahead} ({kind}): {target}".strip()
     if name == "held":
         return f"guardrail held ({kind}): {target}".strip()
     if name == "deferred":
