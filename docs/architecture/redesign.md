@@ -319,7 +319,7 @@ tools
   self_change (approve | never), self_change_minutes (1 to 1440, default 30)
   lineage            enabled, max_depth, max_edges, edge_ttl_seconds
   fanout             enabled, max_per_window, window_seconds
-egress               sink_tools, taint_namespaces, taint_min_span_length
+egress               sink_tools, recognise_tools, taint_namespaces, taint_min_span_length
 audit                enabled, verbosity, emit_findings
 alerting             enabled plus the fourteen existing thresholds, unprefixed
 sessions             max, ttl_seconds, max_new_per_minute, max_tombstones
@@ -789,8 +789,16 @@ of two overlapping calls to the same tool, though not its record.
 hidden-instruction findings are low or info; its notice goes where the one for
 `ingest_flagged` goes. It is given beside the warning that a scanner was
 unavailable or that part of a long result was not scanned, never instead of it.
-Neither adds risk by itself. Both go by the rule family,
+When notices about different results reach `frequency.rolling_threshold` within
+`frequency.rolling_window_seconds`, the agent is told that too, and
+`notices_added_up` is recorded once per window. None of the three adds risk, and
+no decision reads the count. They go by the rule family,
 `petasos.syntactic.injection.`, not by single rule ids.
+
+A finding of type `credential` writes the same two events. In a result the agent is
+told what kind it looks like and not to repeat it. In a call it is only recorded,
+unless the tool is one that sends data out: then the call is blocked and the event
+is `quarantine`.
 
 Settings that are read but not applied are a
 `settings_rejected` event beside the rate-limited `PETASOS_RELOAD_FAILED` line.

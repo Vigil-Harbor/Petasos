@@ -127,25 +127,15 @@ def _by_id(composition: Composition) -> dict[str, ScannerStatus]:
     return {status.id: status for status in composition.statuses}
 
 
-def test_model_files_are_checked_only_when_the_context_asks() -> None:
-    checks: list[str] = []
-
-    class Damaged(_Stub):
+def test_composing_reads_no_model_files() -> None:
+    class Slow(_Stub):
         def check_model(self) -> str | None:
-            checks.append(self.name)
-            return "The model is damaged."
+            pytest.fail("a gigabyte was read to build the checks")
 
-    specs = (_spec("prompt_guard", lambda *_: Damaged("prompt_guard", (True, None, None))),)
+    specs = (_spec("prompt_guard", lambda *_: Slow("prompt_guard", (True, None, None))),)
     assert _by_id(compose(_config(), BuildContext(), registry=specs))["prompt_guard"].state == (
         "active"
     )
-    assert checks == []
-
-    checked = compose(_config(), BuildContext(check_models=True), registry=specs)
-    status = _by_id(checked)["prompt_guard"]
-    assert (status.state, status.reason) == ("unavailable", "The model is damaged.")
-    # Still registered, so the failure setting decides what a scan does.
-    assert "prompt_guard" in _names(checked)
 
 
 def test_registry_declares_the_three_backends() -> None:

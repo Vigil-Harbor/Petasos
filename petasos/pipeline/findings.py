@@ -83,16 +83,38 @@ def _is_floor_rule(
     return False
 
 
-def is_notice(finding: ScanFinding) -> bool:
-    """True for a hidden-instruction finding of low or info severity.
+def is_credential(finding: ScanFinding) -> bool:
+    """True for something that looks like a key, token or password, at any severity."""
+    return finding.finding_type == "credential"
 
-    It is told to the agent and recorded, and adds no risk. See
+
+def is_notice(finding: ScanFinding) -> bool:
+    """True for a credential, or a hidden-instruction finding of low or info severity.
+
+    It is recorded, told to the agent when it reads one, and adds no risk. See
     docs/architecture/rationale.md, "Findings that are only a notice".
     """
-    return finding.rule_id.startswith(INJECTION_PREFIX) and finding.severity in (
-        Severity.LOW,
-        Severity.INFO,
+    return (
+        is_credential(finding)
+        or finding.rule_id.startswith(INJECTION_PREFIX)
+        and finding.severity
+        in (
+            Severity.LOW,
+            Severity.INFO,
+        )
     )
+
+
+def risk_rule_ids(findings: Sequence[ScanFinding]) -> list[str]:
+    """The rules of ``findings`` that count toward the conversation's risk.
+
+    A notice adds none by itself. Beside a serious finding every match counts,
+    because a capped step is all or nothing and the serious one may be too light alone.
+    A credential never counts, however serious its rule says it is.
+    """
+    risky = [f for f in findings if not is_credential(f)]
+    serious = any(at_least(f.severity, Severity.HIGH) for f in risky)
+    return [f.rule_id for f in risky if serious or not is_notice(f)]
 
 
 def is_turned_off(
@@ -151,8 +173,80 @@ _STANDALONE_TIER3_CRITICAL_COUNT = 3
 
 
 def _standalone_tier3_check(findings: tuple[ScanFinding, ...]) -> bool:
-    critical_count = sum(1 for f in findings if f.severity == Severity.CRITICAL)
+    critical_count = sum(
+        1 for f in findings if f.severity == Severity.CRITICAL and not is_credential(f)
+    )
     return critical_count >= _STANDALONE_TIER3_CRITICAL_COUNT
+
+
+def _one_per_place(credentials: list[ScanFinding]) -> list[ScanFinding]:
+    """The strongest of the credential findings that overlap, in text order."""
+    kept: list[ScanFinding] = []
+    end = -1
+    for f in sorted(credentials, key=lambda f: f.position.start if f.position else -1):
+        if f.position is None or not kept or f.position.start >= end:
+            kept.append(f)
+        elif (severity_rank(f.severity), f.confidence) > (
+            severity_rank(kept[-1].severity),
+            kept[-1].confidence,
+        ):
+            kept[-1] = f
+        end = max(end, f.position.end if f.position else -1)
+    return list(dict.fromkeys(kept))
+
+
+def _start(finding: ScanFinding) -> int:
+    return finding.position.start if finding.position else -1
+
+
+def _priority(finding: ScanFinding) -> tuple[int, float]:
+    return severity_rank(finding.severity), finding.confidence
+
+
+def _is_protected_from(
+    finding: ScanFinding, other: ScanFinding, direction: Direction, scope: FloorScope
+) -> bool:
+    return _is_floor_rule(finding.rule_id, direction, scope) and not _is_floor_rule(
+        other.rule_id, direction, scope
+    )
+
+
+def _replaces(
+    finding: ScanFinding, notice: ScanFinding, direction: Direction, scope: FloorScope
+) -> bool:
+    """Whether a finding over the same text says more than ``notice`` and may stand for it."""
+    assert finding.position is not None
+    assert notice.position is not None
+    return (
+        finding.position.start < notice.position.end
+        and notice.position.start < finding.position.end
+        and _priority(finding) > _priority(notice)
+        and not _is_protected_from(notice, finding, direction, scope)
+    )
+
+
+def _resolve_overlaps(
+    findings: list[ScanFinding], direction: Direction, scope: FloorScope
+) -> list[ScanFinding]:
+    """The strongest of the findings that overlap, and every protected one it would erase."""
+    if not findings:
+        return []
+    surviving: list[ScanFinding] = []
+    current, *rest = sorted(findings, key=_start)
+    for nxt in rest:
+        assert current.position is not None
+        assert nxt.position is not None
+        if nxt.position.start >= current.position.end or _priority(nxt) == _priority(current):
+            surviving.append(current)
+            current = nxt
+        elif _priority(nxt) > _priority(current):
+            if _is_protected_from(current, nxt, direction, scope):
+                surviving.append(current)
+            current = nxt
+        elif _is_protected_from(nxt, current, direction, scope):
+            surviving.append(nxt)
+    surviving.append(current)
+    return surviving
 
 
 def merge_findings(
@@ -169,10 +263,14 @@ def merge_findings(
     if not all_findings:
         return ()
 
+    # Kept beside whatever else they overlap. A command that carries a key is both.
+    credentials = _one_per_place([f for f in all_findings if is_credential(f)])
     originals: dict[tuple[str, int | None, int | None], ScanFinding] = {}
     positioned: list[ScanFinding] = []
     unpositioned: list[ScanFinding] = []
     for f in all_findings:
+        if is_credential(f):
+            continue
         if f.scanner_name == "semgrep" and f.position_basis == "original":
             originals.setdefault(
                 (
@@ -187,41 +285,12 @@ def merge_findings(
         else:
             unpositioned.append(f)
 
-    if not positioned:
-        return tuple(unpositioned) + tuple(originals.values())
-
-    positioned.sort(key=lambda f: f.position.start)  # type: ignore[union-attr]
-
-    surviving: list[ScanFinding] = []
-    current = positioned[0]
-
-    for nxt in positioned[1:]:
-        assert current.position is not None
-        assert nxt.position is not None
-        if nxt.position.start < current.position.end:
-            nxt_rank = severity_rank(nxt.severity)
-            cur_rank = severity_rank(current.severity)
-            nxt_priority = (nxt_rank, nxt.confidence)
-            cur_priority = (cur_rank, current.confidence)
-            if nxt_priority > cur_priority:
-                if _is_floor_rule(current.rule_id, direction, scope) and not _is_floor_rule(
-                    nxt.rule_id, direction, scope
-                ):
-                    surviving.append(current)
-                current = nxt
-            elif nxt_priority == cur_priority:
-                surviving.append(current)
-                current = nxt
-            elif _is_floor_rule(nxt.rule_id, direction, scope) and not _is_floor_rule(
-                current.rule_id, direction, scope
-            ):
-                surviving.append(nxt)
-        else:
-            surviving.append(current)
-            current = nxt
-
-    surviving.append(current)
-    return tuple(surviving) + tuple(unpositioned) + tuple(originals.values())
+    # A notice adds no risk, so it never decides which of the others is kept.
+    kept = _resolve_overlaps([f for f in positioned if not is_notice(f)], direction, scope)
+    notices = _resolve_overlaps([f for f in positioned if is_notice(f)], direction, scope)
+    kept += [n for n in notices if not any(_replaces(f, n, direction, scope) for f in kept)]
+    kept.sort(key=_start)
+    return (*kept, *unpositioned, *originals.values(), *credentials)
 
 
 def _compute_safe(
