@@ -77,7 +77,9 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
         lines.append(f"Checks in use: {', '.join(_running(report))}.")
         for check in report.checks:
             if check.id == "other_profiles":
-                lines.extend(("", "Other profiles", check.summary, f"Next: {check.next_step}"))
+                lines.extend(("", "Other profiles", check.summary))
+                if check.next_step:
+                    lines.append(f"Next: {check.next_step}")
     if report.suggestions and (protected or verbose):
         lines.extend(("", "Suggestions"))
         lines.extend(f"- {suggestion}" for suggestion in report.suggestions)

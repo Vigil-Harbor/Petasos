@@ -21,13 +21,14 @@ from petasos.hermes.doctor_support import (
     enable_advice,
     plugin_lists,
     read_config,
+    reader_available,
     rebuild_command,
     refresh_command,
     use_home,
 )
 from petasos.hermes.environment import Probe, probe_petasos, republish, runtime_python
 from petasos.hermes.file_write import atomic_write
-from petasos.hermes.home import profile_directories
+from petasos.hermes.home import leads_outside, profile_directories
 from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
 from petasos.hermes.manifest import entry_source, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
@@ -178,6 +179,13 @@ def _development(
     tell: Callable[[str], None] | None,
 ) -> InstallResult:
     target = plugin_dir(home)
+    if leads_outside(profile_home(home, "default"), home):
+        return InstallResult(
+            f"Nothing was written. {home} is a link to {home.resolve()}, which can belong to "
+            "another Hermes. If you mean that folder, run: "
+            f"{command('hermes install', home=home.resolve())}\n",
+            2,
+        )
     if target.is_symlink() or not target.resolve().is_relative_to(home.resolve()):
         return InstallResult(
             f"Nothing was written. The plugin directory {target} is a symlink "
@@ -293,6 +301,9 @@ def _development(
             if selection_problem is not None:
                 pending = True
                 lines.append(f"The files are saved. {selection_problem}")
+                if not reader_available():
+                    # Whether the plugin is on is not known, so the step is right either way.
+                    finish = rebuild_command(home)
             elif PLUGIN_ID in on and PLUGIN_ID not in off:
                 runtime = runtime_python(home)
                 probe = probe_petasos(runtime.python) if runtime is not None else None
@@ -414,7 +425,9 @@ def _effective_selection(home: Path) -> tuple[object, str | None]:
 
     document, problem = read_config(home / "config.yaml")
     if problem is not None:
-        return None, "The profile config could not be read."
+        if problem == "no-reader":
+            return None, "This Python cannot read Hermes's config file."
+        return None, f"{home / 'config.yaml'} is damaged. Repair it, then run this command again."
     try:
         with use_home(home):
             return managed_overlay(document if isinstance(document, dict) else {}), None

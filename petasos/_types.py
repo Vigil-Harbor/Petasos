@@ -6,19 +6,41 @@ one. Hermes then logs the failed import, still lists the plugin as enabled,
 and runs the agent unchecked. The import still fails here, with the way out.
 """
 
-import os
 import sys
 from pathlib import Path
 
 import petasos
 
-# Hermes sets this to the profile it is running, so the command names that one.
-_HOME = Path(os.environ.get("HERMES_HOME", ""))
-_PROFILE = _HOME.name if _HOME.parent.name == "profiles" else "default"
+
+def _profile() -> str | None:
+    """The profile of the plugin that imports this, or None when nothing says.
+
+    Taken from where the plugin is. ``HERMES_HOME`` will not do: Hermes checks
+    a plugin under a temporary one. Its plugin doctor also checks a temporary
+    copy, and then only the command line says which profile was meant.
+    """
+    home = Path()
+    frame = sys._getframe()
+    while frame.f_back is not None:
+        frame = frame.f_back
+        entry = Path(str(frame.f_globals.get("__file__") or ""))
+        if entry.parent.parent.name == "plugins":
+            home = entry.parents[2]
+            break
+    if home.parent.name == "profiles":
+        return home.name
+    if home != Path() and not home.name.startswith("hermes-plugin-doctor-"):
+        return "default"
+    typed = getattr(sys.modules.get("hermes_cli.main"), "explicit_cli_profile", None)
+    name = typed() if callable(typed) else None
+    return name if isinstance(name, str) else None
+
+
+_NAMED = _profile()
 _MESSAGE = (
     f"petasos {petasos.__version__} cannot run code written for Petasos 0.5. "
     "If this is the Petasos plugin in Hermes, nothing is checking tool calls. "
-    f"Run hermes -p {_PROFILE} plugins install "
+    f"Run hermes {f'-p {_NAMED} ' if _NAMED else ''}plugins install "
     "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos "
     "--enable --yes-deps --force and restart Hermes."
 )
