@@ -23,7 +23,7 @@ from petasos.enforce import (
     verify_event,
 )
 from petasos.enforce.events import verification_key
-from petasos.model import ScanResult
+from petasos.model import ScanFinding, ScanResult, Severity
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -295,6 +295,86 @@ def test_an_acting_call_that_open_lets_through_partly_checked_is_recorded(
         assert row["event_type"] == "passed_unchecked"
         assert row["tool"] == "write_file"
         assert row["reason"] == "arguments not fully scanned: a scanner failed"
+    finally:
+        built.close()
+
+
+@pytest.mark.parametrize("calls", [(_READ, _CALL), (_CALL, _READ)])
+def test_reads_and_acting_calls_are_recorded_apart(
+    events: _Events, settings: _Settings, calls: tuple[ToolCall, ToolCall]
+) -> None:
+    settings.good(replace(PetasosConfig(), fail_mode="open"))
+    built = _starting(settings, events, scanners=(_Slow(),))
+    built.start()
+    assert built.settle(10)
+    try:
+        for call in (*calls, *calls):
+            assert isinstance(built.tool_call(call), Allow)
+        assert [row["tool"] for row in events.rows] == [call.tool for call in calls]
+    finally:
+        built.close()
+
+
+def test_a_refused_change_is_not_also_recorded_as_let_through(
+    events: _Events, settings: _Settings, tmp_path: Path
+) -> None:
+    config = PetasosConfig()
+    never = replace(config.tools, self_change="never")
+    settings.good(replace(config, fail_mode="open", tools=never))
+    protected = str(tmp_path / "config.yaml")
+    built = Enforcer(
+        settings,
+        host=HostInfo(protected_paths=lambda: frozenset({protected})),
+        clock=ManualClock(monotonic=1_000.0),
+        events=events,
+        scanners=(_Slow(),),
+    )
+    built.start()
+    assert built.settle(10)
+    try:
+        call = ToolCall("write_file", {"path": protected, "content": "x"}, session="s")
+        assert isinstance(built.tool_call(call), Block)
+        assert events.of("guardrail")
+        assert not events.of("passed_unchecked")
+    finally:
+        built.close()
+
+
+class _Address:
+    """A scanner that finds personal details."""
+
+    name = "address"
+
+    async def scan(self, text: str, **_options: Any) -> ScanResult:
+        found = ScanFinding(
+            rule_id="petasos.presidio.email_address",
+            finding_type="pii",
+            severity=Severity.HIGH,
+            confidence=1.0,
+            message="An email address",
+            scanner_name=self.name,
+        )
+        return ScanResult(self.name, (found,))
+
+
+@pytest.mark.parametrize("mode", ["open", "degraded"])
+def test_a_standing_approval_does_not_hide_a_partly_checked_call(
+    events: _Events, settings: _Settings, mode: str
+) -> None:
+    settings.good(replace(PetasosConfig(), fail_mode=mode))  # type: ignore[arg-type]
+    built = Enforcer(
+        settings,
+        host=HostInfo(rule_always_approved=lambda rule: rule == "petasos.degraded"),
+        clock=ManualClock(monotonic=1_000.0),
+        events=events,
+        scanners=(_Slow(), _Address()),
+    )
+    built.start()
+    assert built.settle(10)
+    try:
+        assert isinstance(built.tool_call(_CALL), Allow)
+        (row,) = events.of("passed_unchecked")
+        assert row["tool"] == "write_file"
     finally:
         built.close()
 
