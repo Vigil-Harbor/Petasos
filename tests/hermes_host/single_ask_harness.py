@@ -83,7 +83,7 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("Petasos has no engine")
 
     def score() -> float:
-        state = engine.tracker.get_state("order-task")
+        state = engine.tracker.get_state("order-session")
         return state.last_score if state is not None else 0.0
 
     fires: list[dict[str, Any]] = []
