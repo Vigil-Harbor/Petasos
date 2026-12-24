@@ -276,14 +276,17 @@ def _excerpt_assemble(
 def command_excerpt(args: object, result: object, *, load_redactor: _LoadRedactor) -> str:
     """Capped, redacted, quoted command excerpt. Fail closed. Never raises.
 
-    ``load_redactor`` is called only after a PII finding and an empty argument
+    ``load_redactor`` is called only after a PII or credential finding and an empty argument
     map have been ruled out. A failure to load it withholds the excerpt.
     """
     try:
         findings = getattr(result, "findings", ())
         for finding in findings:
-            if getattr(finding, "finding_type", None) == "pii":
+            kind = getattr(finding, "finding_type", None)
+            if kind == "pii":
                 return "withheld (PII in parameters)"
+            if kind == "credential":
+                return "withheld (a key or token in parameters)"
         if not isinstance(args, Mapping) or not args:
             if not args:
                 return "(no parameters)"
