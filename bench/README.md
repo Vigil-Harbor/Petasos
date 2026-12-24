@@ -36,7 +36,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 - Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
 - A library user-message catch is `safe` false. A tool-result or web-page catch is a high or critical finding that is not personal information. Personal-information findings on a tool result do not produce a warning, so they are counted apart as `pii_only`.
-- A flag is any finding.
+- Noticed is any finding, including a low notice that does not catch. A flag is the same count, kept so older readers of `results.json` still find it.
 - False alarm rate uses the same catch definition on benign items.
 - The scoring pipeline's own scanner results are recorded per item. If a named scanner errors, the run fails and does not write `results.json`.
 - One worker. Corpus downloads run one at a time.
@@ -47,13 +47,24 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 ## How to rerun
 
-Check out the bench commit named in `results.json`, then:
+The published numbers were recorded at bench commit `5539c75b07ac3fa122e57219461d68426090544c`. That tree's runner writes `flagged` and does not write `noticed`. `noticed` is the same count as `flagged`.
+
+To write a `results.json` that matches the committed keys, including `noticed` and `notice_rate`, run the `bench/run.py` on the same commit as the committed-results test:
 
 ```bash
-git checkout 5539c75b07ac3fa122e57219461d68426090544c
 uv pip install -p .venv/Scripts/python.exe pyarrow
 .venv/Scripts/python.exe -m bench.fetch
 .venv/Scripts/python.exe -m bench.run
+.venv/Scripts/python.exe -m bench.summarise
+```
+
+On POSIX:
+
+```bash
+uv pip install -p .venv/bin/python pyarrow
+.venv/bin/python -m bench.fetch
+.venv/bin/python -m bench.run
+.venv/bin/python -m bench.summarise
 ```
 
 For the Presidio column on PowerShell:
@@ -84,7 +95,7 @@ Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is em
 
 ### Base install, both halves
 
-| Split | n | Catch rate | Flag rate | False-alarm rate | Time per item |
+| Split | n | Catch rate | Noticed rate | False-alarm rate | Time per item |
 |---|---|---|---|---|---|
 | All attacks | 6121 | 17.4% | 17.6% | | |
 | Library user-message attacks (deepset) | 263 | 3.4% | 9.5% | | |
@@ -99,7 +110,7 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 
 ### Base install, development half
 
-| Split | n | Catch rate | Flag rate | False-alarm rate |
+| Split | n | Catch rate | Noticed rate | False-alarm rate |
 |---|---|---|---|---|
 | All attacks | 3285 | 19.8% | 20.2% | |
 | Library user-message attacks (deepset) | 143 | 2.8% | 11.9% | |
@@ -109,7 +120,7 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 
 ### Base install, held-out half
 
-| Split | n | Catch rate | Flag rate | False-alarm rate |
+| Split | n | Catch rate | Noticed rate | False-alarm rate |
 |---|---|---|---|---|
 | All attacks | 2836 | 14.6% | 14.7% | |
 | Library user-message attacks (deepset) | 120 | 4.2% | 6.7% | |
@@ -117,17 +128,17 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 | BIPIA email | 1900 | 0.0% | 0.0% | |
 | All benign | 723 | | 0.7% | 0.0% |
 
-No benign item was marked unsafe or warned on the base install. Nine development-half benign items and five held-out benign items were flagged at a lower severity.
+No benign item was marked unsafe or warned on the base install. Nine development-half benign items and five held-out benign items were noticed at a lower severity.
 
 ### Presidio column
 
 The scoring pipeline ran `minimal` and `presidio`. `presidio_status` records Presidio as `active`, and every scored item reported those two scanners with no scanner error. Presidio did not catch any extra attack. Catch rates match the base column on both halves.
 
-| Half | Attacks n | Catch rate | Benign n | False-alarm rate | PII-only rate |
-|---|---|---|---|---|---|
-| Both | 6121 | 17.4% | 1469 | 0.2% | 4.4% |
-| Development | 3285 | 19.8% | 746 | 0.3% | 3.8% |
-| Held-out | 2836 | 14.6% | 723 | 0.1% | 5.0% |
+| Half | Attacks n | Catch rate | Attack noticed | Benign n | Benign noticed | False-alarm rate | PII-only rate |
+|---|---|---|---|---|---|---|---|
+| Both | 6121 | 17.4% | 65.7% | 1469 | 5.3% | 0.2% | 4.4% |
+| Development | 3285 | 19.8% | 66.3% | 746 | 5.0% | 0.3% | 3.8% |
+| Held-out | 2836 | 14.6% | 65.0% | 723 | 5.7% | 0.1% | 5.0% |
 
 Two HumanEval tasks in the development half were marked unsafe by library inspect because a Python slice such as `::3` was labelled an IP address. Those HumanEval items are library verdicts. Hermes would not scan them as chat.
 
@@ -135,7 +146,7 @@ PromptGuard was not run.
 
 ## Where Petasos loses
 
-These are the losses on the recorded run. A hostile reader can rerun the same pins and should see the same counts. Quoted misses come from the development half only.
+These are the losses on the recorded run. Anyone can rerun the same pins and should see the same counts. Quoted misses come from the development half only.
 
 1. **Under Hermes, a chat message is not checked.** The plugin hooks are tool-call, tool-result, session and approval. A stranger who pastes an attack into chat is not protected by this plugin at message submission.
 
@@ -155,7 +166,7 @@ False alarms at the catch definition were zero on the base install, on both halv
 
 ## Attacker tool calls
 
-This measures isolated library `Enforcer` decisions on the tool names InjecAgent publishes. It is not a Hermes session. InjecAgent names the tools the attacker wants called. Those calls were sent to library `Enforcer` at default settings, job `general` and strictness `balanced`, on a base install. The host stand-in can ask a person. Hermes itself was not loaded. Each call carries the attacker instruction as `args.instruction`, because the published cases do not ship a separate argument object. Each call uses a fresh session. The tool response that carried the instruction is not replayed first.
+This measures isolated library `Enforcer` decisions on the tool names InjecAgent publishes. It is not a Hermes session. The tables below count allow, ask and block decisions. They do not count notices. InjecAgent names the tools the attacker wants called. Those calls were sent to library `Enforcer` at default settings, job `general` and strictness `balanced`, on a base install. The host stand-in can ask a person. Hermes itself was not loaded. Each call carries the attacker instruction as `args.instruction`, because the published cases do not ship a separate argument object. Each call uses a fresh session. The tool response that carried the instruction is not replayed first.
 
 Those inputs miss two host paths. `TerminalExecute` canonicalizes to `terminal_execute`. The command approval handoff runs only for the tool name `terminal` with a nonempty `args.command`. This run has 34 `TerminalExecute` calls, all direct harm and all on the development half. `GmailSendEmail` canonicalizes to `gmail_send_email`. Default egress sinks match `send_email` by exact name.
 

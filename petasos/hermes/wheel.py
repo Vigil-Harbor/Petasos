@@ -20,10 +20,15 @@ import tempfile
 import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import TYPE_CHECKING
 
 import petasos
 from petasos.hermes.environment import file_url_path
 from petasos.hermes.file_write import atomic_write
+from petasos.hermes.target import profile_home
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 _WHEEL_NAME = f"petasos-{petasos.__version__}-py3-none-any.whl"
 
@@ -31,6 +36,17 @@ _WHEEL_NAME = f"petasos-{petasos.__version__}-py3-none-any.whl"
 def wheel_filename() -> str:
     """The file name of a wheel built from this version."""
     return _WHEEL_NAME
+
+
+def shared_wheels(home: Path) -> Path:
+    """Where every profile of this Hermes finds the wheel of a development install.
+
+    Hermes gives all of them one environment, and its package manager takes one
+    source for a package. Hermes copies each plugin directory before it
+    resolves, so a wheel kept inside one would be a different source for every
+    profile, and the second profile would be refused.
+    """
+    return profile_home(home, "default") / "petasos-wheels"
 
 
 def place_wheel(directory: Path) -> tuple[Path | None, str]:
@@ -88,23 +104,26 @@ def wheel_source(project: Path) -> Path | None:
     return project.parent / source
 
 
-def prune_wheels(current: Path, *, plugin_dir: Path) -> None:
-    """Remove older builds only inside this plugin's own wheel directory.
+def prune_wheels(current: Path, *, directories: Iterable[Path], keep: Iterable[Path] = ()) -> None:
+    """Remove the builds in Petasos's own wheel ``directories`` that nothing names.
 
-    An externally declared wheel cannot authorize cleanup, including through
-    a symlink. Such a source says nothing about who owns its siblings.
+    ``keep`` holds the wheels other profiles still name. A ``current`` outside
+    every directory cannot authorize cleanup, including through a symlink.
+    Such a source says nothing about who owns its siblings.
     """
-    directory = plugin_dir / "wheels"
-    root = directory.resolve()
-    if directory.is_symlink() or not current.resolve().is_relative_to(root):
+    real = [each for each in directories if not each.is_symlink()]
+    if not any(current.resolve().is_relative_to(each.resolve()) for each in real):
         return
-    for old in (*directory.glob("*/petasos-*.whl"), *directory.glob("petasos-*.whl")):
-        if old.resolve() == current.resolve() or not old.resolve().is_relative_to(root):
-            continue
-        with contextlib.suppress(OSError):
-            old.unlink()
-            if old.parent != directory and not any(old.parent.iterdir()):
-                old.parent.rmdir()
+    named = {path.resolve() for path in (current, *keep)}
+    for directory in real:
+        root = directory.resolve()
+        for old in (*directory.glob("*/petasos-*.whl"), *directory.glob("petasos-*.whl")):
+            if old.resolve() in named or not old.resolve().is_relative_to(root):
+                continue
+            with contextlib.suppress(OSError):
+                old.unlink()
+                if old.parent != directory and not any(old.parent.iterdir()):
+                    old.parent.rmdir()
 
 
 def _existing_wheel() -> Path | None:
