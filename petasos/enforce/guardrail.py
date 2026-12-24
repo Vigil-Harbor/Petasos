@@ -45,13 +45,18 @@ _RULE_PREFIX = "petasos.guardrail."
 _SESSION_CHOICES = frozenset({"session", "always"})
 _ONCE_CHOICES = frozenset({"once"})
 _DENIED_CHOICES = frozenset({"deny", "denied", "timeout", "cancelled", "canceled", "refused"})
-# What each kind of change is about, as a person reads it.
+# What a session approval of each kind covers, as a person reads it.
 _KIND_WORDS = MappingProxyType(
     {
-        "settings": "Petasos or Hermes settings",
-        "plugin": "the Petasos plugin",
+        "settings": "single Petasos settings, including ones that loosen a check",
+        "files": "whole settings files, which can switch Petasos off",
+        "approvals": "which commands Hermes runs without asking",
+        "plugin": "whether Petasos is on, how it is loaded, and its files",
+        "profile": "which Hermes profile or home is used",
+        "restart": "restarting or updating Hermes",
+        "package": "what is installed for Petasos and its scanners",
         "record": "the Petasos event record",
-        "package": "the installed packages Petasos runs from",
+        "whole": "a whole Hermes home, with its settings, its plugins and its event record",
     }
 )
 _MAX_BUMP = 8
@@ -589,12 +594,12 @@ def _ask(tool: str, target: str, kind: str) -> str:
             "An answer here covers this one call, also when it is given for the session."
         )
     what = _KIND_WORDS.get(kind)
-    later = f"later changes to {what}" if what else "later changes of the same kind"
+    covers = f": {what}" if what else ""
     return (
         f"Petasos asks for approval before changing guardrails with '{tool}'. "
         f"Target: {target}. "
-        f"A session approval covers {later} in this conversation, "
-        "only until it expires."
+        "A session approval covers later changes of this kind in this conversation, "
+        f"until it expires{covers}."
     )
 
 

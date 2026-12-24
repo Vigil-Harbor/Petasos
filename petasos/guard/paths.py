@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from petasos.guard.bounds import _SEEN_LIMIT, _TOO_LONG, _UNREADABLE, _Work
-from petasos.guard.surface import _KINDS, GuardrailHit, GuardrailSurface
+from petasos.guard.surface import _KINDS, GuardrailHit, GuardrailSurface, path_kind
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -376,7 +376,7 @@ def _owned(
         for place, rest in _links_crossed(written, key):
             for known, spelling in ((links, place), (spelled, os.path.join(place, *rest))):
                 if kind is None:
-                    known.setdefault(spelling, _infer_kind(key))
+                    known.setdefault(spelling, path_kind(key))
                 else:
                     known[spelling] = kind
         return key
@@ -390,7 +390,7 @@ def _owned(
             roots.add(environment)
     for raw in protected:
         key = own(str(raw))
-        found.setdefault(key, _infer_kind(key))
+        found.setdefault(key, path_kind(key))
     for kind, paths in surface.paths.items():
         if kind not in _KINDS:
             continue
@@ -401,7 +401,7 @@ def _owned(
         written = _clean(str(raw))
         key = _resolved(written)
         for place, rest in _links_crossed(written, key):
-            links.setdefault(place, _infer_kind(key))
+            links.setdefault(place, "whole")
             spelled_roots.add(os.path.join(place, *rest))
     linked_roots = {_resolved(place) for place in links if _within(place, roots)}
     return _Owned(
@@ -421,18 +421,6 @@ def _within(candidate: str, roots: Iterable[str]) -> bool:
         if candidate == root or candidate.startswith(prefix):
             return True
     return False
-
-
-def _infer_kind(path: str) -> str:
-    name = Path(path).name.casefold()
-    parts = [part.casefold() for part in Path(path).parts]
-    if name in {"config.yaml", ".env"}:
-        return "settings"
-    if "petasos-enforcement" in name or name.endswith(".jsonl") or name.endswith(".jsonl.rot"):
-        return "record"
-    if name == "active_profile" or "plugins" in parts:
-        return "plugin"
-    return "settings"
 
 
 def _match_path(
@@ -654,8 +642,14 @@ def _brace_variants(word: str) -> list[str]:
     return done
 
 
+def _joint_kind(kinds: Iterable[str]) -> str | None:
+    """The kind of one change that reaches all of ``kinds``, or ``None`` for none."""
+    found = set(kinds)
+    return found.pop() if len(found) == 1 else "whole" if found else None
+
+
 def _holds(candidate: str, owned: _Owned, links: _Links) -> str | None:
-    """The kind of a protected path beneath ``candidate``, a directory inside a root."""
+    """The kind of what is protected beneath ``candidate``, a directory inside a root."""
     roots, entries = [*owned.roots], [*owned.paths.items()]
     if links != "ignored":
         roots += owned.linked_roots
@@ -663,19 +657,17 @@ def _holds(candidate: str, owned: _Owned, links: _Links) -> str | None:
     if not _within(candidate, roots):
         return None
     prefix = candidate if candidate.endswith(os.sep) else candidate + os.sep
-    for entry, kind in entries:
-        if entry.startswith(prefix):
-            return kind
-    return None
+    return _joint_kind(kind for entry, kind in entries if entry.startswith(prefix))
 
 
 def _holds_anywhere(candidate: str, owned: _Owned, *, glob: bool) -> str | None:
-    """The kind of a protected path beneath ``candidate``, or beneath what its wildcard covers."""
+    """The kind of what is protected beneath ``candidate``, or beneath what its wildcard covers."""
     wanted = _parts(candidate)
-    for entry, kind in (*owned.paths.items(), *owned.links.items(), *owned.spelled.items()):
-        if _within(entry, (candidate,)) or (glob and _covers(wanted, _parts(entry), whole=False)):
-            return kind
-    return None
+    return _joint_kind(
+        kind
+        for entry, kind in (*owned.paths.items(), *owned.links.items(), *owned.spelled.items())
+        if _within(entry, (candidate,)) or (glob and _covers(wanted, _parts(entry), whole=False))
+    )
 
 
 def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
@@ -689,7 +681,7 @@ def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
 
 
 def _glob_kind(pattern: str, owned: _Owned, links: _Links, *, whole: bool = False) -> str | None:
-    """The kind of a protected path the wildcard covers, holds, or reaches into.
+    """The kind of what is protected and the wildcard covers, holds, or reaches into.
 
     Compared one path segment at a time. As in a shell, a wildcard does not
     match a name that starts with a dot unless the pattern writes the dot.
@@ -703,14 +695,12 @@ def _glob_kind(pattern: str, owned: _Owned, links: _Links, *, whole: bool = Fals
         entries += owned.spelled.items()
     if not any(_covers(wanted, Path(root).parts, whole=True) for root in roots):
         return None
-    for entry, kind in entries:
-        if _covers(wanted, Path(entry).parts, whole=whole):
-            return kind
+    kinds = {kind for entry, kind in entries if _covers(wanted, _parts(entry), whole=whole)}
     for place, kind in owned.links.items() if links != "ignored" else ():
-        have = Path(place).parts
+        have = _parts(place)
         if len(wanted) <= len(have) and _covers(wanted, have, whole=whole):
-            return kind
-    return None
+            kinds.add(kind)
+    return _joint_kind(kinds)
 
 
 def _covers(wanted: tuple[str, ...], have: tuple[str, ...], *, whole: bool) -> bool:
