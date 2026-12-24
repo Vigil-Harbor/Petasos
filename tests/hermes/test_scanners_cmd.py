@@ -53,6 +53,10 @@ def test_add_names_the_scanner_and_the_restart(
     project = _project(tmp_path)
     from petasos.scanners.prepare import PrepareResult
 
+    monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    monkeypatch.setattr(
+        "petasos.hermes.scanner_setup.profile_secrets", lambda home: {"HF_TOKEN": "synthetic"}
+    )
     monkeypatch.setattr(
         "petasos.hermes.scanners_cmd.prepare_in_runtime",
         lambda home, spec: PrepareResult("ready", "PromptGuard's model is ready."),
