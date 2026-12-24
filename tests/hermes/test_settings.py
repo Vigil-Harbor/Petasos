@@ -297,6 +297,26 @@ def test_a_lost_or_malformed_block_keeps_the_last_good_settings(
         assert isinstance(_disarm(enforcer), Approve)
 
 
+def test_a_pause_ends_when_the_settings_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A paused profile that Petasos can no longer read is protected until it can."""
+    from petasos.enforce import Allow, Block
+
+    def gone(*_args: object) -> object:
+        raise RuntimeError("this settings service has ended")
+
+    store = _Store({"enabled": False, "overrides": _NEVER})
+    with closing(_guarded(store)) as enforcer:
+        assert isinstance(_disarm(enforcer), Allow)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "get_config", gone)
+            assert isinstance(_disarm(enforcer), Block)
+            assert enforcer.status().armed is True
+        assert isinstance(_disarm(enforcer), Allow)
+        # The person said paused, in settings with a mistake elsewhere.
+        store.values = {"enabled": False, "level": "nope"}
+        assert isinstance(_disarm(enforcer), Allow)
+
+
 def test_a_first_start_with_no_block_is_armed_with_the_defaults(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

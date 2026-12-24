@@ -1,0 +1,52 @@
+name: petasos
+version: "0.5.0"
+description: "Content security for Hermes agent tool calls and tool results."
+requires_hermes: ">=1.1.0"
+provides_hooks:
+  - on_session_start
+  - post_approval_response
+  - post_tool_call
+  - pre_approval_request
+  - pre_tool_call
+  - subagent_start
+  - subagent_stop
+  - transform_tool_result
+config_schema:
+  enabled:
+    type: bool
+    description: "Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records one at most every 30 seconds, with a count of that conversation's calls so far."
+    default: true
+  role:
+    type: string
+    description: "What the agent mostly does. It decides which checks matter."
+    choices:
+      - general
+      - coding
+      - research
+      - support
+      - admin
+    default: general
+  level:
+    type: string
+    description: "How soon Petasos blocks a conversation whose warning signs add up."
+    choices:
+      - relaxed
+      - balanced
+      - strict
+    default: balanced
+  overrides:
+    type: dict
+    description: "Your own changes on top of the job and strictness, as a JSON object nested by group, for example {\"anonymization\": {\"enabled\": true}}."
+    default: {}
+  session_secret:
+    type: secret
+    env: PETASOS_SESSION_SECRET
+    description: "Secret that binds session tokens. The profile env file holds it, not config."
+  hash_key:
+    type: secret
+    env: PETASOS_HASH_KEY
+    description: "Key for hash-mode anonymization. The profile env file holds it, not config."
+  hf_token:
+    type: secret
+    env: HF_TOKEN
+    description: "Optional. The same HF_TOKEN as Hermes's Hugging Face provider, so setting or clearing it here changes that provider key too. Petasos uses it only to download PromptGuard's gated model."

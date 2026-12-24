@@ -10,7 +10,7 @@ import importlib
 import logging
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
 
@@ -312,6 +312,18 @@ def approval_policy_command(command: str) -> bool:
         )
     except Exception:
         return False
+
+
+def plugin_loaded(plugin_id: str) -> bool:
+    """Whether another plugin runs in the active home, as ``ctx.has_plugin`` says it.
+
+    An SDK plugin has no public way to ask, so this reads Hermes's own table.
+    """
+    manager = cast("Any", load_module("hermes_cli.plugins")).get_plugin_manager()
+    return any(
+        loaded.enabled and plugin_id in (key, loaded.manifest.name)
+        for key, loaded in list(manager._plugins.items())
+    )
 
 
 def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:
