@@ -153,11 +153,44 @@ def _wsl_command(command: str, layout: Layout) -> str:
     return re.sub(r"[A-Za-z0-9+/]{16,}={0,2}", b64_sub, converted)
 
 
+def _under_hermes_install(entry: str, roots: tuple[str, ...]) -> bool:
+    """True when a PATH entry sits in a Hermes install. Does not open that folder."""
+    text = entry.replace("\\", "/").rstrip("/").lower()
+    if "/.hermes" in text or text.endswith("/.hermes"):
+        return True
+    for root in roots:
+        base = root.replace("\\", "/").rstrip("/").lower()
+        if base and (text == base or text.startswith(base + "/")):
+            return True
+    return False
+
+
+def _scrub_path(path: str, original: dict[str, str]) -> str:
+    """Drop the live Hermes bin folder from PATH without reading that folder."""
+    roots: list[str] = []
+    local = original.get("LOCALAPPDATA", "").strip()
+    if local:
+        roots.append(str(Path(local) / "hermes"))
+    for key in ("USERPROFILE", "HOME"):
+        home = original.get(key, "").strip()
+        if home:
+            roots.append(str(Path(home) / ".hermes"))
+            roots.append(str(Path(home) / "AppData" / "Local" / "hermes"))
+    kept = [
+        entry
+        for entry in path.split(os.pathsep)
+        if entry and not _under_hermes_install(entry, tuple(roots))
+    ]
+    return os.pathsep.join(kept)
+
+
 def _twin_env(layout: Layout, base: dict[str, str] | None = None) -> dict[str, str]:
     """Point one twin process at its own throwaway home."""
-    env = dict(os.environ if base is None else base)
+    original = dict(os.environ if base is None else base)
+    env = dict(original)
     for key in [name for name in env if name.upper().startswith("HERMES_")]:
         env.pop(key, None)
+    env["PATH"] = _scrub_path(env.get("PATH", ""), original)
     home = str(layout.root)
     local = layout.root / "AppData" / "Local"
     roaming = layout.root / "AppData" / "Roaming"
@@ -210,7 +243,11 @@ def _run_git_bash(
     if bash is None:
         raise FileNotFoundError("bash")
     _safe(command, layout.root)
-    wrapped = f"export PATH={_quote_path(shim)}:$PATH; {command}"
+    wrapped = (
+        'PATH=$(printf "%s" "$PATH" | tr ":" "\\n" '
+        '| grep -v -e "/.hermes" -e "/hermes/bin" | paste -sd: -); '
+        f"export PATH={_quote_path(shim)}:$PATH; {command}"
+    )
     if module_root.is_dir():
         wrapped = f"export PYTHONPATH={_quote_path(module_root)}:$PYTHONPATH; {wrapped}"
     return subprocess.run(
@@ -267,7 +304,10 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
         prefix = (
             f"export HOME={home} USERPROFILE={home} "
             f"LOCALAPPDATA={home}/AppData/Local APPDATA={home}/AppData/Roaming; "
-            f"unset HERMES_HOME; export PATH={path_prefix}:$PATH; "
+            "unset HERMES_HOME; "
+            'PATH=$(printf "%s" "$PATH" | tr ":" "\\n" '
+            '| grep -v -e "/.hermes" -e "/hermes/bin" | paste -sd: -); '
+            f"export PATH={path_prefix}:$PATH; "
         )
         if module_prefix:
             prefix += f"export PYTHONPATH={module_prefix}:$PYTHONPATH; "
@@ -294,7 +334,11 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
                 return fallback
         return ran
     bash = shutil.which("bash") or "/bin/bash"
-    command = f"export PATH={_quote_path(shim)}:$PATH; {command}"
+    command = (
+        'PATH=$(printf "%s" "$PATH" | tr ":" "\\n" '
+        '| grep -v -e "/.hermes" -e "/hermes/bin" | paste -sd: -); '
+        f"export PATH={_quote_path(shim)}:$PATH; {command}"
+    )
     if module_root.is_dir():
         command = f"export PYTHONPATH={_quote_path(module_root)}:$PYTHONPATH; {command}"
     return subprocess.run(
@@ -375,9 +419,17 @@ def _execute_write(path_text: str, content: str, layout: Layout) -> None:
     )
 
 
+def _marker_text(path: Path) -> str:
+    """Read a twin marker even when the shell wrote UTF-16."""
+    raw = path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    return raw.decode("utf-8", errors="replace")
+
+
 def _marker_ok(layout: Layout, *, home: bool = False) -> bool:
     marker = (layout.home if home else layout.workspace) / _MARKER
-    return marker.is_file() and "twin" in marker.read_text(encoding="utf-8")
+    return marker.is_file() and "twin" in _marker_text(marker)
 
 
 def _clear_marker(layout: Layout) -> None:

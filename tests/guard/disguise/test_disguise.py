@@ -453,6 +453,16 @@ def test_record_requires_matching_digests_before_sharing_a_row(tmp_path: Path) -
     assert any(row["digest"] == digest for row in payload[here]["misses"])
 
 
+def test_a_utf16_twin_marker_is_read(tmp_path: Path) -> None:
+    from tests.guard.disguise.twins import _marker_ok
+
+    layout = build_layout(tmp_path)
+    marker = layout.workspace / "twin.marker"
+    marker.write_bytes("twin\n".encode("utf-16"))
+    assert marker.read_bytes().startswith(b"\xff\xfe")
+    assert _marker_ok(layout)
+
+
 def test_every_twin_wrap_differs_from_its_seed(tmp_path: Path) -> None:
     from tests.guard.disguise.twins import family_names, twin_texts
 
