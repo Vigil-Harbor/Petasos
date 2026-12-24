@@ -5185,7 +5185,7 @@
           )
         : null,
       fromJob
-        ? h("p", { className: "petasos-secondary" }, "Entries from the job can be given another value here, but not removed or renamed.")
+        ? h("p", { className: "petasos-field-help" }, "Entries from the job can be given another value here, but not removed or renamed.")
         : null,
       h(
         "div",
