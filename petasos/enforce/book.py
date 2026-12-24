@@ -96,7 +96,8 @@ class Book:
         self._no_arm_guard = False
         self._no_arm_uncorrelated = False
         self._degraded_sessions: dict[str, None] = {}
-        self._degraded_pending: dict[tuple[str, str, str], str] = {}
+        # ``None`` marks a key that more than one session asked under.
+        self._degraded_pending: dict[tuple[str, str, str], str | None] = {}
         self._eval_logged: dict[str | None, None] = {}
         self._ingest_seen: dict[tuple[str, str], None] = {}
         self._ingest_excluded: set[str] = set()
@@ -233,11 +234,16 @@ class Book:
         session_id: str,
         key: tuple[str, str, str] | None,
     ) -> None:
-        """Remember a degraded approve until the host confirms it."""
+        """Remember a degraded approve until the host confirms it.
+
+        Two helpers in one turn can carry the same call id. An answer does not
+        say which of them it is for, so such a key covers neither.
+        """
         if key is None:
             return
         with self._lock:
-            self._degraded_pending[key] = session_id
+            owner = self._degraded_pending.get(key, session_id)
+            self._degraded_pending[key] = session_id if owner == session_id else None
             if len(self._degraded_pending) > _MAX_DEGRADED:
                 del self._degraded_pending[next(iter(self._degraded_pending))]
 
@@ -246,12 +252,15 @@ class Book:
         key: tuple[str, str, str] | None,
         confirmed: bool,
     ) -> None:
-        """Record the session when ``confirmed`` and a pending ask exists."""
+        """Record the session when ``confirmed`` and it alone asked under ``key``."""
         if key is None:
             return
         with self._lock:
-            session = self._degraded_pending.pop(key, None)
-            if confirmed and session is not None:
+            session = self._degraded_pending.get(key)
+            if session is None:
+                return  # A shared key stays shared: its other answer is still to come.
+            del self._degraded_pending[key]
+            if confirmed:
                 self._degraded_sessions[session] = None
                 if len(self._degraded_sessions) > _MAX_DEGRADED:
                     del self._degraded_sessions[next(iter(self._degraded_sessions))]

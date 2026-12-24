@@ -31,11 +31,16 @@ def _sandbox_version() -> tuple[int, int, int] | None:
     return major, minor, patch
 
 
+def hermes_at_least(version: tuple[int, int, int]) -> bool:
+    """Whether the sandbox runs ``version`` or later. An unreadable tag counts as newer."""
+    found = _sandbox_version()
+    return found is None or found >= version
+
+
 def requires_hermes_at_least(version: tuple[int, int, int]) -> pytest.MarkDecorator:
     """Skip when the sandbox runs an older Hermes; an unreadable tag still runs."""
-    found = _sandbox_version()
     return pytest.mark.skipif(
-        found is not None and found < version,
+        not hermes_at_least(version),
         reason=f"needs Hermes v{'.'.join(map(str, version))} behaviour; sandbox has v"
-        + ".".join(map(str, found or ())),
+        + ".".join(map(str, _sandbox_version() or ())),
     )

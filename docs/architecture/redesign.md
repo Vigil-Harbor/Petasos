@@ -710,7 +710,8 @@ change `token` compared with `==`, and an `error` when the observation is not
 usable. `SettingsSource` is a callable returning that snapshot. The enforcer
 reads it on each call. A new token is applied through `apply_live` and the
 pipeline and guard reconfigure paths. Restart-only fields are left as they are
-and logged. An error keeps the last good tree and logs `PETASOS_RELOAD_FAILED`.
+and logged. An error keeps the last good tree, logs `PETASOS_RELOAD_FAILED` and records a
+`settings_rejected` event.
 For the Hermes source a missing or malformed settings block is such an error
 once a block has loaded (section 7.2).
 Arming is the snapshot's switch, checked on every call.
@@ -761,15 +762,19 @@ No host-facing method raises. `tool_call` turns an internal failure into
 `open` a failure after the scan made a blocking finding still blocks on that
 finding (PET-299). A block always has a message. The event for a call that
 `open` let through this way is `passed_unchecked`. So is the event for a
-read-only call that runs with no scan, which every mode allows: on each failed
-check, and once per session while the scanners are starting or after they
-failed to. `cold_start_degraded` and `init_failed` mark only calls that had the
-syntactic scan. Settings that are read but not applied are a
-`settings_rejected` event, once per distinct failure, beside the rate-limited
-`PETASOS_RELOAD_FAILED` line. Settings that stop the pipeline from being built
-at startup are recorded the same way. `tool_result` returns `None` when the text is unchanged
-or the scan fails, which is the host's signal to keep the original string. A
-value that is not text is not scanned.
+read-only call whose arguments were not scanned, or not by every scanner; every
+mode allows such a call. It is written on each check that fails as a whole, and
+once per session when a scanner fails inside the check, while the scanners are
+starting, or after they failed to start. In the last two cases it is also
+written for an acting call that has no arguments to scan and is let through.
+There `cold_start_degraded` and `init_failed` mark only calls whose arguments
+went to the syntactic scan. Settings that are read but not applied are a
+`settings_rejected` event beside the rate-limited `PETASOS_RELOAD_FAILED` line.
+It is not repeated while the reason stays the same. Settings that stop the
+pipeline from being built at startup are recorded the same way. `tool_result`
+returns `None` when the text is unchanged or the scan fails, which is the
+host's signal to keep the original string. A value that is not text is not
+scanned.
 
 Threading. `start` returns immediately. The methods above may run concurrently
 on the host's hook threads. Evaluation and result scans use two loops owned by
@@ -1579,7 +1584,7 @@ was by time, and an unpaired attempt read `not_stopped`.) `risk_block` is true w
 conversation's risk score (a `block` or `tier3` event, or an attempt the
 enforcer then blocked that way), so the tab can lead to the earlier
 warnings that built it. `integrity.status`
-is `verified`, `failed` (with `reason`), or `off`. The page `integrity.mode`
+is `verified`, `failed` or `unsigned` (both with `reason`), or `off`. The page `integrity.mode`
 is `verified`, `mixed`, `failed`, or `off`. `label` is the badge: when
 `verified`, `{n} signatures verified`. `limit` and `limit_label`, only when
 every signature on the page matched, are the disclosure: a matching
@@ -1681,6 +1686,13 @@ __version__
 
 A test pins the list. Everything else is importable from its submodule and
 carries no stability promise.
+
+A name that 0.5 exported from `petasos` or `petasos.session` and that only
+moved still works from there with a `DeprecationWarning` naming the new import.
+A name that was removed raises `ImportError` and says what replaced it.
+`petasos.normalize` is now the module and not the function, so the module can
+be called like the function, with the same kind of warning.
+`petasos/moved.py` holds both lists. Old submodule paths have no shims.
 
 ## 10. Style
 

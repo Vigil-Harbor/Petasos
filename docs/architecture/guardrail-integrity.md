@@ -110,7 +110,9 @@ must be fresh and must come from a person:
   enforcer's own clock for `tools.self_change_minutes` (default 30, at most
   1440). While that grant is live, later guardrail changes in the same session
   are allowed without asking again. When the clock passes it, the next ask uses
-  a new generation. "Once" does not start a grant. If the answer is missed, the
+  a new generation. "Once" does not start a grant. When more than 10,000
+  conversations have an open ask, the one that asked longest ago is dropped, and
+  an answer to it starts no grant. If the answer is missed, the
   next ask is new and Hermes's memory of the old key does not apply.
 - **A person, not a policy.** If Hermes would grant the approval without
   asking anyone (approvals switched off, yolo, or a cron, single-query or
@@ -434,8 +436,24 @@ it got in.
     `hermes plugins enable` that names the plugin or everything,
     `hermes plugins install petasos --enable`,
     `hermes plugins auto-update on|off`, `hermes plugins pack install` and
-    the other settings commands), which is a change with or without one. A
-    help word after `--` is not counted.
+    the other settings commands), which is a change with or without one.
+
+    A word loosens a match only when the program certainly receives it. That
+    holds for a help flag, for a flag that makes `hermes update` read-only,
+    and for a name that shows `hermes plugins update` is about another
+    plugin. Reading stops at the first word that is not a plain name or a
+    long option: `--`, a `#`, an expansion (`${X# --check }`), the `\;` or
+    `{}` of `find -exec`, or a short option other than `-y` and `-f`, which
+    may belong to the program that starts Hermes
+    (`Start-Process ... -RedirectStandardOutput --check`). A variable is
+    passed over only as the value of a long option. So `hermes update --check`,
+    `hermes update -y --check` and `hermes update --branch "$branch" --check`
+    are quiet, and `hermes update -- --check` asks.
+
+    A Hermes, Petasos or package command that `find` starts with `-exec` is
+    judged as it is on its own. A search or a print starts nothing, whatever
+    its words say: `grep`, `git grep`, `ag` and `ack`, on their own or after
+    `xargs` or `find -exec`.
 
     The recogniser does not parse shell comments, and text it cannot fully
     model never removes a match. A word that starts with `#` stays a word,
