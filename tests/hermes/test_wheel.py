@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -62,6 +63,25 @@ def test_the_wheel_is_built_from_the_code_that_is_running(
     monkeypatch.setattr(wheel, "_build", build)
     assert wheel.place_wheel(tmp_path / "wheels") == (None, "stopped here")
     assert built == [Path(petasos.__file__).resolve().parents[1]]
+
+
+def test_a_wheel_replaced_after_the_install_is_not_the_installed_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / wheel.wheel_filename()
+    record = "petasos/model.py,sha256=first,10\npetasos-0.dist-info/RECORD,,\n"
+    files = {
+        "direct_url.json": json.dumps({"url": source.as_uri(), "archive_info": {}}),
+        "RECORD": record + "petasos-0.dist-info/INSTALLER,sha256=x,3\n",
+    }
+    monkeypatch.setattr(wheel, "_source_root", lambda: None)
+    monkeypatch.setattr(
+        importlib.metadata, "distribution", lambda _name: SimpleNamespace(read_text=files.get)
+    )
+    for packed, found in ((record, source), (record.replace("first", "second"), None)):
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("petasos-0.dist-info/RECORD", packed)
+        assert wheel._existing_wheel() == found
 
 
 def test_repacked_wheel_is_repeatable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

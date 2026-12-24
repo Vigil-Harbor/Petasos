@@ -131,7 +131,9 @@ def _existing_wheel() -> Path | None:
     if _source_root() is not None:
         return None
     try:
-        raw = importlib.metadata.distribution("petasos").read_text("direct_url.json")
+        dist = importlib.metadata.distribution("petasos")
+        raw = dist.read_text("direct_url.json")
+        installed = dist.read_text("RECORD") or ""
     except (importlib.metadata.PackageNotFoundError, OSError, UnicodeError):
         return None
     if not raw:
@@ -144,9 +146,27 @@ def _existing_wheel() -> Path | None:
     if not isinstance(url, str):
         return None
     path = file_url_path(url)
-    if path is not None and path.is_file() and path.suffix == ".whl":
-        return path
-    return None
+    if path is None or not path.is_file() or path.suffix != ".whl":
+        return None
+    return path if _holds(path, installed) else None
+
+
+def _holds(wheel: Path, installed: str) -> bool:
+    """True when ``wheel`` has the files that were installed.
+
+    A later build of the same version can be at the same path. The plugin files
+    come from the running code, so the wheel beside them has to as well.
+    """
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            names = [each for each in archive.namelist() if each.endswith(".dist-info/RECORD")]
+            packed = archive.read(names[0]).decode("utf-8") if names else ""
+    except (OSError, UnicodeError, zipfile.BadZipFile):
+        return False
+    # An installer adds rows of its own. RECORD's row has no digest.
+    rows = [row for row in csv.reader(io.StringIO(packed)) if len(row) > 1 and row[1]]
+    there = list(csv.reader(io.StringIO(installed)))
+    return bool(rows) and all(row in there for row in rows)
 
 
 def _source_root() -> Path | None:
