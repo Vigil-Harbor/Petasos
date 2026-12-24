@@ -10,7 +10,15 @@ import pytest
 from petasos.config import from_mapping
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
-from petasos.enforce import Block, Enforcer, HostInfo, ManualClock, SettingsSnapshot, ToolCall
+from petasos.enforce import (
+    Block,
+    Enforcer,
+    HostInfo,
+    InitGate,
+    ManualClock,
+    SettingsSnapshot,
+    ToolCall,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -259,3 +267,23 @@ def test_a_live_link_is_kept_over_a_newer_spent_one(clock: ManualClock) -> None:
         host.enforcer.subagent_started("unrelated", "elsewhere")
         _raise_to(host.enforcer, "parent", "tier2")
         assert _blocked(host.enforcer, "child")
+
+
+def test_a_helper_started_before_the_scanners_were_up(clock: ManualClock) -> None:
+    gate = InitGate(hold=True, skip_wait=True)
+    snapshot = SettingsSnapshot(armed=True, config=_CONFIG, secrets=Secrets(), token=1)
+    enforcer = Enforcer(
+        lambda: snapshot, host=HostInfo(subagent_hooks=True), clock=clock, init=gate
+    )
+    enforcer.start()
+    try:
+        enforcer.subagent_started("running", "parent")
+        enforcer.subagent_started("finished", "parent")
+        enforcer.subagent_stopped("finished")
+        gate.release()
+        assert enforcer.settle(10)
+        _raise_to(enforcer, "parent", "tier3")
+        assert _blocked(enforcer, "running")
+        assert not _blocked(enforcer, "finished")
+    finally:
+        enforcer.close()

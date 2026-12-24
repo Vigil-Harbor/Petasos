@@ -197,7 +197,7 @@ remain immutable so tokens minted before reconfiguration remain valid.
 The host supplies child-to-parent edges; child tool content cannot choose a parent.
 Tracker callbacks run inside the tracker lock, touch only registry state, do not
 block, and never call the tracker. Each is bounded by the number of links it visits. The only nested lock order is tracker
-then registry. Both stores use the monotonic clock for expiry. Registry reconfiguration
+then registry. Both stores use the clock the enforcer is given for expiry. Registry reconfiguration
 preserves edges and updates cached bounds under the same lock as readers.
 
 Pinned sessions retain tiers needed by live children. TTL passes inspect a snapshot

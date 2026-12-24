@@ -83,6 +83,18 @@ class Engine:
         return "degraded"
 
 
+def link_helper(engine: Engine, child: str, parent: str | None) -> None:
+    """Link ``child`` to ``parent``, or end its link when there is no parent."""
+    if engine.lineage is None:
+        return
+    if parent is None:
+        engine.lineage.unregister(child)
+        return
+    # In this order, a parent stopped at the same moment is seen by one of the two.
+    engine.lineage.register(child, parent)
+    engine.tracker.helper_started(child, parent)
+
+
 def _audit(logger: logging.Logger) -> Callable[..., None]:
     def handle(event: object) -> None:
         session_id = getattr(event, "session_id", "")
