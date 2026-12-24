@@ -204,7 +204,7 @@ def test_open_fail_mode_asks_nothing(made: list[Enforcer]) -> None:
     assert enforcer.tool_result(ToolCall("read_file", session="s"), "text") is None
 
 
-def test_an_error_that_is_not_a_fault_keeps_todays_messages(made: list[Enforcer]) -> None:
+def test_an_error_that_is_not_a_fault_names_the_check_and_no_repair(made: list[Enforcer]) -> None:
     other = _StandIn("presidio", "backend check failed")
     asking = _enforcer(other)
     blocking = _enforcer(other, directive=False)
@@ -212,10 +212,14 @@ def test_an_error_that_is_not_a_fault_keeps_todays_messages(made: list[Enforcer]
     asked = asking.tool_call(_call())
     assert isinstance(asked, Approve)
     excerpt = asked.message.split("Command (from tool arguments): ", 1)[1]
-    assert asked.message == approve_message("terminal", "petasos.degraded", excerpt)
+    named = "Checks that could not run: Presidio."
+    assert asked.message == (
+        "Petasos asks for approval before running 'terminal'. Parameter scan is unreliable "
+        f"(petasos.degraded). {named} Command (from tool arguments): {excerpt}"
+    )
     blocked = blocking.tool_call(_call())
     assert isinstance(blocked, Block)
-    assert blocked.message == format_content_block("degraded", "terminal", ())
+    assert blocked.message == format_content_block("degraded", "terminal", ()) + " " + named
     original = "ordinary source text"
     annotated = asking.tool_result(ToolCall("read_file", session="s"), original)
     assert annotated == format_result_notice("scan_unavailable", "read_file") + "\n\n" + original

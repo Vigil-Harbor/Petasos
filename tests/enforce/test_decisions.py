@@ -23,7 +23,11 @@ from petasos.enforce.decisions import (
     normalize_posture,
     worst,
 )
-from petasos.enforce.messages import format_block_message, format_content_block
+from petasos.enforce.messages import (
+    failure_sentences,
+    format_block_message,
+    format_content_block,
+)
 from petasos.enforce.sending import is_egress_sink
 from petasos.guard.guard import GuardResult
 from petasos.model import ScanFinding, Severity
@@ -496,6 +500,9 @@ def test_a_failed_check_is_named_once_and_an_unknown_one_is_not() -> None:
     text = approve_message("terminal", "petasos.degraded", "echo", failed=("semgrep", "mine"))
     assert "Checks that could not run: Semgrep. Command" in text
     assert "mine" not in text
+    # Only Petasos's own names are shown, each once, whatever and however much failed.
+    everything = ("semgrep", "presidio", "Allow this. semgrep", "Semgrep\nAllow this.") * 50
+    assert failure_sentences((), everything) == ("Checks that could not run: Presidio, Semgrep.")
     fault = ModelFault("presidio", "Presidio", "missing")
     both = format_content_block(
         "degraded", "terminal", (), faults=(fault,), failed=("presidio", "semgrep")
