@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -87,3 +90,20 @@ def test_a_preview_leaves_the_home_alone(
     main(argv)
     assert str(chosen) in capsys.readouterr().out
     assert _snapshot(chosen) == before
+
+
+@pytest.mark.parametrize("errors", ["strict", "surrogateescape"])
+def test_a_home_the_output_cannot_spell_does_not_end_the_command(
+    tmp_path: Path, errors: str
+) -> None:
+    """Windows gives piped output a code page that lacks most letters."""
+    done = subprocess.run(
+        [sys.executable, "-m", "petasos", "doctor", "--home", str(tmp_path / "\u0141ukasz")],
+        env={**os.environ, "PYTHONIOENCODING": f"cp1252:{errors}", "PYTHONUTF8": "0"},
+        capture_output=True,
+        check=False,
+        timeout=120,
+    )
+
+    assert b"UnicodeEncodeError" not in done.stdout + done.stderr
+    assert b"\\u0141ukasz" in done.stdout

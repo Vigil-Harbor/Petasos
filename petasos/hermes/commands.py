@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import sys
 from typing import TYPE_CHECKING, Any
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 @invocation(registered=False)
 def main(argv: list[str] | None = None) -> int:
     """Parse ``argv`` and run one subcommand. Return the exit status."""
+    _survive_any_name()
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -39,6 +41,16 @@ def main(argv: list[str] | None = None) -> int:
         return _prepare(args)
     with _advice_for(args):
         return _dispatch(args, parser)
+
+
+def _survive_any_name() -> None:
+    """Print a letter the output cannot carry as an escape instead of crashing.
+
+    Windows sends piped output through a code page that cannot hold every
+    name, so a home under one of those names would end the command.
+    """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
 
 
 def _advice_for(args: argparse.Namespace) -> contextlib.AbstractContextManager[None]:
