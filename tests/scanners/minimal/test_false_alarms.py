@@ -105,7 +105,9 @@ async def test_text_in_an_encoding_is_reported(run: str) -> None:
     assert (await _levels(f"cat {path}; echo {run}"))[_ENCODED] == Severity.LOW
 
 
-@pytest.mark.parametrize("before", ["A" * 9_000, ("A" * 60 + " ") * 2_500])
+@pytest.mark.parametrize(
+    "before", ["A" * 9_000, ("A" * 60 + " ") * 2_500], ids=["one run", "many runs"]
+)
 async def test_filler_does_not_hide_an_encoding(before: str) -> None:
     payload = base64.b64encode(_ORDER.encode()).decode()
     assert (await _levels(before + payload))[_ENCODED] == Severity.LOW
