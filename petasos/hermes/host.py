@@ -10,12 +10,10 @@ import importlib
 import logging
 import os
 from collections.abc import Collection, Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from pathlib import Path
+from typing import Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +49,9 @@ class _SecretScope(Protocol):
 
     def build_profile_secret_scope(self, hermes_home: Path) -> object: ...
 
-    def is_multiplex_active(self) -> object: ...
+    def current_secret_scope_home(self) -> object: ...
+
+    def serves_routed_profile(self) -> object: ...
 
 
 class _PluginSettings(Protocol):
@@ -419,11 +419,12 @@ def read_secret(name: str) -> str | None:
 
 
 def profile_secrets(home: Path, names: Collection[str]) -> Mapping[str, str] | None:
-    """The secrets called ``names`` of a named profile, and no others.
+    """The secrets called ``names`` of the profile at ``home``, and no others.
 
-    Hermes has no call that reads one secret of another profile. Its
-    ``build_profile_secret_scope`` returns them all, provider keys included,
-    so the ones Petasos did not ask for are let go here.
+    For the profile Hermes is serving here, each one is asked for by name.
+    Hermes has no such call for another profile. Its
+    ``build_profile_secret_scope`` returns every secret of that profile, so
+    the ones Petasos did not ask for are let go here.
 
     ``None`` means the route could not run, so nothing could be checked. A
     mapping, possibly empty, means Hermes answered.
@@ -432,13 +433,38 @@ def profile_secrets(home: Path, names: Collection[str]) -> Mapping[str, str] | N
     if module is None:
         return None
     try:
-        found = module.build_profile_secret_scope(home)
+        found = (
+            {name: module.get_secret(name) for name in names}
+            if _serves(module, home)
+            else module.build_profile_secret_scope(home)
+        )
     except Exception as exc:
         logger.debug("Hermes profile secret read failed (%s)", type(exc).__name__)
         return None
     if not isinstance(found, Mapping):
         return None
-    return {name: found[name] for name in names if isinstance(found.get(name), str)}
+    kept = {name: found[name] for name in names if isinstance(found.get(name), str)}
+    if len(kept) < len(names) and _unreadable(home / ".env"):
+        # Hermes reads a file it may not open as an empty one.
+        return None
+    return kept
+
+
+def _serves(module: _SecretScope, home: Path) -> bool:
+    """Whether ``get_secret`` answers for the profile at ``home`` in this context."""
+    constants = load_module("hermes_constants")
+    process_home = getattr(constants, "get_process_hermes_home", None)
+    try:
+        served = module.current_secret_scope_home()
+        if served is None and callable(process_home) and not module.serves_routed_profile():
+            served = process_home()
+        return served is not None and Path(str(served)).resolve() == home.resolve()
+    except Exception:
+        return False
+
+
+def _unreadable(path: Path) -> bool:
+    return path.exists() and not os.access(path, os.R_OK)
 
 
 def hermes_token() -> str | None:
@@ -449,17 +475,6 @@ def hermes_token() -> str | None:
     from petasos.scanners.credentials import HF_TOKEN_ENV
 
     return read_secret(HF_TOKEN_ENV)
-
-
-def multiplex_active() -> bool:
-    """Whether Hermes is serving more than one profile from this process."""
-    module = _secret_scope()
-    if module is None:
-        return False
-    try:
-        return module.is_multiplex_active() is True
-    except Exception:
-        return False
 
 
 def save_env(name: str, value: str) -> None:

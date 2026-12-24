@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import sys
+import types
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -75,7 +76,6 @@ def test_unscoped_multiplex_read_falls_back_to_the_registration_home(
     found = {str(home): {"PETASOS_SESSION_SECRET": _SECRET, "PETASOS_HASH_KEY": "k"}}
     secret_scope.build_profile_secret_scope = _builder(found, seen)
     secret_scope.get_secret = _unscoped(secret_scope)
-    secret_scope.is_multiplex_active = lambda: True
     store = _Store({"level": "strict"})
     source = HermesSettings(store)
     snapshot = source()
@@ -94,7 +94,6 @@ def test_unscoped_multiplex_read_falls_back_to_the_registration_home(
 
 def test_bound_scope_result_stands_under_multiplexing(secret_scope: Any) -> None:
     """3. A bound scope's answer is used, even when it has no value."""
-    secret_scope.is_multiplex_active = lambda: True
     secret_scope.get_secret = lambda name, default=None: None
     secret_scope.build_profile_secret_scope = lambda hermes_home: pytest.fail("fallback read")
     snapshot = HermesSettings(_Store())()
@@ -226,15 +225,55 @@ def test_hf_token_writes_to_its_own_env_name(monkeypatch: pytest.MonkeyPatch) ->
     assert written == [("HF_TOKEN", "t")]
 
 
-def test_post_start_secret_is_visible(secret_scope: Any) -> None:
-    """14. Multiplexing off and get_secret empty: a newly written secret is seen."""
-    found: dict[str, str] = {}
-    secret_scope.get_secret = lambda name, default=None: None
-    secret_scope.build_profile_secret_scope = lambda hermes_home: dict(found)
-    source = HermesSettings(_Store())
-    assert source().secrets.session_secret is None
-    found["PETASOS_SESSION_SECRET"] = _SECRET
-    assert source().secrets.session_secret == base64.b64decode(_SECRET)
+def _serve(module: Any, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hermes runs ``home`` itself: no bound scope, and no other profile routed here."""
+    constants = types.ModuleType("hermes_constants")
+    constants.get_process_hermes_home = lambda: home  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hermes_constants", constants)
+    module.current_secret_scope_home = lambda: None
+    module.serves_routed_profile = lambda: False
+
+
+def test_the_profile_hermes_serves_is_never_read_in_bulk(
+    tmp_path: Path, secret_scope: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole mapping holds provider keys, which Petasos has no use for."""
+    _serve(secret_scope, tmp_path, monkeypatch)
+    secret_scope.build_profile_secret_scope = lambda hermes_home: pytest.fail("bulk read")
+    asked: list[str] = []
+
+    def get_secret(name: str, default: str | None = None) -> str | None:
+        asked.append(name)
+        return {"PETASOS_HASH_KEY": "k", "SOME_PROVIDER_KEY": "p"}.get(name, default)
+
+    secret_scope.get_secret = get_secret
+    assert load_home(tmp_path).secrets == {"session_secret": "unset", "hash_key": "set"}
+    assert secret_checks(tmp_path, None)[2] == {"session_secret": "unset", "hash_key": "set"}
+    assert HermesSettings(_Store())().secrets.hash_key == "k"
+    assert set(asked) == {"PETASOS_SESSION_SECRET", "PETASOS_HASH_KEY"}
+
+
+def test_a_bound_scope_answers_only_for_its_own_profile(
+    tmp_path: Path, secret_scope: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = tmp_path / "other"
+    _serve(secret_scope, tmp_path, monkeypatch)
+    secret_scope.current_secret_scope_home = lambda: str(other)
+    secret_scope.get_secret = lambda name, default=None: "bound"
+    secret_scope.build_profile_secret_scope = lambda hermes_home: {"PETASOS_HASH_KEY": "built"}
+    names = ("PETASOS_HASH_KEY",)
+    assert host.profile_secrets(other, names) == {"PETASOS_HASH_KEY": "bound"}
+    assert host.profile_secrets(tmp_path, names) == {"PETASOS_HASH_KEY": "built"}
+
+
+def test_an_unreadable_env_file_is_not_an_empty_one(
+    tmp_path: Path, secret_scope: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".env").write_text("", encoding="utf-8")
+    secret_scope.build_profile_secret_scope = lambda hermes_home: {}
+    assert secret_checks(tmp_path, None)[2]["hash_key"] == "unset"
+    monkeypatch.setattr("petasos.hermes.host.os.access", lambda path, mode: False)
+    assert secret_checks(tmp_path, None)[2]["hash_key"] == "unknown"
 
 
 def test_no_hermes_module_gives_settings_with_empty_secrets(
@@ -248,7 +287,6 @@ def test_no_hermes_module_gives_settings_with_empty_secrets(
     assert snapshot.secrets.session_secret is None
     assert snapshot.secrets.hash_key is None
     assert host.profile_secrets(Path("."), ("PETASOS_HASH_KEY",)) is None
-    assert host.multiplex_active() is False
 
 
 def test_fallback_home_is_captured_at_construction(
@@ -264,7 +302,6 @@ def test_fallback_home_is_captured_at_construction(
     found = {str(first): {"PETASOS_HASH_KEY": "a"}, str(second): {"PETASOS_HASH_KEY": "b"}}
     secret_scope.build_profile_secret_scope = _builder(found, seen)
     secret_scope.get_secret = _unscoped(secret_scope)
-    secret_scope.is_multiplex_active = lambda: True
     with use_home(first):
         source = HermesSettings(_Store())
     with use_home(second):

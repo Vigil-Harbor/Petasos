@@ -56,6 +56,5 @@ def install_secret_scope(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     module.UnscopedSecretError = UnscopedSecretError  # type: ignore[attr-defined]
     module.get_secret = get_secret  # type: ignore[attr-defined]
     module.build_profile_secret_scope = build_profile_secret_scope  # type: ignore[attr-defined]
-    module.is_multiplex_active = lambda: False  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "agent.secret_scope", module)
     return module
