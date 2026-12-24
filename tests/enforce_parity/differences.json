@@ -1125,14 +1125,14 @@
         "direction": "tool_call",
         "event_type": "passed_unchecked",
         "param_scan_degraded": true,
-        "reason": "read-only tool; arguments not scanned: guard evaluation unavailable: evaluation_error",
+        "reason": "read-only tool; arguments not fully scanned: guard evaluation unavailable: evaluation_error",
         "rule_id": null,
         "session_id": "s1",
         "severity": null,
         "tier": null,
         "tool": "read_file"
       },
-      "reason": "A read-only call whose check failed is let through with no scan. That is now an event, so the dashboard can say it was not checked. The decision is unchanged.",
+      "reason": "A read-only call whose check failed is let through without a finished scan. That is now an event, so the dashboard can say it was not fully checked. The decision is unchanged.",
       "adapters": ["enforcer", "hermes"]
     },
     {
@@ -1147,14 +1147,14 @@
         "direction": "tool_call",
         "event_type": "passed_unchecked",
         "param_scan_degraded": true,
-        "reason": "read-only tool; arguments not scanned: guard evaluation unavailable: evaluation_error",
+        "reason": "read-only tool; arguments not fully scanned: guard evaluation unavailable: evaluation_error",
         "rule_id": null,
         "session_id": "s1",
         "severity": null,
         "tier": null,
         "tool": "read_file"
       },
-      "reason": "A read-only call whose check failed is let through with no scan. That is now an event, so the dashboard can say it was not checked. The decision is unchanged.",
+      "reason": "A read-only call whose check failed is let through without a finished scan. That is now an event, so the dashboard can say it was not fully checked. The decision is unchanged.",
       "adapters": ["enforcer", "hermes"]
     },
     {
@@ -1169,14 +1169,36 @@
         "direction": "tool_call",
         "event_type": "passed_unchecked",
         "param_scan_degraded": true,
-        "reason": "read-only tool; arguments not scanned: guard evaluation unavailable: evaluation_error",
+        "reason": "read-only tool; arguments not fully scanned: guard evaluation unavailable: evaluation_error",
         "rule_id": null,
         "session_id": "s1",
         "severity": null,
         "tier": null,
         "tool": "read_file"
       },
-      "reason": "A read-only call whose check failed is let through with no scan. That is now an event, so the dashboard can say it was not checked. The decision is unchanged.",
+      "reason": "A read-only call whose check failed is let through without a finished scan. That is now an event, so the dashboard can say it was not fully checked. The decision is unchanged.",
+      "adapters": ["enforcer", "hermes"]
+    },
+    {
+      "scenario": "backends-missing",
+      "step": "read",
+      "field": "events",
+      "op": "append",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "passed_unchecked",
+        "param_scan_degraded": true,
+        "reason": "read-only tool; arguments not fully scanned: a scanner failed",
+        "rule_id": null,
+        "session_id": "s1",
+        "severity": null,
+        "tier": null,
+        "tool": "read_file"
+      },
+      "reason": "A read-only call goes ahead when an optional scanner fails inside the check. That is now an event, once a session, so the dashboard can say it was not fully checked. The decision is unchanged.",
       "adapters": ["enforcer", "hermes"]
     }
   ]

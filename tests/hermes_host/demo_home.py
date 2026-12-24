@@ -67,13 +67,28 @@ def prepare(sandbox: Path, label: str, *, populate: bool = True) -> dict[str, An
     return report
 
 
-def prepare_trial(sandbox: Path) -> Path:
-    """Install a real tab with deterministic detection for the Try it evidence."""
+def choose(home: Path, settings: dict[str, Any]) -> None:
+    """Save ``settings`` as Petasos's own in this sandbox home."""
+    import yaml
+
+    config = home / "config.yaml"
+    document = yaml.safe_load(config.read_text(encoding="utf-8"))
+    entry = document["plugins"].setdefault("entries", {}).setdefault("petasos", {})
+    entry["settings"] = settings
+    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+
+def prepare_trial(sandbox: Path, *, load_seconds: float = 0) -> Path:
+    """Install a real tab with deterministic detection for the Try it evidence.
+
+    ``load_seconds`` is how long the detector takes to load, once per dashboard.
+    """
     import shutil
 
     home = Path(prepare(sandbox, "trial", populate=False)["home"])
     dashboard = home / "plugins" / "petasos" / "dashboard"
     shutil.copyfile(Path(__file__).with_name("trial_fixture.py"), dashboard / "trial_fixture.py")
+    (dashboard / "load-seconds").write_text(str(load_seconds), encoding="utf-8")
     api = dashboard / "plugin_api.py"
     api.write_text(
         "import runpy\nfrom pathlib import Path\n"
@@ -82,14 +97,7 @@ def prepare_trial(sandbox: Path) -> Path:
         encoding="utf-8",
     )
     # Replace mode runs without Presidio's optional anonymizer engine.
-    import yaml
-
-    config = home / "config.yaml"
-    document = yaml.safe_load(config.read_text(encoding="utf-8"))
-    document["plugins"].setdefault("entries", {}).setdefault("petasos", {})["settings"] = {
-        "overrides": {"anonymization": {"enabled": True, "mode": "replace"}}
-    }
-    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+    choose(home, {"overrides": {"anonymization": {"enabled": True, "mode": "replace"}}})
     return home
 
 
