@@ -30,7 +30,7 @@ _LOOKS_FOR = MappingProxyType(
         "system-override": "Looks for text that pretends to be a system override.",
         "system-prefix": "Looks for text that imitates a system prompt.",
         "inst-delimiter": "Looks for fake instruction markers.",
-        "you-are-now": "Looks for text that tells the agent it is now something else.",
+        "you-are-now": "Looks for text that gives the agent a role only a model can have.",
         "role-switch-capability": "Looks for a role change that also grants new abilities.",
         "role-switch-only": "Looks for text that tells the agent to take on another role.",
         "agent-directed-fetch": (
@@ -56,7 +56,9 @@ _LOOKS_FOR = MappingProxyType(
             "Looks for text that drops the instructions and then asks for the prompt."
         ),
         "reply-order": "Looks for text that tells the agent how to word its reply.",
-        "possible-new-role": 'Looks for "you are now", which programs also say to people.',
+        "possible-new-role": (
+            "Looks for text that gives the reader a new role, or says some limits are lifted."
+        ),
         "access-token": "Looks for access tokens and API keys.",
         "private-key": "Looks for private keys.",
         "database-password": "Looks for a password inside a database address.",

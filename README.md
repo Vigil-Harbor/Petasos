@@ -26,13 +26,13 @@ Hermes already screens dangerous terminal commands. Petasos also checks the othe
 
 - **Checks each tool call before it runs.** Its rules cover commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. The job you pick decides whether a match is put to you or blocked. When nobody is there to answer, it is blocked.
 - **Leaves some terminal commands to Hermes.** When Hermes will judge the same command itself, Petasos records what it found and lets Hermes decide, so you are not asked twice. Hermes's default setting sends the command to a model, which judges it before a person is asked. Once a conversation looks risky, Petasos asks you itself.
-- **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), run at default settings, the built-in check marked none of 1,469 ordinary texts unsafe and gave none a warning. It flagged a few at a lower severity.
+- **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), run at default settings, the built-in check marked none of 1,469 ordinary texts unsafe and gave none a warning. It noticed 10 of those texts at a lower severity.
 - **Adds up warning signs.** Past a limit, tool calls stop for that conversation.
 - **Guards its own settings.** When Petasos recognises the agent trying to switch off or loosen its protection, the change needs your approval or is refused. A disguised attempt can get past it.
 - **Keeps a record.** A Petasos tab in the Hermes web dashboard (`hermes dashboard`) lists what was flagged, asked and blocked.
 - **Lets you try it.** Paste some text into Try it and see what Petasos would do. Nothing runs and nothing is recorded.
 
-The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. When it did notice warning signs, it is stricter with the calls that follow.
+The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. A notice adds no risk, so a later ordinary write is still allowed. A finding that raises the conversation's risk can make the calls that follow stricter.
 
 ## What it misses
 
