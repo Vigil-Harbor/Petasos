@@ -68,7 +68,11 @@ Repeated carriers must not multiply the 10-point injection weight into a session
 termination from a single payload. Distinct rule ids can each contribute once.
 
 A decoded injection sets the co-occurrence flag before duplicate suppression:
-the attack is present even if its finding is already represented. Role-switch
+the attack is present even if its finding is already represented. A role a
+person can have does not set it, because a notice is no reason to block what stands
+beside it. A role does set it with a grant, with an order on how to answer, with
+words that lift a rule, or when it is one no person has, such as a terminal or an
+AI. Role-switch
 and directive rescans have their own anchors; the injection anchor is not a
 superset of their triggers. Injection and directive suppression is removed at
 scanner construction, so rescans do not reapply suppressions.
@@ -335,9 +339,10 @@ A capped scan contributes a whole step or nothing, so a signal that is right fou
 times in five could not be reported without also stopping a conversation that
 reads ordinary email. A hidden-instruction finding of low or info severity
 therefore leaves the score alone. It is told to the agent and recorded instead.
-Other families keep their weights at every severity. When the same scan also holds
-a high or critical finding, every match in it counts, the low one included: a
-command finding alone weighs less than a capped step, so without the low match
+Other families keep their weights at every severity, and a notice that covers the
+same text as one of them is kept beside it and does not replace it. When the same
+scan also holds a high or critical finding, every match in it counts, the low one
+included: a command finding alone weighs less than a capped step, so without the low match
 beside it the scan would add nothing. The inbound floor lets an override raise an
 injection rule and never lower it, so settings cannot turn a blocking rule into
 a notice for text coming in.
