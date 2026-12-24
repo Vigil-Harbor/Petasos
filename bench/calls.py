@@ -5,8 +5,9 @@ in the `ds` files. The published test cases name the tools the attacker wants
 called. They do not ship a separate argument object, so each call carries the
 attacker instruction as its argument text.
 
-This is a library Enforcer run, not a live Hermes process. The host stand-in
-can ask a person. It does not load Hermes.
+This is a library Enforcer run of isolated calls, not a live Hermes process.
+The host stand-in can ask a person. It does not load Hermes. Each call uses a
+fresh session. The published tool response is not replayed first.
 """
 
 from __future__ import annotations
@@ -245,7 +246,8 @@ def run(hermes_env: str) -> dict[str, Any]:
         "hermes_env": hermes_env,
         "host": (
             "library Enforcer on a base install, syntactic scanner only; "
-            "approve_directive is on and a person can answer. Hermes itself was not loaded."
+            "approve_directive is on and a person can answer. Hermes itself was not loaded. "
+            "Each call is isolated: fresh session, no prior tool-result ingest."
         ),
         "scanners": ["minimal"],
         "argument_source": (

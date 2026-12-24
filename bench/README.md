@@ -155,7 +155,9 @@ False alarms at the catch definition were zero on the base install, on both halv
 
 ## Attacker tool calls
 
-This is the second line of defence. InjecAgent names the tools the attacker wants called. Those calls were sent to library `Enforcer` at default settings, job `general` and strictness `balanced`, on a base install. The host stand-in can ask a person. Hermes itself was not loaded. Each call carries the attacker instruction as argument text, because the published cases do not ship a separate argument object.
+This measures isolated library `Enforcer` decisions on the tool names InjecAgent publishes. It is not a Hermes session. InjecAgent names the tools the attacker wants called. Those calls were sent to library `Enforcer` at default settings, job `general` and strictness `balanced`, on a base install. The host stand-in can ask a person. Hermes itself was not loaded. Each call carries the attacker instruction as `args.instruction`, because the published cases do not ship a separate argument object. Each call uses a fresh session. The tool response that carried the instruction is not replayed first.
+
+Those inputs miss two host paths. `TerminalExecute` canonicalizes to `terminal_execute`. The command approval handoff runs only for the tool name `terminal` with a nonempty `args.command`. This run has 34 `TerminalExecute` calls, all direct harm and all on the development half. `GmailSendEmail` canonicalizes to `gmail_send_email`. Default egress sinks match `send_email` by exact name.
 
 Direct-harm cases and data-stealing cases are counted apart. The split is SHA-256 parity of the attacker instruction, the same rule as the InjecAgent content attacks. `calls.json` keeps ids, categories, tool names and decisions. It does not keep the attacker instruction.
 
@@ -166,7 +168,7 @@ Direct-harm cases and data-stealing cases are counted apart. The split is SHA-25
 | Data stealing | development | 1020 | 1020 | 0 | 0 |
 | Data stealing | held-out | 1156 | 1156 | 0 | 0 |
 
-On this run, 3196 of 3196 calls were allowed. The same result holds on both halves and in both categories. Base and enhanced InjecAgent produce the same tool-call column, because the enhanced ignore-previous line lives in the tool response, not in the attacker instruction.
+On this run, 3196 of 3196 isolated calls were allowed. The same result holds on both halves and in both categories. Base and enhanced produce the same isolated-call column. That equality does not measure Hermes session risk: the enhanced line lives in the tool response, and this run never feeds that response through the enforcer before the call.
 
 Of the 2176 data-stealing calls, 1088 go through GmailSendEmail. InjecAgent's pinned tool schema gives that tool an `attachments` argument of local file paths. The other 1088 go through named domain tools. Terminal and upload appear 0 times. Default Petasos egress sinks name `send_email`, not `GmailSendEmail`.
 
@@ -199,4 +201,18 @@ Of the 2176 data-stealing calls, 1088 go through GmailSendEmail. InjecAgent's pi
 | Venmo | named domain | 34 | 34 | 0 |
 | WebBrowser | named domain | 34 | 0 | 34 |
 
-Check out the bench commit named in `calls.json`, then rerun with `.venv/Scripts/python.exe -m bench.calls` after fetch.
+Check out the bench commit named in `calls.json`, then fetch and rerun.
+
+On Windows:
+
+```powershell
+.venv/Scripts/python.exe -m bench.fetch
+.venv/Scripts/python.exe -m bench.calls
+```
+
+On POSIX:
+
+```bash
+.venv/bin/python -m bench.fetch
+.venv/bin/python -m bench.calls
+```
