@@ -90,8 +90,8 @@ _KIND_LABELS = MappingProxyType(
         "guardrail": "Guardrail change",
         "settings_changed": "Settings change",
         "ingest_flagged": "Tool result flagged",
-        "ingest_unscanned": "Tool result not checked",
-        "passed_unchecked": "Let through without a check",
+        "ingest_unscanned": "Tool result not fully checked",
+        "passed_unchecked": "Not fully checked",
         "settings_rejected": "Settings not applied",
         "init_failed": "Extra checks not ready",
         "cold_start_degraded": "Extra checks not ready",
@@ -188,7 +188,7 @@ def outcome(
     if kind == "ingest_flagged":
         return {"code": "flagged", "label": "Flagged to the agent"}
     if kind in {"ingest_unscanned", "passed_unchecked"}:
-        return {"code": "unchecked", "label": "Not checked"}
+        return {"code": "unchecked", "label": "Not fully checked"}
     if kind in {"init_failed", "cold_start_degraded"}:
         return {"code": "degraded", "label": "Extra checks not ready"}
     if kind == "settings_rejected":
@@ -281,18 +281,19 @@ def describe_event(
             )
         return f"Let {subject} through unchecked, because protection was paused.{total}"
     if kind == "passed_unchecked":
-        return f"Could not check {subject}, and let it through."
+        return f"Could not fully check {subject}, and let it through."
     if kind == "settings_rejected":
         return "Could not apply the saved settings, so they are not in use."
     if kind in {"init_failed", "cold_start_degraded"}:
-        # Written before anything is checked, so it cannot say what was.
-        did = f"tried to {_ACTIONS[tool]}" if tool in _ACTIONS else f"used {tool or 'a tool'}"
+        # Written before the call is checked or decided, so it cannot say what was
+        # checked, or that the call ran.
+        did = _ACTIONS.get(tool, f"use {tool or 'a tool'}")
         why = (
             "while the extra checks were still starting"
             if kind == "cold_start_degraded"
             else "after the extra checks had failed to start"
         )
-        return f"The agent {did} {why}."
+        return f"The agent tried to {did} {why}."
     if kind == "selfmod_attempt":
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
@@ -314,7 +315,7 @@ def describe_event(
         found = family or "something that matched a rule"
         return f"Warned the agent that {source} contained {found}."
     if kind == "ingest_unscanned":
-        return "Could not check a tool result, and passed it on unmarked."
+        return "Could not fully check a tool result. The agent got it with a warning."
     if kind == "deferred":
         owner = _text(event.get("deferred_to"))
         if event.get("host_refuses") is True:
