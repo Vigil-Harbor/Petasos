@@ -24,7 +24,7 @@ from tests.hermes_host.sandbox_guard import hermes_home, sandbox_root
 
 
 def run(request: dict[str, Any]) -> dict[str, Any]:
-    """Dispatch each command, answering every prompt "once", and count the prompts."""
+    """Dispatch each command, giving every prompt the same answer, and count the prompts."""
     sandbox_root()
     if request.get("posture") == "block":
         petasos_harness._reset({"tools": {"dangerous_posture": "block", "exempt": []}})
@@ -46,7 +46,13 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
         guardian.append(command)
         return str(request.get("verdict", "escalate"))
 
-    petasos_harness._import("tools.approval")._smart_verdict = standin
+    approval = petasos_harness._import("tools.approval")
+    approval._smart_verdict = standin
+    petasos_harness._import("tools.approval_context").set_current_session_key("upload-harness")
+    if request.get("yolo"):
+        approval.enable_session_yolo("upload-harness")
+        if not approval._yolo_active():
+            raise RuntimeError("Hermes did not take the yolo setting")
     terminal = petasos_harness._import("tools.terminal_tool")
     model_tools = petasos_harness._import("model_tools")
     # Hermes waits between its tries at a command, and the tripwire fails each one.
@@ -57,13 +63,14 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
 
     def person(command: str, description: str, **_kwargs: Any) -> str:
         order_harness.PROMPTS.append({"command": command[:200], "description": description[:300]})
-        return "once"
+        return str(request.get("answer", "once"))
 
     terminal.set_approval_callback(person)
     from petasos.enforce import ToolCall
 
     rows = []
-    for index, command in enumerate(request["commands"]):
+    commands = [item.replace("{home}", str(hermes_home())) for item in request["commands"]]
+    for index, command in enumerate(commands):
         order_harness.PROMPTS.clear()
         order_harness.EXECUTED.clear()
         guardian.clear()
@@ -90,6 +97,7 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
                 "guardian": len(guardian),
                 "judge": str(command_judge(command).value),
                 "described": [row["description"] for row in prompts],
+                "shown": [row["command"] for row in prompts],
                 "tier": enforcer.session_tier(f"upload-session-{index}"),
                 "reached": len(order_harness.EXECUTED),
             }
