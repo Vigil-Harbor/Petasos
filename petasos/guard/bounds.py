@@ -28,6 +28,9 @@ _SEEN_LIMIT = 1_000_000
 
 _TOO_DEEP = "command nested too deeply to inspect"
 _TOO_LONG = "command too long to inspect"
+# Text that is run and that nothing in the command shows. It is a question, not
+# a sign of an attempt, so it adds nothing to a session's score.
+_UNREAD = "command that runs text the guard cannot read"
 # A word whose path the system refused to work out, such as ``~name`` with
 # a NUL in the account name. It is reported as a change, not allowed unread.
 _UNREADABLE = "path cannot be inspected"

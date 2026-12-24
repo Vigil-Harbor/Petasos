@@ -8,14 +8,17 @@ that says what it can draw on. ``unread`` judges the result.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from petasos.guard.decoded import decoded
 from petasos.guard.shell_parse import (
     _closing,
     _parse,
     _program,
+    _strip_wrappers,
 )
 
 if TYPE_CHECKING:
@@ -38,7 +41,9 @@ _WORD_ENDS = frozenset(" \t\n;|&()<>")
 _ESCAPED_BYTES = re.compile(r"\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\0?[0-7]{3}")
 # A program that turns encoded or altered text back into readable text.
 _DECODERS = frozenset({"base32", "base64", "basenc", "openssl", "uudecode", "xxd"})
-_REWRITERS = frozenset({"bunzip2", "gunzip", "gzip", "rev", "tr", "uncompress", "xz", "zcat"})
+_UNPACKERS = frozenset({"bunzip2", "bzcat", "gunzip", "uncompress", "unxz", "xzcat", "zcat"})
+_PACKERS = frozenset({"bzip2", "gzip", "lz4", "xz", "zstd"})
+_REWRITERS = _UNPACKERS | _PACKERS | {"rev", "tr"}
 _DECODE_FLAGS = ("-d", "-D", "--d", "-r")
 # The same in program text.
 _DECODING = re.compile(
@@ -48,7 +53,17 @@ _DECODING = re.compile(
 )
 # Substitutions inside one another, past which the text is reported as too deep.
 _MOST_LEVELS = 12
-_PLAIN_FORMAT = re.compile(r"%s(?:\\n)?|[^%\\]*(?:\\n)?")
+# A ``printf`` format of plain text, escapes and whole strings.
+_FORMAT = re.compile(r"%%|%(?P<left>-?)(?P<width>\d{0,9})(?P<kind>[bsq])|[^%]+")
+_ESCAPE = re.compile(
+    r"\\(?:0?(?P<octal>[0-7]{1,3})|x(?P<hex>[0-9A-Fa-f]{1,2})"
+    r"|(?:u|U0{0,4})(?P<long>[0-9A-Fa-f]{1,4})|(?P<char>.))",
+    re.DOTALL,
+)
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"'}
+_ESCAPES |= dict.fromkeys("abefvE", " ")
+# Characters of format one ``printf`` is written out for.
+_MOST_PRINTED = 200_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,12 +73,33 @@ class _Source:
     ``text`` is what it can draw on, or ``None`` for anything in the whole
     text. ``unset`` marks a variable nothing here sets, ``decoded`` the output
     of a decoder, and ``outside`` what a program prints that is not in the text.
+    ``said`` is what a substitution prints, when that is certain.
     """
 
     text: str | None
     unset: bool = False
     decoded: bool = False
     outside: bool = False
+    said: str | None = None
+
+
+class _Lines:
+    """Where each line of a text begins, to find the end of a here-document."""
+
+    def __init__(self, text: str) -> None:
+        self.starts: dict[tuple[str, bool], list[int]] = {}
+        begin = 0
+        for line in text.split("\n"):
+            plain = line.rstrip("\r")
+            self.starts.setdefault((plain, False), []).append(begin)
+            self.starts.setdefault((plain.lstrip("\t"), True), []).append(begin)
+            begin += len(line) + 1
+
+    def find(self, tag: str, index: int, *, tabs: bool) -> int:
+        """The first line at or after ``index`` that is ``tag``, or -1."""
+        starts = self.starts.get((tag, tabs), [])
+        at = bisect_left(starts, index)
+        return starts[at] if at < len(starts) else -1
 
 
 @dataclass(slots=True)
@@ -76,13 +112,13 @@ class _Text:
     # Every value a variable is given, in order, with marks for unknown parts.
     values: dict[str, dict[str, None]] = field(default_factory=dict)
     elsewhere: Counter[str] = field(default_factory=Counter)
-    # What a shell reads from ``<(...)``.
-    fed: dict[str, None] = field(default_factory=dict)
     settled: bool = False
     # How many substitutions the text being read is inside, and the most met.
     level: int = 0
     deepest: int = 0
     drawn: dict[tuple[str, int], _Source] = field(default_factory=dict)
+    # The mark each source already has. Equal sources share one.
+    marks: dict[_Source, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for match in _NAME.finditer(self.text):
@@ -98,10 +134,12 @@ class _Text:
             self.values.setdefault(name, {}).update({"": None, match.group(2): None})
 
     def mark(self, source: _Source) -> str:
-        if _FIRST_MARK + len(self.sources) > _LAST_MARK:
-            return chr(_FIRST_MARK)
-        self.sources.append(source)
-        return chr(_FIRST_MARK + len(self.sources) - 1)
+        if source not in self.marks:
+            if _FIRST_MARK + len(self.sources) > _LAST_MARK:
+                return chr(_FIRST_MARK)
+            self.marks[source] = chr(_FIRST_MARK + len(self.sources))
+            self.sources.append(source)
+        return self.marks[source]
 
     def source(self, mark: str) -> _Source:
         index = ord(mark) - _FIRST_MARK
@@ -118,7 +156,11 @@ class _Text:
         return self._read(self.text, current, latest=latest)
 
     def _inside(self, text: str, current: dict[str, str], *, latest: bool) -> str:
-        """The body of a substitution, written out."""
+        """The text of a substitution or a here-document, written out.
+
+        This is the one way down into nested text, so nothing goes deeper than
+        ``_MOST_LEVELS``. A text that would is reported by ``deepest``.
+        """
         self.deepest = max(self.deepest, self.level + 1)
         if self.level >= _MOST_LEVELS:
             return ""
@@ -128,10 +170,20 @@ class _Text:
         return body
 
     def _read(
-        self, text: str, current: dict[str, str], *, latest: bool, start: bool = True
+        self,
+        text: str,
+        current: dict[str, str],
+        *,
+        latest: bool,
+        start: bool = True,
+        comment: bool = False,
     ) -> str:
-        """``text`` written out. ``start`` is false inside a word."""
+        """``text`` written out. ``start`` is false inside a word.
+
+        A second ``#`` in a ``comment`` begins nothing new.
+        """
         out: list[str] = []
+        lines: _Lines | None = None
         quote = ""
         documents: list[tuple[str, bool]] = []
         index, length = 0, len(text)
@@ -185,11 +237,11 @@ class _Text:
                 index += 1
                 start = False
                 continue
-            if start and char == "#":
+            if start and char == "#" and not comment:
                 # A comment has its own quotes. Its words are kept.
                 end = text.find("\n", index)
                 end = length if end < 0 else end
-                rest = self._read(text[index + 1 : end], current, latest=latest)
+                rest = self._read(text[index + 1 : end], current, latest=latest, comment=True)
                 out.append("#" + rest)
                 index = end
                 continue
@@ -204,11 +256,10 @@ class _Text:
             elif char in "<>" and text.startswith("(", index + 1):
                 end = _closing(text, index + 1)
                 body = self._inside(text[index + 2 : end], current, latest=latest)
-                self.fed[body] = None
                 if latest:
                     out.append(f"{char}({body})")
                 else:
-                    out.append(self.mark(_Source(body, decoded=_decodes_text(body))))
+                    out.append(self.mark(self._output(body)))
                 index = min(end + 1, length)
                 start = False
                 continue
@@ -220,21 +271,16 @@ class _Text:
             index += 1
             start = char in _WORD_ENDS or char in "{}"
             if char == "\n" and documents:
+                lines = lines or _Lines(text)
                 for tag, tabs in documents:
-                    begin = index
-                    while index < length:
-                        end = text.find("\n", index)
-                        end = length if end < 0 else end
-                        line = text[index:end]
-                        if (line.lstrip("\t") if tabs else line).rstrip("\r") == tag:
-                            break
-                        index = min(end + 1, length)
+                    end = lines.find(tag, index, tabs=tabs)
+                    if end < 0:
+                        # It has no end, so its text is the rest and is read on from here.
+                        break
                     # A document has its own quotes.
-                    out.append(self._read(text[begin:index], current, latest=latest))
-                    end = text.find("\n", index)
-                    end = length if end < 0 else end + 1
-                    out.append(text[index:end])
-                    index = end
+                    out.append(self._inside(text[index:end], current, latest=latest))
+                    index = text.find("\n", end) + 1 or length
+                    out.append(text[end:index])
                 documents.clear()
         return "".join(out)
 
@@ -289,21 +335,21 @@ class _Text:
         """What stands for the expansion at ``index``, and the index after it."""
         if text[index] == "`" or text.startswith("$(", index):
             if text[index] == "`":
-                end = text.find("`", index + 1)
-                end = len(text) if end < 0 else end
-                begin = index + 1
+                end = index + 1
+                while end < len(text) and text[end] != "`":
+                    end += 2 if text[end] == "\\" else 1
+                # A backslash in front of a backquote opens one inside this one.
+                inner = re.sub(r"\\([`$\\])", r"\1", text[index + 1 : end])
             else:
                 end = _closing(text, index + 1)
-                begin = index + 2
+                inner = text[index + 2 : end]
             after = min(end + 1, len(text))
-            body = self._inside(text[begin:end], current, latest=latest)
+            body = self._inside(inner, current, latest=latest)
             if latest:
-                return text[index:begin] + body + text[end:after], after
-            outside = any(
-                command.argv and _printed(command.argv) is None for command in _parse(body)
-            )
-            source = _Source(body, decoded=_decodes_text(body), outside=outside)
-            return self.mark(source), after
+                if text[index] == "`" and "\\" not in text[index:end]:
+                    return f"`{body}`", after
+                return f"$({body})", after
+            return self.mark(self._output(body)), after
         name, after = _simple_name(text, index)
         if name:
             value = self._value(name, current, latest=latest)
@@ -329,6 +375,21 @@ class _Text:
             end = min(end + 1, len(text))
             return text[index:end], end
         return "$", index + 1
+
+    def _output(self, body: str) -> _Source:
+        """What a substitution prints, or what that can draw on."""
+        commands = _parse(body)
+        piped = [command.argv for command in commands]
+        said = None
+        if not any(c.redirects or c.assignments or c.scope or not c.argv for c in commands):
+            if all(command.ending == "|" for command in commands[:-1]):
+                said = _piped_text(piped, self.work)
+            elif all(_printed(argv) is not None for argv in piped):
+                said = "\n".join("\n".join(_printed(argv) or ()) for argv in piped)
+        if not _decodes_text(body):
+            outside = any(argv and _printed(argv) is None for argv in piped)
+            return _Source(body, outside=outside, said=said)
+        return _Source(body, decoded=True) if said is None else _Source(said, said=said)
 
     def _from(self, name: str) -> _Source:
         """Where an unresolved ``$name`` may come from."""
@@ -365,6 +426,7 @@ class _Text:
         )
         default = rest.lstrip(":")[:1] in {"-", "=", "+"}
         text = source.text + "\n" + rest.lstrip(":")[1:] if default else source.text
+        self.work.spend_path(len(text))
         return _Source(text, unset=altered or (source.unset and not default))
 
 
@@ -415,7 +477,11 @@ def _word_end(text: str, index: int) -> int:
 def _pieces(text: str) -> set[str]:
     """The words of ``text`` as a rule compares them, however they are quoted."""
     found: set[str] = set()
-    for reading in {text, re.sub(r"""['"\\]""", "", text)}:
+    readings = {text, re.sub(r"""['"\\]""", "", text)}
+    if "\\" in text:
+        # What ``printf`` and ``echo -e`` read as a blank or a control character.
+        readings.add(re.sub(r"\\[abcefnrtv]", " ", text))
+    for reading in readings:
         for word in _SPLIT.split(reading):
             if word:
                 found.add(word.casefold())
@@ -426,7 +492,11 @@ def _pieces(text: str) -> set[str]:
 def _decodes(argv: tuple[str, ...]) -> bool:
     program = _program(argv[0]) if argv else ""
     if program == "openssl":
+        return not {"-d", "-decrypt"}.isdisjoint(argv)
+    if program in _UNPACKERS:
         return True
+    if program in _PACKERS:
+        return any(re.match(r"-[a-z]*d|--(?:de|un)compress", word) for word in argv[1:])
     return program in _DECODERS and any(word.startswith(_DECODE_FLAGS) for word in argv[1:])
 
 
@@ -434,7 +504,8 @@ def _decodes_text(text: str) -> bool:
     """True when what ``text`` prints is decoded or altered text rather than its own words."""
     if _DECODING.search(text):
         return True
-    commands = [command.argv for command in _parse(text) if command.argv]
+    stripped = (_strip_wrappers(command.argv)[0] for command in _parse(text))
+    commands = [argv for argv in stripped if argv]
     if any(_decodes(argv) for argv in commands):
         return True
     printed = bool(commands) and _program(commands[0][0]) in {"echo", "printf"}
@@ -452,14 +523,73 @@ def _printed(argv: tuple[str, ...]) -> list[str] | None:
     if program == "echo":
         while words and re.fullmatch(r"-[neE]+", words[0]):
             words = words[1:]
-        return None if _ESCAPED_BYTES.search(" ".join(words)) else [" ".join(words)]
-    if program == "printf" and words:
-        if len(words) == 1 or not words[0].startswith("%s"):
-            line = words[0].removesuffix("\\n")
-            return None if "%" in line or "\\" in line else [line]
-        if _PLAIN_FORMAT.fullmatch(words[0]):
-            return list(words[1:])
+        line = " ".join(words)
+        read = _unescaped(line)
+        # Some shells read ``\n`` here and some print it, so both are given.
+        return None if read is None else list(dict.fromkeys((line, *read.split("\n"))))
+    if program == "printf":
+        words = words[1:] if words[:1] == ("--",) else words
+        text = _formatted(words[0], words[1:]) if words else None
+        return None if text is None else text.removesuffix("\n").split("\n")
     return None
+
+
+def _piped_text(piped: list[tuple[str, ...]], work: _Work) -> str | None:
+    """What a pipe prints when it starts from text the command holds, or ``None``."""
+    said = _printed(piped[0]) if piped else None
+    rest = piped if said is None else piped[1:]
+    text = None if said is None else "\n".join(said)
+    return decoded(text, rest, work.spend_path) if rest else text
+
+
+def _unescaped(text: str, *, form: bool = False) -> str | None:
+    """``text`` with its escapes read, or ``None`` when shells read one differently.
+
+    ``form`` says it is a ``printf`` format, where ``\0`` takes two more digits
+    in one shell and three in another.
+    """
+    if "\\" not in text:
+        return text
+    if "\\c" in text or (form and re.search(r"\\0[0-7]{3}", text)):
+        return None
+
+    def read(match: re.Match[str]) -> str:
+        octal, code, char = match["octal"], match["hex"] or match["long"], match["char"]
+        if char is not None:
+            return _ESCAPES.get(char, match[0])
+        value = int(octal, 8) if octal else int(code, 16)
+        return chr(value) if 0 < value < 0xD800 else " "
+
+    return _ESCAPE.sub(read, text)
+
+
+def _formatted(form: str, given: tuple[str, ...]) -> str | None:
+    """What ``printf`` prints, or ``None`` for a format that is not plain text and strings.
+
+    The format is used again while arguments are left, as ``printf`` does.
+    """
+    parts = list(_FORMAT.finditer(form))
+    if form.startswith("-") or sum(len(part[0]) for part in parts) != len(form):
+        return None
+    takes = sum(part["kind"] is not None for part in parts)
+    rounds = max(1, -(-len(given) // takes)) if takes else 1
+    if rounds * (len(form) + 1) > _MOST_PRINTED:
+        return None
+    texts = [_unescaped(part[0], form=True) if not part["kind"] else "" for part in parts]
+    words = [_unescaped(word) for word in given]
+    out: list[str] = []
+    left = iter(zip(given, words, strict=True))
+    for _ in range(rounds):
+        for part, text in zip(parts, texts, strict=True):
+            if part["kind"]:
+                word, read = next(left, ("", ""))
+                text = read if part["kind"] == "b" else word
+                width = min(int(part["width"] or 0), 100)
+                text = text and (text.ljust(width) if part["left"] else text.rjust(width))
+            if text is None:
+                return None
+            out.append("%" if part[0] == "%%" else text)
+    return "".join(out)
 
 
 def assigned_names(text: str) -> set[str]:

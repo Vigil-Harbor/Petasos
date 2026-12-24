@@ -53,6 +53,12 @@ _SHELLS = frozenset({"ash", "bash", "dash", "ksh", "sh", "zsh"})
 _FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 
+class _HereString(str):
+    """The word after ``<<<``: what the command reads, not one of its arguments."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class _Simple:
     argv: tuple[str, ...]
@@ -169,6 +175,7 @@ def _parse(
     quote = ""
     started = False
     redirect = False
+    here = False
     document: bool | None = None
     documents: list[tuple[str, bool, bool]] = []
     # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
@@ -187,7 +194,7 @@ def _parse(
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect, started, document, literal
+        nonlocal redirect, started, document, literal, here
         if not started:
             return
         word = "".join(buf)
@@ -202,7 +209,8 @@ def _parse(
             redirects.append(word)
             redirect = False
             return
-        words.append(word)
+        words.append(_HereString(word) if here else word)
+        here = False
 
     def finish_command(ending: str = "") -> None:
         nonlocal redirect
@@ -338,6 +346,7 @@ def _parse(
             ):
                 document = operator.startswith("<<-")
             redirect = char == ">"
+            here = operator.startswith("<<<")
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.

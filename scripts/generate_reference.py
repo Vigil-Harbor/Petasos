@@ -12,6 +12,7 @@ from petasos.config.layers import LEVELS, ROLES, SETTING_HELP, SETTING_LABEL, Se
 from petasos.config.schema import FieldInfo, describe, leaves
 from petasos.config.sections import PetasosConfig
 from petasos.hermes.commands import _parser, install_registered_cli
+from petasos.scanners.minimal.taxonomy import RULE_HELP
 from petasos.scanners.registry import REGISTRY
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -163,6 +164,14 @@ def scanners_page() -> str:
         "",
         "Capabilities are the registry's terms: "
         "injection, personal information (`pii`), and code.",
+        "",
+        "## Built-in rules",
+        "",
+        "The built-in scanner needs no download and always runs. These are its rules.",
+        "",
+        "| Rule | What it means |",
+        "|---|---|",
+        *(f"| `{rule}` | {_cell(sentence)} |" for rule, sentence in RULE_HELP.items()),
         "",
     ]
     return "\n".join(lines)

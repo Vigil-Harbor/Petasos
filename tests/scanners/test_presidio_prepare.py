@@ -7,15 +7,20 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import socket
+import ssl
 import stat
 import sys
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -140,6 +145,36 @@ def test_clean_fetch_and_second_run_contacts_nothing(server: Server, model_root:
     assert server.ranges == [None]
     assert list(model_root.rglob(".petasos-verified"))
     assert not list(model_root.rglob("*.py"))
+
+
+def test_a_damaged_model_is_reported_before_anything_loads_it(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.scanners import presidio
+
+    release = _release(server)
+    scanner = presidio.PresidioScanner(allow_model_download=False)
+    presidio._reset_for_tests()
+    try:
+        monkeypatch.setattr(presidio_model, "prepared_release", lambda: None)
+        assert scanner.check_model() is None
+
+        assert _prepare(server, release).ready
+        folder = next(model_root.rglob("config.cfg")).parent
+        monkeypatch.setattr(presidio_model, "prepared_release", lambda: (folder, release))
+        assert scanner.check_model() is None
+
+        # The same size, so only the contents tell.
+        (folder / "config.cfg").write_bytes(b"DATA")
+        os.utime(folder / "config.cfg", ns=(1, 1))
+        assert scanner.check_model() == presidio_model.MODEL_ALTERED
+
+        # Asked again about the same files, it does not read them again.
+        monkeypatch.setattr(presidio_model, "model_matches", lambda *_: pytest.fail("read again"))
+        assert scanner.check_model() == presidio_model.MODEL_ALTERED
+        monkeypatch.undo()
+    finally:
+        presidio._reset_for_tests()
 
 
 def test_a_download_is_announced_before_it_starts_and_a_ready_model_is_quiet(
@@ -442,6 +477,64 @@ def test_crash_before_publication_resumes_without_network(
     assert server.ranges == [None]
 
 
+def test_unpacking_a_kept_archive_checks_the_disk_again(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(*args: Any, **kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(presidio_model, "unpack_model", stop)
+        assert _prepare(server).state == "interrupted"
+    assert list(model_root.rglob("*.whl"))
+    release = _release(server)
+    with zipfile.ZipFile(next(model_root.rglob("*.whl"))) as wheel:
+        size = sum(i.file_size for i in wheel.infolist() if i.filename.startswith(release.prefix))
+
+    def prepare_with(free: int) -> PrepareResult:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "petasos.scanners.model_store.shutil.disk_usage",
+                lambda path: SimpleNamespace(free=free),
+            )
+            return _prepare(server)
+
+    assert prepare_with(size - 1).state == "disk_full"
+    assert not list(model_root.rglob("config.cfg"))
+    # Room for exactly the files is enough: nothing that fits is refused.
+    assert prepare_with(size).ready
+    assert server.ranges == [None]
+
+
+def test_stopping_the_check_of_a_working_model_does_not_call_it_missing(
+    server: Server, model_root: Path
+) -> None:
+    def stop(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    assert _prepare(server, validate=stop).state == "interrupted"
+    assert _prepare(server).ready
+    stopped = _prepare(server, validate=stop)
+    assert stopped.state == "check_stopped"
+    assert "in place" in stopped.sentence
+    assert _CONTEXT.retry_command in stopped.sentence
+    assert list(model_root.rglob(".petasos-verified"))
+    assert _prepare(server).ready
+
+
+def test_stopping_the_removal_of_a_damaged_model_does_not_call_it_in_place(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _prepare(server).ready
+    next(model_root.rglob("config.cfg")).write_bytes(b"damaged")
+
+    def stop(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("petasos.scanners.presidio_model.shutil.rmtree", stop)
+    assert _prepare(server).state == "interrupted"
+
+
 def test_disk_full_has_own_state(
     server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -450,6 +543,68 @@ def test_disk_full_has_own_state(
 
     monkeypatch.setattr(presidio_model, "fetch_verified", full)
     assert _prepare(server).state == "disk_full"
+
+
+def test_a_disk_that_cannot_hold_the_model_is_named_before_the_download(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usage = shutil.disk_usage(model_root.parent)
+    # Room for the archive, and not for the model unpacked beside it.
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: usage._replace(free=len(server.data) + 10)
+    )
+    assert _prepare(server).state == "disk_full"
+    assert not list(model_root.rglob("*.partial"))
+
+
+def test_a_resumed_download_says_so_and_a_slow_one_reports_progress(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(presidio_model, "_megabytes", lambda size: size)
+    monkeypatch.setattr(presidio_model, "_PROGRESS_SECONDS", 0.0)
+    said: list[str] = []
+
+    def run() -> PrepareResult:
+        return prepare_presidio(
+            replace(_CONTEXT, notify=said.append),
+            releases=(_release(server),),
+            open_url=server.open,
+            validate=_loads,
+        )
+
+    server.cut = True
+    assert run().state == "offline"
+    said.clear()
+    server.cut = False
+    assert run().ready
+    assert "100 MB" in said[0]
+    assert f"{len(server.data)} of {len(server.data)} MB" in said[-1]
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (
+            urllib.error.HTTPError("https://x.example", 403, "no", Message(), None),
+            "server_refused",
+        ),
+        (
+            urllib.error.URLError(ssl.SSLCertVerificationError("self-signed")),
+            "untrusted_certificate",
+        ),
+        (urllib.error.URLError("no route to host"), "offline"),
+    ],
+)
+def test_a_refusal_and_a_bad_certificate_are_not_called_offline(
+    model_root: Path, server: Server, error: Exception, state: str
+) -> None:
+    def refuse(request: urllib.request.Request) -> Any:
+        raise error
+
+    result = prepare_presidio(
+        _CONTEXT, releases=(_release(server),), open_url=refuse, validate=_loads
+    )
+    assert result.state == state
 
 
 def test_model_directory_platform_forms(tmp_path: Path) -> None:

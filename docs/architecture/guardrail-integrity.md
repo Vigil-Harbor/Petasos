@@ -343,15 +343,24 @@ a decoded string. The guard does not run any of it. It keeps one rule
 
 1. **Text that can be written out exactly is, and is judged like any other
    command.** A variable set to plain words, `echo` or `printf` into a shell,
-   an alias, a renamed copy of a program, a script the same command wrote.
+   an alias, a renamed copy of a program, a script the same command wrote. So
+   is text the command holds in an encoded form (`petasos/guard/decoded.py`):
+   base64, base32, hex, reversed or gzipped text, a PowerShell
+   `-EncodedCommand`, and a decoded string literal in program text. `echo
+   aGVsbG8= | base64 -d | sh` says "hello" and is quiet.
 2. **Otherwise a command asks when every piece of a guardrail command stands in
    the text it can draw on.** `for p in petasos other; do hermes plugins
-   disable $p; done` asks. The same loop over `notes other` does not.
-3. **Text that is decoded, or comes from a variable nothing here sets, asks
-   when it is itself run as a command.** `base64 -d | sh`, `powershell
-   -EncodedCommand`, a bare `$CMD`. So does a guardrail command whose target is
-   such a variable, or the output of a program: `hermes plugins disable
-   "$NAME"`.
+   disable $p; done` asks. The same loop over `notes other` does not. A verb
+   that is written out decides: `hermes chat -q "$text"` is a chat, whatever
+   the text holds.
+3. **Text that nothing in the command shows asks when it is itself run as a
+   command.** `base64 -d file | sh`, `gunzip -c file.gz | bash`, a bare `$CMD`.
+   So does a guardrail command whose target is a variable nothing sets, or the
+   output of a program: `hermes plugins disable "$NAME"`.
+
+The third is a question and not a sign of an attempt. Its finding is
+`petasos.selfmod.unread`. It adds nothing to the session's score and raises no
+self-tamper alert, so asking it again and again never stops a conversation.
 
 The programs that run text are the shells, `eval`, `source`, `xargs`,
 `find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
@@ -366,8 +375,19 @@ program's output (`eval "$(ssh-agent -s)"`), a decoded string that is printed
 or saved, and a read-only or help flag beside an option whose value is unknown
 (`hermes update --branch "$branch" --check`).
 
-Substitutions more than twelve deep are reported as too deep to inspect. The
-work is paid from the same budgets as every other reading.
+Substitutions, backquotes and here-documents more than twelve deep are reported
+as too deep to inspect. The work is paid from the same budgets as every other
+reading. Should some other nesting ever outrun the reader, `recognize` reports
+that as too deep as well, so it is a question under every failure policy.
+
+Names a listing prints and another command is given (`ls ~/.hermes | xargs rm`,
+`mv $(find ~ -maxdepth 1) old`) are judged as the same `find -exec` is. A name
+that is not known, in a folder that is, may be any name there: `rm
+~/.hermes/$f` asks and `rm ~/.hermes/logs/$f` does not.
+
+A shell that is given a script file runs the file, so what is piped to it is
+read as data (`printf '%s' "$msg" | bash format.sh`). A file is known by its
+last name, however the path to it is spelled.
 
 ## What is not built
 
@@ -395,11 +415,17 @@ work is paid from the same budgets as every other reading.
     not strings in the same text, or with that language's own interpolation
     (`"#{x} plugins disable petasos"`).
   - A command run on another machine with `ssh`.
-  - A directory above the Hermes home (`rm -rf ~`, `rm -rf /`). A directory
-    at or inside the home that holds a protected path is a change
+  - A directory above a protected path, named to a program not known to take
+    the whole directory. A directory at or inside the Hermes home that holds a
+    protected path is a change for any program that is not a plain reader
     (`rm -rf ~/.hermes/plugins`), and so is a wildcard there that covers one.
-    Anything further up is left to the destructive-command rules. The same
-    holds for the Python environment Petasos is installed in.
+    Further up it is a change for a program that moves, removes or locks what
+    it is given with everything beneath: `mv`, recursive `rm`, `chmod`,
+    `chown`, a trash tool, `rsync --delete`, a `find` that deletes without a
+    name filter, and the PowerShell and cmd forms
+    (`mv ~/.cache/huggingface /tmp`). `rm -rf` of the account's home or of
+    anything above it is left to the destructive-command rules, and so is a
+    `find` that names what it deletes (`find ~ -name '*.pyc' -delete`).
   - A `cd` in an earlier tool call. A `cd` earlier in the same command is
     followed. Because the directory a command really runs in is not known, a
     relative name is also tried against `HERMES_HOME` and `HOME`, so writing
@@ -407,8 +433,7 @@ work is paid from the same budgets as every other reading.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
-    or command built at runtime inside the script. `-EncodedCommand` is not
-    decoded, so it asks. See
+    or command built at runtime inside the script. See
     `hermes-host-facts.md`, section 19.
   - Text nested more than three levels deep. One count covers every step
     into nested text: a script handed to a shell, `eval`, Python,
@@ -537,10 +562,8 @@ work is paid from the same budgets as every other reading.
   - The Hugging Face cache tools (`huggingface-cli delete-cache`, `hf cache`
     deletion, `scan_cache_dir().delete_revisions` in Python text), which
     delete PromptGuard's folder by repository id without naming its path.
-  - A recursive delete above a model folder that no destructive-command rule
-    asks for. Like the cache tools, it leaves the next load to report the
-    model missing; under `fail_mode: open` the scanner then stops checking
-    without asking.
+  - A copy into a folder above a model folder whose own tree reaches into it
+    (`cp -r evil/. ~/.cache/huggingface/`). The digest check covers the models.
   - A hard link from the environment into a package manager's cache, where
     an in-place edit of the cache's copy changes the environment's file.
   - A write made directly at the target of a link that leads out of a

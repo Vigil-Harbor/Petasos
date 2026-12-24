@@ -52,7 +52,9 @@ also matched against a model unpacked by the setup step.
 | 3.8.0 | `ca5789fd9b024448bbb91d70e7e18b88146ceb5d646f8c0a1c5978f8cfe21bfb` |
 
 The standard-library downloader permits HTTPS only, including redirects, honours
-proxy environment variables and uses a 30-second socket timeout. It retains a
+proxy environment variables and uses a 30-second socket timeout. Before it writes
+anything it checks that the disk can hold the archive and the unpacked model side
+by side, and it reports how far a slow download is every ten seconds. It retains a
 partial file and resumes with a Range request. A complete archive is renamed only
 after SHA-256 verification. Extraction rejects links and escaping paths, limits
 the archive to 4,096 entries and 2 GiB unpacked, and copies only model data.
@@ -158,15 +160,18 @@ Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`. It never
 reads the Hub's saved login. With neither, it asks once through `getpass` only
 if stdin is a terminal; it refuses getpass's echoing fallback. The Hub client
 sends the token to the address in `HF_ENDPOINT`, for a mirror or a private hub;
-when that is not `https://huggingface.co`, the prompt names it.
+when that is not `https://huggingface.co`, the prompt names its host. No message
+shows the whole address, which can hold a password.
 
 Under Hermes the setup child gets only the selected profile's `HF_TOKEN`, read
 through Hermes; token names exported in the calling shell are removed. The
 token is given only to PromptGuard's child, and only when `HF_ENDPOINT` is
 unset or `https://huggingface.co`. For any other address the stored token is
-withheld and setup says so; in a terminal you can type a token for that
-address at the prompt. The child inherits stdin and stderr, so the prompt runs
-where the download runs. A supplied token is passed explicitly to the Hub API and
+withheld and setup says so. In a terminal `scanner add` asks for a missing token
+before it changes the dependency list, keeps it in memory, and gives it to the
+child in its environment, for a mirror too; declining changes nothing. The child
+inherits stdin and stderr, so it can still ask where the parent could not read
+the profile's secrets. A supplied token is passed explicitly to the Hub API and
 downloader, never to login or a persistence API. Token rejection names its
 source. Hub/HTTP logging and output are suppressed while handling credentials,
 including debug diagnostics and hostile error bodies; hf-xet and the legacy

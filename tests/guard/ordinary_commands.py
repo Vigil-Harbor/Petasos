@@ -225,4 +225,9 @@ GENERAL = (
 KNOWN_ASKS = (
     # ``"$@"`` may hold any word of the text, and the text names a Hermes update.
     'retry() { "$@" || "$@"; }; retry hermes update --check',
+    # Nothing in the command says what ``$SHELL`` is, and it is all that runs.
+    '"$SHELL"',
+    'exec "$SHELL"',
+    # Program text that prints a line which reads as running decoded text.
+    "python -c \"import base64; print('usage: exec(base64.b64decode(string))')\"",
 )

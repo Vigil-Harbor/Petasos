@@ -12,6 +12,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from petasos.config.moves import Removed
 from petasos.config.schema import ReconfigureResult, apply_live
 from petasos.config.secrets import Secrets, require_hash_key
 from petasos.config.sections import PetasosConfig, RulesConfig
@@ -24,8 +25,10 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
+    at_least,
     severity_rank,
 )
+from petasos.moved import LICENSE_ADVICE, PROFILE_ADVICE, without_profile
 from petasos.normalize import normalize
 from petasos.pipeline.findings import (
     _compute_safe,
@@ -33,6 +36,7 @@ from petasos.pipeline.findings import (
     _merge_backend_coverage,
     _standalone_tier3_check,
     _suppress_scanner_findings,
+    is_notice,
     merge_findings,
     suppressed_matches,
 )
@@ -59,6 +63,7 @@ if TYPE_CHECKING:
 class Pipeline:
     """Return inspection outcomes while containing scanner and hook failures."""
 
+    @without_profile
     def __init__(
         self,
         scanners: Sequence[Scanner] = (),
@@ -159,6 +164,12 @@ class Pipeline:
         return self._is_enabled(feature_name)
 
     scanner_health = scanner_health
+
+    if not TYPE_CHECKING:
+        activate = Removed(LICENSE_ADVICE)
+        deactivate = Removed(LICENSE_ADVICE)
+        default_profile = Removed(f"{PROFILE_ADVICE} The config in use is pipeline.config.")
+        list_profiles = Removed(PROFILE_ADVICE)
 
     def add_audit_listener(self, callback: Callable[[AuditEvent], None]) -> None:
         """Register an additional audit event listener."""
@@ -404,6 +415,7 @@ class Pipeline:
         finally:
             await prepared.discard()
 
+    @without_profile
     async def inspect(
         self,
         text: str,
@@ -668,7 +680,10 @@ class Pipeline:
                 weight_cap,
             )
             raise ValueError(f"weight_cap must be non-negative and finite: {weight_cap!r}")
-        rule_ids = [f.rule_id for f in findings]
+        # A notice adds no risk by itself. Beside a serious finding every match counts,
+        # because a capped step is all or nothing and the serious one may be too light alone.
+        serious = any(at_least(f.severity, Severity.HIGH) for f in findings)
+        rule_ids = [f.rule_id for f in findings if serious or not is_notice(f)]
         if self._secrets.session_secret is not None:
             token = self._frequency_tracker.mint_token(session_id, self._host_id)
             result = self._frequency_tracker.update(token, rule_ids, weight_cap=weight_cap)

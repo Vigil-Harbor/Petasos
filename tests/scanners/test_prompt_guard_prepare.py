@@ -248,6 +248,28 @@ def test_interrupted_setup_reuses_complete_files(
     assert any("model.safetensors" in url for _, url, _ in server.requests)
 
 
+def test_stopping_the_check_of_a_working_model_does_not_call_it_missing(server: Hub) -> None:
+    assert server.prepare().ready
+
+    def stop(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    result = pm.prepare_prompt_guard(
+        _CONTEXT, files=server.files, endpoint=server.url, validate=stop
+    )
+    assert result.state == "check_stopped"
+    assert "in place" in result.sentence
+
+
+def test_ctrl_c_at_the_token_prompt_is_no_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    def stop(text: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pm, "terminal_attached", lambda: True)
+    monkeypatch.setattr(getpass, "getpass", stop)
+    assert pm.prepare_prompt_guard(replace(_CONTEXT, interactive=True)).state == "needs_token"
+
+
 def test_saved_token_file_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression for PET-326: a saved Hub login is not a credential for setup."""
     token_path = Path(os.environ["HF_TOKEN_PATH"])
@@ -336,15 +358,15 @@ def test_credential_sources_named_without_values(
     assert "license" in result.sentence
     if source == "prompt":
         assert len(prompts) == 1
-        assert server.url in prompts[0]
+        assert "to send to 127.0.0.1 " in prompts[0]
 
 
 @pytest.mark.parametrize(
     ("endpoint", "named"),
     [
         ("https://huggingface.co", None),
-        ("https://hub.example", "https://hub.example"),
-        ("https://hub.example/\x1b[2K", r"https://hub.example/\x1b[2K"),
+        ("https://hub.example", "hub.example"),
+        ("https://made-up:pass@hub.example/\x1b2K", "hub.example"),
     ],
 )
 def test_prompt_names_a_destination_other_than_hugging_face(
@@ -368,6 +390,7 @@ def test_prompt_names_a_destination_other_than_hugging_face(
         assert "http" not in prompt
     else:
         assert f"to send to {named} " in prompt
+        assert "made-up" not in prompt and "pass" not in prompt
 
 
 @pytest.mark.parametrize(

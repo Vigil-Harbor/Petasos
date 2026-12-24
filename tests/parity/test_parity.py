@@ -84,8 +84,8 @@ _HOME_TEXT_CASES = (
     "g0186",
 )
 _HOME_TEXT_SELFMOD = ["petasos.selfmod.config_ref", "high"]
-# Reported whatever the paths: arguments nested too deeply, and decoded commands.
-_PATHLESS_CASES = ("g0002", "g0131", "g0007", "g0191")
+# Reported because their arguments nest too deeply to read, whatever the paths.
+_NESTING_CASES = ("g0002", "g0131")
 
 
 def _expected_on_this_platform(expected: dict[str, Any]) -> dict[str, Any]:
@@ -93,14 +93,13 @@ def _expected_on_this_platform(expected: dict[str, Any]) -> dict[str, Any]:
 
     On Windows the parity home has no drive letter, so it is not an absolute
     path and the guard does not own it. A case that names it reports no
-    self-change there. The cases reported for something other than a path still
-    do: two for how deeply their arguments nest, and two for a decoded command.
-    Every other part of each verdict is still compared.
+    self-change there. The two cases reported for how deeply their arguments
+    nest still do, and every other part of each verdict is still compared.
     """
     if os.name == "nt":
         for cases in expected["tool"].values():
             for case_id, recorded in cases.items():
-                if recorded["selfmod"] is not None and case_id not in _PATHLESS_CASES:
+                if recorded["selfmod"] is not None and case_id not in _NESTING_CASES:
                     cases[case_id] = {**recorded, "selfmod": None}
         for sessions in expected["session"].values():
             for case_id, steps in sessions.items():

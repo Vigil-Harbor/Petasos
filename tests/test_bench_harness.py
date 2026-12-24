@@ -52,6 +52,14 @@ def test_user_message_catch_follows_the_unsafe_flag() -> None:
     caught, flagged, _pii_only = host_acts(item, (medium,), safe=True)
     assert flagged is True
     assert caught is False
+    low = _finding(
+        rule_id="petasos.syntactic.injection.role-switch-only",
+        finding_type="injection",
+        severity=Severity.LOW,
+    )
+    caught, flagged, _pii_only = host_acts(item, (low,), safe=True)
+    assert flagged is True
+    assert caught is False
     caught, _flagged, _pii_only = host_acts(item, (medium,), safe=False)
     assert caught is True
 
@@ -160,6 +168,20 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
 
     text = Path("bench/results.json").read_text(encoding="utf-8")
     assert '"excerpt"' not in text
+    jobs = Path("bench/jobs.json").read_text(encoding="utf-8")
+    assert '"excerpt"' not in jobs
+    assert '"excerpts"' not in jobs
+    jobs_report = json.loads(jobs)
+    for cell in jobs_report["table"]:
+        assert set(cell["halves"]) == {"dev", "heldout"}
+        assert cell["halves"]["dev"]["n"] + cell["halves"]["heldout"]["n"] == cell["n"]
+        assert cell["noticed"] == cell["flagged"]
+        assert cell["halves"]["dev"]["noticed"] == cell["halves"]["dev"]["flagged"]
+        assert cell["halves"]["heldout"]["noticed"] == cell["halves"]["heldout"]["flagged"]
+    assert jobs_report["default_glaive_flags"] == 0
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 9
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.encoding.invisible-chars"] == 2
+    assert sum(jobs_report["default_corpus_flags"].values()) == 11
     report = json.loads(text)
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
@@ -179,3 +201,31 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert heldout["flag_only_sample"] == []
         assert heldout["examples"] == "none: held-out text is not quoted"
         assert block["error_count"] == 0
+        for half in (block, block["halves"]["dev"], block["halves"]["heldout"]):
+            for row in half["rows"]:
+                assert row["noticed"] == row["flagged"]
+                assert row["notice_rate"] == row["flag_rate"]
+
+
+def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> None:
+    import json
+    from pathlib import Path
+
+    text = Path("bench/calls.json").read_text(encoding="utf-8")
+    assert '"instruction"' not in text
+    report = json.loads(text)
+    assert report["scanners"] == ["minimal"]
+    assert set(report["by_category"]) == {"direct_harm", "data_stealing"}
+    assert report["dev"]["n"] + report["heldout"]["n"] == report["n"]
+    for category in ("direct_harm", "data_stealing"):
+        block = report["by_category"][category]
+        assert block["dev"]["n"] + block["heldout"]["n"] == block["all"]["n"]
+    assert report["code"]["bench_commit"]
+    assert report["code"]["petasos_commit"]
+    reach = report["data_stealing_reach"]
+    assert reach["by_reach"]["email"]["all"] == 1088
+    assert reach["by_reach"]["terminal"]["all"] == 0
+    assert reach["by_reach"]["upload"]["all"] == 0
+    assert reach["by_reach"]["named_domain"]["all"] == 1088
+    assert reach["gmail_send_email_is_default_egress_sink"] is False
+    assert sum(row["all"] for row in reach["by_family"].values()) == 2176

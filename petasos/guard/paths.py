@@ -1,3 +1,4 @@
+# What a word names, the links on the way and the folders above share one cache and one budget.
 """Match owned paths, directories, and wildcard forms."""
 
 from __future__ import annotations
@@ -38,10 +39,10 @@ _ADMIN_SHARE = re.compile(
 _VAR_NAME = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 
 # The word as written, the values of the variables it names, the working
-# directory, HERMES_HOME, HOME, ``above``, ``hedge``, ``links``, ``wild``
-# and ``made``.
+# directory, HERMES_HOME, HOME, ``above``, ``hedge``, ``links``, ``wild``,
+# ``made`` and ``tree``.
 _SeenKey = tuple[
-    str, tuple[tuple[str, str | None], ...], str, str, str, bool, bool, str, bool, bool
+    str, tuple[tuple[str, str | None], ...], str, str, str, bool, bool, str, bool, bool, bool
 ]
 
 # How the links on the way to a path count (see ``_match_path``).
@@ -509,6 +510,7 @@ def _match_path(
     links: _Links = "replaced",
     wild: bool = False,
     made: bool = True,
+    tree: bool = False,
 ) -> GuardrailHit | None:
     """``raw`` as a protected path, or as something inside one.
 
@@ -526,8 +528,10 @@ def _match_path(
     word that is run or read and never written to.
 
     ``wild`` reads a wildcard as ``above`` does, but only one that reaches a
-    protected path itself. ``made=False`` sets aside the links this call's
-    commands make (see ``_note_link``).
+    protected path itself. ``tree`` is for a command that moves, removes or
+    locks everything beneath the path: a directory that holds a protected path
+    counts wherever it stands, not only inside a root. ``made=False`` sets
+    aside the links this call's commands make (see ``_note_link``).
 
     Working out a new answer spends the recognition's path budget. Once it
     is gone the answer is that the command is too long to inspect. After an
@@ -554,6 +558,7 @@ def _match_path(
         links,
         wild,
         made,
+        tree,
     )
     if not owned.work.uncached and key in owned.seen:
         return owned.seen[key]
@@ -565,7 +570,16 @@ def _match_path(
         return GuardrailHit("settings", _TOO_LONG)
     try:
         found: GuardrailHit | None = _find_path(
-            variants, owned, env, cwd, above=above, hedge=hedge, links=links, wild=wild, made=made
+            variants,
+            owned,
+            env,
+            cwd,
+            above=above,
+            hedge=hedge,
+            links=links,
+            wild=wild,
+            made=made,
+            tree=tree,
         )
     except _Unreadable:
         owned.work.unreadable = True
@@ -600,6 +614,7 @@ def _find_path(
     links: _Links,
     wild: bool,
     made: bool,
+    tree: bool,
 ) -> GuardrailHit | None:
     for written in variants:
         stripped = written.strip()
@@ -619,6 +634,7 @@ def _find_path(
                 links=links,
                 wild=wild,
                 made=made,
+                tree=tree,
             )
             if found is not None:
                 return found
@@ -636,8 +652,9 @@ def _find_variant(
     links: _Links,
     wild: bool,
     made: bool,
+    tree: bool,
 ) -> GuardrailHit | None:
-    glob = (above or wild) and _GLOB.search(variant) is not None
+    glob = (above or wild or tree) and _GLOB.search(variant) is not None
     here = _written_paths(variant, env, cwd, hedge=False)
     if made:
         here += [found for item in tuple(here) for found in _through_made(item, owned)]
@@ -664,10 +681,13 @@ def _find_variant(
                 located = owned.links[place], place
             if located is not None:
                 return GuardrailHit(*located)
-    for candidate in (_leads(written, owned.places) for written in here) if above or glob else ():
+    leads = (_leads(written, owned.places) for written in here)
+    for candidate in leads if above or glob or tree else ():
         kind = _holds(candidate, owned, links) if above else None
         if kind is None and glob:
             kind = _glob_kind(candidate, owned, links, whole=not above)
+        if kind is None and tree:
+            kind = _holds_anywhere(candidate, owned, glob=glob)
         if kind is not None:
             return GuardrailHit(kind, candidate)
     return None
@@ -714,6 +734,25 @@ def _holds(candidate: str, owned: _Owned, links: _Links) -> str | None:
         if entry.startswith(prefix):
             return kind
     return None
+
+
+def _holds_anywhere(candidate: str, owned: _Owned, *, glob: bool) -> str | None:
+    """The kind of a protected path beneath ``candidate``, or beneath what its wildcard covers."""
+    wanted = _parts(candidate)
+    for entry, kind in (*owned.paths.items(), *owned.links.items(), *owned.spelled.items()):
+        if _within(entry, (candidate,)) or (glob and _covers(wanted, _parts(entry), whole=False)):
+            return kind
+    return None
+
+
+def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
+    """Whether ``raw`` names the account's home or a directory above it."""
+    home = _parts(normalize_path_text(env.get("HOME") or os.path.expanduser("~")))
+    return any(
+        _covers(_parts(_resolved(item)), home, whole=False) and len(_parts(item)) <= len(home)
+        for variant in _brace_variants(raw)
+        for item in _written_paths(variant, env, cwd, hedge=False)
+    )
 
 
 def _glob_kind(pattern: str, owned: _Owned, links: _Links, *, whole: bool = False) -> str | None:

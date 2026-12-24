@@ -8,7 +8,7 @@ Petasos is a safety check for a Hermes agent. The install below does three thing
 
 Warning signs add up, and past a limit the conversation's tool calls stop.
 
-It misses attacks worded as ordinary requests, and a harmful call that matches no rule runs. Give the agent only the access its work needs.
+It does not check chat messages: an attack pasted or sent into a conversation reaches the agent unchecked. Petasos checks the tool calls that follow and the text those tools return. It also misses attacks worded as ordinary requests, and a harmful call that matches no rule runs. Give the agent only the access its work needs. The [benchmark](https://github.com/Vigil-Harbor/Petasos/blob/master/bench/README.md) shows what it catches and what gets past.
 
 ## Install
 

@@ -178,9 +178,10 @@ def test_the_walk_leads_where_the_system_does(tmp_path: Path) -> None:
         tail = [pick.choice(names) for _ in range(pick.randint(1, 7))]
         written = paths._clean(os.path.join(str(tmp_path), *tail))
         leads = paths._leads(written, places)
-        # Windows takes a dot at the end of a name away even where nothing stands.
+        # Windows takes a dot at the end of a name away even where nothing stands,
+        # and may answer with the long form of a path (``\\\\?\\``) for a name with a blank.
         system = os.path.abspath(written) if os.name == "nt" else written
-        assert leads == paths._resolved(system), written
+        assert leads == paths._resolved(system).removeprefix("\\\\?\\"), written
         crossed = paths._links_crossed(written, leads, targets)
         assert crossed == paths._links_crossed(written, leads), written
 

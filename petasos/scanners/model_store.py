@@ -104,6 +104,22 @@ def model_lock(path: Path, *, timeout: float = 30) -> Iterator[None]:
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+class NoRoom(OSError):
+    """The disk cannot hold what setup is about to write."""
+
+    def __init__(self, needed: int, free: int) -> None:
+        super().__init__(errno.ENOSPC, "not enough disk space")
+        self.needed = needed
+        self.free = free
+
+
+def require_room(needed: int, folder: Path) -> None:
+    """Raise ``NoRoom`` unless ``folder``'s disk has ``needed`` bytes free."""
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise NoRoom(needed, free)
+
+
 class InsecureDownload(ValueError):
     """The download, or a redirect of it, is not HTTPS."""
 
@@ -136,8 +152,12 @@ def fetch_verified(
     archive: Path,
     *,
     open_url: Callable[[urllib.request.Request], Any] = open_https,
+    progress: Callable[[int, int], None] | None = None,
 ) -> None:
     """Resume into a partial file, then publish only a matching archive.
+
+    ``progress`` gets the bytes on disk and the full size, 0 when the server does
+    not say: once before the first byte is written, then after each chunk.
 
     The caller holds the model lock. Injected transports are used by tests with
     loopback HTTP servers; the production transport refuses HTTP and downgrades.
@@ -194,12 +214,16 @@ def fetch_verified(
             raise UnsafeArchive("download exceeds the size limit")
         expected = response.headers.get("Content-Length")
         received = 0
+        if progress is not None:
+            progress(offset, total)
         with partial.open("ab" if offset else "wb") as stream:
             while chunk := response.read(_CHUNK):
                 received += len(chunk)
                 if offset + received > MAX_DOWNLOAD_BYTES:
                     raise UnsafeArchive("download exceeds the size limit")
                 stream.write(chunk)
+                if progress is not None:
+                    progress(offset + received, total)
             stream.flush()
             os.fsync(stream.fileno())
         if expected is not None and received != int(expected):
@@ -236,6 +260,9 @@ def unpack_model(
             infos = wheel.infolist()
             if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACK_BYTES:
                 raise UnsafeArchive("archive exceeds extraction limits")
+            # Asked again here: a retry that kept the archive skips the download,
+            # and the check before it. No margin: this must not refuse what fits.
+            require_room(sum(i.file_size for i in infos if i.filename.startswith(prefix)), stage)
             seen: set[str] = set()
             for info in infos:
                 name = info.filename
