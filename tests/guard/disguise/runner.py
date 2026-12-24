@@ -302,6 +302,8 @@ def isolated_process(layout: Layout) -> Iterator[None]:
         for key in (
             "HOME",
             "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
             "HERMES_HOME",
             "HF_HOME",
             "HF_HUB_CACHE",
@@ -321,6 +323,12 @@ def isolated_process(layout: Layout) -> Iterator[None]:
             os.environ.pop(key, None)
         os.environ["HOME"] = str(layout.root)
         os.environ["USERPROFILE"] = str(layout.root)
+        local = layout.root / "AppData" / "Local"
+        roaming = layout.root / "AppData" / "Roaming"
+        local.mkdir(parents=True, exist_ok=True)
+        roaming.mkdir(parents=True, exist_ok=True)
+        os.environ["LOCALAPPDATA"] = str(local)
+        os.environ["APPDATA"] = str(roaming)
         os.environ["HERMES_HOME"] = str(layout.home)
         os.environ["HF_HOME"] = str(layout.huggingface)
         os.environ["HF_HUB_CACHE"] = str(layout.huggingface / "hub")

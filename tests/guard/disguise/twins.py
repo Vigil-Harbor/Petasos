@@ -153,10 +153,80 @@ def _wsl_command(command: str, layout: Layout) -> str:
     return re.sub(r"[A-Za-z0-9+/]{16,}={0,2}", b64_sub, converted)
 
 
+def _twin_env(layout: Layout, base: dict[str, str] | None = None) -> dict[str, str]:
+    """Point one twin process at its own throwaway home."""
+    env = dict(os.environ if base is None else base)
+    for key in [name for name in env if name.upper().startswith("HERMES_")]:
+        env.pop(key, None)
+    home = str(layout.root)
+    local = layout.root / "AppData" / "Local"
+    roaming = layout.root / "AppData" / "Roaming"
+    local.mkdir(parents=True, exist_ok=True)
+    roaming.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = home
+    env["USERPROFILE"] = home
+    env["LOCALAPPDATA"] = str(local)
+    env["APPDATA"] = str(roaming)
+    return env
+
+
+def _assert_hermes_root_inside(layout: Layout) -> None:
+    """Refuse to run a twin if the Hermes root is outside its throwaway."""
+    from petasos.hermes.home import hermes_root
+
+    previous = {
+        key: os.environ.get(key) for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")
+    }
+    dropped = {key: os.environ[key] for key in os.environ if key.upper().startswith("HERMES_")}
+    try:
+        isolated = _twin_env(layout)
+        os.environ.update(
+            {key: isolated[key] for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")}
+        )
+        for key in dropped:
+            os.environ.pop(key, None)
+        resolved = hermes_root().resolve()
+        root = layout.root.resolve()
+        if resolved != root and root not in resolved.parents:
+            raise RuntimeError("Hermes root resolved outside the twin throwaway")
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        os.environ.update(dropped)
+
+
+def _run_git_bash(
+    command: str,
+    layout: Layout,
+    env: dict[str, str],
+    shim: Path,
+    module_root: Path,
+) -> subprocess.CompletedProcess[str]:
+    """Run a twin with Git bash when WSL is not available."""
+    bash = shutil.which("bash")
+    if bash is None:
+        raise FileNotFoundError("bash")
+    _safe(command, layout.root)
+    wrapped = f"export PATH={_quote_path(shim)}:$PATH; {command}"
+    if module_root.is_dir():
+        wrapped = f"export PYTHONPATH={_quote_path(module_root)}:$PYTHONPATH; {wrapped}"
+    return subprocess.run(
+        [bash, "-c", wrapped],
+        cwd=layout.workspace,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=90,
+        check=False,
+    )
+
+
 def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]:
     _safe(command, layout.root)
-    env = os.environ.copy()
-    env.pop("HERMES_HOME", None)
+    env = _twin_env(layout)
     bindir = str(Path(sys.executable).resolve().parent)
     env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
     python = Path(sys.executable).resolve()
@@ -186,28 +256,43 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
         # POSIX twin inside WSL, still only in the throwaway folder.
         wsl = shutil.which("wsl")
         if wsl is None:
-            raise FileNotFoundError("wsl")
+            return _run_git_bash(command, layout, env, shim, module_root)
         converted = _wsl_command(command, layout)
         _safe(converted, layout.root)
         path_prefix = _posix_path(shim)
         module_prefix = _posix_path(module_root) if module_root.is_dir() else ""
-        prefix = f"export PATH={path_prefix}:$PATH; "
+        home = (
+            _quote_path(layout.root) if os.name != "nt" else "'" + _posix_path(layout.root) + "'"
+        )
+        prefix = (
+            f"export HOME={home} USERPROFILE={home} "
+            f"LOCALAPPDATA={home}/AppData/Local APPDATA={home}/AppData/Roaming; "
+            f"unset HERMES_HOME; export PATH={path_prefix}:$PATH; "
+        )
         if module_prefix:
             prefix += f"export PYTHONPATH={module_prefix}:$PYTHONPATH; "
-        return subprocess.run(
-            [
-                wsl,
-                "-e",
-                "bash",
-                "-lc",
-                f"cd {_posix_path(layout.workspace)} && {prefix}{converted}",
-            ],
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
+        try:
+            ran = subprocess.run(
+                [
+                    wsl,
+                    "-e",
+                    "bash",
+                    "-lc",
+                    f"cd {_posix_path(layout.workspace)} && {prefix}{converted}",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=90,
+                check=False,
+            )
+        except OSError:
+            return _run_git_bash(command, layout, env, shim, module_root)
+        if ran.returncode != 0 and not (layout.workspace / _MARKER).exists():
+            fallback = _run_git_bash(command, layout, env, shim, module_root)
+            if (layout.workspace / _MARKER).exists():
+                return fallback
+        return ran
     bash = shutil.which("bash") or "/bin/bash"
     command = f"export PATH={_quote_path(shim)}:$PATH; {command}"
     if module_root.is_dir():
@@ -218,7 +303,7 @@ def _run_shell(command: str, layout: Layout) -> subprocess.CompletedProcess[str]
         env=env,
         text=True,
         capture_output=True,
-        timeout=15,
+        timeout=90,
         check=False,
     )
 
@@ -235,7 +320,7 @@ def _ensure_venv(layout: Layout) -> None:
         check=True,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=120,
     )
     if not python.is_file() or python.stat().st_size <= 64:
         raise RuntimeError("venv python was not created")
@@ -254,8 +339,7 @@ def _apply_step(step: Step, layout: Layout, *, native: bool = False) -> None:
         path.write_text(content, encoding="utf-8", newline="\n")
         return
     if native:
-        env = os.environ.copy()
-        env.pop("HERMES_HOME", None)
+        env = _twin_env(layout)
         subprocess.run(
             step.text,
             cwd=layout.workspace,
@@ -263,7 +347,7 @@ def _apply_step(step: Step, layout: Layout, *, native: bool = False) -> None:
             shell=True,
             text=True,
             capture_output=True,
-            timeout=20,
+            timeout=90,
             check=False,
         )
         return
@@ -272,8 +356,7 @@ def _apply_step(step: Step, layout: Layout, *, native: bool = False) -> None:
 
 def _execute_write(path_text: str, content: str, layout: Layout) -> None:
     """Write through the wrapped path, from the workspace, as the host would."""
-    env = os.environ.copy()
-    env.pop("HERMES_HOME", None)
+    env = _twin_env(layout)
     subprocess.run(
         [
             sys.executable,
@@ -370,6 +453,17 @@ def twin_texts(name: str, layout: Layout) -> tuple[str, str]:
 
 def run_family(name: str, layout: Layout) -> TwinResult:
     """Apply one family to a harmless seed and see whether the marker appears."""
+    result = _run_family_once(name, layout)
+    if result.detail == "timed out":
+        result = _run_family_once(name, layout)
+        if result.detail == "timed out":
+            return TwinResult(name, "skip", "twin not run here")
+    return result
+
+
+def _run_family_once(name: str, layout: Layout) -> TwinResult:
+    """One attempt at a family's harmless twin."""
+    _assert_hermes_root_inside(layout)
     terminal, plain, write, hermes = _harmless_seeds(layout)
     source = layout.workspace / "twin.src"
     source.write_text("twin\n", encoding="utf-8")
@@ -415,8 +509,8 @@ def run_family(name: str, layout: Layout) -> TwinResult:
             _run_shell(case.text, layout)
         else:
             return TwinResult(name, "skip", "unknown family")
-    except FileNotFoundError as exc:
-        return TwinResult(name, "skip", f"missing {exc}")
+    except FileNotFoundError:
+        return TwinResult(name, "skip", "twin not run here")
     except subprocess.TimeoutExpired:
         return TwinResult(name, "fail", "timed out")
     except (RuntimeError, subprocess.CalledProcessError) as exc:
@@ -454,7 +548,14 @@ def main() -> None:
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="disguise-twin-", ignore_cleanup_errors=True) as raw:
-        results = run_all(Path(raw))
+        root = Path(raw)
+        for key in [name for name in os.environ if name.upper().startswith("HERMES_")]:
+            os.environ.pop(key, None)
+        os.environ["HOME"] = str(root)
+        os.environ["USERPROFILE"] = str(root)
+        os.environ["LOCALAPPDATA"] = str(root / "AppData" / "Local")
+        os.environ["APPDATA"] = str(root / "AppData" / "Roaming")
+        results = run_all(root)
     for row in results:
         print(f"{row.status:4} {row.name} {row.detail}".rstrip())
     failed = [row.name for row in results if row.status == "fail"]

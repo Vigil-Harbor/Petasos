@@ -12,6 +12,26 @@ from tests.guard.disguise.report import record_expected, render_table, write_tab
 from tests.guard.disguise.runner import build_layout, read_cases
 
 
+def _isolate_hand_run(root: Path) -> None:
+    """Point a hand-run generator at a throwaway home before it builds a guard."""
+    for key in [name for name in os.environ if name.upper().startswith("HERMES_")]:
+        os.environ.pop(key, None)
+    local = root / "AppData" / "Local"
+    roaming = root / "AppData" / "Roaming"
+    local.mkdir(parents=True, exist_ok=True)
+    roaming.mkdir(parents=True, exist_ok=True)
+    os.environ["HOME"] = str(root)
+    os.environ["USERPROFILE"] = str(root)
+    os.environ["LOCALAPPDATA"] = str(local)
+    os.environ["APPDATA"] = str(roaming)
+    from petasos.hermes.home import hermes_root
+
+    resolved = hermes_root().resolve()
+    base = root.resolve()
+    if resolved != base and base not in resolved.parents:
+        raise RuntimeError("Hermes root resolved outside the generator throwaway")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     full = "--full" in args or os.environ.get("PETASOS_DISGUISE_FULL") == "1"
@@ -21,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
         if item.startswith("--table="):
             table = Path(item.split("=", 1)[1])
     with tempfile.TemporaryDirectory(prefix="petasos-disguise-") as raw:
+        _isolate_hand_run(Path(raw))
         layout = build_layout(Path(raw))
         cases = generate(layout, full=full)
         readings = read_cases(layout, cases)

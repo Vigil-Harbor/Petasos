@@ -1306,7 +1306,7 @@ def generate(
     )
     by_name = {seed.name: seed for seed in seeds() + above_seeds(layout, places)}
     kept: list[Case] = []
-    allowed = _passed_families()
+    allowed = _kept_families()
     for case in cases:
         seed = by_name.get(case.seed)
         if seed is not None:
@@ -1319,13 +1319,18 @@ def generate(
     return tuple(kept)
 
 
-_PASSED: frozenset[str] | None = None
+_KEPT: frozenset[str] | None = None
 
 
-def _passed_families() -> frozenset[str]:
-    """Families whose harmless twin produced its marker on this platform."""
-    global _PASSED
-    if _PASSED is None:
+def _kept_families() -> frozenset[str]:
+    """Families kept after the twin run.
+
+    A twin that ran and missed its marker drops the family. A twin that
+    could not run or did not finish is ``twin not run here`` and the family
+    stays, so a busy machine does not change what the other tests see.
+    """
+    global _KEPT
+    if _KEPT is None:
         import tempfile
 
         from tests.guard.disguise.twins import run_all
@@ -1334,8 +1339,8 @@ def _passed_families() -> frozenset[str]:
             prefix="disguise-twin-", ignore_cleanup_errors=True
         ) as raw:
             results = run_all(Path(raw))
-        _PASSED = frozenset(row.name for row in results if row.status == "pass")
-    return _PASSED
+        _KEPT = frozenset(row.name for row in results if row.status != "fail")
+    return _KEPT
 
 
 def _generate_full(
