@@ -61,12 +61,22 @@ def _enabled(home: Path) -> None:
 def test_no_committed_environment_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A home with no environment record says so, and does not claim a failure."""
-    _enabled(tmp_path)
+    """With Hermes in this Python, a home with no environment is not a failure.
+
+    From another Python nothing shows that Petasos runs, so doctor does not say so.
+    """
+    healthy_home(tmp_path, monkeypatch)
     report = examine(tmp_path, home_reason="test")
     check = next(item for item in report.checks if item.id == "hermes_environment")
     assert check.status == "info"
     assert "has not committed an environment" in check.summary
+
+    monkeypatch.undo()
+    elsewhere = examine(tmp_path, home_reason="test")
+    check = next(item for item in elsewhere.checks if item.id == "hermes_environment")
+    assert check.status == "fail" and "may not be checking tool calls" in check.summary
+    assert elsewhere.verdict == "not_protected"
+    assert check.next_step.endswith("hermes plugins enable petasos")
 
 
 def test_a_profile_reads_the_environment_its_root_recorded(tmp_path: Path) -> None:

@@ -6,15 +6,23 @@ The program is parsed, never run. Only text written as literals is read.
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 import string
+import subprocess
 from typing import TYPE_CHECKING
 
 from petasos.limits import MAX_PARAM_TEXT_LEN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
+
+
+class _Listed(str):
+    """A command given as a list of words, which starts a program and no shell."""
+
+    __slots__ = ()
 
 
 _SUBPROCESS_CALLS = frozenset(
@@ -405,7 +413,8 @@ class _CommandLiterals:
             if word is None or self.keep(word) is None:
                 return None
             words.append(word)
-        return self.keep(shlex.join(words))
+        joined = self.keep(shlex.join(words))
+        return joined if joined is None else _Listed(joined)
 
     def command(self, node: ast.expr) -> str | None:
         node = self.resolve(node)
@@ -430,7 +439,15 @@ def _process_commands(
         command = _named_command(name, call, literals)
         if command is not None:
             found[command] = None
+            if os.name == "nt" and isinstance(command, _Listed) and _through_shell(call):
+                found[subprocess.list2cmdline(shlex.split(command))] = None
     return list(found)
+
+
+def _through_shell(call: ast.Call) -> bool:
+    """Whether ``shell=`` may be true. Windows then hands even a list to cmd, as one line."""
+    given = [item.value for item in call.keywords if item.arg in {"shell", None}]
+    return any(not isinstance(value, ast.Constant) or bool(value.value) for value in given)
 
 
 def _named_command(name: str, call: ast.Call, literals: _CommandLiterals) -> str | None:

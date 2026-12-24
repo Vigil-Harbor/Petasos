@@ -136,9 +136,13 @@ def test_a_yes_to_sending_hermes_own_file_is_no_yes_to_changing_it(tmp_path: Pat
         enforcer.close()
 
 
-def test_a_call_that_changes_a_file_and_sends_one_asks_about_both(tmp_path: Path) -> None:
-    secret = tmp_path / "hermes" / ".env"
-    config = tmp_path / "hermes" / "config.yaml"
+@pytest.mark.parametrize("deep", ["", "a-long-folder-name/" * 12], ids=["short", "deep"])
+def test_a_call_that_changes_a_file_and_sends_one_asks_about_both(
+    tmp_path: Path, deep: str
+) -> None:
+    """Both files are named, however deep their folder is."""
+    secret = tmp_path / deep / "hermes" / ".env"
+    config = tmp_path / deep / "hermes" / "config.yaml"
     enforcer = _enforcer(tmp_path, own=frozenset({str(secret), str(config)}))
     enforcer.start()
     assert enforcer.settle(10)

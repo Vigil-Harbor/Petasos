@@ -51,6 +51,8 @@ _HEREDOC_OPEN = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2""")
 _SHELLS = frozenset({"ash", "bash", "dash", "ksh", "sh", "zsh"})
 # ``find`` starts the words after one of these as a command.
 _FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+# What stands before the folders ``find`` starts in. ``-f`` names one on macOS.
+_FIND_OPTION = re.compile(r"-(?:[EHLPXdfsx]+|O.*|-)$")
 
 
 class _HereString(str):
@@ -402,6 +404,20 @@ def _parse(
         finish_word()
     finish_command()
     return commands
+
+
+def _find_starts(argv: tuple[str, ...]) -> list[str]:
+    """The folders ``find`` starts in, which stand before its expression."""
+    starts: list[str] = []
+    words = iter(argv[1:])
+    for word in words:
+        if word == "-D":
+            next(words, None)
+        elif not _FIND_OPTION.match(word):
+            if word.startswith(("-", "(", "!")):
+                break
+            starts.append(word)
+    return starts or ["."]
 
 
 def _quoted_substitutions(text: str) -> list[str]:

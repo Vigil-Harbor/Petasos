@@ -16,7 +16,7 @@ from petasos.config.schema import ConfigError
 from petasos.hermes import semgrep_host
 from petasos.hermes.dashboard.catalog import stored_document
 from petasos.hermes.dependencies import set_extra
-from petasos.hermes.doctor_support import use_home
+from petasos.hermes.doctor_support import install_command, use_home
 from petasos.hermes.environment import republish
 from petasos.hermes.file_write import atomic_write
 from petasos.hermes.host import load_module
@@ -75,7 +75,7 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         return (
             "The Petasos plugin is not installed for this profile, so there is no "
             "dependency list to change.\n"
-            f"Next: {command('hermes install', home=home)}\n",
+            f"Next: {install_command(home)}\n",
             2,
         )
     typed = before_packages(home, spec) if present else None
@@ -113,7 +113,7 @@ def _change(
 ) -> tuple[str, int]:
     try:
         before = project.read_bytes()
-        edit = set_extra(project, extra, label=spec.label, present=present, home=home)
+        edit = set_extra(project, extra, label=spec.label, present=present)
     except OSError as exc:
         return f"The plugin's dependency list could not be read ({exc}).\n", 2
     except ValueError as exc:
