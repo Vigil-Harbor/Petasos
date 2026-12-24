@@ -8,6 +8,10 @@ Control where inference runs: Petasos does not intercept model requests. A remot
 
 Configure `egress.sink_tools` with the actual tool names that send data out. Use full Hermes MCP wire names when applicable; Petasos's deterministic canonicalization is not Hermes's fuzzy tool resolution. Review `egress.taint_namespaces` for source tools whose returned text should be remembered and blocked on a later relay. The [settings reference](../reference/settings.md) describes the fields and their limits.
 
+A key, token or password follows the same list. A call to a listed tool is blocked when a check finds what looks like one. In every other call it is recorded in Activity as `noticed_in_call` and the call runs. That includes a command in the terminal, and an address given to `browser_navigate`, `web_extract` or `web_search`. Add such a tool to the list to have its calls blocked too. A tool on the list that only reads is stopped for what a check finds, but it still runs while a check is unavailable.
+
+Matches weaker than `rules.confidence_floor` are dropped before this decision. The Coding job sets it to 0.6, so a key or personal details that a check reports with less confidence than that can leave.
+
 The taint fence matches normalized substrings, not general data flow. Paraphrases, summaries and re-encoding can evade it. Personal-information detection also does not recognize every balance, merchant or amount as sensitive. Use both as additional controls, alongside restricted destinations and appropriate inference placement.
 
 ## Operate the profile

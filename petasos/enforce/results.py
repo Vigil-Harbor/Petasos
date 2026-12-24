@@ -25,6 +25,7 @@ from petasos.enforce.decisions import (
 from petasos.guard.tools import NON_INGESTING_TOOLS
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
@@ -241,7 +242,8 @@ def transform(
         # An optional failure is recorded even when a finding already supplies
         # the more useful warning. Preserve that finding's existing annotation.
         if cause != "scanner_error" or not any(
-            blocks(item.severity) and item.finding_type != "pii" for item in findings
+            blocks(item.severity) and item.finding_type != "pii" and not is_credential(item)
+            for item in findings
         ):
             return annotate_ingestion(
                 call.tool,
