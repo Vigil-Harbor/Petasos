@@ -85,6 +85,7 @@ def test_a_folder_the_shell_works_out_is_unknown(tmp_path: Path, folder: str) ->
     ],
 )
 def test_every_way_into_an_unknown_folder(tmp_path: Path, command: str) -> None:
+    """``Set-Location @`` is a control: it spells the home, so that folder is known."""
     home = (tmp_path / ".hermes").as_posix()
     assert _hit(tmp_path, command=command.replace("@", home)) is not None
 
@@ -100,6 +101,7 @@ def test_every_way_into_an_unknown_folder(tmp_path: Path, command: str) -> None:
     ],
 )
 def test_a_folder_the_text_names_is_known(tmp_path: Path, command: str) -> None:
+    """Controls: these are quiet with and without the reading of unknown folders."""
     assert _hit(tmp_path, command=command) is None
 
 

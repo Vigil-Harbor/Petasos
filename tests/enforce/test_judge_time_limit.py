@@ -145,10 +145,11 @@ def test_a_guardrail_change_waits_no_longer_for_the_host(
     assert len(judge.asked) == 1
 
 
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
 def test_a_host_that_never_says_where_the_call_starts_holds_no_call_up(
-    build: Callable[..., tuple[Enforcer, _Sink]],
+    build: Callable[..., tuple[Enforcer, _Sink]], fail_mode: str
 ) -> None:
-    enforcer, _sink = build("degraded")
+    enforcer, _sink = build(fail_mode)
     let_go = threading.Event()
     asked: list[str] = []
 
@@ -159,7 +160,7 @@ def test_a_host_that_never_says_where_the_call_starts_holds_no_call_up(
 
     _CONVERSATION.set("here")
     begun = time.monotonic()
-    call = ToolCall("terminal", {"command": "ls"}, session="s", folder=nowhere)
+    call = ToolCall("terminal", {"command": "rm -rf plugins"}, session="s", folder=nowhere)
     try:
         assert isinstance(enforcer.tool_call(call), Block)
         assert time.monotonic() - begun < _LIMIT + 10
