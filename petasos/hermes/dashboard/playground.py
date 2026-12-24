@@ -72,6 +72,8 @@ MAX_CHARS = 20_000
 # How long one call waits for the scanners to load. The load goes on after it,
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
+# How long a trial may take beyond the limit a live check has. That limit normally
+# ends a slow check first, so the trial gets the answer a live call would.
 SCAN_BUDGET_S = 2.0
 _KEEP_EACH = 2
 _SESSION = "petasos-playground"
@@ -167,7 +169,7 @@ async def try_input(
     redactor: _Redactor | None = None,
     protected_paths: Callable[[], Iterable[str]] | None = None,
     guardrail_surface: Callable[[], GuardrailSurface] | None = None,
-    time_budget: float = SCAN_BUDGET_S,
+    time_budget: float | None = None,
     max_chars: int = MAX_CHARS,
     trials: TrialScanners | None = None,
 ) -> dict[str, Any]:
@@ -179,6 +181,7 @@ async def try_input(
     download. ``protected_paths`` defaults to an empty set. A tool trial's
     guardrail surface defaults to the plugin's surface for the resolved
     Hermes home; pass ``guardrail_surface`` to read a chosen home instead.
+    ``time_budget`` defaults to a little more than the live limit for one check.
     ``trials`` keeps loaded scanners for the next call; without it none are kept.
     """
     document = combine(stored, candidate or {})
@@ -378,7 +381,7 @@ async def _try(
     redactor: _Redactor | None,
     protected_paths: Callable[[], Iterable[str]] | None,
     guardrail_surface: Callable[[], GuardrailSurface] | None,
-    time_budget: float,
+    time_budget: float | None,
     max_chars: int,
     trials: TrialScanners,
 ) -> dict[str, Any]:
@@ -416,6 +419,11 @@ async def _try(
         logger.info("playground scanners still starting after %ss", START_WAIT_S)
         return _not_started(resolved, redactor)
 
+    if time_budget is None:
+        budget = resolved.config.scanners.timeout_seconds + SCAN_BUDGET_S
+    else:
+        budget = time_budget
+
     async def answer(scanners: tuple[Any, ...]) -> dict[str, Any]:
         if text is not None:
             return await _text(
@@ -425,7 +433,7 @@ async def _try(
                 text,
                 direction,
                 redactor,
-                time_budget,
+                budget,
             )
         return await _tool(
             resolved,
@@ -436,7 +444,7 @@ async def _try(
             redactor,
             paths,
             guardrail_surface,
-            time_budget,
+            budget,
         )
 
     body = await answer(composition.scanners)
@@ -541,12 +549,12 @@ async def _text(
         message,
         findings,
         text,
-        _scanner_rows(statuses, timed_out, result),
+        _scanner_rows(statuses, timed_out, result, resolved.config.scanners.timeout_seconds),
         timed_out,
         redactor,
         subject="text_out" if way == "outbound" else "text_in",
     )
-    body["checks_incomplete"] = _errored(result)
+    body["checks_incomplete"] = _errored(result) or bool(_failed(result))
     body["turned_off"] = await _turned_off(resolved, text, way or resolved.config.direction)
     body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))
     if decision == "allow" and body["anonymization"]["code"] == "hidden":
@@ -705,11 +713,15 @@ async def _tool(
         message,
         findings,
         rendered,
-        _scanner_rows(statuses, timed_out, pipeline.result),
+        _scanner_rows(
+            statuses, timed_out, pipeline.result, resolved.config.scanners.timeout_seconds
+        ),
         timed_out,
         redactor,
     )
-    body["checks_incomplete"] = timed_out or _errored(pipeline.result)
+    body["checks_incomplete"] = (
+        timed_out or _errored(pipeline.result) or bool(_failed(pipeline.result))
+    )
     body["turned_off"] = await _turned_off(
         resolved, render_param_text(dict(arguments)).text, PARAM_SCAN_DIRECTION
     )
@@ -941,10 +953,16 @@ def _errored(result: PipelineResult | None) -> bool:
     return result is not None and any(error != "CancelledError" for error in result.errors)
 
 
+def _failed(result: PipelineResult | None) -> tuple[ScanResult, ...]:
+    """The checks that took part and gave no answer: each hit its own limit or an error."""
+    return () if result is None else tuple(item for item in result.scanner_results if item.error)
+
+
 def _scanner_rows(
     statuses: tuple[ScannerStatus, ...],
     timed_out: bool,
     result: PipelineResult | None,
+    limit: float,
 ) -> list[dict[str, Any]]:
     """Which checks took part in this run.
 
@@ -956,6 +974,7 @@ def _scanner_rows(
         if result is not None and not timed_out
         else set()
     )
+    failed = {item.scanner_name: item.error for item in _failed(result)}
     basic_ran = "minimal" in completed
     errored = _errored(result)
     no_scan = "This run has no completed result for this check."
@@ -975,6 +994,13 @@ def _scanner_rows(
         reason = _PLAIN_REASON.get(status.state, status.reason)
         if status.state == "active" and timed_out:
             reason = _TIME_LIMIT
+        elif status.state == "active" and status.id in failed:
+            slow = str(failed[status.id]).startswith(_TIMEOUT_ERROR_PREFIX)
+            reason = (
+                f"Did not finish in the {_seconds(limit)} these settings allow a check."
+                if slow
+                else "This check reported an error and did not finish."
+            )
         elif status.state == "active" and not participated:
             reason = no_scan
         row: dict[str, Any] = {

@@ -3854,7 +3854,7 @@
   function matchWords(run) {
     var count = (run.findings || []).length;
     if (run.timed_out) return count ? plural(count, "match", "matches") + " before the check ran out of time; there may be more" : "no match before the check ran out of time";
-    if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; a check reported an error" : "no match from the checks that finished; a check reported an error";
+    if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; one did not finish" : "no match from the checks that finished; one did not finish";
     if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
     if (count) return plural(count, "match", "matches");
     if (unscanned(run)) return "not scanned under these settings";
@@ -4565,10 +4565,10 @@
         )
       );
     } else {
-      // A run that ran out of time, or in which a check reported an error, cannot prove an absence.
+      // A run that ran out of time, or in which a check did not finish, cannot prove an absence.
       var cut = Boolean(result.timed_out);
       var incomplete = cut || Boolean(result.checks_incomplete);
-      var why = cut ? "The check ran out of time" : "A check reported an error";
+      var why = cut ? "The check ran out of time" : "A check did not finish";
       var ruleSeen = focus
         ? (result.findings || []).some(function (finding) {
             return finding.rule === focus.rule;
