@@ -434,8 +434,20 @@ it got in.
     `hermes plugins enable` that names the plugin or everything,
     `hermes plugins install petasos --enable`,
     `hermes plugins auto-update on|off`, `hermes plugins pack install` and
-    the other settings commands), which is a change with or without one. A
-    help word after `--` is not counted.
+    the other settings commands), which is a change with or without one.
+
+    A word loosens a match only when the program certainly receives it. That
+    holds for a help flag, for a flag that makes `hermes update` read-only,
+    and for a name that shows `hermes plugins update` is about another
+    plugin. Reading stops at the first word that is not a plain name or a
+    long option: `--`, a `#`, an expansion (`${X# --check }`), the `\;` or
+    `{}` of `find -exec`, or a short option, which may belong to the program
+    that starts Hermes (`Start-Process ... -RedirectStandardOutput --check`).
+    So `hermes update --check` and `hermes update --yes --check` are quiet,
+    and `hermes update -- --check` and `hermes update -y --check` ask.
+
+    A command that `find` starts (`-exec`, `-execdir`, `-ok`, `-okdir`) is
+    judged like any other started command, by every rule.
 
     The recogniser does not parse shell comments, and text it cannot fully
     model never removes a match. A word that starts with `#` stays a word,

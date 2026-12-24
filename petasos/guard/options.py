@@ -1,13 +1,38 @@
-"""Read a declared program's options before its first verb."""
+"""Read a declared program's options, and which words it certainly receives."""
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from petasos.guard.shell_parse import _program
 
 if TYPE_CHECKING:
     from petasos.guard.surface import CommandProgram, GuardrailSurface
+
+# A long option, or a name, path, version or address, in characters no shell
+# and no program that starts another gives a meaning of its own. A blank is
+# in a word only where quotes put it.
+_PLAIN_ARGUMENT = re.compile(
+    r"--[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9._/~:@+-]*)?|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
+)
+
+
+def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tuple[str, ...]:
+    """The leading ``words`` that the program they follow certainly receives.
+
+    Only these may loosen a match: ask for help, make a command read-only,
+    or name a target other than the plugin. The first word that is neither
+    plain nor one of ``flags`` ends them. It may be ``--``, start a comment
+    or an expansion (``#``, ``${X#``), end the command another program was
+    given (``\\;``, ``{}``), or be that other program's own option
+    (``-RedirectStandardOutput``), and then what follows is not the
+    program's. Words past it still count toward a match.
+    """
+    for index, word in enumerate(words):
+        if word not in flags and _PLAIN_ARGUMENT.fullmatch(word) is None:
+            return words[:index]
+    return words
 
 
 def _readings(argv: tuple[str, ...], surface: GuardrailSurface) -> tuple[tuple[str, ...], ...]:
