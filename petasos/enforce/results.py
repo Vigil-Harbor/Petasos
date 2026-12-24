@@ -10,9 +10,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import hashlib
-import json
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
 from petasos.enforce.core import Core, Phase
@@ -30,6 +28,7 @@ from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
+from petasos.session.safe_json import _MOST_DOCUMENTS, _json_parts, _unescaped
 
 if TYPE_CHECKING:
     from petasos.enforce.types import ToolCall
@@ -41,86 +40,6 @@ _NON_INGESTING = frozenset(
     canon for canon in (canonicalize_tool_name(name) for name in NON_INGESTING_TOOLS) if canon
 )
 _DEFAULT_TIMEOUT = 10.0
-_SPACE = re.compile(r"\s*")
-# A line that can be JSON with an escape in it. The other lines cost no parse.
-_LINE = re.compile(r'(?<![^\r\n])[^\S\r\n]*[{\["][^\r\n]*')
-_JSON = json.JSONDecoder()
-# One escape, or a run of the ``\uXXXX`` kind, whose surrogates belong in pairs. An
-# escaped backslash is taken first, so the ``u0001`` after it stays plain text.
-_ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
-_WRITTEN_SHORT = {"n": " \n", "r": " \r", "t": " \t", "b": "\b", "f": "\f", "/": "/"}
-_STRING = re.compile(r'"(?:[^"\\]++|\\.)*+"', re.DOTALL)
-# A result that is JSON, a string in it that is JSON again, and one more inside that.
-_MOST_DOCUMENTS = 3
-
-
-def _unescape(escape: re.Match[str]) -> str:
-    code = escape.group(1)
-    if len(code) == 1:
-        return _WRITTEN_SHORT.get(code, escape.group(0))
-    text = str(json.loads(f'"{escape.group(0)}"')).encode("utf-8", "replace").decode()
-    return _quoted(text)
-
-
-def _quoted(text: str) -> str:
-    """``text`` with the two characters escaped that would end a string."""
-    return text.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _json_end(text: str) -> int:
-    """Where the JSON at the start of ``text`` ends: one document, or several."""
-    end = 0
-    while start := _SPACE.match(text, end):
-        try:
-            _, end = _JSON.raw_decode(text, start.end())
-        except (ValueError, RecursionError):
-            break
-    return end
-
-
-def _json_parts(text: str) -> list[tuple[int, int]]:
-    """Where ``text`` is JSON that holds an escape: at its start, and in later lines.
-
-    The JSON at the start may run over many lines. After it, each line is judged by
-    itself and counts when all of it is JSON, whatever the lines around it are.
-    """
-    end = _json_end(text)
-    parts = [(0, end)] if "\\" in text[:end] else []
-    for line in _LINE.finditer(text, end):
-        written = line.group()
-        if "\\" in written and not written[_json_end(written) :].strip():
-            parts.append(line.span())
-    return parts
-
-
-def _unescaped(text: str, parts: list[tuple[int, int]], most: int) -> tuple[str, bool]:
-    """``text`` with the escapes in ``parts``, which are JSON, made real.
-
-    A string that holds such parts itself is read the same way, ``most`` deep. The
-    second value says whether that reached every escape.
-    """
-    whole = True
-
-    def read(string: re.Match[str]) -> str:
-        nonlocal whole
-        written = string.group()
-        if "\\" not in written:
-            return written
-        held = str(json.loads(written)).encode("utf-8", "replace").decode()
-        if "\\" in held and (inside := _json_parts(held)):
-            if most > 1:
-                inner, reached = _unescaped(held, inside, most - 1)
-                whole = whole and reached
-                return f'"{_quoted(inner)}"'
-            whole = False
-        return _ESCAPE.sub(_unescape, written)
-
-    done: list[str] = []
-    last = 0
-    for start, end in parts:
-        done += text[last:start], _STRING.sub(read, text[start:end])
-        last = end
-    return "".join(done) + text[last:], whole
 
 
 def _with_line_breaks(result: str) -> tuple[str, bool]:
