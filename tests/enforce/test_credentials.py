@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -346,8 +347,9 @@ def test_a_broad_weight_pattern_does_not_make_a_key_a_risk(
 def test_a_key_does_not_take_away_the_risk_of_what_it_overlaps(
     make: Callable[..., Enforcer],
 ) -> None:
-    # Long encoded text, as in the body of a private key, counts under strict.
-    encoded = _VALUE.partition("-")[2] + "Ab3dEf6hIj9kLm2nOp5q" * 20
+    # Long encoded text counts under strict.
+    parcel = base64.b64encode(b"The parcel left on Monday. " * 15).decode()
+    encoded = _VALUE.partition("-")[2] + parcel
     scores = []
     for text in (encoded, f"madeup-{encoded}"):
         enforcer = make(level="strict")
