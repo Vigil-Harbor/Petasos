@@ -110,7 +110,9 @@ must be fresh and must come from a person:
   enforcer's own clock for `tools.self_change_minutes` (default 30, at most
   1440). While that grant is live, later guardrail changes in the same session
   are allowed without asking again. When the clock passes it, the next ask uses
-  a new generation. "Once" does not start a grant. If the answer is missed, the
+  a new generation. "Once" does not start a grant. When more than 10,000
+  conversations have an open ask, the one that asked longest ago is dropped, and
+  an answer to it starts no grant. If the answer is missed, the
   next ask is new and Hermes's memory of the old key does not apply.
 - **A person, not a policy.** If Hermes would grant the approval without
   asking anyone (approvals switched off, yolo, or a cron, single-query or
@@ -347,10 +349,9 @@ it got in.
   What a string match still does not catch:
 
   - Encoded commands (`base64 -d | sh`), text piped into a shell
-    (`echo '...' | sh`), aliases and shell functions, and command
-    substitution inside double quotes (`"$(...)"`). Nothing is decoded or
-    executed. `eval` of a plain string, `sh -c`, and a substitution written
-    outside quotes are read.
+    (`echo '...' | sh`), and aliases and shell functions. Nothing is decoded
+    or executed. `eval` of a plain string, `sh -c`, and a command
+    substitution, in double quotes or out of them, are read.
   - A shell variable that holds the program (`cmd=hermes; $cmd ...`), and
     arguments supplied when the command runs (`... | xargs hermes plugins
     disable`).
@@ -434,8 +435,29 @@ it got in.
     `hermes plugins enable` that names the plugin or everything,
     `hermes plugins install petasos --enable`,
     `hermes plugins auto-update on|off`, `hermes plugins pack install` and
-    the other settings commands), which is a change with or without one. A
-    help word after `--` is not counted.
+    the other settings commands), which is a change with or without one.
+
+    A word loosens a match only when the program certainly receives it. That
+    holds for a help flag, for a flag that makes `hermes update` read-only,
+    and for a name that shows `hermes plugins update` is about another
+    plugin. Reading stops at the first word that is not a plain name or a
+    long option: `--`, a `#`, an expansion (`${X# --check }`), the `\;` or
+    `{}` of `find -exec`, or a short option other than `-y` and `-f`, which
+    may belong to the program that starts Hermes
+    (`Start-Process ... -RedirectStandardOutput --check`). The value
+    of a long option or of `-p` is passed over whatever it holds, a variable
+    included. So `hermes update --check`,
+    `hermes update -y --check` and `hermes update --branch "$branch" --check`
+    are quiet, and `hermes update -- --check` asks.
+
+    A Hermes, Petasos or package command that `find` starts with `-exec` is
+    judged as it is on its own. A search or a print starts nothing, whatever
+    its words say: `grep`, `git grep`, `ag` and `ack`, on their own or after
+    `xargs` or `find -exec`.
+
+    Git Bash on Windows drops every carriage return from the text it runs,
+    so text that holds one is read twice: as written, and without them. The
+    second reading can only add a match.
 
     The recogniser does not parse shell comments, and text it cannot fully
     model never removes a match. A word that starts with `#` stays a word,
@@ -480,11 +502,11 @@ it got in.
     without asking.
   - A hard link from the environment into a package manager's cache, where
     an in-place edit of the cache's copy changes the environment's file.
-  - A symbolic link inside the environment that leads out of it, such as the
-    files `uv` installs in its `symlink` link mode or a package folder linked
-    in by hand. The guard compares a path by where it leads, so a write
-    through that link, or one made at its target, is not recognised. Only
-    the package folder itself, when it is linked out, has its target added.
+  - A write made directly at the target of a link that leads out of a
+    protected folder, such as an edit in `uv`'s cache when its `symlink` link
+    mode installed the environment. A write through the link, or one that
+    removes or replaces it, is recognised (see "Links" below). Only a package
+    folder that is itself linked out has its target added.
   - The environment of the interpreter Hermes started from, whose `.pth`
     files and `sitecustomize` run at interpreter start, before the plugin's
     environment is put on the path.
@@ -514,6 +536,51 @@ it got in.
     (`<HERMES_HOME>/installs/<key>/facts.json`), which is not a protected
     path. A new environment named there changes what the next start imports
     without writing to the protected folder.
+
+## Links
+
+A path is compared by where it leads and by the links it crosses:
+
+- A link that stands inside a protected folder is part of that folder,
+  wherever it leads. Writing through it, removing it and replacing it are
+  changes.
+- A link that a protected path itself goes through (a `plugins` folder linked
+  to another disk) is protected as a link: removing or replacing it asks.
+  Passing through it to a file that is not protected does not, and neither
+  does copying another plugin into the folder it leads to. `ln -n`, and `-T`
+  on `ln`, `cp`, `mv` and `install`, replace the link and ask.
+- The folder such a link leads to counts like the folder it stands in: a
+  command that names it, or a wildcard in it, asks when that covers a
+  protected path (`rm -rf ~/.hermes/plugins/petas*`). A wildcard written before
+  the link (`~/.hermes/plug*/petasos`) is compared with the path as written
+  through the link.
+- An interpreter that is a link is run, not written, as the value of an option
+  named for Python (`--python`, `--python-executable`, `-p` for `pip`, `uv` and
+  the like) or as the program `xargs`, `watch`, `strace` and similar start. As
+  the operand of any other program it asks (`./run.sh <env>/bin/python`).
+- `find` reads the folders it starts in when every command it runs is a plain
+  reader. Links are then compared only by where they lead, so
+  `find <linked package> -exec grep x {} +` is quiet.
+- A directory entered through a link keeps the way it was entered, for `cd`,
+  `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
+  the shell's reading and the system's are candidates.
+
+- A symbolic link a call makes (`ln -s`, `cp -s`, or a copy or move that takes
+  one along) is followed for the rest of that call, before it is on the disk.
+  Making it is quiet. When the call has a loop, a function or a background job,
+  its commands are read a second time, because one written before the link may
+  run after it. A link made inside program text is not followed until the next
+  call.
+- A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
+  it is made. A later write to the new name would change the file, and nothing
+  about that name shows it.
+- A wildcard in a write also reaches through a link it matches on the disk
+  (`rm vi*/config.yaml`), and a redirect or copy destination may be a wildcard.
+  Each folder entry read is charged to the path budget.
+
+A path that crosses no link costs nothing extra, except that one with a `..`
+is walked, because it can cross a link and still come back to its own text. Reads through a link are free,
+like other reads. On Windows this covers junctions as well as symbolic links.
 
 ## Corrections after outside review, 2026-12-02
 

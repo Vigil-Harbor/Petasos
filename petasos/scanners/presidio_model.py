@@ -7,6 +7,8 @@ import http.client
 import importlib.metadata
 import re
 import shutil
+import ssl
+import time
 import urllib.error
 import zipfile
 from dataclasses import dataclass
@@ -200,6 +202,43 @@ def _intact(path: Path, release: ModelRelease) -> bool:
         return False
 
 
+class _NoRoom(OSError):
+    """The disk cannot hold the archive and the unpacked model together."""
+
+    def __init__(self, needed: int, free: int) -> None:
+        super().__init__(errno.ENOSPC, "not enough disk space")
+        self.needed = needed
+        self.free = free
+
+
+_PROGRESS_SECONDS = 10.0
+
+
+def _megabytes(size: int) -> int:
+    return round(size / 1_000_000)
+
+
+def _progress(context: PrepareContext, folder: Path) -> Callable[[int, int], None]:
+    """Refuse a download that cannot fit, then report it every few seconds."""
+    last: float | None = None
+
+    def report(done: int, total: int) -> None:
+        nonlocal last
+        now = time.monotonic()
+        if last is None:
+            last = now
+            # The archive is unpacked beside itself, and its files barely compress.
+            needed = total - done + total * 11 // 10
+            free = shutil.disk_usage(folder).free
+            if total and free < needed:
+                raise _NoRoom(needed, free)
+        elif now - last >= _PROGRESS_SECONDS and total:
+            last = now
+            context.say(f"Presidio's English model: {_megabytes(done)} of {_megabytes(total)} MB.")
+
+    return report
+
+
 def prepare_presidio(
     context: PrepareContext,
     *,
@@ -209,6 +248,8 @@ def prepare_presidio(
 ) -> PrepareResult:
     """Resume, verify, unpack and validate the matching English model explicitly."""
     retry = context.retry_command
+    # The published model, while nothing has begun to replace it.
+    in_place: Path | None = None
     try:
         version = installed_spacy()
     except importlib.metadata.PackageNotFoundError:
@@ -226,6 +267,7 @@ def prepare_presidio(
         path = _destination(release)
         with model_lock(path.with_name(path.name + ".lock")):
             archive = path.with_name(path.name + ".whl")
+            in_place = path
             # The digest comes first, so spaCy never loads an altered folder.
             if _intact(path, release) and _loads(path, validate):
                 # Left behind when a setup stopped between publishing and cleanup.
@@ -233,13 +275,25 @@ def prepare_presidio(
                 return PrepareResult("ready", "Presidio's English model is ready.")
             if path.exists():
                 # Never load or merge a directory that is partial or does not load.
+                in_place = None
                 shutil.rmtree(path)
             if not archive.is_file():
+                partial = archive.with_suffix(".partial")
+                kept = partial.stat().st_size if partial.exists() else 0
                 context.say(
                     "Downloading Presidio's English model, several hundred megabytes. "
                     "This can take a few minutes."
+                    if _megabytes(kept) == 0
+                    else "Going on with the download of Presidio's English model: "
+                    f"{_megabytes(kept)} MB are already here."
                 )
-            fetch_verified(release.url, release.sha256, archive, open_url=open_url)
+            fetch_verified(
+                release.url,
+                release.sha256,
+                archive,
+                open_url=open_url,
+                progress=_progress(context, archive.parent),
+            )
 
             def checked(stage: Path) -> None:
                 # Before the marker is written and the folder published: a
@@ -248,12 +302,19 @@ def prepare_presidio(
                     raise RuntimeError("model files do not match the shipped digest")
                 validate(stage)
 
+            in_place = path
             unpack_model(archive, path, release.prefix, release.sha256, validate=checked)
             # The published directory is the copy that is used; the archive would
             # only double the space the model takes.
             archive.unlink(missing_ok=True)
         return PrepareResult("ready", "Presidio's English model is ready.")
     except KeyboardInterrupt:
+        if in_place is not None and _complete(in_place, release):
+            return PrepareResult(
+                "check_stopped",
+                "Presidio's English model is in place, but the check of its files was stopped; "
+                f"run {retry} again to finish the check.",
+            )
         return PrepareResult(
             "interrupted", f"Presidio setup was interrupted; run {retry} again to resume."
         )
@@ -279,10 +340,35 @@ def prepare_presidio(
             "The English model archive could not be safely unpacked; "
             f"update Petasos and run {retry}.",
         )
-    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, ConnectionError):
+    except urllib.error.HTTPError as exc:
+        return PrepareResult(
+            "server_refused",
+            f"The server that holds the English model answered with error {exc.code}. "
+            f"If you use a proxy, check that it allows github.com; then run {retry} again.",
+        )
+    except (
+        TimeoutError,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        ConnectionError,
+    ) as exc:
+        if isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+            return PrepareResult(
+                "untrusted_certificate",
+                "The certificate of the server that holds the English model could not be "
+                "verified, which a proxy that reads HTTPS can cause; fix the certificates of "
+                f"this machine, then run {retry} again.",
+            )
         return PrepareResult(
             "offline",
             f"The English model download is offline or timed out; run {retry} to resume.",
+        )
+    except _NoRoom as exc:
+        return PrepareResult(
+            "disk_full",
+            "There is not enough disk space for the English model: setting it up needs about "
+            f"{_megabytes(exc.needed)} MB and {_megabytes(exc.free)} MB are free; "
+            f"free space and run {retry}.",
         )
     except OSError as exc:
         if exc.errno == errno.ENOSPC:

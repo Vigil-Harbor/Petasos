@@ -272,7 +272,8 @@ expires retained events on the next consume under the same reader lock.
 Parameter scan degradation means an unsafe result co-occurs with a scanner error.
 The host can therefore block degraded detection even when findings are personal
 information rather than injection. Fail-open scanner errors that leave safe true
-do not set this flag. Guard-internal scan and hook failures explicitly set it
+do not set this flag; they set `param_scan_incomplete`, which decides nothing and
+is there so the call can be recorded. Guard-internal scan and hook failures explicitly set it
 regardless of scanner fail mode. Tool parameters are outbound agent content, so
 the command family applies to both normal and fallback parameter scans.
 
@@ -285,6 +286,12 @@ finding. The step is the config tier-one threshold divided by four; role thresho
 are not consulted. The measured upper raw-weight band for a maximally poisoned
 8,000-character ingestion window is 80. A step above that band makes every such
 scan quantize to zero and disables the session backstop, so it has a diagnostic.
+
+A lone command finding is kept below one step on purpose, so a conversation that
+repeats one risky command stays at tier `none`. Each repeat is still asked about
+or blocked on its own, and a person who keeps approving a command must not have
+the conversation stopped for it. A call that trips several command rules does
+add a step.
 
 Nonpositive tier one returns zero before any ratio division. Otherwise a zero
 division could escape into parameter scanning and mark every call unsafe. The
@@ -692,8 +699,8 @@ library configurations without provenance still receive diagnostics.
 ## Missing and malformed Hermes settings (PET-295)
 
 After one good load, a settings block that is gone or malformed is a rejected
-reload: the last good settings stay in force and `PETASOS_RELOAD_FAILED` is
-logged. Hermes Desktop's model switcher is known to wipe config sections on
+reload: the last good settings stay in force, `PETASOS_RELOAD_FAILED` is logged
+and a `settings_rejected` event is recorded. Hermes Desktop's model switcher is known to wipe config sections on
 Windows, and a wipe or a typo must not quietly loosen a strict profile. Only a
 first start with no block uses the defaults. The accepted cost is that deleting
 the block no longer resets a running Hermes; the operator restarts or writes the
