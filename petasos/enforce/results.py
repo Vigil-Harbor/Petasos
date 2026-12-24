@@ -41,7 +41,7 @@ _NON_INGESTING = frozenset(
     canon for canon in (canonicalize_tool_name(name) for name in NON_INGESTING_TOOLS) if canon
 )
 _DEFAULT_TIMEOUT = 10.0
-_JSON_START = re.compile(r'\s*(?=[{\["])')
+_SPACE = re.compile(r"\s*")
 _JSON = json.JSONDecoder()
 _ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 _LINE_BREAKS = {"n": " \n", "r": " \r"}
@@ -52,26 +52,25 @@ def _line_break(escape: re.Match[str]) -> str:
 
 
 def _with_line_breaks(result: str) -> str:
-    """The text to scan for ``result``, with a JSON document's line breaks made real.
+    """The text to scan for ``result``, with the line breaks in its JSON made real.
 
-    A host may hand a result over as a JSON document. A line break inside one
-    of its strings is then the two characters backslash and ``n``, and a rule
-    that asks whether things share a line sees the whole result as one line.
-    Each such escape becomes a space and the line break, so the length and
-    every other character stay as they were. Text after the document, such as
-    a warning another plugin added, comes back unchanged, because there a
-    backslash is only a backslash. So does a result that does not start with a
-    JSON document, and one longer than the scan reads.
+    A host may hand a result over as a JSON document, or as JSON Lines, where
+    every record is one. A line break inside one of their strings is then the two
+    characters backslash and ``n``, and a rule that asks whether things share a
+    line sees the whole string as one line. Each such escape becomes a space and
+    the line break, so the length and every other character stay as they were.
+    Text after the last document, such as a warning another plugin added, comes
+    back unchanged, because there a backslash is only a backslash. So does a
+    result that does not start with JSON, and one longer than the scan reads.
     """
     if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
         return result
-    start = _JSON_START.match(result)
-    if start is None:
-        return result
-    try:
-        _, end = _JSON.raw_decode(result, start.end())
-    except (ValueError, RecursionError):
-        return result
+    end = 0
+    while start := _SPACE.match(result, end):
+        try:
+            _, end = _JSON.raw_decode(result, start.end())
+        except (ValueError, RecursionError):
+            break
     return _ESCAPE.sub(_line_break, result[:end]) + result[end:]
 
 

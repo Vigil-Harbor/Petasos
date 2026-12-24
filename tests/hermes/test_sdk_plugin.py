@@ -11,7 +11,7 @@ import pytest
 
 from petasos.hermes.commands import install_registered_cli
 from petasos.hermes.sdk import SdkHost, commands
-from scripts.write_sdk_plugin import TARGET, files, present
+from scripts.write_sdk_plugin import SOURCE, TARGET, files, present
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -23,6 +23,19 @@ def test_the_two_plugin_directories_agree() -> None:
     assert committed.keys() == expected.keys(), fix
     for name, content in expected.items():
         assert committed[name].replace(b"\r\n", b"\n") == content.replace(b"\r\n", b"\n"), fix
+
+
+def test_only_the_entry_itself_is_left_out_of_the_copy(tmp_path: Path) -> None:
+    (tmp_path / "dashboard").mkdir()
+    for name in ("__init__.py", "dashboard/__init__.py"):
+        (tmp_path / name).touch()
+    assert present(tmp_path).keys() == {"dashboard/__init__.py"}
+
+
+def test_only_the_sdk_readme_says_whose_question_is_shown() -> None:
+    limit = b"Petasos's own question is not shown"
+    assert limit in files()["README.md"]
+    assert limit not in present(SOURCE)["README.md"]
 
 
 def test_the_fallback_doctor_takes_the_real_ones_options() -> None:

@@ -18,7 +18,14 @@ SOURCE = ROOT / "petasos"
 TARGET = ROOT / "petasos-sdk"
 # The first Hermes with the public plugin SDK.
 SDK_HERMES = ">=1.1.0"
-_OWN = "__init__.py"
+_ONE_QUESTION = "so you are not asked twice.\n"
+# Hermes asks older plugins before SDK ones and shows the first question only.
+_ANOTHER_ASKS = """
+When a second plugin that checks commands, such as Tirith, asks about the same call, \
+Hermes shows only that plugin's question. Petasos's own question is not shown, so your \
+answer covers both. If you allow it for the session, later calls that plugin would ask \
+about also run without Petasos's question. A call Petasos refuses is still refused.
+"""
 
 
 def present(directory: Path) -> dict[str, bytes]:
@@ -26,7 +33,7 @@ def present(directory: Path) -> dict[str, bytes]:
     return {
         path.relative_to(directory).as_posix(): path.read_bytes()
         for path in sorted(directory.rglob("*"))
-        if path.is_file() and path.name != _OWN and "__pycache__" not in path.parts
+        if path.is_file() and path != directory / "__init__.py" and "__pycache__" not in path.parts
     }
 
 
@@ -39,6 +46,7 @@ def files() -> dict[str, bytes]:
         "".join(f"  - {name}\n" for name in names) for names in (HOOKS, sorted(HOOKS))
     )
     readme = shared["README.md"].decode().replace("\r\n", "\n")
+    readme = readme.replace(_ONE_QUESTION, _ONE_QUESTION + _ANOTHER_ASKS)
     return {
         **shared,
         "plugin.yaml": manifest.replace(MIN_HERMES, SDK_HERMES).replace(hooks, ordered).encode(),

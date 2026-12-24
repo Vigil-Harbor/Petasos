@@ -36,6 +36,8 @@ Two more checks are optional. `hermes petasos scanner add presidio` looks for pe
 
 For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice.
 
+When a second plugin that checks commands, such as Tirith, asks about the same call, Hermes shows only that plugin's question. Petasos's own question is not shown, so your answer covers both. If you allow it for the session, later calls that plugin would ask about also run without Petasos's question. A call Petasos refuses is still refused.
+
 ## What Petasos does on your machine
 
 ### Network calls to third-party services
