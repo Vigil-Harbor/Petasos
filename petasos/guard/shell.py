@@ -63,7 +63,7 @@ from petasos.guard.unread import _UNREAD, code_hit, runs_decoded, unread_hit
 from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -748,21 +748,22 @@ def _one_command(
     return None
 
 
-def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
+def _launches(argv: tuple[str, ...], program: str) -> Iterator[tuple[str, ...]]:
     """The parts of ``argv`` whose later words may start another command.
 
     A program that only prints or reads starts none (see ``_only_reads``),
     and neither does ``xargs`` in front of one. Each ``-exec`` of ``find``
     begins one, unless the program it names only prints or reads too
     (``-exec grep -e hermes``). The words after its end stay, since nothing
-    here drops a word; they cannot loosen a match (see ``_received``).
+    here drops a word; they cannot loosen a match (see ``_received``). Each part
+    is copied when it is asked for, so the caller can pay for one before the next.
     """
+    pager = _last_pager(argv)
     if program == "find":
-        return [
-            argv[index:]
-            for index, word in enumerate(argv[:-1])
-            if word in _FIND_LAUNCHES and not _only_reads(argv, index + 1)
-        ]
+        for index, word in enumerate(argv[:-1]):
+            if word in _FIND_LAUNCHES and not _only_reads(argv, index + 1, pager):
+                yield argv[index:]
+        return
     if program == "xargs":
         start = _xargs_command(argv)
         # ``-I grep grep`` puts what it reads in the program's place.
@@ -771,8 +772,10 @@ def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
             for word in argv[1:start]
             if word not in {"-I", "-J"} and start < len(argv)
         )
-        return [] if _only_reads(argv, start) and not replaced else [argv]
-    return [] if _only_reads(argv, 0) else [argv]
+        if replaced or not _only_reads(argv, start, pager):
+            yield argv
+    elif not _only_reads(argv, 0, pager):
+        yield argv
 
 
 def _found_command(
@@ -796,6 +799,8 @@ def _found_command(
     inner = _strip_wrappers(child)[0]
     if len(inner) != len(child):
         # ``find`` with the wrapper set aside, for the check of what it finds.
+        if not owned.work.spend_words(len(argv) - len(launch)):
+            return GuardrailHit("settings", _TOO_LONG)
         head = argv[: len(argv) - len(launch) + 1]
         hit = _mutation((*head, *inner, *launch[end:]), (), owned, env, cwd)
         if hit is not None:
@@ -834,11 +839,12 @@ def _folders_below(
     return list(found)
 
 
-def _only_reads(argv: tuple[str, ...], start: int) -> bool:
+def _only_reads(argv: tuple[str, ...], start: int, pager: int) -> bool:
     """True when the program at ``start`` prints or searches, and starts nothing.
 
     ``ack``, ``ag`` and ``git grep`` are searches too, unless one is given a
-    pager to run. Any option before ``grep`` but ``-C`` may set one.
+    pager to run. Any option before ``grep`` but ``-C`` may set one. ``pager`` is
+    where the last option that names one stands (see ``_last_pager``).
     """
     if start >= len(argv):
         return False
@@ -853,7 +859,13 @@ def _only_reads(argv: tuple[str, ...], start: int) -> bool:
             return False
     elif program not in {"ack", "ag"}:
         return False
-    return not any(word.startswith(("-O", "--o", "--pager")) for word in argv[start + 1 :])
+    return pager <= start
+
+
+def _last_pager(argv: tuple[str, ...]) -> int:
+    """Where the last word that may give a search a pager stands, or -1."""
+    options = ("-O", "--o", "--pager")
+    return max((index for index, word in enumerate(argv) if word.startswith(options)), default=-1)
 
 
 def _xargs_command(argv: tuple[str, ...]) -> int:
