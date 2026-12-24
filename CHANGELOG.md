@@ -43,6 +43,12 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   A download announces itself before it starts. Preparation load-tests a
   model that is already present and fetches a new copy when it no longer loads.
 
+- For library users: an `Enforcer` times risk scores, sub-agent lineage, alert
+  windows and scanner cooldowns by the clock you pass it, so a test can move
+  all of them with `ManualClock.advance`. `FrequencyTracker`,
+  `LineageRegistry` and `AlertManager` take an optional `monotonic` callable
+  for the same purpose. Without one, they keep the system's monotonic clock.
+
 ### Security
 
 - The guard now protects the scanner models and the plugin's Python
