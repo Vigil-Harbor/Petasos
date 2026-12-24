@@ -615,7 +615,7 @@ class TestScanParamsCatchAll:
         assert result.scanner_faults == ()
 
 
-_GUARD_CLOCK = "petasos.guard.guard.time.monotonic"
+_GUARD_CLOCK = "petasos.session.frequency.time.monotonic"
 
 
 def _lineage_setup(
