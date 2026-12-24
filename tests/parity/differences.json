@@ -2,10 +2,11 @@
   "reasons": {
     "research": "In 0.5 a guard given the research profile used that profile's own tier thresholds: 25, 45 and 70. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier sooner. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
     "admin": "In 0.5 a guard given the admin profile used that profile's own tier thresholds: 10, 20 and 35. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier later. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
-    "admin-step": "The most one call's arguments can add to a score is a share of the first threshold. That was 10 under the admin profile and is 15 from the settings tree, so each flagged call adds more and this session is stopped one call sooner."
+    "admin-command": "One flagged command weighs 3 points. A scan of a call's arguments adds a fixed step or nothing, and the step is a quarter of the first threshold. In 0.5 a guard given the admin profile had a step of 2.5, so each of these commands added a step. From the settings tree the step is 3.75, so one command finding adds nothing and repeating it does not raise the tier. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
+    "admin-step": "A scan of a call's arguments adds a quarter of the first threshold to the score: 2.5 with the admin profile in 0.5, 3.75 from the settings tree. Both refuse calls from step 9 on. By step 14 the larger steps have reached the last tier, where the guard refuses a call without scanning it, so the finding is not reported. In 0.5 this call was still at the second tier, where it is scanned and refused."
   },
   "differences": [
-    {"kind": "session", "profile": "admin", "case": "s-command-cap", "reason": "admin", "changes": [
+    {"kind": "session", "profile": "admin", "case": "s-command-cap", "reason": "admin-command", "changes": [
       {"step": 5, "field": "tier", "old": "tier1", "new": "none"},
       {"step": 6, "field": "tier", "old": "tier1", "new": "none"},
       {"step": 7, "field": "tier", "old": "tier1", "new": "none"},
