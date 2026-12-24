@@ -20,6 +20,7 @@ from petasos.guard.selfmod import (
 )
 from petasos.guard.tools import DEFAULT_TOOL_ALIASES
 from petasos.model import ScanFinding, Severity
+from petasos.moved import without_guard_profile
 from petasos.normalize import canonicalize_tool_name
 from petasos.session.escalation import evaluate_tier, max_tier
 
@@ -113,6 +114,7 @@ _MAX_POISONED_SCAN_WEIGHT: float = 80.0
 class ToolCallGuard:
     """Evaluate tool calls with risk, lineage and guardrail enforcement."""
 
+    @without_guard_profile
     def __init__(
         self,
         pipeline: Pipeline,
