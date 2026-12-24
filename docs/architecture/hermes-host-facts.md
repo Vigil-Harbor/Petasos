@@ -349,8 +349,10 @@ The first two rows ran with both kinds of plugin. The SDK also has
 `tool.observe_call`, which only watches: when that is slow, Hermes skips it and the
 tool runs. Petasos does not use it. The second row is a real limit. Petasos stops
 waiting for its scan at four fifths of Hermes's limit and adds a "could not scan
-the content below" notice itself, so a slow scanner does not get there. A process too busy to
-run Petasos's own code in the last fifth does.
+the content below" notice itself, so a slow scanner does not get there. A process
+too busy to run Petasos's own code in the last fifth does. Nothing refuses the call
+that follows such a result: Petasos does not yet notice that a finished call's scan
+never came back.
 
 `transform_tool_result` kwargs add `result`, `duration_ms`, `status`,
 `error_type`, `error_message` and omit `middleware_trace`. A string return
