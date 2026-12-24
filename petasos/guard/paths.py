@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import fnmatch
+import glob as disk_glob
 import os
 import posixpath
 import re
@@ -69,6 +70,12 @@ class _Owned:
     # one, which are not on the disk yet, and the commands that made them
     # (see ``_note_link``).
     made: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    # Links the call makes that lead anywhere else. A ``..`` after one can
+    # still reach a protected path.
+    others: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    # Where a copy or move in the call puts a folder, and which folders it
+    # takes there. The links already in them go along (see ``_from_copies``).
+    carried: dict[str, tuple[str, ...]] = field(default_factory=dict, compare=False, repr=False)
     makers: set[tuple[str, ...]] = field(default_factory=set, compare=False, repr=False)
     # One is made for each recognition, so the fields below are its own: the
     # work it has left, the answers it has already worked out, and the rules it
@@ -82,6 +89,12 @@ class _Owned:
     rules: list[tuple[GuardrailSurface, _Rules]] = field(
         default_factory=list, compare=False, repr=False
     )
+
+    def relinked(self, maker: tuple[str, ...]) -> None:
+        """Note that ``maker`` changes where paths lead: earlier answers no longer hold."""
+        self.makers.add(maker)
+        self.seen.clear()
+        self.work.retained = 0
 
 
 def normalize_path_text(text: str) -> str:
@@ -202,7 +215,11 @@ def _note_link(
                 if not owned.work.spend_path(len(written) + len(item)):
                     return True
                 for target in (_resolved(item), *_through_made(item, owned)):
-                    for reached in _reaching(target, owned):
+                    reaching = _reaching(target, owned)
+                    if not reaching and not _GLOB.search(written):
+                        owned.others[os.path.join(_resolved(folder), name)] = target
+                        owned.relinked(maker)
+                    for reached in reaching:
                         # A link made from a wildcard is named for what it matched.
                         matched = target != reached and _GLOB.search(name) is not None
                         named = os.path.basename(reached) if matched else name
@@ -211,11 +228,68 @@ def _note_link(
                             return False
                         if spot != reached and owned.made.get(spot) != reached:
                             owned.made[spot] = reached
-                            owned.makers.add(maker)
-                            # An answer worked out before the link no longer holds.
-                            owned.seen.clear()
-                            owned.work.retained = 0
+                            owned.relinked(maker)
     return True
+
+
+def _note_carried(
+    owned: _Owned,
+    destination: str,
+    source: str,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    maker: tuple[str, ...],
+) -> None:
+    """Remember the folders that ``source`` names and this command puts in ``destination``.
+
+    Text alone does not say whether the folder keeps its name there, so both
+    places are kept. Only a link inside the folder makes a difference.
+    """
+    folders: list[tuple[str, str]] = []
+    for written in _written_paths(source, env, cwd, hedge=False):
+        names = disk_glob.iglob(written) if _GLOB.search(written) else (written,)
+        for name in names:
+            if not owned.work.spend_path(len(name)):
+                break
+            kept = os.path.basename(name.rstrip(os.sep))
+            for item in (name, *_origins(name, owned), *_through_made(name, owned)):
+                if name != written:
+                    # What a wildcard matched may itself be a link.
+                    folders.append(("", _resolved(os.path.dirname(item))))
+                folders.append((kept, _resolved(item)))
+    folders = [item for item in dict.fromkeys(folders) if os.path.isdir(item[1])]
+    for spot in _written_paths(destination, env, cwd, hedge=False) if folders else ():
+        for kept, folder in folders:
+            for place in (_resolved(spot), _resolved(os.path.join(spot, kept))):
+                known = owned.carried.get(place, ())
+                if folder not in known and owned.work.spend_path(len(place) + len(known)):
+                    owned.carried[place] = (*known, folder)
+        owned.relinked(maker)
+
+
+def _origins(written: str, owned: _Owned) -> list[str]:
+    """``written`` as the paths it was copied or moved from in this call."""
+    if not owned.carried:
+        return []
+    parts = _parts(written)
+    return [
+        os.path.join(source, *parts[index:])
+        for index in range(1, len(parts) + 1)
+        for source in owned.carried.get(os.path.join(*parts[:index]), ())
+        if owned.work.spend_path(len(source) + len(written))
+    ]
+
+
+def _from_copies(written: str, owned: _Owned) -> list[str]:
+    """Where ``written`` leads through a link that a copied or moved folder holds."""
+    found: list[str] = []
+    for item in _origins(written, owned):
+        if _GLOB.search(item):
+            found += _wild_links(item, owned)
+        elif _resolved(item) != os.path.normpath(item):
+            found.append(item)
+    return found
 
 
 def _names_made_link(word: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
@@ -246,10 +320,11 @@ def _through_made(written: str, owned: _Owned) -> list[str]:
     Each part is read in turn, as the system does, so a ``..`` after a link
     leaves its target. A wildcard is compared with every link made.
     """
-    if not owned.made or not os.path.isabs(written):
+    if not (owned.made or owned.others or owned.carried) or not os.path.isabs(written):
         return []
-    found: dict[str, None] = {}
     pending = [written, _resolved(written)]
+    pending += [item for spelled in tuple(pending) for item in _from_copies(spelled, owned)]
+    found: dict[str, None] = dict.fromkeys(pending[2:])
     for _ in range(_MAX_LINKS):
         if not pending:
             break
@@ -260,7 +335,7 @@ def _through_made(written: str, owned: _Owned) -> list[str]:
             wild = _GLOB.search(here) is not None
             if not owned.work.spend_path(len(owned.made) * len(here) if wild else 1):
                 return list(found)
-            reached = [owned.made[here]] if here in owned.made else []
+            reached = [links[here] for links in (owned.made, owned.others) if here in links]
             if wild:
                 wanted = _parts(here)
                 reached += [

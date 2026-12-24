@@ -15,6 +15,7 @@ from petasos.guard.paths import (
     _links_carried,
     _match_path,
     _names_made_link,
+    _note_carried,
     _note_link,
     _Owned,
     _Unreadable,
@@ -509,6 +510,8 @@ def _note_links(
                 for spot in spots:
                     if not _note_link(owned, spot + beneath, target, env, cwd, maker=argv):
                         return GuardrailHit("settings", _UNREADABLE)
+            if linking != "symbolic":
+                _note_carried(owned, destination, source, env, cwd, maker=argv)
     except _Unreadable:
         return GuardrailHit("settings", _UNREADABLE)
     return None

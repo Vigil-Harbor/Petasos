@@ -250,6 +250,14 @@ def _made(layout: Path, command: str) -> GuardrailHit | None:
     (work / "evil" / "config.yaml").write_text("")
     (work / "notes.txt").write_text("")
     _link(work / "view", home)
+    (home / "skills").mkdir()
+    (work / "staging" / "deep").mkdir(parents=True)
+    (work / "staging" / "notes.txt").write_text("")
+    _link(work / "staging" / "view", home)
+    _link(work / "staging" / "deep" / "view", home / "plugins")
+    (work / "links").mkdir()
+    (work / "archive").mkdir()
+    _link(work / "links" / "model", home / "plugins" / "petasos")
     paths = (str(home / "config.yaml"), str(home / "plugins" / "petasos"))
     return recognize(
         "terminal",
@@ -301,6 +309,63 @@ def test_a_link_made_in_the_same_call_is_followed(layout: Path, command: str) ->
     hit = _made(layout, command)
     assert hit is not None
     assert "too long" not in hit.target
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp -a links archive/ && touch archive/links/model/probe",
+        "mv links archive/ && touch archive/links/model/probe",
+        "cp -a staging backup; echo x > backup/view/config.yaml",
+        "mv staging backup && echo x > backup/view/config.yaml",
+        "mv staging notes; echo x > notes/staging/view/config.yaml",
+        "cp -r staging/ backup; echo x > backup/view/config.yaml",
+        "cp -a staging/. backup; tee backup/view/config.yaml < notes.txt",
+        "cp -a staging/* notes/; rm -rf notes/view/plugins",
+        "cp -a staging/v* notes/; echo x > notes/view/config.yaml",
+        "cp -a stag* notes/; echo x > notes/staging/view/config.yaml",
+        "rsync -a staging/ backup/; echo x > backup/view/config.yaml",
+        "mv staging a; mv a b; cp -r b c; echo x > c/view/config.yaml",
+        "mv staging a && cd a && echo x > view/config.yaml",
+        "mv staging a; echo x > a/v*/config.yaml",
+        "mv staging a; cp evil/config.yaml a/view/",
+        "mv staging a; rm -rf a/deep/view/petasos",
+        "ln -s staging s; cp -a s/. a; echo x > a/view/config.yaml",
+        "for i in 1; do echo x > a/view/config.yaml; mv staging a; done",
+        "mv staging a; python -c \"open('a/view/config.yaml', 'w')\"",
+        # A folder beside the protected paths, and back out of it.
+        "ln -s @/plain/skills v; echo x > v/../config.yaml",
+        "ln -s @/plain/skills v; rm -rf v/../plugins",
+        "ln -s @/plain/skills v; cd v && cd -P .. && echo x > config.yaml",
+        "ln -s @/plain/none v; ln -s v w; echo x > w/../config.yaml",
+        "cp -a staging backup; echo x > backup/view/skills/../config.yaml",
+    ],
+)
+def test_a_link_a_folder_takes_along_is_followed(layout: Path, command: str) -> None:
+    hit = _made(layout, command)
+    assert hit is not None
+    assert "too long" not in hit.target
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp -a staging backup; echo x > backup/notes.txt",
+        "cp -a staging backup; cat backup/view/config.yaml",
+        "cp -a staging backup; rm -rf staging/deep/none",
+        "cp -a staging backup; rm -rf backup",
+        "mv staging backup; ls backup/view",
+        "cp -a @/plain backup; echo x > backup/config.yaml",
+        "cp -a @/plain/. backup; rm -rf backup/plugins",
+        "mv notes other; echo x > other/config.yaml; mv other notes",
+        "ln -s @/plain/skills v; echo x > v/notes.txt",
+        "ln -s @/plain/skills v; echo x > notes/../config.txt",
+        "ln -s notes v; echo x > v/../config.txt",
+        "for i in 1 2; do mv staging a; mv a staging; done",
+    ],
+)
+def test_ordinary_use_of_a_copied_folder_stays_quiet(layout: Path, command: str) -> None:
+    assert _made(layout, command) is None
 
 
 @pytest.mark.parametrize(
