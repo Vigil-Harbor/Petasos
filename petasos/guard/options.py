@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 from petasos.guard.shell_parse import _program
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from petasos.guard.surface import CommandProgram, GuardrailSurface
 
 # A long option, or a name, path, version or address, in characters no shell
@@ -29,6 +31,8 @@ _VALUE = re.compile(
     r"[^-#$`*?\[{}](?:[^$`*?\[{}]*[^;$`*?\[{}])?(?<!;)"
     r"|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"
 )
+
+_HELP_FLAGS = frozenset({"-h", "--help"})
 
 
 def _option_value(words: tuple[str, ...], index: int) -> bool:
@@ -63,6 +67,16 @@ def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tu
             continue
         return words[:index]
     return words
+
+
+def _passes(argv: tuple[str, ...], flags: Iterable[str]) -> bool:
+    """True when the program certainly receives one of ``flags`` (see ``_received``)."""
+    wanted = frozenset(flags)
+    return not wanted.isdisjoint(_received(argv[1:], wanted))
+
+
+def _asks_help(argv: tuple[str, ...]) -> bool:
+    return _passes(argv, _HELP_FLAGS)
 
 
 def _readings(argv: tuple[str, ...], surface: GuardrailSurface) -> tuple[tuple[str, ...], ...]:
