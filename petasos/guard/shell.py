@@ -786,7 +786,7 @@ def _one_command(
         if not owned.work.spend_path(len(directory) + len(cwd)):
             return GuardrailHit("settings", _TOO_LONG)
         try:
-            cwd = _entered(directory, env, cwd, native=shell is not None)[0]
+            cwd = _entered(directory, env, cwd, native=shell is not None, owned=owned)[0]
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     if cwd != start:

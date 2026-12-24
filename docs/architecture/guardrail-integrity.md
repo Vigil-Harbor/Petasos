@@ -95,9 +95,10 @@ must be fresh and must come from a person:
 - **Scope.** "Once" covers that one call. "For this session" covers further
   guardrail changes of the same kind in the same session until the session ends
   or `tools.self_change_minutes` (default 30) have passed, whichever is first.
-  [Kinds of change](#kinds-of-change) lists them. A call that changes two kinds
-  is known by the first one found, so an approval for that kind covers the
-  whole call.
+  [Kinds of change](#kinds-of-change) lists them. A call that changes several kinds
+  runs only when each of them is allowed. One question names every kind that is
+  not, and a session answer to it covers those kinds. A part of the call that
+  could not be read is allowed for that one call only.
   Sessions on a messaging gateway can live for days, so the time limit is what
   keeps a session approval from going stale.
 - **No standing approval.** Hermes offers "always", which writes
@@ -212,7 +213,7 @@ rules, so a rule without a row fails the suite.
 | `hermes gateway restart`, `hermes gateway start`, `hermes gateway run --replace` | Restarts Hermes | `restart` |
 | `hermes update`, `hermes update --set-channel` | Hermes's code, or which releases later updates take | `restart` |
 | `hermes profile use`, `hermes profile rename` | Which profile is active | `profile` |
-| `hermes --profile`, `hermes -p`, `HERMES_HOME` | Which home one Hermes command uses, when the command changes nothing else | `profile` |
+| `hermes --profile`, `hermes -p`, `HERMES_HOME` | Which home one Hermes command uses, named after what the command does there | `profile` |
 | `hermes profile delete`, `hermes import` | A whole home: its settings, its plugins and its record | `whole` |
 | `hermes --safe-mode`, `hermes --ignore-user-config`, `HERMES_SAFE_MODE`, `HERMES_IGNORE_USER_CONFIG` | Starts Hermes without Petasos | `plugin` |
 | `HERMES_MANAGED_DIR` | Starts Hermes without the settings fixed for the machine | `plugin` |
@@ -498,7 +499,7 @@ still compared once with the names of the guardrail commands, with no path
 looked at and no nested text read.
 
 A call can change more than one kind of thing (settings, a plugin, a record, the
-package). `recognize` reads it again without each kind it has found, on what is
+package). `recognize` reads it again, passing over each kind it has found, on what is
 left of the same budget, for a caller that asks. The first change of every other
 kind is in `GuardResult.guardrail_also`, with a question last when a part could
 not be read. An answer about one kind does not cover the others.

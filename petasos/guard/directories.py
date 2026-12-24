@@ -78,10 +78,16 @@ def followed(directories: Iterable[str], owned: _Owned, start: str) -> tuple[str
         return tuple(directories)
     climbs = owned.work.climbs
     kept: dict[tuple[str, int], str] = {}
+    # Many of them share the folders above.
+    stands = {start: True}
     for directory in directories:
         here = directory
         down = 0
-        while here != start and not _stands(here, owned):
+        while True:
+            if here not in stands:
+                stands[here] = _stands(here, owned)
+            if stands[here]:
+                break
             above = os.path.dirname(here)
             if above == here:
                 break
