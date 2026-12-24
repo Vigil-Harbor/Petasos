@@ -113,13 +113,13 @@ How long a paused check sits out before it is tried again.
 
 ### `scanners.prompt_guard` — PromptGuard
 
-An optional model that catches reworded hidden instructions.
+An optional model that looks for reworded hidden instructions.
 
 Section. Audience: advanced. Restart: No.
 
 ### `scanners.prompt_guard.enabled` — Use PromptGuard
 
-PromptGuard is an optional model that catches reworded hidden instructions the basic checks miss. Required makes it a failure when it cannot run.
+PromptGuard is an optional model that looks for reworded hidden instructions the basic checks miss. Required makes it a failure when it cannot run.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

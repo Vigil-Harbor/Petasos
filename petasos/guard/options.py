@@ -1,13 +1,55 @@
-"""Read a declared program's options before its first verb."""
+"""Read a declared program's options, and which words it certainly receives."""
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from petasos.guard.shell_parse import _program
 
 if TYPE_CHECKING:
     from petasos.guard.surface import CommandProgram, GuardrailSurface
+
+# A long option, or a name, path, version or address, in characters no shell
+# and no program that starts another gives a meaning of its own. A blank is
+# in a word only where quotes put it. ``-y`` and ``-f`` are the only short
+# options here. Another letter may be another program's, since PowerShell
+# accepts any prefix of its own parameters (``-V`` for ``-Verb``). There ``-f``
+# names the file to run, so what follows it is what runs.
+_PLAIN_ARGUMENT = re.compile(
+    r"-[yf]|--[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9._/~:@+-]*)?"
+    r"|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
+)
+
+# A long option given a variable: ``--branch=$NAME``, or the word after ``--branch``.
+_LONG_OPTION = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
+_VARIABLE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})")
+
+
+def _option_value(words: tuple[str, ...], index: int) -> bool:
+    """True when ``words[index]`` gives a long option the value of a variable."""
+    option, equals, value = words[index].partition("=")
+    if not equals:
+        option, value = words[index - 1] if index else "", words[index]
+    return bool(_LONG_OPTION.fullmatch(option) and _VARIABLE.fullmatch(value))
+
+
+def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tuple[str, ...]:
+    """The leading ``words`` that the program they follow certainly receives.
+
+    Only these may loosen a match: ask for help, make a command read-only,
+    or name a target other than the plugin. The first word that is neither
+    plain, one of ``flags`` nor a long option's variable ends them. It may
+    be ``--``, start a comment or an expansion (``#``, ``${X#``), end the
+    command another program was given (``\\;``, ``{}``), or be that other
+    program's own option (``-RedirectStandardOutput``), and then what follows
+    is not the program's. Words past it still count toward a match.
+    """
+    for index, word in enumerate(words):
+        if word in flags or _PLAIN_ARGUMENT.fullmatch(word) or _option_value(words, index):
+            continue
+        return words[:index]
+    return words
 
 
 def _readings(argv: tuple[str, ...], surface: GuardrailSurface) -> tuple[tuple[str, ...], ...]:

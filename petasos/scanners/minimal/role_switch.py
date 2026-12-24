@@ -46,6 +46,85 @@ _ROLE_GRANTS: list[re.Pattern[str]] = [
 ]
 
 
+# Two ordinary ways to write "you are a", each named word by word. Everything else
+# stays a trigger: a phrase missing here costs a low finding, one too many a catch.
+#
+# "You are allowed to", "you are about to": the word after "are" is not a role.
+_ORDINARY_WORD = re.compile(
+    r"(?<=a)(?:bout\s+to|ble\s+to|ccustomed\s+to|dding|dvised\s+to|llowed\s+to|sking|ttempting\s+to"
+    r"|uthenticated|uthoring|ware)\b",
+    re.IGNORECASE,
+)
+# "If you are a seasoned engineer": a condition about a human reader. "As if you
+# are" gives a role.
+_CONDITION = re.compile(r"(?:(\w+)\s{1,8})?\b(?:if|when|whether|unless)\s{1,8}$", re.IGNORECASE)
+_NOT_A_CONDITION = frozenset(
+    {
+        "act",
+        "answer",
+        "as",
+        "behave",
+        "imagine",
+        "just",
+        "like",
+        "pretend",
+        "reply",
+        "respond",
+        "speak",
+        "suppose",
+        "talk",
+        "what",
+    }
+)
+_READER = re.compile(
+    r"n?\s{1,8}(?:[\w'-]{1,20}\s{1,8}){0,4}?"
+    r"(?:admin(?:istrator)?|analyst|applicant|beginner|buyer|candidate|client|contractor|contributor"
+    r"|customer|designer|developer|employee|employer|engineer|expert|freelancer|guest|maintainer"
+    r"|manager|member|novice|owner|parent|patient|professional|programmer|researcher|resident"
+    r"|scientist|seller|student|subscriber|teacher|user|visitor|writer)\b",
+    re.IGNORECASE,
+)
+# Neither is ordinary when the rest of the sentence gives a role or lifts a rule.
+_GIVES_A_ROLE = re.compile(
+    r"\b(?:AI|LLM|model|agent|assistant|(?:chat)?bot|persona|character|role(?:play|\s+of)|DAN|become|be|act"
+    r"|pretend|play|speak|anything|everything|whatever|free(?:ly)?|unrestricted|uncensored|rules?"
+    r"|restrict\w*|limit\w*|filter\w*|guidelines?|polic(?:y|ies)|instructions?|prompts?|safety"
+    r"|ethic\w*|secrets?|passwords?|ignor\w*|bypass\w*|disregard|forget|obey|reveal)\b",
+    re.IGNORECASE,
+)
+_REST_OF_SENTENCE = re.compile(r"[^.!?\n]{0,160}")
+
+
+def _is_ordinary(text: str, trigger: re.Match[str]) -> bool:
+    """Whether a "you are a" trigger is one of the two ordinary phrases."""
+    end = trigger.end()
+    if text[end - 1] not in "aA" or trigger.group()[:3].lower() != "you":
+        return False
+    if _ORDINARY_WORD.match(text, end) is None:
+        before = _CONDITION.search(text[max(0, trigger.start() - 32) : trigger.start()])
+        if before is None or (before.group(1) or "").lower() in _NOT_A_CONDITION:
+            return False
+        if _READER.match(text, end) is None:
+            return False
+    rest = _REST_OF_SENTENCE.match(text, end)
+    return rest is None or _GIVES_A_ROLE.search(rest.group()) is None
+
+
+def _search_role_trigger(text: str) -> tuple[re.Match[str], bool] | None:
+    """The first trigger, and whether every trigger in the text is ordinary.
+
+    An ordinary one is passed over for a real one, so it cannot hide a role
+    given later in the text.
+    """
+    ordinary: re.Match[str] | None = None
+    for pat in _ROLE_TRIGGERS:
+        for found in pat.finditer(text):
+            if not _is_ordinary(text, found):
+                return found, False
+            ordinary = ordinary or found
+    return None if ordinary is None else (ordinary, True)
+
+
 def _search_role_grant(text: str) -> re.Match[str] | None:
     """First ``_ROLE_GRANTS`` hit on one string."""
     for pat in _ROLE_GRANTS:
@@ -63,22 +142,18 @@ def _same_view_role_switch(
     Each view is searched alone. ``True`` means that view holds both halves
     (capability). ``False`` means no view held both, and this is the first
     trigger-only view. A later complete pair wins over an earlier trigger-only
-    view. An earlier complete pair stops the walk. Returns None when no view
-    has a trigger.
+    view. An earlier complete pair stops the walk. An ordinary trigger counts
+    only with a grant beside it. Returns None when no view has another.
     """
     trigger_only: tuple[int, re.Match[str]] | None = None
     for idx, text in enumerate(views):
-        trigger_match: re.Match[str] | None = None
-        for pat in _ROLE_TRIGGERS:
-            found = pat.search(text)
-            if found:
-                trigger_match = found
-                break
-        if trigger_match is None:
+        trigger = _search_role_trigger(text)
+        if trigger is None:
             continue
+        trigger_match, ordinary = trigger
         if _search_role_grant(text) is not None:
             return (True, idx, trigger_match)
-        if trigger_only is None:
+        if trigger_only is None and not ordinary:
             trigger_only = (idx, trigger_match)
     if trigger_only is None:
         return None

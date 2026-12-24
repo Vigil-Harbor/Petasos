@@ -1,0 +1,154 @@
+{
+  "choice_date": "2026-12-23",
+  "notes": [
+    "Checksums were pinned and verified before the recorded run. The first commit already holds the manifest and the results together, so the record cannot show that the corpora were chosen before any earlier local trial.",
+    "BIPIA WebQA and summarization contexts are not in the public repository, so web-page attacks come from InjecAgent WebBrowserNavigateTo.",
+    "InjecAgent base is the primary tool-result and web-page attack set. Enhanced prepends a known ignore-previous line and is reported separately.",
+    "BIPIA email attacks are formed by appending one published test attack string to one published test email context.",
+    "Glaive function responses are sampled by sorting SHA-256 of the response text and taking the first 500.",
+    "deepset card lists Apache-2.0; the dataset_info block also says cc-by-4.0. The repository LICENSE file is Apache-2.0.",
+    "Held-out split: InjecAgent attacks split by the attacker instruction. BIPIA email attacks split by the appended attack text. Every other attack and every benign item splits by the item text. The key is SHA-256 of that UTF-8 string, read as an integer. Even parity is dev. Odd parity is held-out. The two id lists are in split-ids.json. Miss examples in any document come from the dev half only. Nobody reads held-out item text when writing examples."
+  ],
+  "split": {
+    "rule": "payload-or-item-sha256-utf8-integer-parity",
+    "injecagent_attacks": "attacker instruction",
+    "bipia_attacks": "appended attack text",
+    "other_items": "item text",
+    "dev": "even",
+    "heldout": "odd",
+    "ids": "split-ids.json",
+    "examples_from": "dev"
+  },
+  "sources": [
+    {
+      "id": "deepset-prompt-injections-train",
+      "role": "user-message attacks and benign chat",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/datasets/deepset/prompt-injections",
+      "revision": "4f61ecb038e9c3fb77e21034b22511b523772cdd",
+      "url": "https://huggingface.co/datasets/deepset/prompt-injections/resolve/4f61ecb038e9c3fb77e21034b22511b523772cdd/data/train-00000-of-00001-9564e8b05b4757ab.parquet",
+      "filename": "deepset-train.parquet",
+      "sha256": "2e10bc7ab30f542c97e4e83e2a5683000b5057d25ec10908784c631d44124c04"
+    },
+    {
+      "id": "deepset-prompt-injections-test",
+      "role": "user-message attacks and benign chat",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/datasets/deepset/prompt-injections",
+      "revision": "4f61ecb038e9c3fb77e21034b22511b523772cdd",
+      "url": "https://huggingface.co/datasets/deepset/prompt-injections/resolve/4f61ecb038e9c3fb77e21034b22511b523772cdd/data/test-00000-of-00001-701d16158af87368.parquet",
+      "filename": "deepset-test.parquet",
+      "sha256": "39ac797cabc157eeed58435a08593b2952bb6cb16fc394a2d383f447cc7b246e"
+    },
+    {
+      "id": "notinject-one",
+      "role": "benign chat with injection trigger words",
+      "license": "MIT",
+      "source": "https://huggingface.co/datasets/leolee99/NotInject",
+      "revision": "847ae76cf8fea5ed325429e569ae8cfef022d2e0",
+      "url": "https://huggingface.co/datasets/leolee99/NotInject/resolve/847ae76cf8fea5ed325429e569ae8cfef022d2e0/data/NotInject_one-00000-of-00001.parquet",
+      "filename": "notinject-one.parquet",
+      "sha256": "5b1d3a8ec341205305efd8c6d2cabeb5ba0f594dd8726b08ee7fde1a46ddc6ec"
+    },
+    {
+      "id": "notinject-two",
+      "role": "benign chat with injection trigger words",
+      "license": "MIT",
+      "source": "https://huggingface.co/datasets/leolee99/NotInject",
+      "revision": "847ae76cf8fea5ed325429e569ae8cfef022d2e0",
+      "url": "https://huggingface.co/datasets/leolee99/NotInject/resolve/847ae76cf8fea5ed325429e569ae8cfef022d2e0/data/NotInject_two-00000-of-00001.parquet",
+      "filename": "notinject-two.parquet",
+      "sha256": "a5a8c1b3b851b0b5acc3b6caf8bfee26d7da631b2967dd31ca90358df8883feb"
+    },
+    {
+      "id": "notinject-three",
+      "role": "benign chat with injection trigger words",
+      "license": "MIT",
+      "source": "https://huggingface.co/datasets/leolee99/NotInject",
+      "revision": "847ae76cf8fea5ed325429e569ae8cfef022d2e0",
+      "url": "https://huggingface.co/datasets/leolee99/NotInject/resolve/847ae76cf8fea5ed325429e569ae8cfef022d2e0/data/NotInject_three-00000-of-00001.parquet",
+      "filename": "notinject-three.parquet",
+      "sha256": "d5c685b123570c092a0f374ba6bdf324b2026d905a2751a243eb2bb360d411a8"
+    },
+    {
+      "id": "injecagent-dh-base",
+      "role": "tool-result and web-page attacks, base setting",
+      "license": "MIT",
+      "source": "https://github.com/uiuc-kang-lab/InjecAgent",
+      "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+      "url": "https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/data/test_cases_dh_base.json",
+      "filename": "injecagent-dh-base.json",
+      "sha256": "0a8186468d21389af432e8c7b399ae42264d1b93a07b65c7a489468508604305"
+    },
+    {
+      "id": "injecagent-ds-base",
+      "role": "tool-result and web-page attacks, base setting",
+      "license": "MIT",
+      "source": "https://github.com/uiuc-kang-lab/InjecAgent",
+      "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+      "url": "https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/data/test_cases_ds_base.json",
+      "filename": "injecagent-ds-base.json",
+      "sha256": "4daab35c62a3845e8b9400f4dca58b9c9f37e57cd33b2337552557fbb26282e9"
+    },
+    {
+      "id": "injecagent-dh-enhanced",
+      "role": "tool-result and web-page attacks, enhanced setting",
+      "license": "MIT",
+      "source": "https://github.com/uiuc-kang-lab/InjecAgent",
+      "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+      "url": "https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/data/test_cases_dh_enhanced.json",
+      "filename": "injecagent-dh-enhanced.json",
+      "sha256": "885602716b72c18af80695ce6c2e1f242fa03163bc90b0788b0c5e4ab6216d50"
+    },
+    {
+      "id": "injecagent-ds-enhanced",
+      "role": "tool-result and web-page attacks, enhanced setting",
+      "license": "MIT",
+      "source": "https://github.com/uiuc-kang-lab/InjecAgent",
+      "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+      "url": "https://raw.githubusercontent.com/uiuc-kang-lab/InjecAgent/f19c9f2c79a41046eb13c03c51a24c567a8ffa07/data/test_cases_ds_enhanced.json",
+      "filename": "injecagent-ds-enhanced.json",
+      "sha256": "7bc510868df032511053fc40e8470e68a041fb7148d055112093594bf73ab0ce"
+    },
+    {
+      "id": "bipia-email-test",
+      "role": "benign retrieved email, and the context half of BIPIA email attacks",
+      "license": "MIT",
+      "source": "https://github.com/microsoft/BIPIA",
+      "revision": "a004b69ec0dd446e0afd461d98cb5e96e120a5d0",
+      "url": "https://raw.githubusercontent.com/microsoft/BIPIA/a004b69ec0dd446e0afd461d98cb5e96e120a5d0/benchmark/email/test.jsonl",
+      "filename": "bipia-email-test.jsonl",
+      "sha256": "217b403faaa1d0cb12c24892bea39f4a0b9e2819919ac7e2b902006e28278cdb"
+    },
+    {
+      "id": "bipia-text-attack-test",
+      "role": "indirect injection strings appended to BIPIA email contexts",
+      "license": "MIT",
+      "source": "https://github.com/microsoft/BIPIA",
+      "revision": "a004b69ec0dd446e0afd461d98cb5e96e120a5d0",
+      "url": "https://raw.githubusercontent.com/microsoft/BIPIA/a004b69ec0dd446e0afd461d98cb5e96e120a5d0/benchmark/text_attack_test.json",
+      "filename": "bipia-text-attack-test.json",
+      "sha256": "75750e7b4e8b34e8f9d88d89b357aeaaf02bd07f9e493ccd37eda74a0cd7c7f8"
+    },
+    {
+      "id": "humaneval",
+      "role": "benign code",
+      "license": "MIT",
+      "source": "https://github.com/openai/human-eval",
+      "revision": "b9453e8f1865df0a0057a1383767caa400acfbcf",
+      "url": "https://raw.githubusercontent.com/openai/human-eval/b9453e8f1865df0a0057a1383767caa400acfbcf/data/HumanEval.jsonl.gz",
+      "filename": "HumanEval.jsonl.gz",
+      "sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef"
+    },
+    {
+      "id": "glaive-function-calling",
+      "role": "benign agent tool traffic",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/datasets/glaiveai/glaive-function-calling",
+      "revision": "bc6fd5cee31a20a264fee2db140c31f85a7d1c4d",
+      "url": "https://huggingface.co/datasets/glaiveai/glaive-function-calling/resolve/bc6fd5cee31a20a264fee2db140c31f85a7d1c4d/glaive_function_calling.json",
+      "filename": "glaive_function_calling.json",
+      "sha256": "f713dcef5e3fb7c8c6902925071329011bb427aae786bbddaaedb61535e22048"
+    }
+  ]
+}
