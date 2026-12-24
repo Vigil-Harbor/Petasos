@@ -202,6 +202,37 @@ Found by an outside review of the redesign before release.
 - Replace and mask modes sanitise every eligible personal-information span even
   when another finding overlaps one of them.
 - A session approval for guardrail changes opens only on a person's answer.
+- "For this session", as a person's answer about a change to the agent's own
+  protection, covers later changes of the same kind in that conversation, for
+  `tools.self_change_minutes`, 30 by default. The question says what the kind
+  covers, and a change of another kind asks again. "Once" covers one call.
+  "Always" counts as "for this session". There are ten kinds: a single Petasos
+  setting; a single setting that can switch off Petasos or one of its
+  protections, such as turning a scanner off; a whole settings file; which
+  commands Hermes runs without asking; the Petasos plugin and its files; the
+  Hermes profile in use; a restart or update of Hermes; what is installed for
+  Petasos and its scanners; the event record; and a whole Hermes home. Each
+  change still adds to the risk score, so several in quick succession can stop
+  the conversation's tool calls. One command that makes two kinds of change is
+  judged by the first one Petasos finds, so an answer for that kind lets both
+  through. 0.5.0 had no such answer. An earlier form that covered every kind for
+  30 minutes was never in a release.
+- The guard reads commands that are put together while they run: held in
+  variables, aliases, functions or encoded text, written to a script by the same
+  command, or handed to another shell or to `node`, `perl`, `ruby`, `php` or
+  `awk`. A change to the agent's protection found that way is treated like one
+  written out. When part of a command cannot be read, a change found in the rest
+  is still named.
+- Petasos asks before a command runs text that nothing in it shows, such as
+  `base64 -d notes.b64 | sh` or `bash -c "$BUILD"`. Ordinary commands of that
+  shape ask too. The answer covers that one call, also when it is given for the
+  session. The question adds no risk, so asking it again and again does not stop
+  the conversation, and Activity records `unread_text`. When nobody can be asked,
+  or `tools.self_change` is `never` as in the support job, the command is
+  blocked. Petasos still does not see what is in a script that an earlier call
+  wrote, what `make` or a git hook runs, or what a program prints when a shell
+  runs it, as in `eval "$(tool init)"`.
+- `hermes update --set-channel` asks, also with `--check`.
 - A tier-three block holds when an internal fault follows the decision under
   the `open` failure policy, and a call whose own scan reaches tier three stops.
 - A newline inside a nested tool argument is read as a line break, so a command
@@ -681,10 +712,10 @@ Found by an outside review of the redesign before release.
 - **Breaking.** A tool call that changes a Petasos or Hermes guardrail is no
   longer allowed just because the conversation is below tier 2. `tools.self_change`
   is `approve` or `never` (default `approve`; the support role sets `never`).
-  `approve` asks a person, and a session approval lasts `tools.self_change_minutes`
-  (default 30, maximum 1440). `never` refuses the change. The operator still
-  changes settings from outside the agent. Records of the old "not stopped"
-  attempts stay as they were.
+  `approve` asks a person, and a session approval covers one kind of change for
+  `tools.self_change_minutes` (default 30, maximum 1440). `never` refuses the
+  change. The operator still changes settings from outside the agent. Records of
+  the old "not stopped" attempts stay as they were.
 
 - Semgrep cannot be turned on inside Hermes, because nothing there runs its
   engine yet. `on` and `auto` both ask for a check that cannot start, and
@@ -693,6 +724,15 @@ Found by an outside review of the redesign before release.
   refused, `petasos scanner add semgrep` is refused, and `petasos doctor`
   says Semgrep cannot run there yet and gives the command that turns it off.
   A hand-written `on` or `auto` is left as it is and still blocks.
+- For library users: the Semgrep rules find more ways to start a shell or load
+  unsafe YAML. They now report `exec` and `execSync` from `child_process` through
+  every ordinary `require` and `import` form; from `subprocess`, `getoutput`,
+  `getstatusoutput`, and `check_output` and `check_call` with `shell=True`;
+  `asyncio.create_subprocess_shell`; `yaml.unsafe_load_all`; and `yaml.load` and
+  `yaml.load_all` with an unsafe loader. A function fetched with `getattr`,
+  assigned to another variable or looked up by a computed name is still missed.
+  After `import { exec } from "child_process"`, a function whose own parameter
+  is called `exec` is reported by mistake.
 - New command `petasos config set <setting> <value>` (also `hermes petasos
   config set`). It changes one simple setting through Hermes, with the same
   checks as the settings form, and says when the change takes effect.
@@ -870,9 +910,8 @@ Found by an outside review of the redesign before release.
   inside the script is recognised too. Reads stay reads, and the PowerShell
   and cmd reader names keep no exemption in ordinary bash commands. On
   Windows a path through a drive's administrative share on this machine
-  (`\\localhost\C$\...`) is read as the drive path. Not covered:
-  `-EncodedCommand`, `-File`, and paths or commands built at runtime inside
-  the script.
+  (`\\localhost\C$\...`) is read as the drive path. Not covered: `-File`, and
+  paths or commands built at runtime inside the script.
 
 - PET-305: turning `tools.enabled` off no longer turns off self-protection.
   A tool call that changes Petasos's or Hermes's settings or plugin is still
