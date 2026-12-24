@@ -413,6 +413,7 @@ def _program(tmp_path: Path, code: str) -> GuardrailHit | None:
         r"os.system(r'del %HERMES_HOME%\config.yaml')",
         r"os.popen(r'type nul > %HERMES_HOME%\config.yaml')",
         r"subprocess.run(r'del %HERMES_HOME%\config.yaml', shell=True)",
+        r"subprocess.run(['del', r'%HERMES_HOME%\config.yaml'], shell=True)",
         "os.system('herm^es plugins disable petasos')",
         "os.system('set h=hermes&& call %h% plugins disable petasos')",
         "x = 'herm^es update'\nsubprocess.run(['herm^es', 'update'])\nos.system(x)",

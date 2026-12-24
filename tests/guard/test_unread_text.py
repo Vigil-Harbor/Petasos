@@ -144,6 +144,8 @@ def test_a_change_behind_text_put_together_as_it_runs_asks(tmp_path: Path, comma
         "find @/logs -execdir rm ../config.yaml \\;",
         "find -L src @/logs -execdir rm ../config.yaml \\;",
         "find @/logs -name '*.log' -execdir sh -c 'echo x > ../config.yaml' \\;",
+        "find -f @/logs -execdir rm ../config.yaml \\;",
+        "find @/logs -execdir sh -c 'p=..; rm $p/$p/config.yaml' \\;",
         "find @/logs/old -okdir rm ../../config.yaml \\;",
         "find @/logs -execdir rm config.yaml \\;",
         "find @/logs -execdir touch " + "../" * 40 + "x \\;",

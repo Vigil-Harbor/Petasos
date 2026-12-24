@@ -20,7 +20,7 @@ from petasos.guard.bounds import (
 )
 from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
-from petasos.guard.directories import folders_for, followed, note_climbs
+from petasos.guard.directories import folders_for, followed, most_climbs, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
@@ -97,7 +97,9 @@ _CDPATH = frozenset({"CDPATH", "CDPATH+"})
 _FROM_HERE = re.compile(r"\.{0,2}(?:/|$)|~|[A-Za-z]:")
 _CLIMB = re.compile(r"(?<![\w.])\.\.(?![\w.])")
 # More steps up than this in what ``find`` runs are asked about, not followed.
-_MOST_CLIMBS = 32
+_MOST_CLIMBS = 16
+# What stands before the folders ``find`` starts in. ``-f`` names one on macOS.
+_FIND_OPTION = re.compile(r"-(?:[EHLPXdfsx]+|O.*|-)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -966,9 +968,9 @@ def _found_command(
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
         # From a folder nothing is known of, ``..`` leads back to these.
-        climbs = sum(len(_CLIMB.findall(word)) for word in child)
-        if climbs > _MOST_CLIMBS:
+        if sum(len(_CLIMB.findall(word)) for word in child) > _MOST_CLIMBS:
             return GuardrailHit("settings", _TOO_LONG)
+        climbs = min(most_climbs(" ".join(child)), _MOST_CLIMBS)
         folders += [
             os.path.join(folder, *["_"] * steps)
             for steps in range(climbs + 1)
@@ -986,12 +988,17 @@ def _found_command(
 
 
 def _find_starts(argv: tuple[str, ...]) -> list[str]:
-    """The folders ``find`` starts in, which stand between its options and its expression."""
-    start = 1
-    while argv[start : start + 1] and argv[start].startswith(("-H", "-L", "-P", "-D", "-O")):
-        start += 2 if argv[start] == "-D" else 1
-    begins = (i for i in range(start, len(argv)) if argv[i].startswith(("-", "(", "!")))
-    return list(argv[start : next(begins, start)]) or ["."]
+    """The folders ``find`` starts in, which stand before its expression."""
+    starts: list[str] = []
+    words = iter(argv[1:])
+    for word in words:
+        if word == "-D":
+            next(words, None)
+        elif not _FIND_OPTION.match(word):
+            if word.startswith(("-", "(", "!")):
+                break
+            starts.append(word)
+    return starts or ["."]
 
 
 def _folders_below(
