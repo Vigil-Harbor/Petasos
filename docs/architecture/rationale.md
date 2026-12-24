@@ -162,12 +162,20 @@ runs last so that it can take the value out of what the other rules quoted: the
 encoding rule used to keep the first 50 characters of any key body. A quote that
 touches a credential is dropped, however little of it was inside. So is one that holds
 20 characters or more without a space, because that can be a credential in any
-encoding. Of 1,770 quotes from test texts this drops 8, all of them commands. A
-message quotes nothing: hosts show it, record it and write it to their log.
-One case remains: a credential encoded and then cut into pieces of fewer than 20
-characters can stay in a quote. All this happens when the credential rules are turned
-off too. A finding by another scanner, such as Presidio, still holds the text it
-matched, as anonymization needs it.
+encoding, and one that shows the shape of a credential once its spaces, tabs and line
+breaks are taken out. Of 1,770 quotes from test texts the first drops 8, all of them
+commands, and the second none. A message quotes nothing: hosts show it, record it and
+write it to their log.
+
+Two cases remain. An encoded credential broken into runs of fewer than 20 characters,
+such as Base64 in lines of 16, can stay in `matched_text` of a finding about the
+sentence or command around it. So can a plain one broken as short by more than spaces,
+such as a comma and a space. Neither reaches a message, and so no block message,
+Activity record or log line. Only a caller who reads `matched_text` or `to_dict()` sees
+it.
+
+All this happens when the credential rules are turned off too. A finding by another
+scanner, such as Presidio, still holds the text it matched, as anonymization needs it.
 
 The findings are `low`, carry no risk weight and block nothing. Reading a key is
 ordinary work. Whether one may leave is for the host's rule about tools that send

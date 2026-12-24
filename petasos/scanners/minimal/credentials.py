@@ -240,6 +240,19 @@ def find_credentials(text: str) -> list[Credential]:
 _PIECE = 8
 # The shortest credential has 20 characters, and no encoding makes it shorter.
 _UNBROKEN = re.compile(r"\S{20}")
+# The same shapes in a text without its spaces, where nothing marks their borders.
+_SPACELESS = re.compile(
+    "|".join(
+        (
+            *(shape.pattern[len(_START) : -len(_END)] for _, _, shape in _ISSUED),
+            f"(?i:{_LABELLED.pattern})",
+            r"-----BEGIN[A-Z0-9]{0,36}PRIVATEKEY",
+            _OPENSSH,
+            _DATABASE_ADDRESS.pattern.removeprefix(r"\b"),
+        )
+    )
+)
+_MOST_PAST_A_QUOTE = 4_096
 
 
 def _may_hold_a_credential(
@@ -255,6 +268,9 @@ def _may_hold_a_credential(
     end = start + len(quoted)
     # Read past the end, because rules cut their quotes short.
     if _UNBROKEN.search(source, start, end + 19):
+        return True
+    spaceless = "".join(source[start : end + _MOST_PAST_A_QUOTE].split())
+    if (split := _SPACELESS.search(spaceless)) and split.start() < len("".join(quoted.split())):
         return True
     if source is text:
         touched = any(c.start < end and c.end > start for c in credentials)
