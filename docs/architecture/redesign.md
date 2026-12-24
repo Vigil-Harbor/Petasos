@@ -1677,6 +1677,8 @@ carries no stability promise.
 A name that 0.5 exported from `petasos` or `petasos.session` and that only
 moved still works from there with a `DeprecationWarning` naming the new import.
 A name that was removed raises `ImportError` and says what replaced it.
+`petasos.normalize` is now the module and not the function, so the module can
+be called like the function, with the same kind of warning.
 `petasos/moved.py` holds both lists. Old submodule paths have no shims.
 
 ## 10. Style

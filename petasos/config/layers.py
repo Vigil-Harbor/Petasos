@@ -369,16 +369,6 @@ LEVELS: Final[Mapping[str, Level]] = MappingProxyType(
 ROLE_NAMES: Final[tuple[str, ...]] = tuple(ROLES)
 LEVEL_NAMES: Final[tuple[str, ...]] = tuple(LEVELS)
 
-PROFILE_TO_ROLE: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "general": "general",
-        "code_generation": "coding",
-        "customer_service": "support",
-        "research": "research",
-        "admin": "admin",
-    }
-)
-
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -458,7 +448,7 @@ def _as_settings(settings: Mapping[str, Any] | Settings) -> Settings:
             continue
         if key not in _SETTINGS_FIELDS:
             suggestion = _nearest(key, _SETTINGS_FIELDS, {})
-            advice = old_setting_advice(key)
+            advice = old_setting_advice(key, document=True)
             if advice is not None:
                 message = f'unknown setting "{key}". {advice}'
             elif suggestion is not None:
@@ -499,9 +489,12 @@ def _origins(
 
 def _prefix_overrides(exc: ConfigError) -> ConfigError:
     # Built-in roles and levels are valid together, so a failure is the overrides.
-    pairs = tuple(
-        (f"overrides.{path}" if path else "overrides", message) for path, message in exc.errors
-    )
+    pairs: list[tuple[str, str]] = []
+    for path, message in exc.errors:
+        advice = old_setting_advice(path, document=True) if message.startswith("unknown") else None
+        if advice is not None:
+            message = f'unknown setting "{path}". {advice}'
+        pairs.append((f"overrides.{path}" if path else "overrides", message))
     return ConfigError(pairs)
 
 

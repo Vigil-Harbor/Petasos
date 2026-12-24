@@ -7,7 +7,11 @@ is looked up here too, so the error can say what the name is called now.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
 
 _Kind = Literal["leaf", "role", "arm", "scanners", "drop"]
 
@@ -133,24 +137,85 @@ MOVES: tuple[FieldMove, ...] = (
     ),
 )
 
-_SECRET = "It is a secret, not a setting. Pass it in petasos.Secrets."
-_NO_EFFECT = "It did not change a scan result, so 0.6 removed it."
-_ADVICE = {
-    "detect_rtl_override": _NO_EFFECT,
-    "disabled_scanners": 'Since 0.6 each optional scanner has its own "scanners.<id>.enabled".',
-    "enabled": "It is chosen beside the configuration, with petasos.Settings.",
-    "fold_leet": _NO_EFFECT,
-    "hash_key": _SECRET,
-    "profile_name": "Since 0.6 a role replaces it. Choose one with petasos.Settings.",
-    "session_secret": _SECRET,
-}
-_PATHS = {move.old: move.path for move in MOVES if move.path is not None}
+PROFILE_TO_ROLE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "general": "general",
+        "code_generation": "coding",
+        "customer_service": "support",
+        "research": "research",
+        "admin": "admin",
+    }
+)
+# The switch of each optional scanner that 0.5 also had, and the ids it had besides.
+SCANNER_ENABLED: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "prompt_guard": "scanners.prompt_guard.enabled",
+        "presidio": "scanners.presidio.enabled",
+        "semgrep": "scanners.semgrep.enabled",
+    }
+)
+REMOVED_SCANNERS: Final = ("llm_guard", "llama_firewall")
+
+_NO_EFFECT = "It did not change a scan result, so 0.6 removed it. Delete it."
+_BESIDE = ("enabled", "role")
+_BY_NAME = {move.old: move for move in MOVES}
 
 
-def old_setting_advice(name: str) -> str | None:
-    """What a 0.5 setting name is called now, or ``None`` for any other name."""
-    advice = _ADVICE.get(name)
-    if advice is not None:
-        return advice
-    path = _PATHS.get(name)
-    return None if path is None else f'Since 0.6 it is "{path}".'
+def _listed(names: Iterable[str]) -> str:
+    *first, last = names
+    return f"{', '.join(first)} and {last}" if first else last
+
+
+def _written(path: str, *, document: bool, value: str = "...") -> str:
+    """How to write ``path`` now: in a settings document, or in ``PetasosConfig``."""
+    if document and path not in _BESIDE:
+        path = f"overrides.{path}"
+    for part in reversed(path.split(".")):
+        value = f'{{"{part}": {value}}}'
+    if path in _BESIDE and not document:
+        return f"petasos.resolve({value}).config"
+    return value
+
+
+def _secret_advice(argument: str) -> str:
+    return (
+        f"It is a secret, not a setting. Under Hermes, set PETASOS_{argument.upper()} in "
+        "Hermes's settings form for Petasos. In the library, pass "
+        f"petasos.Secrets({argument}=...) as secrets."
+    )
+
+
+def old_setting_advice(name: str, *, document: bool = False) -> str | None:
+    """How to write a 0.5 setting now, or ``None`` for a name 0.5 did not have.
+
+    ``document`` is True for a settings document, which holds the configuration
+    under ``overrides``. The advice shows the new form with ``...`` for the value.
+    """
+    move = _BY_NAME.get(name)
+    if move is None:
+        return None
+    if name in ("detect_rtl_override", "fold_leet"):
+        return _NO_EFFECT
+    if name in ("hash_key", "session_secret"):
+        return _secret_advice(name)
+    if name == "host_id":
+        return (
+            "It is not a setting. Hermes supplies its own. "
+            "In the library, pass host_id=... to petasos.Pipeline."
+        )
+    if name == "disabled_scanners":
+        off = _written("scanners.<id>.enabled", document=document, value='"off"')
+        return (
+            f"Since 0.6 write {off} for each scanner it lists of {_listed(SCANNER_ENABLED)}. "
+            f"{_listed(REMOVED_SCANNERS)} were removed, so leave them out."
+        )
+    if name == "enabled" and not document:
+        return 'It is chosen beside the configuration, with petasos.resolve({"enabled": ...}).'
+    assert move.path is not None
+    advice = f"Since 0.6 write {_written(move.path, document=document)}"
+    if name == "semgrep_enabled":
+        return f'{advice}, with "on" for true and "off" for false.'
+    if name == "profile_name":
+        renamed = [f'"{new}" for {old}' for old, new in PROFILE_TO_ROLE.items() if old != new]
+        return f"{advice}, with {_listed(renamed)}. The other profiles keep their names."
+    return f"{advice}."

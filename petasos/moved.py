@@ -58,9 +58,16 @@ _MOVED = MappingProxyType(
     }
 )
 
-_LICENSE = (
-    "Licensing was removed in 0.6. Every feature is free and needs no key, so delete the call."
+# What else to change, for a name whose old call no longer works as written.
+_ALSO = MappingProxyType(
+    {
+        "ToolCallGuard": (
+            "It no longer takes a profile: leave out the fourth argument, or profile=..., "
+            "and give the pipeline and the guard the config of a role"
+        ),
+    }
 )
+_LICENSE = "Licensing was removed in 0.6 and no feature needs a license, so delete the call."
 _PROFILE = (
     "Profiles were replaced by roles in 0.6. "
     "Use petasos.resolve(petasos.Settings(role=...)).config as the pipeline's config. "
@@ -91,9 +98,10 @@ def old_name(package: str, name: str) -> object:
     """
     module = _MOVED[package].get(name)
     if module is not None:
+        also = _ALSO.get(name)
         warnings.warn(
             f"import {name} from {module}; importing it from {package} will stop working "
-            "in a later release",
+            f"in a later release{f'. {also}' if also else ''}",
             DeprecationWarning,
             stacklevel=3,
         )

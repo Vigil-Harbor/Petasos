@@ -14,24 +14,19 @@ from petasos.config.layers import (
     LEVEL_FIELDS,
     LEVEL_NAMES,
     LEVELS,
-    PROFILE_TO_ROLE,
     ROLES,
     contains,
 )
-from petasos.config.moves import MOVES, FieldMove
+from petasos.config.moves import (
+    MOVES,
+    PROFILE_TO_ROLE,
+    REMOVED_SCANNERS,
+    SCANNER_ENABLED,
+    FieldMove,
+)
 from petasos.config.schema import ConfigError, FieldInfo, _same_value, leaves, merge, to_mapping
 from petasos.config.sections import PetasosConfig
 
-# Migration reports unavailable backends without rejecting the remaining settings.
-_REMOVED_SCANNERS: dict[str, str] = {
-    "llm_guard": "llm_guard was removed and was not copied.",
-    "llama_firewall": "llama_firewall was removed and was not copied.",
-}
-_SCANNER_ENABLED: dict[str, str] = {
-    "prompt_guard": "scanners.prompt_guard.enabled",
-    "presidio": "scanners.presidio.enabled",
-    "semgrep": "scanners.semgrep.enabled",
-}
 _ENTITY_EXTRA = "scanners.presidio.entities_extra"
 _UPPER_PATHS = frozenset({"scanners.presidio.entities", _ENTITY_EXTRA})
 
@@ -222,18 +217,17 @@ def _scanner_values(
                 if type(scanner_id) is not str:
                     notes.append("a non-text scanner id was not copied.")
                     continue
-                removed = _REMOVED_SCANNERS.get(scanner_id)
-                if removed is not None:
-                    notes.append(removed)
+                if scanner_id in REMOVED_SCANNERS:
+                    notes.append(f"{scanner_id} was removed and was not copied.")
                     continue
-                path = _SCANNER_ENABLED.get(scanner_id)
+                path = SCANNER_ENABLED.get(scanner_id)
                 if path is None:
                     notes.append(f'unknown scanner id "{scanner_id}" was not copied.')
                     continue
                 values[path] = "off"
     if "semgrep_enabled" in section:
         flag = section["semgrep_enabled"]
-        path = _SCANNER_ENABLED["semgrep"]
+        path = SCANNER_ENABLED["semgrep"]
         if flag is True and values.get(path) == "off":
             notes.append("semgrep was both enabled and listed as disabled; disabled wins.")
         elif flag is True:
