@@ -27,6 +27,7 @@ from petasos.hermes.doctor_install import (
     skipped_plugin_load,
 )
 from petasos.hermes.doctor_model import Check, HermesView, Report
+from petasos.hermes.doctor_models import MODEL_WAIT
 from petasos.hermes.doctor_pin import pin_report
 from petasos.hermes.doctor_settings import secret_checks, settings_check
 from petasos.hermes.doctor_support import (
@@ -148,7 +149,9 @@ def _build(
     checks.append(settings_line)
     session, hashed, secrets = secret_checks(home, resolved)
     checks.extend((session, hashed))
-    scanner_lines, suggestions, scanner_rows = scanner_report(resolved, registry=registry)
+    scanner_lines, suggestions, scanner_rows = scanner_report(
+        resolved, registry=registry, model_wait=MODEL_WAIT
+    )
     checks.extend(scanner_lines)
     hermes_available = hermes.version is not None or hermes.status == "ok"
     checks.append(approval_check(resolved, hermes_available=hermes_available))

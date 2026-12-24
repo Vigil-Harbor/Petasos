@@ -149,7 +149,7 @@ def test_doctor_does_not_call_a_scanner_with_a_damaged_model_running(
         for spec in REGISTRY
         if spec.id == scanner_id
     )
-    checks, _, rows = scanner_report(resolve({}), registry=specs)
+    checks, _, rows = scanner_report(resolve({}), registry=specs, model_wait=20)
     check = next(c for c in checks if c.id == f"scanner_{scanner_id}")
     row = next(r for r in rows if r["id"] == scanner_id)
     assert check.status == "warn" and row["state"] == "unavailable"
