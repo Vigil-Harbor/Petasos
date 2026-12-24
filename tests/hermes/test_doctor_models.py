@@ -54,6 +54,11 @@ def _line(registry: tuple[ScannerSpec, ...], **wait: float) -> Any:
     return check, row, suggestions
 
 
+def _going_on() -> doctor_models._Read | None:
+    reads = [each for each in threading.enumerate() if isinstance(each, doctor_models._Read)]
+    return next((each for each in reads if each.status.id == "prompt_guard"), None)
+
+
 def test_a_model_that_takes_too_long_to_read_does_not_hold_up_the_report() -> None:
     release = threading.Event()
     reads: list[int] = []
@@ -67,7 +72,7 @@ def test_a_model_that_takes_too_long_to_read_does_not_hold_up_the_report() -> No
     try:
         began = time.monotonic()
         check, row, suggestions = _line(registry, model_wait=0.5)
-        going_on = doctor_models._reading("prompt_guard")
+        going_on = _going_on()
         assert going_on is not None
         assert 0.4 < time.monotonic() - began < 10
         assert check.status == "info" and "was not checked for damage" in check.summary
@@ -103,7 +108,7 @@ def test_a_model_is_called_missing_only_after_the_look_at_it_ends(
     monkeypatch.setattr(doctor_models, "_blocked", lambda _: release.wait(30) and None)
     try:
         check, row, _ = _line(_registry(lambda: None, missing=True), model_wait=0.1)
-        going_on = doctor_models._reading("prompt_guard")
+        going_on = _going_on()
     finally:
         release.set()
     assert check.status == "warn" and "could not finish checking why" in check.summary
@@ -133,6 +138,52 @@ def test_the_repair_names_the_home_doctor_was_asked_about(tmp_path: Path) -> Non
         release.set()
     assert check.next_step == row["fix"] and check.next_step.endswith(str(second))
     assert "scanner add prompt_guard --home" in check.next_step
+
+
+def test_reports_at_the_same_time_share_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    reads: list[int] = []
+
+    def slow() -> None:
+        reads.append(1)
+        release.wait(30)
+
+    looked = doctor_models._reading
+
+    def look_slowly(status: Any) -> Any:
+        found = looked(status)
+        time.sleep(0.1)
+        return found
+
+    monkeypatch.setattr(doctor_models, "_reading", look_slowly)
+    registry = _registry(slow)
+    asking = [
+        threading.Thread(target=_line, args=(registry,), kwargs={"model_wait": 0.5})
+        for _ in range(4)
+    ]
+    try:
+        for each in asking:
+            each.start()
+        for each in asking:
+            each.join(30)
+    finally:
+        release.set()
+    assert len(reads) == 1
+
+
+def test_a_model_that_goes_missing_during_a_read_is_not_called_in_use() -> None:
+    release = threading.Event()
+
+    def slow() -> None:
+        release.wait(30)
+
+    try:
+        check, _, _ = _line(_registry(slow), model_wait=0.1)
+        assert "is in use" in check.summary
+        check, row, _ = _line(_registry(slow, missing=True), model_wait=20)
+    finally:
+        release.set()
+    assert "its model is missing" in check.summary and row["state"] == "unavailable"
 
 
 def _snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

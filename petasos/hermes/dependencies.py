@@ -9,17 +9,46 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from petasos.hermes.doctor_support import install_command
 from petasos.hermes.file_write import atomic_write
+from petasos.hermes.target import profile_home
+from petasos.scanners.model_store import ModelBusyError, model_lock
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 _DEPENDENCIES = re.compile(r"(?m)^dependencies\s*=\s*\[.*\]\s*$")
 _NAME = "petasos"
+BUSY = (
+    "Another command is installing Petasos or changing its scanners for this Hermes. "
+    "Nothing was changed. Wait for it to finish, then run"
+)
+
+
+@contextmanager
+def change_lock(home: Path) -> Iterator[None]:
+    """One change at a time to the packages of this Hermes, or ``ModelBusyError``.
+
+    All its profiles share one environment and one folder of wheels. Two
+    changes at once would each put back a list as they found it, or remove the
+    wheel the other is about to name. The file is not in a plugin's folder,
+    where a new file makes Hermes build its environment again.
+    """
+    with ExitStack() as stack:
+        try:
+            path = profile_home(home, "default") / "petasos-scanners.lock"
+            stack.enter_context(model_lock(path, timeout=0))
+        except ModelBusyError:
+            raise
+        except OSError:
+            # No place for the lock file. The change itself does not need one.
+            pass
+        yield
 
 
 @dataclass(frozen=True, slots=True)

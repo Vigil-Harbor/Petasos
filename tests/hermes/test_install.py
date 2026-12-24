@@ -327,6 +327,34 @@ def test_a_profile_linked_to_another_home_is_named_and_left_alone(
     assert (_contents(elsewhere) == before) is kept
 
 
+def test_two_installs_do_not_change_one_hermes_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The profiles share the wheels, so one install could remove what the other names."""
+    monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
+    home = tmp_path / "home"
+    coder = home / "profiles" / "coder"
+    seen: list[install.InstallResult] = []
+    placed = wheel_module.place_wheel
+
+    def place(directory: Path) -> tuple[Path | None, str]:
+        monkeypatch.setattr(install, "place_wheel", placed)
+        seen.append(_install(coder))
+        seen.append(install.refresh_plugin(home, home_reason="test", color=False))
+        return placed(directory)
+
+    _install(home)
+    chosen = {"plugins": {"enabled": ["petasos"]}}
+    monkeypatch.setattr(install, "_effective_selection", lambda _home: (chosen, None))
+    monkeypatch.setattr("petasos.hermes.host.load_module", lambda _name: object())
+    monkeypatch.setattr(install, "place_wheel", place)
+    monkeypatch.setattr(install, "republish", lambda **_: (True, "Rebuilt."))
+    _install(home)
+    for second in seen:
+        assert second.exit_code == 2 and "Nothing was changed. Wait for it" in second.text
+    assert len(seen) == 2 and not coder.exists()
+
+
 def _contents(folder: Path) -> dict[Path, bytes]:
     return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 

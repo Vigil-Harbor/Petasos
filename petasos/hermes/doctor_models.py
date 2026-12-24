@@ -30,6 +30,10 @@ MODEL_WAIT = 10.0
 GLANCE = 0.2
 
 
+# Two requests at once must not both find no read and start one each.
+_starting = threading.Lock()
+
+
 @dataclass(frozen=True, slots=True)
 class ModelNote:
     """What the report says about one scanner's model.
@@ -71,14 +75,19 @@ class _Read(threading.Thread):
             )
 
 
-def _reading(scanner_id: str) -> _Read | None:
+def _reading(status: ScannerStatus) -> _Read | None:
     """The read of this scanner's model that is still going on for this same report.
 
     A process that serves two homes has a read for each: a note names its home.
+    A scanner that lost its model since a read began is looked at again.
     """
     again = command("doctor")
     for thread in threading.enumerate():
-        if isinstance(thread, _Read) and thread.status.id == scanner_id and thread.again == again:
+        if (
+            isinstance(thread, _Read)
+            and (thread.status.id, thread.status.state) == (status.id, status.state)
+            and thread.again == again
+        ):
             return thread
     return None
 
@@ -94,10 +103,11 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
     reads: dict[str, _Read] = {}
     for status in composition.statuses:
         if status.state == "active" or _cause(status, status.reason) is not None:
-            read = _reading(status.id)
-            if read is None:
-                read = _Read(status, scanners.get(status.id))
-                read.start()
+            with _starting:
+                read = _reading(status)
+                if read is None:
+                    read = _Read(status, scanners.get(status.id))
+                    read.start()
             reads[status.id] = read
     asked = time.monotonic()
     notes: dict[str, ModelNote] = {}

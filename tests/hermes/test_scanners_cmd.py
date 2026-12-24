@@ -426,7 +426,7 @@ def test_a_second_scanner_change_waits_for_the_first(
     assert _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)[0] == 2
     ((code, out),) = seen
     assert code == 2
-    assert "Another scanner is being added or removed" in out
+    assert "Another command is installing Petasos or changing its scanners" in out
     assert project.read_bytes() == before
 
 

@@ -49,7 +49,11 @@ def _saved(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _snapshot(home: Path) -> dict[Path, bytes]:
-    return {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+    return {
+        path: path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file() and path.suffix != ".lock"
+    }
 
 
 def _run(home: Path) -> install.InstallResult:

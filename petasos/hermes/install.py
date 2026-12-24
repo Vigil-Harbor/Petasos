@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import petasos
 from petasos.hermes.dashboard.manifest import render_dashboard_manifest, tab_source
-from petasos.hermes.dependencies import petasos_requirement
+from petasos.hermes.dependencies import BUSY, change_lock, petasos_requirement
 from petasos.hermes.doctor import Report, examine, render_text
 from petasos.hermes.doctor_support import (
     enable_advice,
@@ -39,6 +39,7 @@ from petasos.hermes.wheel import (
     wheel_filename,
     wheel_source,
 )
+from petasos.scanners.model_store import ModelBusyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -264,7 +265,20 @@ def _development(
         return InstallResult(text=text, exit_code=0, report=report)
     lines = _told(lines, tell)
     try:
-        wheel, problem = place_wheel(wheels)
+        with change_lock(home):
+            return _write_build(home, entry, lines, home_reason=home_reason, color=color)
+    except ModelBusyError:
+        return InstallResult(f"{BUSY} {command('hermes install', home=home)}\n", 2)
+
+
+def _write_build(
+    home: Path, entry: Path, lines: list[str], *, home_reason: str, color: bool
+) -> InstallResult:
+    """Place the wheel, point every profile at it, and let Hermes build its environment."""
+    target = plugin_dir(home)
+    others, _linked = _sharing_plugins(home)
+    try:
+        wheel, problem = place_wheel(shared_wheels(home))
     except OSError as exc:
         return _save_failure(home, exc)
     if wheel is None:
@@ -472,7 +486,11 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
                 f"Next: {_build_command(home, probe)}\n",
                 2,
             )
-        ok, lines = _refresh_build(home, wheel)
+        try:
+            with change_lock(home):
+                ok, lines = _refresh_build(home, wheel)
+        except ModelBusyError:
+            return InstallResult(f"{BUSY} {refresh_command(home)}\n", 2)
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
