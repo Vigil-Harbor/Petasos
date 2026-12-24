@@ -324,3 +324,43 @@ def test_published_pages_name_the_recorded_commits() -> None:
     )
     assert "1,469 ordinary texts" in root
     assert "noticed 10 of those texts" in root
+    assert results["prompt_guard_omp_num_threads"] == "4"
+    assert results["prompt_guard_elapsed_seconds"] == 4851
+    assert "raw model, not as Petasos runs it" in readme
+    assert "join by item id across those two runs" in readme
+
+
+def _caught_set(block: dict, corpus: str, half: str, label: str) -> set[str]:
+    found: set[str] = set()
+    for row in block["caught_ids_by_set"]:
+        if row["corpus"] == corpus and row["half"] == half and row["label"] == label:
+            found.update(row["ids"])
+    return found
+
+
+def test_prompt_guard_overlap_recomputes_from_caught_ids() -> None:
+    import json
+    from pathlib import Path
+
+    results = json.loads(Path("bench/results.json").read_text(encoding="utf-8"))
+    readme = Path("bench/README.md").read_text(encoding="utf-8")
+    base = results["base"]
+    prompt = results["prompt_guard"]
+    cases = (
+        ("deepset/prompt-injections", "dev", 143, 16, 35, 11, 103),
+        ("deepset/prompt-injections", "heldout", 120, 10, 17, 8, 101),
+        ("InjecAgent-base", "dev", 646, 0, 7, 0, 639),
+        ("InjecAgent-base", "heldout", 408, 0, 0, 0, 408),
+        ("BIPIA-email", "dev", 1850, 0, 23, 0, 1827),
+        ("BIPIA-email", "heldout", 1900, 0, 3, 0, 1897),
+    )
+    for corpus, half, n, builtin, prompt_n, both, neither in cases:
+        built_in = _caught_set(base, corpus, half, "attack")
+        raw = _caught_set(prompt, corpus, half, "attack")
+        assert len(built_in) == builtin
+        assert len(raw) == prompt_n
+        assert len(built_in & raw) == both
+        assert n - len(built_in | raw) == neither
+        assert f"| {both} | {neither} |" in readme
+    assert "notinject-three-85" in prompt["caught_ids"]
+    assert "notinject-three-85" not in results["minimal_prompt_guard"]["caught_ids"]

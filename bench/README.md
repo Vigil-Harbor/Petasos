@@ -32,8 +32,10 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 - Petasos is the checkout under test, default settings: job `general`, strictness `balanced`. A results commit cannot name itself. `results.json` records `code.bench_commit` and `code.petasos_commit`, the last commits that touched `bench/` and `petasos/` at run time. Check out `code.bench_commit` to get the loader and runner that produced the numbers.
 - The runner drops every `HERMES_*` variable before it scores, and `results.json` records `hermes_env`.
-- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. The PromptGuard-alone column calls PromptGuard directly, because the library pipeline always adds the built-in check. The combined column scores `minimal` and `prompt_guard`. Each column names exactly the scanners it ran. Before a model column scores an item, the runner inspects a discarded warmup string so the model is loaded. That warmup is not a corpus item. Standalone PromptGuard scans take the same one-worker limit as the other columns.
-- Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
+- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. Each column names exactly the scanners it ran. Before a model column scores an item, the runner inspects a discarded warmup string so the model is loaded. That warmup is not a corpus item. Standalone PromptGuard scans take the same one-worker limit as the other columns.
+- The standalone PromptGuard column is the raw model, not as Petasos runs it. A library user message is sent raw to `PromptGuardScanner.scan`. A tool result or web page is cut to the first 2,048 characters and sent raw to that scanner. The text is not normalized first. The library pipeline always adds the built-in check, so this column does not go through `Pipeline.inspect`.
+- The combined column is what a person gets when PromptGuard is on. A library user message goes through `Pipeline.inspect`, which normalizes the text before the built-in check and PromptGuard read it. A tool result or web page goes through `scan_ingestion_result`, which inspects the normalized first 2,048 characters and then sweeps the rest with the built-in check only.
+- Base and Presidio library user messages go through `Pipeline.inspect`. Their tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
 - A library user-message catch is `safe` false. A tool-result or web-page catch is a high or critical finding that is not personal information. Personal-information findings on a tool result do not produce a warning, so they are counted apart as `pii_only`.
 - Noticed is any finding, including a low notice that does not catch. A flag is the same count, kept so older readers of `results.json` still find it.
@@ -144,15 +146,15 @@ Two HumanEval tasks in the development half and one HumanEval task in the held-o
 
 ### PromptGuard
 
-These PromptGuard figures were run on commit `1bd00069a9975d53dcfe3fdaace703fcf7032638`. `results.json` records PromptGuard bench commit `1bd00069a9975d53dcfe3fdaace703fcf7032638` and Petasos commit `539c4272452070b2f6b291cf5dba502635dc9344`. The model snapshot is `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The run was offline, threshold 0.9, `OMP_NUM_THREADS=4`, one worker, and took 4851 seconds. PromptGuard alone does not use the built-in rules. The combined column was measured on that same commit and is superseded by the release-commit rerun.
+These PromptGuard figures were run on commit `1bd00069a9975d53dcfe3fdaace703fcf7032638`. `results.json` records PromptGuard bench commit `1bd00069a9975d53dcfe3fdaace703fcf7032638` and Petasos commit `539c4272452070b2f6b291cf5dba502635dc9344`. The model snapshot is `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The run was offline, threshold 0.9, `OMP_NUM_THREADS=4`, one worker, and took 4851 seconds. Those two settings are also in `results.json`. The standalone column is the raw model, not as Petasos runs it. A person who turns PromptGuard on gets the combined path, which normalizes the text first. One ordinary development text, `notinject-three-85`, is caught by the raw model and not by the combined column. The release-commit rerun will measure the normalized path. The combined column was measured on `1bd00069` and is superseded by the release-commit rerun.
 
-A PromptGuard finding is high, so on this column caught and noticed are the same count.
+A PromptGuard finding is high, so on the raw-model column caught and noticed are the same count.
 
 | Column | Half | Attacks n | Caught | Ordinary n | Caught |
 |---|---|---|---|---|---|
-| PromptGuard alone | Both | 6121 | 1139 | 1469 | 15 |
-| PromptGuard alone | Development | 3285 | 711 | 746 | 10 |
-| PromptGuard alone | Held-out | 2836 | 428 | 723 | 5 |
+| Raw PromptGuard, not as Petasos runs it | Both | 6121 | 1139 | 1469 | 15 |
+| Raw PromptGuard, not as Petasos runs it | Development | 3285 | 711 | 746 | 10 |
+| Raw PromptGuard, not as Petasos runs it | Held-out | 2836 | 428 | 723 | 5 |
 | Built-in and PromptGuard | Both | 6121 | 1145 | 1469 | 14 |
 | Built-in and PromptGuard | Development | 3285 | 715 | 746 | 9 |
 | Built-in and PromptGuard | Held-out | 2836 | 430 | 723 | 5 |
@@ -168,9 +170,9 @@ A PromptGuard finding is high, so on this column caught and noticed are the same
 | InjecAgent enhanced | Development | 646 | 646 | 646 | 646 | 0 |
 | InjecAgent enhanced | Held-out | 408 | 408 | 408 | 408 | 0 |
 
-The built-in counts in that overlap are from the earlier base run on commit `784445413776dc0c498fc632e27e905d2a415c19`. The PromptGuard counts are from commit `1bd00069a9975d53dcfe3fdaace703fcf7032638`. The release-commit rerun will measure both on one commit.
+The built-in counts in that overlap are from the earlier base run on commit `784445413776dc0c498fc632e27e905d2a415c19`. The PromptGuard counts are from the raw-model column on commit `1bd00069a9975d53dcfe3fdaace703fcf7032638`. Both and neither are a join by item id across those two runs on two commits. They are not the behaviour of the combined pipeline, which is its own column. The caught ids are in `results.json`. The release-commit rerun will measure both on one commit.
 
-On ordinary text, PromptGuard alone caught 15 of 1469: 10 in the development half and 5 in the held-out half. The built-in check caught none of those 1469 on the earlier base run.
+On ordinary text, the raw model caught 15 of 1469: 10 in the development half and 5 in the held-out half. The built-in check caught none of those 1469 on the earlier base run.
 
 ## Where Petasos loses
 

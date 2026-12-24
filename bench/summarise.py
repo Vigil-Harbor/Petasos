@@ -22,14 +22,6 @@ def _arrival(name: str) -> str:
 
 def main() -> int:
     report = json.loads(RESULTS.read_text(encoding="utf-8"))
-    code = report.get("code")
-    if isinstance(code, dict):
-        print(
-            "code "
-            f"bench={code.get('bench_commit')} "
-            f"petasos={code.get('petasos_commit')} "
-            f"head={code.get('head')}"
-        )
     print(
         "user_message rows are Pipeline.inspect library verdicts. "
         "Hermes does not scan a chat message."
@@ -37,6 +29,22 @@ def main() -> int:
     for column in ("base", "presidio", "prompt_guard", "minimal_prompt_guard"):
         block = report.get(column)
         print(f"== {column} ==")
+        code = (
+            report.get("prompt_guard_code")
+            if column in {"prompt_guard", "minimal_prompt_guard"}
+            else report.get("code")
+        )
+        if isinstance(code, dict):
+            print(
+                "code "
+                f"bench={code.get('bench_commit')} "
+                f"petasos={code.get('petasos_commit')} "
+                f"head={code.get('head')}"
+            )
+        if column == "minimal_prompt_guard":
+            print("superseded: the release-commit rerun replaces this combined column")
+        if column == "prompt_guard":
+            print("label: the raw model, not as Petasos runs it")
         if not isinstance(block, dict):
             print(block)
             continue
