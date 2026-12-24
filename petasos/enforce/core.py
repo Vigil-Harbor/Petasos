@@ -121,6 +121,8 @@ class Core:
         self._pending: SettingsSnapshot | None = None
         self._secret_invalid = False
         self._rejection: str | None = None
+        # Whether the last look at the settings failed. The good tree before it stays.
+        self._unread = False
         self._init_done = threading.Event()
         self._init_lock = threading.Lock()
         self._deadline: float | None = None
@@ -267,6 +269,7 @@ class Core:
         The log line repeats on its interval while the settings stay wrong. The
         event does not, until usable settings have been read again.
         """
+        self._unread = True
         self.book.log_reload_failure(detail)
         self._record_rejection(detail)
 
@@ -295,11 +298,14 @@ class Core:
             return self._fallback
 
     def rules(self) -> RulesConfig | None:
-        """The rule settings in use, or those read while the engine starts."""
+        """The rule settings in use. Before there is an engine, those last read, or
+        ``None`` when the last look at the settings failed."""
         if self.engine is not None:
             return self.engine.config.rules
         snap = self._pending
-        return None if snap is None or snap.config is None else snap.config.rules
+        if self._unread or snap is None or snap.config is None:
+            return None
+        return snap.config.rules
 
     def _budget(self) -> float:
         value = self._init_wait_override
@@ -412,6 +418,7 @@ class Core:
         self.fail_mode = snap.config.fail_mode
         self._pending = snap
         self._rejection = None
+        self._unread = False
         if engine is not None and self.phase is Phase.READY and before_armed != snap.armed:
             record_applied_settings(self, engine.config, before_armed=before_armed)
         if announce:
@@ -473,7 +480,7 @@ class Core:
         if snap is None or snap.error or snap.config is None:
             detail = None if snap is None or snap.error is None else snap.error
             if detail:
-                logger.error("PetasosConfig validation failed: %s — using defaults", detail)
+                logger.error("PetasosConfig validation failed: %s. Using defaults", detail)
             return PetasosConfig(), Secrets()
         return snap.config, snap.secrets
 
@@ -484,5 +491,5 @@ class Core:
                 self._spool.set_secret(secret if isinstance(secret, bytes) else None)
             except Exception as exc:
                 logger.warning(
-                    "PETASOS_INTEGRITY spool-key install failed: %s — integrity off", exc
+                    "PETASOS_INTEGRITY spool-key install failed: %s - integrity off", exc
                 )

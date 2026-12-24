@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE, _UNWORKED
-from petasos.guard.paths import _match_path, _Owned, normalize_path_text
+from petasos.guard.paths import _clean, _leads, _match_path, _Owned
 from petasos.guard.process_calls import _ast_commands, _Listed
 from petasos.guard.shell_parse import _program
 from petasos.guard.surface import GuardrailHit
@@ -19,7 +19,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-_CODE_TOOLS = frozenset({"execute_code", "python"})
+# Tools whose ``code`` is Python that runs on this machine. ``browser_exec`` hands it
+# to a browser library, but it is ordinary Python all the same.
+_CODE_TOOLS = frozenset({"browser_exec", "execute_code", "python"})
 _READ_MODES = frozenset({"r", "rb", "rt"})
 _PATH_READ_METHODS = frozenset({"read_text", "read_bytes", "exists", "is_file", "stat"})
 # The call and the quote that opens its first argument. The argument itself
@@ -418,7 +420,7 @@ def _reaches_protected(prefix: str, owned: _Owned, env: Mapping[str, str], cwd: 
     if _match_path(prefix, owned, env, cwd, above=True, hedge=False) is not None:
         return True
     try:
-        base = Path(normalize_path_text(os.path.join(cwd, prefix)))
+        base = Path(_leads(_clean(os.path.join(cwd, prefix)), owned.places, owned.work))
     except (OSError, ValueError):
         return True
     for entry in owned.paths:

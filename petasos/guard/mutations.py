@@ -8,10 +8,11 @@ import re
 import sys
 from dataclasses import replace
 from fnmatch import fnmatchcase
+from functools import partial
 from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.bounds import _UNREAD, _UNREADABLE
 from petasos.guard.credentials import _without_sent
 from petasos.guard.paths import (
     _GLOB,
@@ -284,25 +285,36 @@ def _acts_on(
                 note(owned, word, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+    unsure = False
+    plainly = owned.straight and _removes_plainly(argv)
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
-        if owned.straight and _removes_plainly(argv, word):
+        if plainly and _plain_name(word):
             links = "removed"
-        tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
+        tree = (
+            whole
+            and word not in left
+            and not (program == "rm" and _above_home(word, owned, env, cwd))
+        )
         # Removing a link this call made leaves what it leads to alone.
         made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
         unlinks = program in {"rm", "unlink"} and _plain_name(word)
-        hit = _match_path(
+        match = partial(
+            _match_path,
             word,
-            owned,
-            env,
-            cwd,
+            env=env,
+            cwd=cwd,
             above=True,
             links=links,
             made=made,
             tree=tree,
             unlinks=unlinks,
         )
+        hit = match(owned=owned)
+        if hit is not None and owned.near and not tree and not _written_as_path(word):
+            # In a folder that is not known, a plain word may be no path at all.
+            hit = match(owned=replace(owned, near={}, seen={}))
+            unsure = unsure or hit is None
         if hit is not None:
             return hit
     pair = _moved_into(program, argv)
@@ -313,7 +325,7 @@ def _acts_on(
             hit = _code_names_path(word, owned, env, cwd)
             if hit is not None:
                 return hit
-    return None
+    return GuardrailHit("settings", _UNREAD) if unsure else None
 
 
 def _plain_name(word: str) -> bool:
@@ -321,13 +333,10 @@ def _plain_name(word: str) -> bool:
     return not word.endswith(("/", "\\", ".")) and not _MORE.search(word)
 
 
-def _removes_plainly(argv: tuple[str, ...], word: str) -> bool:
-    """``rm`` or ``unlink`` in a form read whole, and ``word`` one plain name in it."""
-    flags = [other for other in argv[1:] if other.startswith("-")]
-    return (
-        argv[0] in {"rm", "unlink"}
-        and _plain_name(word)
-        and all(_PLAIN_REMOVE.fullmatch(flag) for flag in flags)
+def _removes_plainly(argv: tuple[str, ...]) -> bool:
+    """``rm`` or ``unlink`` in a form read whole: every flag is known."""
+    return argv[0] in {"rm", "unlink"} and all(
+        _PLAIN_REMOVE.fullmatch(word) for word in argv[1:] if word.startswith("-")
     )
 
 
@@ -391,10 +400,10 @@ def _moved_into(program: str, argv: tuple[str, ...]) -> tuple[str, str] | None:
     return words[0], words[1]
 
 
-def _above_home(word: str, env: Mapping[str, str], cwd: str) -> bool:
+def _above_home(word: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
     """A removal of the whole account is left to the destructive-command rules."""
     try:
-        return _holds_home(word, env, cwd)
+        return _holds_home(word, owned, env, cwd)
     except (_BraceLimit, _Unreadable):
         return False
 
@@ -694,7 +703,7 @@ def _note_links(
     try:
         # A folder the call itself makes does not settle it: a loop may run the
         # ``mkdir`` later.
-        there = _is_folder(destination, env, cwd)
+        there = _is_folder(owned, destination, env, cwd)
         there = there and _surely_folder(owned, destination, env, cwd)
         enters = destination.endswith("/") or there
         # Read once: a command can name thousands of files.

@@ -71,6 +71,51 @@ def test_write_is_refused_when_something_was_not_copied(
     assert "not_a_field" in (tmp_path / "config.yaml").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("line", "saved", "stops"),
+    [
+        # Hermes supplies its own, and nothing depended on the old value.
+        ("host_id: my-agent", {}, False),
+        ("session_secret: synthetic-never-sent", {}, True),
+        ("hash_key: synthetic-never-sent", {}, True),
+        ("hash_key: synthetic-never-sent", {"PETASOS_HASH_KEY": "synthetic-never-sent"}, False),
+        ("hash_key:", {}, False),
+    ],
+)
+def test_write_stops_for_a_secret_that_is_only_in_the_old_section(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    line: str,
+    saved: dict[str, str],
+    stops: bool,
+) -> None:
+    """The next step is to delete that section, and with it the only copy."""
+    write_plugin(tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        f"petasos:\n  fail_mode: closed\n  {line}\n", encoding="utf-8"
+    )
+    written: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "petasos.hermes.migrate_cmd.write_settings",
+        lambda values, **_kwargs: written.append(values),
+    )
+    monkeypatch.setattr("petasos.hermes.migrate_cmd.profile_secrets", lambda _home: saved)
+    argv = ["config", "migrate", "--home", str(tmp_path), "--write"]
+    code, out, _err = _run(argv, capsys)
+    assert (code, bool(written)) == ((2, False) if stops else (0, True))
+    assert line.partition(":")[0] in out and "synthetic-never-sent" not in out
+    if stops:
+        assert "Needs a look before storing" in out and "--proceed" in out
+        code, out, _err = _run([*argv, "--proceed"], capsys)
+        assert code == 0 and written and "synthetic-never-sent" not in out
+    # The last line is the one a person acts on.
+    key = line.partition(":")[0]
+    last = out.rstrip().splitlines()[-1]
+    assert last.endswith("delete the petasos: block, leaving the plugins: block in place.")
+    assert (f"First set PETASOS_{key.upper()} in Hermes's settings form" in last) is stops
+
+
 def test_proceed_stores_through_the_writer_and_leaves_the_section(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

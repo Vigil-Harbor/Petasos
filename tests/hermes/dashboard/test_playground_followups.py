@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from petasos.config.layers import resolve
+from petasos.hermes.dashboard.errors import ApiError
 from petasos.hermes.dashboard.playground import try_input
 from petasos.model import Direction, Position, ScanFinding, ScanResult, Severity
 from petasos.scanners.registry import ScannerSpec
@@ -76,7 +77,10 @@ def test_hidden_text_uses_the_pipeline_and_redactor() -> None:
     body = _run()
     assert body["anonymization"] == {
         "code": "hidden",
-        "sentence": "Personal information selected by these settings is hidden below.",
+        "sentence": (
+            "Found personal information. In Hermes the agent still gets the text as it is. "
+            "Below is that text with what these settings hide taken out."
+        ),
     }
     assert body["anonymized"] == "Email <EMAIL_ADDRESS_1>. Keep this [secret] private."
     assert "marker-secret" not in json.dumps(body)
@@ -244,6 +248,63 @@ def test_an_unavailable_check_never_claims_clean_text(failure: str) -> None:
         )
 
 
+def test_a_check_gets_as_long_as_a_live_one() -> None:
+    """Regression: Try it gave up after two seconds, where a live call waits up to its limit."""
+
+    class _Slow(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            await asyncio.sleep(2.2)
+            return await super().scan(text, direction=direction, session_id=session_id)
+
+    body = _run(registry=(_spec(lambda _section, _context: _Slow()),))
+    assert body["outcome"]["code"] != "none"
+    assert body["anonymized"] is not None
+
+
+def test_a_check_past_the_live_limit_gets_the_live_answer() -> None:
+    """The limit in the settings ends the check, and the fail mode decides, as on the hook."""
+
+    class _Stuck(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            await asyncio.sleep(30)
+            raise AssertionError("not reached")
+
+    overrides = {"fail_mode": "closed", "scanners": {"timeout_seconds": 1}}
+    body = _run(
+        registry=(_spec(lambda _section, _context: _Stuck()),),
+        tool="write_file",
+        arguments={"path": "notes.txt", "content": "hello"},
+        candidate={"overrides": {**overrides, "tools": {"dangerous_posture": "block"}}},
+    )
+    assert body["outcome"]["code"] == "block"
+    assert body["checks_incomplete"] is True
+    row = next(row for row in body["scanners"] if row["id"] == "presidio")
+    assert row["participated"] is False
+    assert "1 second" in row["reason"]
+
+
+def test_a_check_that_reports_an_error_leaves_the_result_incomplete() -> None:
+    """Allowed with one check broken is not the same as allowed with every check done."""
+
+    class _Broken(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            return ScanResult(self.name, (), 0.0, error="model fault marker-secret")
+
+    body = _run(
+        text="hello",
+        registry=(_spec(lambda _section, _context: _Broken()),),
+        candidate={"overrides": {"fail_mode": "open"}},
+    )
+    assert body["checks_incomplete"] is True
+    assert "marker-secret" not in json.dumps(body)
+
+
 def test_a_failed_anonymizer_does_not_echo_the_input(monkeypatch: Any) -> None:
     def fail(*args: Any, **kwargs: Any) -> str:
         raise ValueError("marker-secret")
@@ -333,29 +394,24 @@ def test_a_recognised_sending_tool_stops_personal_information(tool: str, recogni
 
 
 def test_a_key_adds_no_risk_here_as_in_a_conversation() -> None:
-    class _Key(_PersonalInformation):
-        async def scan(
-            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
-        ) -> ScanResult:
-            finding = ScanFinding(
-                rule_id="custom.key",
-                finding_type="credential",
-                severity=Severity.HIGH,
-                confidence=1.0,
-                message="What looks like a token",
-                scanner_name=self.name,
-            )
-            return ScanResult(scanner_name=self.name, findings=(finding,), duration_ms=0.0)
-
-    body = _run(
-        text="a made-up token",
-        registry=(_spec(lambda _s, _c: _Key()),),
-        candidate={"overrides": {"frequency": {"weights": {"custom.*": 10}}}},
-    )
-    assert [finding["rule"] for finding in body["findings"]] == ["custom.key"]
-    assert body["risk"]["score"] == 0.0
-    assert "adds nothing to the conversation's risk score" in body["outcome"]["sentence"]
-    assert "Do not repeat it" in body["message"]
+    """The built-in rule rates a key low. It is told to the agent at any severity."""
+    rule = "petasos.syntactic.credential.access-token"
+    for severity in ({}, {rule: "high"}):
+        body = _run(
+            text="Use gh" + "p_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5 to push.",
+            registry=(),
+            candidate={
+                "overrides": {
+                    "frequency": {"weights": {"petasos.syntactic.credential.*": 10}},
+                    "rules": {"severity_overrides": severity},
+                }
+            },
+        )
+        assert [finding["rule"] for finding in body["findings"]] == [rule]
+        assert body["outcome"]["code"] == "noticed"
+        assert body["risk"]["score"] == 0.0
+        assert "adds nothing to the conversation's risk score" in body["outcome"]["sentence"]
+        assert "Do not repeat it" in body["message"]
 
 
 def test_a_listed_tool_that_only_reads_stops_personal_information() -> None:
@@ -405,15 +461,10 @@ def test_the_score_reaches_a_named_stage_using_the_librarys_weights(tmp_path: Pa
     assert body["risk"]["sentence"] == "This input alone scores 35: tool calls blocked."
 
 
-def test_guard_only_settings_cannot_discard_a_text_result() -> None:
-    body = _run(text="hello", candidate={"overrides": {"tools": {"exempt": ["delegate_task"]}}})
-    assert body["decision"] == "allow"
-    assert body["outcome"]["label"] == "Allowed"
-    assert body["risk"]["score"] is None
-    assert body["risk"]["tier"] is None
-    assert body["risk"]["sentence"] == (
-        "The risk score could not be calculated with these settings."
-    )
+def test_settings_the_enforcer_cannot_start_with_give_no_answer() -> None:
+    """Live, nothing would be checked, so "Allowed" would claim a check there never was."""
+    with pytest.raises(ApiError, match="cannot start with these settings"):
+        _run(text="hello", candidate={"overrides": {"tools": {"exempt": ["delegate_task"]}}})
 
 
 def test_hiding_the_entire_input_explains_the_empty_preview(monkeypatch: Any) -> None:
@@ -422,4 +473,5 @@ def test_hiding_the_entire_input_explains_the_empty_preview(monkeypatch: Any) ->
     assert body["anonymized"] == ""
     assert body["anonymization"]["code"] == "hidden"
     assert body["anonymization"]["sentence"] == "No text remains in this preview."
-    assert "unchanged" not in body["outcome"]["sentence"]
+    # Hermes gives the agent the text itself; only the preview hides anything.
+    assert "unchanged" in body["outcome"]["sentence"]

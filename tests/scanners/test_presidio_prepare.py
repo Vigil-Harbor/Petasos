@@ -99,7 +99,7 @@ def server() -> Iterator[Server]:
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     state.url = f"http://127.0.0.1:{httpd.server_port}/model.whl"
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread = threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield state
@@ -185,7 +185,6 @@ def test_a_damaged_model_is_reported_before_anything_loads_it(
         # Asked again about the same files, it does not read them again.
         monkeypatch.setattr(presidio_model, "model_matches", lambda *_: pytest.fail("read again"))
         assert scanner.check_model() == presidio_model.MODEL_ALTERED
-        monkeypatch.undo()
     finally:
         presidio._reset_for_tests()
 

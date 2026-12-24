@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import itertools
 import os
 import sys
 import types
@@ -87,9 +88,55 @@ def drop_inherited_hermes_variables(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+def drop_hermes_folders_from_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove each ``PATH`` entry that is a Hermes ``bin`` folder or is inside a Hermes home.
+
+    Hermes can put its own ``hermes`` and ``uv`` first on ``PATH``, and a test that starts
+    one by name would run the real installation's copy. Entries are judged by their text:
+    looking into them would be the thing no test may do. Call it before the account
+    folders move and before ``HERMES_HOME`` is dropped.
+    """
+    home = os.path.expanduser("~")
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    roots = [os.path.join(home, ".hermes"), os.path.join(local, "hermes")]
+    if os.environ.get("HERMES_HOME"):
+        roots.append(os.environ["HERMES_HOME"])
+    inside = tuple(os.path.normcase(os.path.abspath(root)) + os.sep for root in roots)
+
+    def is_hermes(entry: str) -> bool:
+        folder = os.path.normcase(os.path.abspath(entry.strip('"'))) + os.sep
+        parts = folder.lower().split(os.sep)
+        return folder.startswith(inside) or (
+            parts[-2] == "bin" and parts[-3] in ("hermes", ".hermes")
+        )
+
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    kept = [entry for entry in entries if not (entry and is_hermes(entry))]
+    if kept != entries:
+        monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+@pytest.fixture(scope="session")
+def _new_folder(tmp_path_factory: pytest.TempPathFactory) -> Callable[[], Path]:
+    """Make an empty folder that no other test has.
+
+    ``mktemp`` finds the next free number by listing every folder there is. With two
+    folders for each of 11,000 tests that was a third of the run.
+    """
+    parent = tmp_path_factory.mktemp("t")
+    numbers = itertools.count()
+
+    def new() -> Path:
+        folder = parent / str(next(numbers))
+        folder.mkdir(mode=0o700)
+        return folder
+
+    return new
+
+
 @pytest.fixture(autouse=True)
 def _isolate_account_home(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    _new_folder: Callable[[], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Give every test a throwaway home directory.
 
@@ -104,13 +151,14 @@ def _isolate_account_home(
     A machine with Hermes installed can export ``HERMES_HOME`` and other
     ``HERMES_*`` variables to every shell. Those name the real installation
     directly, whatever the home directory is, so they are dropped first. A
-    test that needs one sets it itself.
+    test that needs one sets it itself. ``PATH`` can lead there too.
     """
+    drop_hermes_folders_from_path(monkeypatch)
     drop_inherited_hermes_variables(monkeypatch)
     if not os.environ.get("HF_HOME"):
         cache = os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
         monkeypatch.setenv("HF_HOME", cache)
-    home = tmp_path_factory.mktemp("home")
+    home = _new_folder()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     if os.environ.get("LOCALAPPDATA"):
@@ -118,7 +166,7 @@ def _isolate_account_home(
 
 
 @pytest.fixture(autouse=True)
-def _isolate_enforcement_spool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+def _isolate_enforcement_spool(_new_folder: Callable[[], Path]) -> Iterator[None]:
     """Point the module-level spool writer at a throwaway file for every test.
 
     The console used to install the resolver on import. Tests that still call
@@ -133,7 +181,7 @@ def _isolate_enforcement_spool(tmp_path_factory: pytest.TempPathFactory) -> Iter
     events.install_spool_resolver(paths.spool_path, _set_override)
     saved_override = paths._SPOOL_PATH_OVERRIDE
     saved_cap = events.SPOOL_CAP_BYTES
-    events._reset_events_state(str(tmp_path_factory.mktemp("enf_spool") / "enf.jsonl"))
+    events._reset_events_state(str(_new_folder() / "enf.jsonl"))
     try:
         yield
     finally:

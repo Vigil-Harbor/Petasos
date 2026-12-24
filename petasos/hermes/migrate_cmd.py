@@ -16,7 +16,7 @@ from petasos.config.migrate import Migration, migrate
 from petasos.config.schema import ConfigError, merge
 from petasos.hermes import semgrep_host
 from petasos.hermes.doctor_support import install_command, join_reasons, use_home
-from petasos.hermes.host import managed_keys
+from petasos.hermes.host import managed_keys, profile_secrets
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import (
     HASH_ENV,
@@ -25,6 +25,7 @@ from petasos.hermes.settings import (
     pinned_refusal,
     pinned_settings,
     profile_binding,
+    secret_value,
     write_settings,
 )
 
@@ -80,7 +81,11 @@ def migrate_profile(
     stored = _stored(home)
     merged = carry_over(result.settings, stored)
     result = replace(result, settings=merged, notes=(*result.notes, *_kept(result, merged)))
-    problems = migration_problems(result)
+    lost = _only_here(home, loaded)
+    problems = (
+        *migration_problems(result),
+        *(note for note in result.notes if note.partition(" ")[0] in lost),
+    )
     body = _render(home, home_reason, result, problems)
     if not write:
         body += (
@@ -105,9 +110,15 @@ def migrate_profile(
     done, store_message = _store(home, result, stored)
     body += "\n" + store_message + "\n"
     if done:
+        save = (
+            f"It holds {' and '.join(lost)}, saved nowhere else. First set "
+            f"{' and '.join(lost.values())} in Hermes's settings form for Petasos. Then open"
+            if lost
+            else "Petasos does not remove it. Open"
+        )
         body += (
             f"\nThe old petasos: section is still in {home / 'config.yaml'}. "
-            "Petasos does not remove it. Open that file and delete the petasos: block, "
+            f"{save} that file and delete the petasos: block, "
             "leaving the plugins: block in place.\n"
         )
     return MigrateResult(text=body, exit_code=0 if done else 2, wrote=done)
@@ -125,6 +136,17 @@ def migration_problems(result: Migration) -> tuple[str, ...]:
     except ConfigError as exc:
         problems.append(str(exc))
     return tuple(problems)
+
+
+def _only_here(home: Path, section: Mapping[str, Any]) -> dict[str, str]:
+    """The secrets that nothing but the old section holds, with the name to save each under.
+
+    The person deletes that section next, and with it the only copy.
+    """
+    names = {"session_secret": SESSION_ENV, "hash_key": HASH_ENV}
+    kept = [key for key in names if section.get(key)]
+    saved = profile_secrets(home) if kept else None
+    return {key: names[key] for key in kept if secret_value(saved, names[key]) is None}
 
 
 def carry_over(old: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:

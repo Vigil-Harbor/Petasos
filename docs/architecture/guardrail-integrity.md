@@ -238,6 +238,13 @@ rules, so a rule without a row fails the suite.
 | A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
 | Any protected file in a command that only sends it (`petasos.syntactic.command.credential-upload`) | Nothing here: the file leaves the machine | `upload` |
 
+A command of Petasos or Hermes counts however its options are written: shortened,
+joined with `=`, or before, between or after the other words. So does a `--` before any
+word. Of the supported Python versions, 3.12, 3.13 and 3.14 accept `--` before a command
+word, as in `petasos config -- set`, and 3.11 refuses it. Petasos cannot tell which one
+will run a command, so it reads all of these as the plain form. A test takes the
+spellings from the parsers themselves.
+
 The protection switches are the single settings one value of which can end a
 protection by itself:
 
@@ -615,6 +622,19 @@ last name, however the path to it is spelled.
     where its paths count from. A relative name is also tried against
     `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
     wherever it is.
+  - A command typed into a running process in pieces, over several calls. What
+    one `process_manage` call types (`write` and `submit`) is read. Typed input
+    is judged as the same text in a terminal call whose folder is unknown, so a
+    relative path that starts with the name of a protected folder
+    (`rm -rf plugins`) asks wherever it is typed. Typed text is also asked about
+    where a terminal call would be quiet in one case: it names Hermes, Petasos
+    or something protected, and it has keys that edit the line (Tab, the arrows)
+    or is Python that changes a protected path. A typed line that starts with a
+    variable (`$CMD`) asks as it does in a terminal call, also when it is an
+    answer or a password.
+  - A command typed to a program that was started inside that shell and takes
+    commands of its own: a Python prompt, `ssh`, a database client. Python that
+    changes a protected path asks as text the guard cannot read.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
@@ -654,10 +674,10 @@ last name, however the path to it is spelled.
     followed, at a price for each folder that ends it early. A reading also
     stops after five seconds, a third of the enforcer's limit for one
     evaluation, and is then asked about as too long. The clock is read
-    before each step along a path or through a link on the disk, and whenever
-    budget is spent. A command that removes or makes many names (`rm a b c`,
-    `mkdir a b c`) looks each of them up first without reading the clock, so on
-    a slow disk its question comes later than five seconds. A reading that
+    before each look at the disk and whenever budget is spent. Every look the
+    guard makes while it reads a call goes through one function
+    (`petasos/guard/disk.py`), and a test fails when one is made anywhere else.
+    A reading that
     comes to its end before it finds the time is up keeps its answer, however
     late that is: the call was read in full. The slow part of working
     out a path is looking at the disk. What a look found is kept for the

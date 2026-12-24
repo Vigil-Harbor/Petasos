@@ -18,7 +18,7 @@ Defaults below belong to the tree before jobs, strictness and overrides are appl
 
 ### `fail_mode` — If a check breaks
 
-What happens when an optional check crashes or times out. The basic checks always run either way. Whatever you choose, a call that sends data out is refused, and nobody is asked, when its check for keys did not finish.
+What happens when an optional check crashes or times out. The basic checks always run either way. Whatever you choose, a call that sends data out is refused, and nobody is asked, when its check for keys did not finish. When Petasos itself fails, the first choice lets any other call go and records it; a stopped conversation stays stopped.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -75,7 +75,7 @@ Swap look-alike letters, such as a Cyrillic a, for the ordinary letter before th
 
 ### `normalization.decode_payloads` — Decode hidden text
 
-Decode text hidden in base64, hex or ROT13 and check what it says for instructions.
+Decode text hidden in base64, hex, ROT13 or characters that cannot be seen, and check what it says for instructions.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -419,7 +419,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `tools.enabled` — Check tool calls
 
-Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. Off skips the check of what a tool call passes in, the warning and blocking steps as risk rises, and the limit on starting sub-agents. Off never lets a conversation Petasos has ended call tools again, and never lets the agent change Petasos's or Hermes's settings or plugins unchecked: those changes are still refused or held for a person, as 'When the agent tries to change its own guardrails' says.
+Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. When this is off, what a tool call passes in is not checked, rising risk does not warn or block, and there is no limit on how many helper agents are started. Keys and passwords in a call that sends data out are not looked for either. Two things stay on: a conversation Petasos has stopped cannot call tools, and a change to Petasos's or Hermes's settings or plugins, or sending one of their files to another machine, is refused or needs a person.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -438,9 +438,9 @@ What happens when a tool call that can change things, such as a shell command or
 | `"block"` | Block it |
 | `"approve"` | Ask a person for approval |
 
-### `tools.exempt` — Tools allowed while the conversation is blocked
+### `tools.exempt` — Tools still allowed while tool calls are blocked
 
-Tools that keep working after a conversation's tool calls are blocked. One tool name per line, such as web_search.
+Tools that keep working after a conversation's tool calls are blocked, but not once the conversation is stopped. One tool name per line, such as web_search.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -815,7 +815,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `startup.wait_seconds` — Startup wait (seconds)
 
-How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, with every rule on and at its own severity.
+How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, by the same rule settings. A settings file that cannot be read turns every rule back on until it can.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

@@ -19,7 +19,11 @@ from petasos.scanners.minimal.agent_directive import (
 )
 from petasos.scanners.minimal.command import _check_command
 from petasos.scanners.minimal.credentials import _check_credentials
-from petasos.scanners.minimal.decode import _check_encoded_payloads, _rescan_candidate
+from petasos.scanners.minimal.decode import (
+    _check_encoded_payloads,
+    _check_hidden_text,
+    _rescan_candidate,
+)
 from petasos.scanners.minimal.encoding import _apply_escalation, _check_encoding
 from petasos.scanners.minimal.injection import _check_injection
 from petasos.scanners.minimal.role_switch import _check_role_switch, _rescan_role_switch
@@ -114,6 +118,7 @@ class MinimalScanner:
                 for f in others
                 if f.finding_type != "encoding" and _identity(f, read) not in seen
             ]
+        self._check_hidden_text(text, direction, findings)
         # After every rule, because it asks what they find without the bytes.
         self._check_control_bytes(text, normalized, direction, findings)
         return findings
@@ -173,6 +178,8 @@ class MinimalScanner:
     _check_agent_directive = _check_agent_directive
 
     _check_encoded_payloads = _check_encoded_payloads
+
+    _check_hidden_text = _check_hidden_text
 
     _rescan_candidate = _rescan_candidate
 

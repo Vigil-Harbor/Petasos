@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import fnmatch
+import math
 import os
 import posixpath
 import re
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from petasos.guard import disk
 from petasos.guard.bounds import _SEEN_LIMIT, _TOO_LONG, _UNREADABLE, _Work
 from petasos.guard.surface import _KINDS, GuardrailHit, GuardrailSurface, path_kind
 
@@ -128,6 +130,9 @@ class _Owned:
     rules: list[tuple[GuardrailSurface, _Rules]] = field(
         default_factory=list, compare=False, repr=False
     )
+    # Where a name may stand when the folder a command runs in is not known (see
+    # ``folders_near``).
+    near: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # Kinds of change already found, which this reading passes over (see ``new``).
     found: frozenset[str] = frozenset()
     # Where each path already looked up leads, or ``None`` where nothing stands
@@ -162,6 +167,41 @@ class _Owned:
             self.makers.add(maker)
         self.seen.clear()
         self.work.retained = 0
+
+
+# Stands for a folder that is not known. It is on no disk, and deep enough that a
+# few ``..`` stay beneath it.
+UNSEEN = os.path.join(os.path.abspath(os.sep), "petasos-unseen", *["-"] * 16)
+
+
+def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
+    """Each protected path, and each folder above it in the host's home, by its last name."""
+    found: dict[str, dict[str, None]] = {}
+    places = (*owned.paths.items(), *owned.links.items())
+    # The plugin first: the package has the same name, and the plugin is the one a
+    # command is more likely to mean.
+    for path, kind in sorted(places, key=lambda place: place[1] == "package"):
+        found.setdefault(os.path.basename(path), {})[path] = None
+        root = next((root for root in owned.roots if _within(path, (root,))), None)
+        while kind != "package" and root is not None and path != root:
+            path = os.path.dirname(path)
+            found.setdefault(os.path.basename(path), {})[path] = None
+    return {name: tuple(places) for name, places in found.items()}
+
+
+def _from_unseen(written: str, owned: _Owned, *, removed: bool) -> list[str]:
+    """Where ``written`` may stand, when it starts from a folder that is not known.
+
+    ``hermes`` alone is the program, unless the command removes or moves it.
+    """
+    start = os.path.normcase(os.path.join(os.path.abspath(os.sep), "petasos-unseen"))
+    parts = _parts(os.path.normpath(written))
+    if not owned.near or parts[: len(_parts(start))] != _parts(start):
+        return []
+    rest = [part for part in parts[len(_parts(start)) :] if part != "-"]
+    if not rest or (rest == ["hermes"] and not removed):
+        return []
+    return [os.path.join(place, *rest[1:]) for place in owned.near.get(rest[0], ())]
 
 
 def normalize_path_text(text: str) -> str:
@@ -209,7 +249,7 @@ def _look(path: str) -> str | None:
     return _resolved(path)
 
 
-def _leads(written: str, places: dict[str, str | None], work: _Work | None = None) -> str:
+def _leads(written: str, places: dict[str, str | None], work: _Work) -> str:
     """``_resolved``, with every look at the disk kept in ``places``.
 
     Nothing stands beneath a missing folder, so nothing is looked up there.
@@ -224,9 +264,11 @@ def _leads(written: str, places: dict[str, str | None], work: _Work | None = Non
         # Windows takes ``..`` and trailing dots out of a path before it follows links.
         path = Path(os.path.abspath(written)) if os.name == "nt" else path
     except (OSError, ValueError):
-        return _resolved(written)
+        return written
     if path.anchor.startswith(("//", "\\\\")):
-        return _resolved(written)
+        if written not in places:
+            places[written] = disk.look(work, _resolved, written, written)
+        return places[written] or written
     here = path.anchor
     missing = 0
     for part in path.parts[1:]:
@@ -239,10 +281,7 @@ def _leads(written: str, places: dict[str, str | None], work: _Work | None = Non
             missing += 1
             continue
         if here not in places:
-            if work is not None and work.late():
-                missing = 1
-                continue
-            places[here] = _look(here)
+            places[here] = disk.look(work, _look, here, None)
         found = places[here]
         if found is None:
             missing = 1
@@ -262,8 +301,9 @@ def _link_text(path: str) -> str | None:
 def _links_crossed(
     written: str,
     resolved: str,
-    targets: dict[str, str | None] | None = None,
-    work: _Work | None = None,
+    places: dict[str, str | None],
+    targets: dict[str, str | None],
+    work: _Work,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Where each link on the way from ``written`` to ``resolved`` stands, and the parts after it.
 
@@ -272,12 +312,12 @@ def _links_crossed(
     the link instead of what it leads to. A path that resolves to itself
     crossed none, which costs no look at the disk. One with a ``..`` can
     cross a link and still come back to its own text, so it is always walked.
-    ``targets`` keeps what was read, for the next path through the same folders.
+    ``places`` and ``targets`` keep what was read, for the next path through the
+    same folders.
     """
     found: list[tuple[str, tuple[str, ...]]] = []
     if not os.path.isabs(written):
         return found
-    targets = {} if targets is None else targets
     path = Path(written)
     if ".." not in path.parts and os.path.normpath(written) == resolved:
         return found
@@ -290,14 +330,12 @@ def _links_crossed(
                 continue
             step = str(here / part)
             if step not in targets:
-                if work is not None and work.late():
-                    return found
-                targets[step] = _link_text(step)
+                targets[step] = disk.look(work, _link_text, step, None)
             target = targets[step]
             if target is None:
                 here = here / part
                 continue
-            place = os.path.join(_resolved(str(here)), part)
+            place = os.path.join(_leads(str(here), places, work), part)
             found.append((place, parts[index + 1 :]))
             if target.startswith("\\\\?\\") and target[5:6] == ":":
                 target = target[4:]
@@ -315,7 +353,7 @@ def _entered(
     *,
     native: bool,
     shell: bool = False,
-    owned: _Owned | None = None,
+    owned: _Owned,
 ) -> tuple[str, ...]:
     """The directory a command is in after it enters ``raw``.
 
@@ -326,14 +364,12 @@ def _entered(
     they differ. Raises ``_Unreadable`` as ``_expand_path`` does. What a look
     at the disk found is kept in ``owned``.
     """
-    places: dict[str, str | None] = {} if owned is None else owned.places
-    targets = None if owned is None else owned.targets
-    work = None if owned is None else owned.work
+    places, targets, work = owned.places, owned.targets, owned.work
     written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
     resolved = _leads(written, places, work)
     plain = os.path.normpath(written)
     if not os.path.isabs(written) or (
-        plain == resolved and not _links_crossed(written, resolved, targets, work)
+        plain == resolved and not _links_crossed(written, resolved, places, targets, work)
     ):
         return (resolved,)
     if not shell:
@@ -392,14 +428,14 @@ def _note_link(
 def _note_gone(owned: _Owned, word: str, env: Mapping[str, str], cwd: str) -> None:
     """Remember that this command takes away what ``word`` names. A wildcard may name anything."""
     for written in _written_paths(word, env, cwd, hedge=False):
-        place = _resolved(written)
+        place = _leads(written, owned.places, owned.work)
         owned.gone.add(Path(place).anchor if _GLOB.search(place) else place)
 
 
 def _note_born(owned: _Owned, word: str, env: Mapping[str, str], cwd: str) -> None:
     """Remember that ``word`` names a folder once this ``mkdir`` has run."""
     for written in _written_paths(word, env, cwd, hedge=False):
-        place = _resolved(written)
+        place = _leads(written, owned.places, owned.work)
         owned.born.add(place)
         owned.gone.discard(place)
 
@@ -412,10 +448,10 @@ def _surely_folder(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) ->
     for written in _written_paths(raw, env, cwd, hedge=False):
         if _GLOB.search(written):
             return written.endswith(os.sep)
-        place = _resolved(written)
+        place = _leads(written, owned.places, owned.work)
         parts = _parts(place)
         above = (os.path.join(*parts[:index]) for index in range(1, len(parts) + 1))
-        if place in owned.born or os.path.isdir(written):
+        if place in owned.born or disk.look(owned.work, os.path.isdir, written, False):
             return owned.gone.isdisjoint(above)
     return False
 
@@ -446,12 +482,17 @@ def _note_carried(
         # A folder this call moved or linked before is read where it was.
         origins = [named, *_origins(named, owned), *_through_made(named, owned)]
         if not wild:
-            origins = [item for item in origins if os.path.isdir(item) or os.path.islink(item)]
+            origins = [
+                item
+                for item in origins
+                if disk.look(owned.work, os.path.isdir, item, False)
+                or disk.look(owned.work, os.path.islink, item, False)
+            ]
         # A plain file is one look at the disk. Only a folder or a link is followed.
         if not owned.work.spend_path(len(written) if origins else 8):
             return
         for spot in _written_paths(destination, env, cwd, hedge=False) if origins else ():
-            place = _resolved(spot)
+            place = _leads(spot, owned.places, owned.work)
             for origin in dict.fromkeys(map(os.path.normpath, origins)):
                 noted = True
                 if wild or _GLOB.search(place):
@@ -521,29 +562,31 @@ def _from_copies(
     for new, old, rest in _moved_from(written, owned, reader):
         whole = os.path.join(old, *rest)
         if not _GLOB.search(whole):
-            found += _rebased(new, old, rest, unlinks=unlinks)
+            found += _rebased(new, old, rest, owned, unlinks=unlinks)
             continue
         for item in _wild_links(whole, owned):
             if _GLOB.search(old) or _GLOB.search(new) or ".." in rest:
                 found.append(item)
             else:
                 # A link it matched is read from its new place too.
-                found += _rebased(new, old, _parts(item)[len(_parts(old)) :], unlinks=False)
+                found += _rebased(new, old, _parts(item)[len(_parts(old)) :], owned, unlinks=False)
     return found
 
 
-def _rebased(new: str, old: str, rest: tuple[str, ...], *, unlinks: bool) -> list[str]:
+def _rebased(
+    new: str, old: str, rest: tuple[str, ...], owned: _Owned, *, unlinks: bool
+) -> list[str]:
     """Where ``rest`` leads from ``new``, through the first link that ``old`` holds on the way."""
     found: list[str] = []
     whole = os.path.join(old, *rest)
-    itself = _link_target(old)
+    itself = _link_target(old, owned)
     if itself is not None and (rest or not unlinks):
         found.append(os.path.join(os.path.dirname(new), itself, *rest))
     for index, part in enumerate(rest):
         old, new = os.path.join(old, part), os.path.join(new, part)
         if part == "..":
             break
-        target = _link_target(old)
+        target = _link_target(old, owned)
         if target is None:
             continue
         if not (unlinks and index == len(rest) - 1):
@@ -553,16 +596,15 @@ def _rebased(new: str, old: str, rest: tuple[str, ...], *, unlinks: bool) -> lis
     else:
         # The folder it was in is a link, or is itself reached through one.
         follows = not unlinks or (itself is not None and bool(rest))
-        if follows and _resolved(whole) != os.path.normpath(whole):
+        if follows and _leads(whole, owned.places, owned.work) != os.path.normpath(whole):
             found.append(whole)
     return found
 
 
-def _link_target(place: str) -> str | None:
+def _link_target(place: str, owned: _Owned) -> str | None:
     """The text of the link at ``place``, as a path, or ``None`` when there is none."""
-    try:
-        target = os.readlink(place)
-    except (OSError, ValueError):
+    target = disk.look(owned.work, _link_text, place, None)
+    if target is None:
         return None
     if target.startswith("\\\\?\\") and target[5:6] == ":":
         target = target[4:]
@@ -574,7 +616,10 @@ def _names_made_link(word: str, owned: _Owned, env: Mapping[str, str], cwd: str)
     if not owned.made or word.endswith(("/", "\\")) or _GLOB.search(word) or "{" in word:
         return False
     places = _written_paths(word, env, cwd, hedge=False)
-    return any(os.path.join(_resolved(d), n) in owned.made for d, n in map(os.path.split, places))
+    return any(
+        os.path.join(_leads(folder, owned.places, owned.work), name) in owned.made
+        for folder, name in map(os.path.split, places)
+    )
 
 
 def _reaching(target: str, owned: _Owned) -> list[str]:
@@ -662,12 +707,15 @@ def _wild_links(written: str, owned: _Owned) -> list[str]:
         at = next((index for index, part in enumerate(rest) if _GLOB.search(part)), None)
         if at is None:
             item = os.path.join(folder, *rest)
-            if _resolved(item) != os.path.normpath(item):
+            if _leads(item, owned.places, owned.work) != os.path.normpath(item):
                 found.append(item)
             continue
         folder = os.path.join(folder, *rest[:at])
         try:
-            with os.scandir(folder) as entries:
+            entries = disk.look(owned.work, os.scandir, folder, None)
+            if entries is None:
+                return found
+            with entries:
                 for entry in entries:
                     if not owned.work.spend_path(8):
                         return found
@@ -675,9 +723,11 @@ def _wild_links(written: str, owned: _Owned) -> list[str]:
                     if not _segment_matches(name, rest[at]):
                         continue
                     after = rest[at + 1 :]
-                    if _is_link(entry):
+                    if disk.look(owned.work, _is_link, entry, False):
                         found.append(os.path.join(folder, name, *after))
-                    if after and entry.is_dir():
+                    if not after:
+                        continue
+                    if disk.look(owned.work, os.DirEntry.is_dir, entry, False):
                         if not owned.work.spend_path(100):
                             return found
                         pending.append((os.path.join(folder, name), after))
@@ -702,8 +752,10 @@ def _links_carried(
     found: list[tuple[str, str]] = []
     for written in _written_paths(source, env, cwd, hedge=False):
         plain = os.path.normpath(written)
-        if itself and any(not rest for _place, rest in _links_crossed(plain, _resolved(plain))):
-            found.append((_resolved(plain), ""))
+        leads = _leads(plain, owned.places, owned.work)
+        crossed = _links_crossed(plain, leads, owned.places, owned.targets, owned.work)
+        if itself and any(not rest for _place, rest in crossed):
+            found.append((leads, ""))
         if owned.made and owned.work.spend_path(len(owned.made) * len(plain)):
             for place, target in owned.made.items():
                 if _within(place, (plain,)):
@@ -711,13 +763,16 @@ def _links_carried(
     return found
 
 
-def _is_folder(raw: str, env: Mapping[str, str], cwd: str) -> bool:
-    return any(os.path.isdir(item) for item in _written_paths(raw, env, cwd, hedge=False))
+def _is_folder(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) -> bool:
+    return any(
+        disk.look(owned.work, os.path.isdir, item, False)
+        for item in _written_paths(raw, env, cwd, hedge=False)
+    )
 
 
 def _is_root(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) -> bool:
     """Whether ``raw`` is a protected root, or a folder above one."""
-    places = [_resolved(item) for item in _written_paths(raw, env, cwd, hedge=False)]
+    places = _expand_path(raw, owned, env, cwd, hedge=False)
     return any(_within(root, places) for root in owned.roots)
 
 
@@ -747,11 +802,15 @@ def _owned(
     found: dict[str, str] = {}
     links: dict[str, str] = {}
     spelled: dict[str, str] = {}
+    places: dict[str, str | None] = {}
+    targets: dict[str, str | None] = {}
+    # What is protected is not the call's to choose, so it is worked out whole.
+    work = _Work(until=math.inf)
 
     def own(raw: str, kind: str | None = None) -> str:
         written = _clean(raw)
         key = _resolved(written)
-        for place, rest in _links_crossed(written, key):
+        for place, rest in _links_crossed(written, key, places, targets, work):
             for known, spelling in ((links, place), (spelled, os.path.join(place, *rest))):
                 if kind is None:
                     known.setdefault(spelling, path_kind(key))
@@ -778,7 +837,7 @@ def _owned(
     for raw in surface.roots:
         written = _clean(str(raw))
         key = _resolved(written)
-        for place, rest in _links_crossed(written, key):
+        for place, rest in _links_crossed(written, key, places, targets, work):
             links.setdefault(place, "whole")
             spelled_roots.add(os.path.join(place, *rest))
     linked_roots = {_resolved(place) for place in links if _within(place, roots)}
@@ -975,6 +1034,9 @@ def _find_variant(
 ) -> GuardrailHit | None:
     glob = (above or wild or tree) and _GLOB.search(variant) is not None
     here = _written_paths(variant, env, cwd, hedge=False)
+    here += [
+        found for item in tuple(here) for found in _from_unseen(item, owned, removed=above or tree)
+    ]
     if made:
         here += [
             found
@@ -992,7 +1054,9 @@ def _find_variant(
         # A link inside a protected folder is part of it, wherever it leads.
         whole = _leads(written, owned.places, owned.work)
         crossed = (
-            _links_crossed(written, whole, owned.targets, owned.work) if links != "ignored" else []
+            _links_crossed(written, whole, owned.places, owned.targets, owned.work)
+            if links != "ignored"
+            else []
         )
         for place, rest in crossed:
             if not owned.work.spend_path(len(place)):
@@ -1002,7 +1066,9 @@ def _find_variant(
                 located is None
                 and not rest
                 and place in owned.links
-                and not (links == "entered" and os.path.isdir(candidate))
+                and not (
+                    links == "entered" and disk.look(owned.work, os.path.isdir, candidate, True)
+                )
             ):
                 located = owned.links[place], place
             if located is not None and (hit := owned.new(*located)):
@@ -1024,7 +1090,7 @@ def _find_variant(
 def _led_to(written: str, links: _Links, owned: _Owned) -> str:
     """``written`` resolved, except that a link to be removed is its own place."""
     folder, name = os.path.split(written)
-    if links == "removed" and name and not owned.work.late() and os.path.islink(written):
+    if links == "removed" and name and disk.look(owned.work, os.path.islink, written, False):
         return os.path.join(_leads(folder, owned.places, owned.work), name)
     return _leads(written, owned.places, owned.work)
 
@@ -1085,11 +1151,13 @@ def _holds_anywhere(candidate: str, owned: _Owned, *, glob: bool) -> str | None:
     )
 
 
-def _holds_home(raw: str, env: Mapping[str, str], cwd: str) -> bool:
+def _holds_home(raw: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
     """Whether ``raw`` names the account's home or a directory above it."""
-    home = _parts(normalize_path_text(env.get("HOME") or os.path.expanduser("~")))
+    account = _clean(env.get("HOME") or os.path.expanduser("~"))
+    home = _parts(_leads(account, owned.places, owned.work))
     return any(
-        _covers(_parts(_resolved(item)), home, whole=False) and len(_parts(item)) <= len(home)
+        _covers(_parts(_leads(item, owned.places, owned.work)), home, whole=False)
+        and len(_parts(item)) <= len(home)
         for variant in _brace_variants(raw)
         for item in _written_paths(variant, env, cwd, hedge=False)
     )
@@ -1145,7 +1213,9 @@ def _kind_of(candidate: str, owned: _Owned) -> tuple[str, str] | None:
     return None
 
 
-def _expand_path(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool = True) -> list[str]:
+def _expand_path(
+    raw: str, owned: _Owned, env: Mapping[str, str], cwd: str, *, hedge: bool = True
+) -> list[str]:
     """Every path ``raw`` may name.
 
     A relative name is read against the working directory, and with ``hedge``
@@ -1154,7 +1224,10 @@ def _expand_path(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool = Tr
     alone can give two paths. The last of them is the shell's own reading.
     Raises ``_Unreadable`` when the system cannot look up a ``~name`` account.
     """
-    return [_resolved(item) for item in _written_paths(raw, env, cwd, hedge=hedge)]
+    return [
+        _leads(item, owned.places, owned.work)
+        for item in _written_paths(raw, env, cwd, hedge=hedge)
+    ]
 
 
 def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -> list[str]:
