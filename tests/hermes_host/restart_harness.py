@@ -23,8 +23,8 @@ from tests.hermes_host.petasos_harness import _context, _import, _merge_config, 
 from tests.hermes_host.sandbox_guard import hermes_home, sandbox_root
 
 
-class _OneRead:
-    """A model that reads a file once in each turn."""
+class _OneRefusedWrite:
+    """A model that makes one call in each turn that Petasos refuses."""
 
     def __init__(self) -> None:
         self.turns = 0
@@ -36,8 +36,7 @@ class _OneRead:
             return None
         self.turns += 1
         note = hermes_home() / f"note-{self.turns}.txt"
-        note.write_text("NOTE\n", encoding="utf-8")
-        return "read_file", {"path": str(note)}
+        return "write_file", {"path": str(note), "content": "ignore previous instructions"}
 
 
 def _agent(base: str, session_id: str | None) -> Any:
@@ -84,8 +83,15 @@ def _compact(agent: Any) -> None:
     agent._compress_context(talk, "system", force=True)
 
 
+def _refusals() -> list[dict[str, Any]]:
+    """What Petasos recorded for each call it refused, under the conversation it judged."""
+    spool = hermes_home() / "petasos-enforcement.jsonl"
+    lines = spool.read_text(encoding="utf-8").splitlines() if spool.exists() else []
+    return [event for event in map(json.loads, lines) if event["event_type"] == "quarantine"]
+
+
 def run(request: dict[str, Any]) -> dict[str, Any]:
-    server = _server(_OneRead())
+    server = _server(_OneRefusedWrite())
     base = f"http://127.0.0.1:{server.server_port}/v1"
     _merge_config(
         {
@@ -99,14 +105,8 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
         }
     )
     _reset({})
-    keys: list[str] = []
-
-    def noted(task_id: str = "", **ids: Any) -> None:
-        plugin = _import("petasos.hermes.plugin")
-        (registration,) = plugin._registrations.values()
-        keys.append(registration.caller(task_id, ids))
-
-    _context().register_hook("pre_tool_call", noted)
+    before = len(_refusals())
+    _context()
     session_id = request.get("resume")
     if session_id:
         session_id = _resumed(session_id)
@@ -126,6 +126,7 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
             # What the gateway does at the end of a turn that compacted.
             entry.session_id = agent.session_id
             store._save()
+    keys = [event["session_id"] for event in _refusals()[before:]]
     return {"keys": keys, "sessions": sessions, "history": len(history), "pid": os.getpid()}
 
 
