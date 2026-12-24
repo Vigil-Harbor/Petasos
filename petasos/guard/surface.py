@@ -47,6 +47,8 @@ class CommandRule:
     # The next positional word must be one of these (``auto-update on``).
     one_of: tuple[str, ...] = ()
     requires_flag: str | None = None
+    # Flags that make the command read-only. One counts only where the program
+    # certainly receives it (see ``_received`` in ``options.py``).
     unless_flags: tuple[str, ...] = ()
     # Also match an unknown program carrying these verbs and a guarded tail.
     unknown_program: bool = False
@@ -60,8 +62,8 @@ class CommandRule:
     # (see ``recognize``). Any other spelling, or these words among other
     # commands, inside a script or as an argument list, still matches.
     except_exact: tuple[str, ...] = ()
-    # Match only when no positional target follows ``words``. A comment
-    # starter and the words after it do not name a target (see ``_targets``).
+    # Match only when no positional target certainly follows ``words`` (see
+    # ``_received`` in ``options.py``).
     no_positionals: bool = False
 
     def __post_init__(self) -> None:

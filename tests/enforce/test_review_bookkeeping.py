@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
-from petasos.enforce import ManualClock
+from petasos.config import from_mapping
+from petasos.config.secrets import Secrets
+from petasos.config.sections import PetasosConfig
+from petasos.enforce import (
+    Allow,
+    ApprovalGrant,
+    ApprovalNotice,
+    Approve,
+    Enforcer,
+    HostInfo,
+    ManualClock,
+    SettingsSnapshot,
+    ToolCall,
+)
 from petasos.enforce.book import Cadence, KeyCadence
+from petasos.model import ScanResult
 
 
 @pytest.mark.parametrize("start", [0.0, 3.0, 29.9])
@@ -41,3 +57,59 @@ def test_confirmed_degraded_sessions_evict_the_oldest_approval() -> None:
     book.apply_degraded(key, True)
     assert book.degraded_recorded("session-0")
     assert not book.degraded_recorded("session-1")
+
+
+class _Broken:
+    name = "broken"
+
+    async def scan(self, text: str, **_options: Any) -> ScanResult:
+        return ScanResult(self.name, (), 0.0, error="backend missing")
+
+
+def _call(session: str, call_id: str = "call_0") -> ToolCall:
+    return ToolCall(
+        "terminal",
+        {"command": "ls"},
+        session=session,
+        host_session="host",
+        turn_id="turn",
+        tool_call_id=call_id,
+    )
+
+
+def _answer(enforcer: Enforcer, call_id: str = "call_0") -> None:
+    enforcer.approval_answered(
+        ApprovalNotice(
+            pattern_key="plugin_rule:petasos.degraded",
+            session_id="host",
+            turn_id="turn",
+            tool_call_id=call_id,
+            choice="session",
+        )
+    )
+
+
+def test_an_answer_covers_only_the_conversation_that_asked() -> None:
+    config = from_mapping(PetasosConfig, {"tools": {"dangerous_posture": "approve"}})
+    snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
+    host = HostInfo(approve_directive=True, approval_grant=lambda: ApprovalGrant())
+    enforcer = Enforcer(lambda: snapshot, host=host, registry=(), scanners=(_Broken(),))
+    enforcer.start()
+    assert enforcer.settle(10)
+    try:
+        # Two helpers of one turn whose model numbers its calls from zero.
+        assert isinstance(enforcer.tool_call(_call("a")), Approve)
+        assert isinstance(enforcer.tool_call(_call("b")), Approve)
+        _answer(enforcer)
+        assert isinstance(enforcer.tool_call(_call("c")), Approve)
+        _answer(enforcer)
+        for session in ("a", "b", "c"):
+            assert isinstance(enforcer.tool_call(_call(session, "later")), Approve), session
+
+        # Asked under an id of its own, the answer counts, for that one alone.
+        assert isinstance(enforcer.tool_call(_call("a", "own")), Approve)
+        _answer(enforcer, "own")
+        assert isinstance(enforcer.tool_call(_call("a", "next")), Allow)
+        assert isinstance(enforcer.tool_call(_call("b", "next")), Approve)
+    finally:
+        enforcer.close()

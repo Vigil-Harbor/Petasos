@@ -47,6 +47,7 @@ def tab_report(petasos_wheel: Path) -> Iterator[dict[str, Any]]:
         yield run_browser(sandbox, {"action": "check", "url": board.url}, timeout=300)
     finally:
         assert stop(board.pid), f"dashboard {board.pid} is still running"
+    assert not (home / "logs" / "gateway.log").exists(), "the dashboard started a gateway"
 
 
 def test_no_script_error_and_no_failed_api_call(tab_report: dict[str, Any]) -> None:
