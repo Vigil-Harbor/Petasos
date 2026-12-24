@@ -224,6 +224,31 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+    """The page waits past any number of starting replies and never drops a finished answer."""
+    home = prepare_trial(petasos_wheel)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(
+            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+        )
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["starting"] == 40
+    half = report["half"].casefold()
+    assert "with trial settings" in half
+    assert "your live settings is still starting" in half
+    assert "nothing was checked" not in half
+    # The trial turns the scan of tool calls off, so an empty list of matches is no finding.
+    assert "not scanned" in half
+    assert "no rule matched" not in half
+    assert "no check read this input" in report["result"].casefold()
+    assert "with your live settings" in report["result"].casefold()
+    assert "still starting" not in report["result"].casefold()
+
+
 def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: Path) -> None:
     """One press of Check outlasts the load, and no verdict is shown before it."""
     home = prepare_trial(petasos_wheel, load_seconds=20)
@@ -265,14 +290,26 @@ def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: 
     api.write_text("raise ImportError('a broken install')\n", encoding="utf-8")
     board = start(petasos_wheel, home)
     try:
-        text = run_browser(petasos_wheel, {"action": "not_served", "url": board.url})["text"]
+        # Hermes's own list says it is on; then the same page when the list says off, or nothing.
+        on, off, unlisted = (
+            run_browser(petasos_wheel, {"action": "not_served", "url": board.url, **listed})[
+                "text"
+            ]
+            for listed in ({}, {"listed": "disabled"}, {"listed": ""})
+        )
     finally:
         assert stop(board.pid)
-    assert "Treat protection as off" in text
-    assert "It cannot see the cause" in text
+    for text in (on, off, unlisted):
+        assert "Treat protection as off" in text
+    assert "Hermes says Petasos is switched on" in on
+    assert "switched off" not in on
+    assert on.index("failed to load") < on.index("after this dashboard started")
+    assert "hermes plugins doctor petasos" in on
+    assert "Hermes says Petasos is switched off" in off
+    assert "failed to load" not in off
+    assert "It cannot see the cause" in unlisted
     for cause in ("switched off", "after this dashboard started", "failed to load"):
-        assert cause in text
-    assert "hermes plugins doctor petasos" in text
+        assert cause in unlisted
 
 
 def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:

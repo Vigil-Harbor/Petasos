@@ -230,15 +230,16 @@ def _apply_value(expected: dict[str, Any], actual: dict[str, Any], row: dict[str
     field = row.get("field")
     if not isinstance(field, str) or field == "logs":
         return False
-    if row.get("op") == "append" and field == "events":
+    op = row.get("op")
+    if op in {"append", "prepend"} and field == "events":
         extra = row.get("new")
         left = expected.get("events")
         right = actual.get("events")
         if not isinstance(left, list) or not isinstance(right, list):
             return False
-        if right != [*left, extra]:
+        if right != ([*left, extra] if op == "append" else [extra, *left]):
             return False
-        left.append(extra)
+        left[:] = right
         return True
     if _lookup(expected, field) != row.get("old") or _lookup(actual, field) != row.get("new"):
         return False

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
+import warnings
+from types import ModuleType
 
 from petasos.model import NormalizedText
 
@@ -327,3 +330,23 @@ def normalize(
         separator_views=separator_views,
         composed_views=composed_views,
     )
+
+
+class _CallableModule(ModuleType):
+    """This module, which 0.5 code may call by the name of its function.
+
+    In 0.5 ``from petasos import normalize`` gave the function. The module has
+    that name now, so calling the module still normalizes, with a warning.
+    """
+
+    def __call__(self, text: str, **options: bool) -> NormalizedText:
+        warnings.warn(
+            "import normalize from petasos.normalize; calling the module petasos.normalize "
+            "will stop working in a later release",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return normalize(text, **options)
+
+
+sys.modules[__name__].__class__ = _CallableModule
