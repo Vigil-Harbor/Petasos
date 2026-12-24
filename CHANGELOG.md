@@ -315,6 +315,13 @@ Found by an outside review of the redesign before release.
   command that sends a key or credential file, and a call with more than
   1,000,000 characters of arguments. It does not apply while Petasos or its
   tool checks are switched off, or when `egress.sink_tools` is empty.
+- A relative path in a terminal command is judged from the folder the call asks
+  to run in (`workdir`). With the Hermes home as that folder, `rm -rf plugins`
+  and an edit of `config.yaml` by its bare name now ask. The guard in 0.5.0
+  noticed neither. In the folder of Petasos's own plugin many commands ask that
+  change nothing, such as `git log`. A `cd` in an earlier call is still not
+  seen: after `cd ~/.hermes` in one call, the guard does not notice `rm -rf
+  plugins` in the next.
 - `hermes update --set-channel` asks, also with `--check`.
 - A tier-three block holds when an internal fault follows the decision under
   the `open` failure policy, and a call whose own scan reaches tier three stops.
@@ -441,6 +448,13 @@ Found by an outside review of the redesign before release.
   format and for an RSA, EC or PKCS#8 key locked with a password.
   A key that is encoded is reported
   as encoded text at most, and can still be sent.
+- An RSA, EC or PKCS#8 private key without its `-----BEGIN` line gets the same
+  notice as one with it, and a tool that sends data out is stopped.
+  Certificates and public keys are left alone. A key without that line is
+  missed when it is cut off before its secret part, written in hexadecimal or
+  in the Base64 for web addresses, broken into lines of fewer than 16
+  characters, has a plus sign directly before each line, or has a wrong version
+  number inside.
 - A finding from the built-in check no longer quotes a key the check recognises.
   In 0.5.0 the rule for long encoded text kept the first 50 characters of a
   private key's body in its finding, where code that uses the library could
