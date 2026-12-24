@@ -206,7 +206,10 @@ class EgressConfig:
         label="Tools that send data out",
         help=(
             "Tools that send content off the machine, such as email or a web request. One per "
-            "line."
+            "line. A call to one is stopped when a check finds personal details in it, or "
+            "what looks like a key, token or password. In a call to any other tool a key is "
+            "only recorded in Activity. That includes a key in an address given to a browser "
+            "or web tool, unless you add that tool here."
         ),
     )
     taint_namespaces: tuple[str, ...] = setting(

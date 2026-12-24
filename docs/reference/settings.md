@@ -269,7 +269,7 @@ Entry labels: Rule id; Severity.
 
 ### `rules.confidence_floor` — Ignore weak matches below
 
-Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored. 0 keeps everything.
+Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored, also when a key or personal details would leave. 0 keeps everything.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -561,7 +561,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `egress.sink_tools` — Tools that send data out
 
-Tools that send content off the machine, such as email or a web request. One per line.
+Tools that send content off the machine, such as email or a web request. One per line. A call to one is stopped when a check finds personal details in it, or what looks like a key, token or password. In a call to any other tool a key is only recorded in Activity. That includes a key in an address given to a browser or web tool, unless you add that tool here.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

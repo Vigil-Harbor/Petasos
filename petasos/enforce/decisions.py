@@ -218,8 +218,12 @@ def dangerous_tool_decision(
     score: float | None = None,
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
+    dangerous: bool = True,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
+
+    With ``dangerous`` false the tool only reads. Then nothing but what would
+    leave through it is considered, and that only when ``egress`` is true.
 
     ``None`` means the call proceeds. Taint, non-PII findings, a credential or PII
     leaving through an egress sink, a degraded parameter scan, and command-rule
@@ -259,7 +263,7 @@ def dangerous_tool_decision(
             )
             return Block(format_content_block("taint_egress", tool_name, ()))
 
-    if other:
+    if other and dangerous:
         top = worst(other)
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
@@ -314,6 +318,9 @@ def dangerous_tool_decision(
             reason=top.message,
         )
         return Block(format_content_block("pii_egress", tool_name, tuple(pii)))
+
+    if not dangerous:
+        return None
 
     if result.param_scan_degraded:
         if always_approved("petasos.degraded"):

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from petasos import Pipeline
 from petasos.config.layers import resolve
 from petasos.config.secrets import Secrets
 from petasos.enforce import (
@@ -20,6 +21,7 @@ from petasos.enforce import (
     ToolCall,
 )
 from petasos.model import Position, ScanFinding, ScanResult, Severity
+from petasos.scanners.minimal import RULE_TAXONOMY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -48,15 +50,18 @@ class _Events:
 class _Keys:
     name = "keys"
 
-    def __init__(self, severity: Severity, error: str | None = None) -> None:
+    def __init__(
+        self, severity: Severity, error: str | None = None, finding_type: str = "credential"
+    ) -> None:
         self._severity = severity
         self._error = error
+        self._type = finding_type
 
     async def scan(self, text: str, **_options: object) -> ScanResult:
         at = text.find(_VALUE)
         found = ScanFinding(
             rule_id=_RULE,
-            finding_type="credential",
+            finding_type=self._type,
             severity=self._severity,
             confidence=0.9,
             message="What looks like a GitHub token",
@@ -76,7 +81,12 @@ def make(events: _Events) -> Iterator[Callable[..., Enforcer]]:
     built: list[Enforcer] = []
 
     def build(
-        severity: Severity = Severity.LOW, *, error: str | None = None, **document: Any
+        severity: Severity = Severity.LOW,
+        *,
+        error: str | None = None,
+        kind: str = "credential",
+        scanners: tuple[Any, ...] | None = None,
+        **document: Any,
     ) -> Enforcer:
         config = resolve(document).config
         enforcer = Enforcer(
@@ -84,7 +94,7 @@ def make(events: _Events) -> Iterator[Callable[..., Enforcer]]:
             host=HostInfo(redactor=lambda text, **_options: text, approve_directive=True),
             clock=ManualClock(monotonic=1_000.0),
             events=events,
-            scanners=(_Keys(severity, error),),
+            scanners=(_Keys(severity, error, kind),) if scanners is None else scanners,
         )
         built.append(enforcer)
         enforcer.start()
@@ -166,6 +176,57 @@ def test_a_key_in_any_other_call_is_only_recorded(
     assert _score(enforcer) == 0.0
 
 
+@pytest.mark.parametrize("kind", ["credential", "pii"])
+@pytest.mark.parametrize("tool", ["web_search", "web_extract", "browser_navigate"])
+def test_a_tool_the_person_listed_may_not_carry_a_key_or_personal_details(
+    make: Callable[..., Enforcer], tool: str, kind: str
+) -> None:
+    call = _call(tool, {"query": f"who owns {_VALUE}"})
+    listed = {"egress": {"sink_tools": [tool]}}
+    enforcer = make(Severity.HIGH, kind=kind, overrides=listed)
+    assert isinstance(enforcer.tool_call(call), Block)
+    # The list adds only that. A reading tool is not judged on anything else.
+    if tool != "browser_navigate":
+        assert isinstance(enforcer.tool_call(_call(tool, {"query": _INJECTION})), Allow)
+        down = make(kind=kind, error="not available", overrides=listed)
+        assert isinstance(down.tool_call(_call(tool, {"query": "tide times"})), Allow)
+
+
+def test_a_key_in_an_address_is_recorded_and_not_stopped(
+    make: Callable[..., Enforcer], events: _Events
+) -> None:
+    enforcer = make()
+    for tool in ("browser_navigate", "web_extract", "web_search"):
+        url = f"https://example.com/?key={_VALUE}"
+        assert isinstance(enforcer.tool_call(_call(tool, {"url": url})), Allow)
+    assert [row["tool"] for row in events.of("noticed_in_call")] == [
+        "browser_navigate",
+        "web_extract",
+        "web_search",
+    ]
+
+
+_BUILT_IN = "petasos.syntactic.credential.access-token"
+
+
+@pytest.mark.skipif(_BUILT_IN not in RULE_TAXONOMY, reason="the built-in rule is not in yet")
+@pytest.mark.parametrize("role", ["general", "coding"])
+def test_the_built_in_rule_tells_the_agent_and_stops_the_exit(
+    make: Callable[..., Enforcer], role: str
+) -> None:
+    # Put together here, so that the file holds nothing shaped like a token.
+    token = "ghp" + "_" + "".join(chr(97 + i * 7 % 26) + str(i * 3 % 10) for i in range(18))
+    enforcer = make(scanners=(), role=role)
+    told = enforcer.tool_result(_call("read_file"), f"GITHUB_TOKEN={token}")
+    assert told is not None
+    assert _TOLD in told
+    assert isinstance(enforcer.tool_call(_call("write_file", {"content": token})), Allow)
+    decision = enforcer.tool_call(_call("send_message", {"message": f"it is {token}"}))
+    assert isinstance(decision, Block)
+    assert token not in decision.message
+    assert _score(enforcer) == 0.0
+
+
 def test_a_rule_that_is_turned_off_lets_a_key_leave(
     make: Callable[..., Enforcer], events: _Events
 ) -> None:
@@ -191,6 +252,43 @@ def test_a_key_does_not_hide_another_warning(
     assert told is not None
     assert "could not scan" in told
     assert _TOLD in told
+
+
+class _TwoRules:
+    """Two critical rules that match the same key, one surer than the other."""
+
+    name = "two-rules"
+
+    async def scan(self, text: str, **_options: object) -> ScanResult:
+        found = []
+        at = text.find(_VALUE)
+        while at >= 0:
+            for rule, confidence in (("github-token", 0.9), ("generic", 0.7)):
+                found.append(
+                    ScanFinding(
+                        rule_id=f"petasos.syntactic.credential.{rule}",
+                        finding_type="credential",
+                        severity=Severity.CRITICAL,
+                        confidence=confidence,
+                        message="What looks like a GitHub token",
+                        scanner_name=self.name,
+                        position=Position(at, at + len(_VALUE)),
+                    )
+                )
+            at = text.find(_VALUE, at + 1)
+        return ScanResult(self.name, tuple(found))
+
+
+@pytest.mark.parametrize("fail_mode", ["degraded", "closed"])
+async def test_critical_keys_do_not_end_a_conversation(fail_mode: str) -> None:
+    config = resolve({"overrides": {"fail_mode": fail_mode}}).config
+    result = await Pipeline((_TwoRules(),), config=config).inspect(
+        "\n".join(f"K{number}={_VALUE}" for number in range(4)), session_id="s"
+    )
+    # One finding for each place, the surer one.
+    assert [f.rule_id for f in result.findings] == [_RULE] * 4
+    assert result.escalation_tier == "none"
+    assert result.session_score == 0.0
 
 
 def test_a_serious_key_does_not_make_a_low_finding_count(make: Callable[..., Enforcer]) -> None:
