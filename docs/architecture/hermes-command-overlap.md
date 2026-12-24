@@ -778,7 +778,8 @@ Hermes's own `.env` is a protected file, and a guardian never judges one
 alone. That holds however the contents leave: named to the program that sends,
 or through a pipe, a substitution, a here-document, a variable or a copy made
 in the same command. A command that sends a key and is too long to follow to
-the end gets a person too. Hermes does not know what a plugin asked, so a
+the end gets a person too, and so does one that sends a folder with Hermes's
+own `.env` in it (`scp -r ~/.hermes host:`), whatever Hermes does. Hermes does not know what a plugin asked, so a
 guardian that passes
 that command on still adds Hermes's own prompt, as it did before this rule.
 An answer to Petasos's question covers that one call, whichever choice the

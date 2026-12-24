@@ -43,6 +43,7 @@ from petasos.guard.bounds import (
     UNREAD_KIND,
     _Work,
 )
+from petasos.guard.credentials import _file_kind
 from petasos.guard.paths import _match_path, _Owned, _owned, _Unreadable, _written_paths
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
@@ -271,12 +272,23 @@ def _own_file_sent(
     """A protected credential file that leaves through a pipe, a copy or another command."""
     # A file that is sent counts whatever kind of change was found before.
     fresh = replace(owned, found=frozenset(), seen={})
+    # A folder that is sent whole counts for the credential files in it, not for the rest.
+    keys = replace(
+        fresh, paths=_credentials(owned.paths), links=_credentials(owned.links), seen={}
+    )
 
     def own(word: str, env: Mapping[str, str], folder: str, whole: bool) -> GuardrailHit | None:
-        return _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
+        hit = _match_path(word, fresh, env, folder, links="ignored", wild=True)
+        if hit is None and whole:
+            hit = _match_path(word, keys, env, folder, links="ignored", tree=True)
+        return hit
 
     hit = own_file_sent(tool, params, env, work, own, owned.work.until)
     return hit and replace(hit, kind="upload", sent=True)
+
+
+def _credentials(paths: Mapping[str, str]) -> dict[str, str]:
+    return {path: kind for path, kind in paths.items() if _file_kind(path)}
 
 
 def _other_changes(

@@ -529,6 +529,9 @@ class _Reader:
             if program not in _READERS and self._identifies(argv, index):
                 continue
             named = _most(named, *(self._file(p, program in _BUNDLERS) for p in _pieces(word)))
+        if program in {"parallel", "xargs"} and any(_prints(word) for word in argv[1:]):
+            # ``ls ~/.ssh/id_* | xargs cat``: the names it is given become contents.
+            named = _most(named, fed.named)
         if program in {"fd", "find"}:
             # The name to look for says nothing about where the files it finds stand.
             for word in argv[1:]:
@@ -833,7 +836,13 @@ class _Reader:
                     raise _Spent
             if here > kind:
                 kind = _Kind(here, (self._shown(variant),))
-            total = _most(total, self._marked(kind, variant, bundles) if here else kind)
+            if here:
+                kind = self._marked(kind, variant, bundles)
+            elif bundles:
+                # A folder is no credential by its name, but it may hold a protected one.
+                held_inside = self._marked(_Kind(_VALUES, (self._shown(variant),)), variant, True)
+                kind = _most(kind, held_inside if _first_own([held_inside]) else _NONE)
+            total = _most(total, kind)
         return total
 
     def _marked(self, kind: int, word: str, whole: bool) -> int:
@@ -863,6 +872,12 @@ def _may_send(commands: Sequence[_Simple]) -> str:
             if any(_file_kind(name) or _wild_kind(name) for name in _SPLIT.split(word) if name):
                 return sender
     return ""
+
+
+def _prints(word: str) -> bool:
+    """Whether ``word`` is a program that prints what is in the files it is given."""
+    program = _program(word)
+    return program in _READERS and program not in _PASSIVE and program not in _SPEAKERS
 
 
 def _over(kind: int, limit: int) -> int:
