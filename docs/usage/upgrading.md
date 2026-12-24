@@ -6,6 +6,7 @@ Using Petasos as a Python library without Hermes? Go to [library changes](#libra
 
 ## Before you start
 
+- Check that [Petasos 0.6.0 is on PyPI](https://pypi.org/project/petasos/). These steps need it: the 0.5.0 package cannot run the new plugin. Until it is there, stay on 0.5.
 - Update Hermes to 0.23.1 or newer.
 - Stop Hermes. The agent has no Petasos protection between removing the old plugin and starting Hermes again.
 - If you edited the old plugin's files, copy them somewhere outside Hermes's `plugins` folder. Removing the plugin deletes them.
@@ -38,19 +39,28 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
    hermes petasos config migrate --write
    ```
 
-   If a value could not be converted, the command says which and stores nothing. Add `--proceed` to store the rest.
+   If a value cannot be used, the command says which and stores nothing. Correct or remove that value in the old `petasos:` block, then run the command again.
 
 5. Open the profile's `config.yaml` and delete the old `petasos:` block. Leave the `plugins:` block as it is.
 
-6. Check the result, then start Hermes.
+6. If you used Presidio or PromptGuard, add them again now with `hermes petasos scanner add presidio` or `hermes petasos scanner add prompt_guard`. The new plugin comes without them. A PromptGuard model already in the Hugging Face cache is checked and reused. See [scanner setup](scanners.md).
+
+7. Check the result.
 
    ```bash
    hermes petasos doctor
    ```
 
-If you used Presidio or PromptGuard, add them again with `hermes petasos scanner add presidio` or `hermes petasos scanner add prompt_guard`. A PromptGuard model already in the Hugging Face cache is checked and reused. See [scanner setup](scanners.md).
+   A check you added in step 6 should not be listed as "not installed".
+
+8. Start Hermes.
 
 `PETASOS_SESSION_SECRET` and `PETASOS_HASH_KEY` keep their names and stay where they are.
+
+## What does not carry over
+
+- **Older console history.** `petasos-scan-history.jsonl` stays on disk, but the tab's Activity page does not show it.
+- **`PETASOS_AUDIT_FINDING=1`.** Petasos no longer reads it. If a script that starts Hermes sets it, run `hermes petasos config set audit.emit_findings true` to keep a log line for each finding.
 
 ## What replaces what
 
