@@ -130,7 +130,7 @@ def test_one_judge_whatever_the_risk(
     if own and judge is CommandJudge.GUARDIAN:
         assert isinstance(decision, Approve)
         assert decision.rule_key.startswith("petasos.guardrail.")
-        assert "another machine: .env (curl)" in decision.message
+        assert "another machine: .env (curl)" in decision.message.partition("\n")[0]
     else:
         assert isinstance(decision, Allow), decision
 

@@ -47,6 +47,7 @@ from petasos.enforce.messages import (
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.tools import READ_ONLY_TOOLS
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
@@ -619,9 +620,11 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             sent=result.guardrail_sent,
         )
         if isinstance(ruling.decision, Approve) and isinstance(decision, Approve):
-            return Approve(
-                ruling.decision.message + "\n" + decision.message, ruling.decision.rule_key
-            )
+            texts = [ruling.decision.message, decision.message]
+            if any(finding.rule_id == UPLOAD_RULE for finding in result.findings):
+                # What leaves the machine is what the person has to read first.
+                texts.reverse()
+            return Approve("\n".join(texts), ruling.decision.rule_key)
         if ruling.decision is not None:
             return ruling.decision
         note_covered(core, call, session_id, ruling)
