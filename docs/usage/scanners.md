@@ -1,6 +1,6 @@
 # Scanner setup
 
-The built-in syntactic check runs without optional packages. It looks for known attack phrases, disguised text and dangerous commands; an attack worded as an ordinary request gets past it. Optional checks add detection; installing Petasos alone does not supply their models. The [generated scanner reference](../reference/scanners.md) names each check, what it looks for, its extra and its initial enablement. The [settings reference](../reference/settings.md) describes enablement choices and restart requirements.
+The built-in syntactic check runs without optional packages. It looks for known attack phrases, disguised text and dangerous commands; an attack worded as an ordinary request gets past it. The [benchmark](../../bench/README.md) measures the built-in check, alone and with Presidio, on public attacks and ordinary text; PromptGuard has not been measured. Under Hermes no check reads chat messages, only tool calls and what tools return. Optional checks add detection; installing Petasos alone does not supply their models. The [generated scanner reference](../reference/scanners.md) names each check, what it looks for, its extra and its initial enablement. The [settings reference](../reference/settings.md) describes enablement choices and restart requirements.
 
 ## In Hermes
 
