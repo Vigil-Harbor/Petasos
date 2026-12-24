@@ -47,7 +47,7 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.command.alias-escape` | A command is written so that shell safeguards miss it. |
 | `petasos.syntactic.command.destructive-recursive` | A command erases a whole folder or disk. |
 | `petasos.syntactic.credential.access-token` | The text holds what looks like an access token or API key. A notice, which never repeats the value. |
-| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. |
+| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. Without its header line, only a key in the OpenSSH format is recognized. An RSA, EC or PKCS#8 key then begins like a public certificate and is not reported. |
 | `petasos.syntactic.credential.database-password` | The text holds a database address with what looks like a real password. A notice, which never repeats the password. |
 
 These rules look for wording that gives an attack away. A plain request placed in a tool result, with nothing in its wording to mark it as addressed to the agent, is not found by the built-in check. Encoded text is read as Base64, hexadecimal and ROT13. Other encodings, such as Base32, are not decoded. The body of a private key is reported when its header line stands before it, and not without one.
@@ -56,7 +56,8 @@ These rules look for wording that gives an attack away. A plain request placed i
 
 `petasos.syntactic.command.credential-upload` belongs to the tool guard. It asks before a command sends a key or
 credential file to another machine, and `rules.suppress` turns it off. It follows a file
-through pipes, substitutions, loops, variables and copies made in the same command. When
+through pipes, substitutions, here-documents, loops, variables and copies made in the
+same command, and names the files that leave. When
 Hermes itself puts the command to a person or its guardian, Petasos records that and
 does not ask as well. A file of Hermes's own is the exception: when only the guardian
 would judge it, Petasos asks a person. An answer to Petasos covers that one call.

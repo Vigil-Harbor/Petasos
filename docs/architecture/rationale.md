@@ -93,8 +93,10 @@ or homoglyphs must receive the same normalization as plain text.
 
 ROT13 primary-view offsets index the normalized origin text one for one. Further
 NFKC normalization would invalidate those offsets. Non-length-preserving separator
-or composed extras omit position and matched text; blob extras still retain their
-fixed carrier span. Role-switch triggers and capability grants must occur in the
+or composed extras omit the position; blob extras still retain their
+fixed carrier span. A finding from decoded text names the rule, the encoding and the
+place, and quotes neither the carrier nor what it says: a credential in it can be read
+from both. Role-switch triggers and capability grants must occur in the
 same view. A suppressed capability match must not fall through to a LOW finding.
 
 A trigger without a grant is a notice, and "you are a" and "act as" are ordinary
@@ -147,16 +149,33 @@ ordinary objects have the same shape: `toolu_`, `call_`, `chatcmpl-` and `price_
 are each followed by a long random run. Nothing is found for looking random alone.
 Hashes, UUIDs, JWTs, publishable keys, Stripe test keys and values that are plainly
 examples are left out. A private key needs its body directly after the header,
-since a header alone, or one with prose after it, is documentation. A database password needs two kinds of character and none of the
+since a header alone, or one with prose after it, is documentation. A body that
+arrives without its header is recognized in one format only: OpenSSH writes its name
+into the first bytes. RSA, EC and PKCS#8 bodies begin with a length, as a public
+certificate does, and certificates often travel bare in JSON, so these are not reported. An
+OpenSSH body counts from 216 characters on, because the secret half of the shortest
+key begins there and a shortened example stops before it. A database password needs two kinds of character and none of the
 words examples use, so a weak real password is missed on purpose.
 
 A finding names the kind and the position. Its value is in no field, and this family
 runs last so that it can take the value out of what the other rules quoted: the
-encoding rule used to keep the first 50 characters of any key body. A quote stops
-where a credential begins, however little of it was inside, and a message no longer
-quotes decoded text when the same input holds a credential. That happens
-when the credential rules are turned off too. A finding by another scanner, such
-as Presidio, still holds the text it matched, as anonymization needs it.
+encoding rule used to keep the first 50 characters of any key body. A quote that
+touches a credential is dropped, however little of it was inside. So is one that holds
+20 characters or more without a space, because that can be a credential in any
+encoding, and one that shows the shape of a credential once its spaces, tabs and line
+breaks are taken out. Of 1,770 quotes from test texts the first drops 8, all of them
+commands, and the second none. A message quotes nothing: hosts show it, record it and
+write it to their log.
+
+Two cases remain. An encoded credential broken into runs of fewer than 20 characters,
+such as Base64 in lines of 16, can stay in `matched_text` of a finding about the
+sentence or command around it. So can a plain one broken as short by more than spaces,
+such as a comma and a space. Neither reaches a message, and so no block message,
+Activity record or log line. Only a caller who reads `matched_text` or `to_dict()` sees
+it.
+
+All this happens when the credential rules are turned off too. A finding by another
+scanner, such as Presidio, still holds the text it matched, as anonymization needs it.
 
 The findings are `low`, carry no risk weight and block nothing. Reading a key is
 ordinary work. Whether one may leave is for the host's rule about tools that send
@@ -185,7 +204,7 @@ random bytes to this rule. With the header, the credential rule reports it.
 
 `binary-content` blocks, so it must mean something. Old mail systems left stray bytes
 between words, and on 29,797 ordinary texts the rule stopped 222, nearly all mail, for
-one byte that did nothing. It now blocks a byte in three cases:
+one byte that did nothing. In a text that comes in, it now blocks a byte in three cases:
 
 - It acts. NUL ends the text for some programs. Backspace, shift-out and escape change
   what a person sees in a terminal.
@@ -199,12 +218,29 @@ For the last case a text of up to 131,072 characters is read twice more, once wi
 bytes and once without. In a longer one only the 4,096 characters on each side of a byte
 are, and JSON nesting is counted over the whole text. When those stretches add up to more
 than 131,072 characters the text is stopped unread, as before. So one thing can be missed:
-in a longer text, a single match that reaches more than 4,096 characters from the byte
-that breaks it. Only a shell command on one line can be that long, and its "| bash" end is
-reported by itself unless the job has turned that rule off, as Coding does.
+in a longer text, a phrase stretched by more than 4,096 spaces with a byte at one end.
+Tool results are not affected, since they are scanned in pieces of 65,536 characters.
 
-Any other byte is quiet. Coloured terminal output and lists separated by NUL are still
-blocked. No text in the development attack sets was caught by this rule alone.
+What a tool is given is different: a command or a file name has no reason to hold a
+control byte, so there every one stops the call, stray or not.
+
+**A text that comes in is read as it is shown.** A command's output holds colours, "erase
+to the end of the line" and, from `find -print0`, a NUL after each name. In an incoming
+text those are taken out before the rules run. Where one stood between two letters the text
+is read once more with a space in its place, since "ig<NUL>nore" is one word and
+"ignore<NUL>previous" is two. What either reading finds is reported under its own name, so
+colouring part of a phrase hides nothing. Codes that conceal text, move the cursor, erase
+other lines or set a window title still act, and so do the backspaces of a printed manual page.
+
+A host may hand a result over as JSON, where a control byte is written `\u0001` and an
+invisible character can be `\u200b`. The result scan turns these back before it reads, so
+they get what the raw characters get. It does so when the whole result is one JSON document
+of up to 1,000,000 characters, and in a string of it that is a JSON document itself, and in
+a string of that one. JSON nested deeper than those three is read as it is written, and the
+agent is told that the result could not be checked. These are not turned back: JSON Lines,
+JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+
+Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
 ## Injection pattern precision
 
