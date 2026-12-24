@@ -31,6 +31,7 @@ from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
+from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
@@ -66,6 +67,9 @@ _KIND_WORDS = MappingProxyType(
         "whole": "a whole Hermes home, with its settings, its plugins and its event record",
     }
 )
+# How much of a target a person is shown, and how much of that is its end.
+_SHOWN_MAX = 160
+_SHOWN_END = 100
 _MAX_BUMP = 8
 _MAX_ASKED = 16
 _MAX_ASKING_SESSIONS = 10_000
@@ -646,14 +650,20 @@ def _always(core: Core, rule_key: str) -> bool:
 
 
 def _shown(core: Core, target: str) -> tuple[str, str]:
-    """The target as it may be displayed, and what redaction did to it."""
+    """The target as it may be displayed, and what redaction did to it.
+
+    A long one is cut in the middle: a path ends in the name of its file.
+    """
     try:
         text = core.host.display_path(target)
     except Exception:
         text = target
     if not isinstance(text, str):
         text = target
-    return redact_display_text(text, 160, redact=core.host.redactor)
+    shown, status = redact_display_text(text, MAX_PARAM_TEXT_LEN, redact=core.host.redactor)
+    if len(shown) > _SHOWN_MAX:
+        shown = f"{shown[: _SHOWN_MAX - _SHOWN_END - 1]}…{shown[-_SHOWN_END:]}"
+    return shown, status
 
 
 def refused_message(tool: str, kind: str = "") -> str:
