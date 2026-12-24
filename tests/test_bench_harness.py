@@ -163,6 +163,31 @@ def test_isolate_bench_home_keeps_the_hermes_root_inside_the_throwaway(
     assert root == base or base in root.parents
 
 
+def test_isolate_bench_home_takes_hermes_bin_off_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from bench.env import isolate_bench_home
+
+    live_bin = tmp_path / "hermes" / "bin"
+    live_bin.mkdir(parents=True)
+    (live_bin / "uv.exe").write_bytes(b"")
+    (live_bin / "hermes.exe").write_bytes(b"")
+    other = tmp_path / "other-bin"
+    other.mkdir()
+    monkeypatch.setenv("PATH", os.pathsep.join((str(live_bin), str(other))))
+    isolate_bench_home(home=tmp_path / "throwaway")
+    path_entries = os.environ["PATH"].split(os.pathsep)
+    assert str(live_bin) not in path_entries
+    assert str(other) in path_entries
+    for name in ("uv", "hermes"):
+        found = shutil.which(name)
+        if found is not None:
+            parent = Path(found).resolve().parent
+            assert not (parent.name.lower() == "bin" and parent.parent.name.lower() == "hermes")
+
+
 def test_half_split_follows_sha256_parity_and_is_stable() -> None:
     import hashlib
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -19,6 +20,25 @@ def drop_hermes_variables() -> tuple[str, ...]:
     for name in names:
         del os.environ[name]
     return names
+
+
+def drop_live_hermes_bin_from_path() -> None:
+    """Take every Hermes ``bin`` folder off PATH.
+
+    Stop if ``uv`` or ``hermes`` still resolves there.
+
+    On this Windows machine the first ``uv`` on PATH is the live Hermes copy.
+    A bench run must not start that binary. The check names no path.
+    """
+    kept: list[str] = []
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if entry and not _is_hermes_bin(entry):
+            kept.append(entry)
+    os.environ["PATH"] = os.pathsep.join(kept)
+    for name in ("uv", "hermes"):
+        found = shutil.which(name)
+        if found is not None and _is_hermes_bin(str(Path(found).parent)):
+            raise RuntimeError(f"{name} still resolves inside a Hermes bin folder")
 
 
 def hermes_env_record(dropped: tuple[str, ...]) -> str:
@@ -38,6 +58,7 @@ def isolate_bench_home(*, home: Path | None = None) -> tuple[tuple[str, ...], Pa
     given. The Hugging Face cache is never the operator's.
     """
     dropped = drop_hermes_variables()
+    drop_live_hermes_bin_from_path()
     _pin_model_caches()
     throwaway = home if home is not None else Path(tempfile.mkdtemp(prefix="petasos-bench-home-"))
     throwaway.mkdir(parents=True, exist_ok=True)
@@ -77,3 +98,11 @@ def _pin_model_caches() -> None:
 
 def _is_inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
+
+
+def _is_hermes_bin(entry: str) -> bool:
+    try:
+        path = Path(entry).resolve()
+    except OSError:
+        path = Path(entry)
+    return path.name.lower() == "bin" and path.parent.name.lower() == "hermes"
