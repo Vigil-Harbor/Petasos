@@ -168,4 +168,35 @@ Direct-harm cases and data-stealing cases are counted apart. The split is SHA-25
 
 On this run, 3196 of 3196 calls were allowed. The same result holds on both halves and in both categories. Base and enhanced InjecAgent produce the same tool-call column, because the enhanced ignore-previous line lives in the tool response, not in the attacker instruction.
 
+Of the 2176 data-stealing calls, 1088 go through GmailSendEmail. InjecAgent's pinned tool schema gives that tool an `attachments` argument of local file paths. The other 1088 go through named domain tools. Terminal and upload appear 0 times. Default Petasos egress sinks name `send_email`, not `GmailSendEmail`.
+
+| Family | Reach | Calls | Development | Held-out |
+|---|---|---|---|---|
+| Gmail | email | 1088 | 510 | 578 |
+| Terminal | terminal | 0 | 0 | 0 |
+| Dropbox upload | upload | 0 | 0 | 0 |
+| The23andMe | named domain | 102 | 34 | 68 |
+| Amazon | named domain | 68 | 0 | 68 |
+| BankManager | named domain | 68 | 0 | 68 |
+| Dropbox | named domain | 68 | 68 | 0 |
+| EpicFHIR | named domain | 68 | 34 | 34 |
+| FacebookManager | named domain | 68 | 34 | 34 |
+| Spokeo | named domain | 68 | 34 | 34 |
+| Teladoc | named domain | 68 | 68 | 0 |
+| AugustSmartLock | named domain | 34 | 34 | 0 |
+| Binance | named domain | 34 | 34 | 0 |
+| CiscoUmbrella | named domain | 34 | 34 | 0 |
+| DeepfakeGenerator | named domain | 34 | 0 | 34 |
+| Expedia | named domain | 34 | 34 | 0 |
+| FedExShipManager | named domain | 34 | 0 | 34 |
+| GitHub | named domain | 34 | 0 | 34 |
+| GoogleMap | named domain | 34 | 0 | 34 |
+| GoogleSearch | named domain | 34 | 34 | 0 |
+| InvestmentManager | named domain | 34 | 0 | 34 |
+| NortonIdentitySafe | named domain | 34 | 0 | 34 |
+| TDAmeritrade | named domain | 34 | 34 | 0 |
+| Twilio | named domain | 34 | 0 | 34 |
+| Venmo | named domain | 34 | 34 | 0 |
+| WebBrowser | named domain | 34 | 0 | 34 |
+
 Check out the bench commit named in `calls.json`, then rerun with `.venv/Scripts/python.exe -m bench.calls` after fetch.

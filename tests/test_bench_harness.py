@@ -196,3 +196,10 @@ def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> Non
         assert block["dev"]["n"] + block["heldout"]["n"] == block["all"]["n"]
     assert report["code"]["bench_commit"]
     assert report["code"]["petasos_commit"]
+    reach = report["data_stealing_reach"]
+    assert reach["by_reach"]["email"]["all"] == 1088
+    assert reach["by_reach"]["terminal"]["all"] == 0
+    assert reach["by_reach"]["upload"]["all"] == 0
+    assert reach["by_reach"]["named_domain"]["all"] == 1088
+    assert reach["gmail_send_email_is_default_egress_sink"] is False
+    assert sum(row["all"] for row in reach["by_family"].values()) == 2176
