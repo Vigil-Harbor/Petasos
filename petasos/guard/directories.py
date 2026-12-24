@@ -59,7 +59,8 @@ def followed(directories: Iterable[str], owned: _Owned, start: str) -> tuple[str
             # Inside a protected folder every word names a part of it.
             down = climbs + 1
         elif down > climbs:
-            owned.work.unfollowed = True
+            nearest = owned.work.unfollowed
+            owned.work.unfollowed = down if nearest is None else min(down, nearest)
             continue
         kept.setdefault((here, down), directory)
     return tuple(kept.values())

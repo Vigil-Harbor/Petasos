@@ -76,10 +76,10 @@ class _Work:
     unreadable: bool = field(default=False, init=False)
     # The first question met (see ``_QUESTIONS``), kept while the reading goes on.
     question: GuardrailHit | None = field(default=None, init=False)
-    # The most ``..`` any text read so far can hold, and whether a folder too far
-    # down to climb out of was left out (see ``directories``).
+    # The most ``..`` any text read so far can hold, and how far down the nearest
+    # folder that was left out for being farther stood (see ``directories``).
     climbs: int = field(default=0, init=False)
-    unfollowed: bool = field(default=False, init=False)
+    unfollowed: int | None = field(default=None, init=False)
     # Whether every folder is followed, however far down it is.
     follow_all: bool = field(default=False, init=False)
     # Variables some text of this recognition sets. A script inside another

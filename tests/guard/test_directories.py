@@ -5,6 +5,7 @@ The work is counted, not timed. Every command is a guard input only.
 
 from __future__ import annotations
 
+from base64 import b64encode
 from typing import TYPE_CHECKING
 
 import pytest
@@ -173,6 +174,35 @@ def test_a_change_after_a_chain_is_found(tmp_path: Path, command: str) -> None:
     (tmp_path / "hermes" / "plugins" / "petasos").mkdir(parents=True)
     hit = _hit(tmp_path, command)
     assert hit is not None and hit.target != _TOO_LONG
+
+
+def _encoded(text: str, encoding: str = "utf-8") -> str:
+    return b64encode(text.encode(encoding)).decode()
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        lambda path: f"rm {path}",
+        lambda path: f"echo {_encoded(f'rm {path}')} | base64 -d | sh",
+        lambda path: f'eval "$(echo {_encoded(f"rm {path}")} | base64 -d)"',
+        lambda path: f"echo '{f'rm {path}'[::-1]}' | rev | sh",
+        lambda path: f"echo 'rm {path}' > x.sh; sh x.sh",
+        lambda path: f'echo "$(rm {path})"',
+        lambda path: f"echo {path} | xargs rm",
+        lambda path: f"powershell -EncodedCommand {_encoded(f'Remove-Item {path}', 'utf-16-le')}",
+    ],
+    ids=["plain", "decoded", "eval", "reversed", "file", "quoted", "xargs", "powershell"],
+)
+@pytest.mark.parametrize("enter", ["cd a/b/c", "cd a; cd b; cd c", "cd a && cd b && cd c"])
+def test_text_a_command_runs_is_read_in_the_folder_it_went_to(
+    tmp_path: Path, enter: str, run: Callable[[str], str]
+) -> None:
+    """Also when only the text it decodes shows that it climbs back out."""
+    start = f"mkdir -p a/b/c; {enter}; "
+    hit = _hit(tmp_path, start + run("../../../../hermes/config.yaml"))
+    assert hit is not None and hit.target.endswith("config.yaml")
+    assert _hit(tmp_path, start + run("../../../../other/config.yaml")) is None
 
 
 def test_the_folder_the_call_starts_in_need_not_be_there(tmp_path: Path) -> None:

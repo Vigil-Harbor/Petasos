@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import (
@@ -69,7 +70,7 @@ from petasos.guard.unread import unread_hit
 from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -210,9 +211,19 @@ def _shell_change(
     """
     owned.work.named |= assigned_names(text)
     owned.work.climbs = max(owned.work.climbs, most_climbs(text))
+    reached: dict[str, None] = {cwd: None}
     for reading in dict.fromkeys((text, text.replace("\r", ""))):
         hit = _shell_readings(
-            reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
+            reading,
+            owned,
+            surface,
+            rules,
+            env,
+            cwd,
+            depth=depth,
+            plain=plain,
+            quoted=quoted,
+            reached=reached,
         )
         hit = owned.work.set_aside(hit)
         if hit is not None:
@@ -221,12 +232,36 @@ def _shell_change(
             if depth > _MAX_DEPTH:
                 hit = owned.work.set_aside(GuardrailHit("settings", _TOO_DEEP))
                 break
-            hit = owned.work.set_aside(_nested(script, owned, surface, rules, env, cwd, depth))
+            hit = _in_each(
+                reached,
+                script,
+                owned,
+                partial(_nested, script, owned, surface, rules, env, depth=depth),
+            )
+            hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
         if hit is None and not written_out:
-            hit = _unread_change(reading, owned, surface, rules, env, cwd, depth=depth)
+            hit = _unread_change(
+                reading, owned, surface, rules, env, cwd, depth=depth, reached=reached
+            )
             hit = owned.work.set_aside(hit)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _in_each(
+    folders: Iterable[str],
+    script: str,
+    owned: _Owned,
+    judge: Callable[[str], GuardrailHit | None],
+) -> GuardrailHit | None:
+    """The first change ``script`` makes in one of ``folders``. Each but the first costs work."""
+    for index, folder in enumerate(folders):
+        if index and not owned.work.spend_words(_FOLDER_COST * (len(script.split()) + 1)):
+            return GuardrailHit("settings", _TOO_LONG)
+        hit = judge(folder)
         if hit is not None:
             return hit
     return None
@@ -241,14 +276,30 @@ def _unread_change(
     cwd: str,
     *,
     depth: int,
+    reached: Iterable[str],
 ) -> GuardrailHit | None:
-    """A change behind text that ``text`` runs and the plain reading cannot see whole."""
+    """A change behind text that ``text`` runs and the plain reading cannot see whole.
+
+    A script it runs may run in any folder of ``reached``, where ``text`` goes.
+    """
 
     def judge(script: str, level: int) -> GuardrailHit | None:
         same = level == depth
-        return _shell_change(
-            script, owned, surface, rules, env, cwd, depth=level, quoted=True, written_out=same
-        )
+
+        def run(folder: str) -> GuardrailHit | None:
+            return _shell_change(
+                script,
+                owned,
+                surface,
+                rules,
+                env,
+                folder,
+                depth=level,
+                quoted=True,
+                written_out=same,
+            )
+
+        return _in_each((cwd,) if same else reached, script, owned, run)
 
     every = tuple(rule for found in rules.by_program.values() for rule in found)
     return unread_hit(text, owned, surface, every, env, cwd, depth=depth, judge=judge)
@@ -265,8 +316,11 @@ def _shell_readings(
     depth: int,
     plain: tuple[str, ...] | None,
     quoted: bool,
+    reached: dict[str, None],
 ) -> GuardrailHit | None:
     """Judge each whole-text reading, each with its own directory history.
+
+    The folders it goes to are added to ``reached``.
 
     The original reading runs first and keeps every word. The comment-aware
     reading can only add a hit, and shares the recognition's work budgets.
@@ -281,7 +335,6 @@ def _shell_readings(
         if commands == previous:
             continue
         previous = commands
-        reached: dict[str, None] = {cwd: None}
         hit = _each_command(
             commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
         )
