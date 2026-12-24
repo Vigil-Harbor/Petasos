@@ -248,17 +248,19 @@ def merge_findings(
             nxt_priority = (nxt_rank, nxt.confidence)
             cur_priority = (cur_rank, current.confidence)
             if nxt_priority > cur_priority:
-                if _is_floor_rule(current.rule_id, direction, scope) and not _is_floor_rule(
-                    nxt.rule_id, direction, scope
-                ):
+                if (
+                    _is_floor_rule(current.rule_id, direction, scope)
+                    and not _is_floor_rule(nxt.rule_id, direction, scope)
+                ) or (is_notice(nxt) and not is_notice(current)):
                     surviving.append(current)
                 current = nxt
             elif nxt_priority == cur_priority:
                 surviving.append(current)
                 current = nxt
-            elif _is_floor_rule(nxt.rule_id, direction, scope) and not _is_floor_rule(
-                current.rule_id, direction, scope
-            ):
+            elif (
+                _is_floor_rule(nxt.rule_id, direction, scope)
+                and not _is_floor_rule(current.rule_id, direction, scope)
+            ) or (is_notice(current) and not is_notice(nxt)):
                 surviving.append(nxt)
         else:
             surviving.append(current)
