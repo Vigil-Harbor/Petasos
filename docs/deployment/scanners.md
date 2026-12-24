@@ -6,6 +6,10 @@ machine state and a sentence; its context says whether terminal input is
 available and supplies the retry command. A scanner without a step is ready by
 definition. Presidio and PromptGuard both have a prepare step.
 
+A known limit: doctor and the dashboard wait at most ten seconds while a model's
+files are checked, but their first look, whether the model is there at all, has no
+time limit. On a network folder that does not answer, the report can hang.
+
 ## Presidio
 
 Presidio uses an English spaCy model from the publisher's GitHub release assets.

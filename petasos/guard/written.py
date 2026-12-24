@@ -117,6 +117,8 @@ class _Text:
     values: dict[str, dict[str, None]] = field(default_factory=dict)
     elsewhere: Counter[str] = field(default_factory=Counter)
     settled: bool = False
+    # Whether every ``"$@"`` was written out in a reading of its own (see ``functions``).
+    given: bool = False
     # How many substitutions the text being read is inside.
     level: int = 0
     drawn: dict[tuple[str, int], _Source] = field(default_factory=dict)
@@ -366,6 +368,8 @@ class _Text:
             if latest:
                 return text[index:after], after
             return self.mark(self._parameter(text[index + 2 : end])), after
+        if following == "@" and self.given and not latest:
+            return self.mark(_Source("")), index + 2
         if following in {"@", "*", "_"} or (following.isdigit() and following != "0"):
             return text[index : index + 2] if latest else chr(_FIRST_MARK), index + 2
         if following in {"?", "#", "$", "!", "-", "0"}:
