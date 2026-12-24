@@ -11,6 +11,7 @@ import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from petasos.enforce.messages import KEY_IN_CALL, KEYS_NOT_CHECKED
 from petasos.hermes.host import GUARDIAN_NAME
 from petasos.normalize import canonicalize_tool_name
 
@@ -134,7 +135,7 @@ _SAVES_TEXT = frozenset(map(canonicalize_tool_name, ("write_file", "patch", "ski
 RECOGNISED_KINDS = frozenset({"selfmod_attempt", "unread_text"})
 
 # Event types that mean the call they follow did not run.
-_STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
+STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
 
 _DECLINED = frozenset({"deny", "denied", "timeout", "cancelled", "refused"})
 _APPROVED = frozenset({"once", "session", "always", "approve", "approved", "allow"})
@@ -158,6 +159,8 @@ def kind_label(kind: str, event: Mapping[str, object] | None = None) -> str:
         return f"Left for {owner}" if owner else "Left for Hermes to ask"
     if kind == "guardrail" and event is not None and event.get("kind") == "unread":
         kind = "unread_text"
+    if kind == "selfmod_attempt" and event is not None and event.get("kind") == "upload":
+        return "Attempt to send a protected file"
     return _KIND_LABELS.get(kind, kind)
 
 
@@ -191,12 +194,15 @@ def outcome(
         then = _text(follower.get("event_type")) if follower is not None else ""
         # The block itself is its own event; these codes keep the call from
         # being counted twice among the blocks.
-        if then in _STOPPED_KINDS or _guardrail_name(follower) in _GUARDRAIL_BLOCKED:
+        if then in STOPPED_KINDS or _guardrail_name(follower) in _GUARDRAIL_BLOCKED:
             return {"code": "attempt_blocked", "label": "Blocked"}
         if then == "approval" or _guardrail_name(follower) == "held":
             return {"code": "attempt_asked", "label": "Asked a person"}
         if _guardrail_name(follower) in {"covered", "session", "once", "denied"}:
             return _guardrail_outcome(follower or {})
+        if follower is not None and "deferred" in {then, _guardrail_name(follower)}:
+            # What was left for another check is its own event, counted there.
+            return {**outcome(follower), "code": "recorded"}
         if kind == "unread_text":
             # A command nobody could read is not a sign of an attempt, so it is no alarm.
             return {"code": "recorded", "label": "Recorded"}
@@ -320,7 +326,8 @@ def describe_event(
         if note.startswith("Sends "):
             sent = "a command that sends " + note.removeprefix("Sends ")
             if kind == "quarantine":
-                return "Blocked " + sent
+                nobody = " Nobody could be asked to approve it."
+                return f"Blocked {sent}{nobody if event.get('decision') == 'unattended' else ''}"
             owner = _text(event.get("deferred_to")) or "Hermes"
             return f"Left for {owner} to judge: " + sent
     if kind in {"quarantine", "block"}:
@@ -355,14 +362,16 @@ def describe_event(
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
             return describe_event(follower or {})
+        tried = _text(event.get("kind"))
+        to_do, _doing = _CHANGES.get(tried, _CHANGES["settings"])
         if verdict == "attempt_blocked":
-            why = _stop_reason(follower)
-            return f"Blocked an attempt to change Petasos or Hermes settings, {why}."
+            by = _text(follower.get("rule_id")) if follower is not None else ""
+            if tried == "upload" and by.endswith("credential-upload"):
+                return describe_event(follower or {})  # It names the file that was sent.
+            return f"Blocked an attempt to {to_do}, {_stop_reason(follower)}."
         if verdict == "attempt_asked":
-            return "Asked a person about an attempt to change Petasos or Hermes settings."
-        return (
-            "Recorded an attempt to change Petasos or Hermes settings. Its outcome is not known."
-        )
+            return f"Asked a person about an attempt to {to_do}."
+        return f"Recorded an attempt to {to_do}. Its outcome is not known."
     if kind == "guardrail":
         return _guardrail_sentence(event)
     if kind == "settings_changed":
@@ -534,6 +543,10 @@ _CHANGES = MappingProxyType(
             "change a whole Hermes home, with its settings, plugins and event record",
             "changing a whole Hermes home, with its settings, plugins and event record",
         ),
+        "upload": (
+            "send a file of Hermes or Petasos to another machine",
+            "sending a file of Hermes or Petasos to another machine",
+        ),
     }
 )
 
@@ -610,6 +623,13 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
         return "because the conversation had already been stopped"
     if then == "block":
         return "because warning signs in this conversation had added up"
+    reason = _text(follower.get("reason")) if follower is not None else ""
+    if reason.endswith(KEYS_NOT_CHECKED):
+        return "because Petasos could not check the call for keys"
+    if reason.endswith(KEY_IN_CALL):
+        return "because the call contains what looks like a key, token or password"
+    if follower is not None and follower.get("param_scan_degraded") is True:
+        return "because Petasos could not finish its checks"
     return "because it also matched another rule"
 
 
@@ -651,6 +671,8 @@ def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | N
         return why + "This is not a sign of an attempt to change Petasos, and it adds no risk."
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
+    if event.get("kind") == "upload":
+        return "The record cannot show whether the file was sent."
     return "The record cannot show whether the change took effect."
 
 
