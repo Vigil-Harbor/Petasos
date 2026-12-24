@@ -34,7 +34,7 @@ The jobs are `general`, `coding`, `research`, `support` and `admin`. The strictn
 
 Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` looks for reworded attacks with a model from Meta, which will miss some, and needs a Hugging Face account. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
 
-For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice. The exception is a command of more than 10,000 characters: Petasos asks you itself, and Hermes may ask again.
+For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice. The exception is a command of more than 10,000 characters: Petasos asks you itself, and Hermes may ask again. Under Hermes's default `smart` approval setting a model judges first, and it can let a command send a key file without asking you. That covers some ways of sending Hermes's own `.env` too. Set Hermes's `approvals.mode` to `manual` to be asked.
 
 ## What Petasos does on your machine
 
