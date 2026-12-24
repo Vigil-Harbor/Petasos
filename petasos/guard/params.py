@@ -72,16 +72,16 @@ async def _scan_params(
     self: ToolCallGuard,
     tool_params: dict[str, Any],
     session_id: str,
-) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[ModelFault, ...]]:
-    """Findings, unsafe, degraded, and the model faults the scan results report."""
+) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[ModelFault, ...], bool]:
+    """Findings, unsafe, degraded, the model faults reported, and incomplete."""
     # See docs/architecture/rationale.md, "Parameter scan degradation".
     try:
         if not tool_params:
-            return (), False, False, ()
+            return (), False, False, (), False
 
         rendered = render_param_text(tool_params)
         if not rendered.text:
-            return (), False, False, ()
+            return (), False, False, (), False
         if rendered.truncated:
             _logger.warning(
                 "param text exceeds length cap (%d > %d chars), truncating; session=%s",
@@ -131,13 +131,13 @@ async def _scan_params(
                 "param scan errored without findings, marking unsafe; error_count=%d",
                 len(result.errors),
             )
-            return (), True, True, faults
+            return (), True, True, faults, True
 
         param_scan_unsafe = not result.safe
         scanner_errored = any(r.error is not None for r in result.scanner_results)
         param_scan_degraded = param_scan_unsafe and scanner_errored
         findings = result.findings
-        return findings, param_scan_unsafe, param_scan_degraded, faults
+        return findings, param_scan_unsafe, param_scan_degraded, faults, scanner_errored
     except Exception:
         _logger.exception("_scan_params failed unexpectedly, marking unsafe")
-        return (), True, True, ()
+        return (), True, True, (), True
