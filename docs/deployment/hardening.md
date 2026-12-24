@@ -6,11 +6,42 @@ Petasos checks tool calls and what tools return, and it misses some attacks. It 
 
 When nobody is there to answer, a call that needs a person is refused. The agent may stop short of finishing its work.
 
-1. Check every profile that will run. `hermes petasos doctor` checks the one Hermes is using, and `hermes -p NAME petasos doctor` checks another. The first line should say "Protected". If Hermes says `petasos` is not a command, that profile has no working Petasos: a new profile does not get it from the others.
-2. Refuse changes to the agent's own protection: `hermes petasos config set tools.self_change never`.
-3. Choose the job and [strictness](../usage/jobs-and-strictness.md) for the work: `hermes petasos config set level strict` stops a conversation soonest.
-4. Decide who approves terminal commands. Under Hermes's default `smart` setting a model can approve a flagged command with nobody there. `hermes config set approvals.mode manual` leaves those to a person.
-5. Restart anything already running, then run doctor again. A report describes the install and the current check, and does not prove what a running process has loaded.
+Settings belong to one Hermes profile. Without `-p`, a command changes the profile Hermes is using now, which may not be the one that will run overnight, and doctor can say "Protected" for a profile that kept its old, looser settings. In every command below, replace `NAME` with the profile that will run (`default` for the one Hermes starts with), and repeat the steps for each of them.
+
+1. Check the profile. The first line should say "Protected". The `Home:` line under it names the profile it read. If Hermes says `petasos` is not a command, that profile has no working Petasos: a new profile does not get it from the others.
+
+   ```bash
+   hermes -p NAME petasos doctor
+   ```
+
+2. Refuse changes to the agent's own protection.
+
+   ```bash
+   hermes -p NAME petasos config set tools.self_change never
+   ```
+
+3. Choose the job and [strictness](../usage/jobs-and-strictness.md) for the work. `strict` stops a conversation soonest.
+
+   ```bash
+   hermes -p NAME petasos config set level strict
+   ```
+
+4. Decide what happens to the terminal commands Hermes flags. In a chat you started and walked away from, Hermes's default `smart` setting lets a model approve one. `manual` leaves it to a person, and nobody answering means no.
+
+   ```bash
+   hermes -p NAME config set approvals.mode manual
+   ```
+
+   That setting does not decide for work that starts without you. Each kind has its own, and all three are `deny` unless someone changed them. On `approve`, Hermes runs a flagged command without asking anyone, even with `approvals.mode` on `manual`.
+
+   ```bash
+   hermes -p NAME config set approvals.cron_mode deny
+   hermes -p NAME config set approvals.single_query_mode deny
+   hermes -p NAME config set approvals.unattended_mode deny
+   ```
+
+   `cron_mode` is for scheduled jobs, `single_query_mode` for `hermes chat -q`, and `unattended_mode` for webhooks, the API server and turns Hermes starts by itself.
+5. Restart anything already running, then run doctor for the profile again. A report describes the install and the current check, and does not prove what a running process has loaded.
 
 Then limit what the agent can reach:
 
