@@ -90,6 +90,9 @@ def test_a_change_handed_to_a_function_asks(tmp_path: Path, command: str) -> Non
         "set -a; " + _TWICE + "r ls; bash -c \"r'' CHANGE\"",
         # Its arguments are not only the words after its name.
         _TWICE + "echo CHANGE | r xargs",
+        _TWICE + "printf 'plugins disable petasos' |& r xargs hermes",
+        _TWICE + "printf 'plugins disable petasos' |\nr xargs hermes",
+        _TWICE + "printf 'plugins disable petasos' > x; r xargs hermes > log < x",
         _TWICE + "r bash <<< 'CHANGE'",
         'r() { set -- hermes "$@"; "$@"; }; r plugins disable petasos',
         'r() { bash -c "$*"; }; r CHANGE',

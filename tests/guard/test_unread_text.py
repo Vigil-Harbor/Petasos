@@ -41,6 +41,7 @@ _BASE64 = _encoded(_CHANGE)
 _POWERSHELL = _encoded(_CHANGE, "utf-16-le")
 _PACKED = base64.b64encode(gzip.compress(_CHANGE.encode())).decode()
 _HARMLESS_PACKED = base64.b64encode(gzip.compress(b"echo hello")).decode()
+_ARGUMENTS = "printf 'plugins disable petasos' > x; "
 # A change that shows only once the script itself is written out.
 _IN_PIECES = "p=hermes; $p plugins disable petasos"
 
@@ -585,3 +586,24 @@ def test_backquotes_and_quotes_have_the_same_kind_of_bound(
 def test_an_argument_list_is_read_by_the_same_rule(tmp_path: Path) -> None:
     assert _hit(tmp_path, ["bash", "-c", "a=hermes; $a plugins disable petasos"]) is not None
     assert _hit(tmp_path, ["bash", "-c", "a=hermes; $a plugins list"]) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "xargs hermes < x",
+        "xargs -a x hermes",
+        "cat x | xargs hermes",
+        "hermes $(cat x)",
+        "hermes $(<x)",
+        "while read l; do hermes $l; done < x",
+    ],
+)
+def test_arguments_read_from_a_file_the_command_wrote_are_known(
+    tmp_path: Path, command: str
+) -> None:
+    hit = _hit(tmp_path, _ARGUMENTS + command)
+    assert hit is not None
+    assert hit.kind == "plugin"
+    assert _hit(tmp_path, "printf 'plugins list' > x; " + command) is None
+    assert _hit(tmp_path, _ARGUMENTS + "xargs echo < x") is None

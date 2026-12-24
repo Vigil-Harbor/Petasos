@@ -96,6 +96,8 @@ class _Reader:
     went: list[str] = field(default_factory=list)
     # Whether what is piped came from a group, whose commands ran one after another.
     grouped: bool = False
+    # What each file written so far holds, by its last name.
+    kept: dict[str, str] = field(default_factory=dict)
 
     def read(self, folded: str, *, level: int = 0) -> GuardrailHit | None:
         """Judge each command of ``folded`` that runs something not seen whole."""
@@ -153,6 +155,7 @@ class _Reader:
             if program == "tee":
                 for target in argv[1:]:
                     _add(files, target, self._kept(feeding))
+            self.kept |= files
             feeding = [*feeding, argv] if command.ending == "|" else []
             self.grouped = self.grouped and bool(feeding)
         return None
@@ -416,9 +419,13 @@ class _Reader:
         said = None if text is None else text.split("\n")
         if said is None:
             words = [word for fed in feeding for word in fed]
+            # ``xargs hermes < x`` and ``xargs -a x hermes``.
+            words += [word for word in argv if _base(word) in self.kept]
             decodes = any(_decodes(fed) for fed in feeding)
             source = _Source("\n".join(words), decoded=decodes, outside=True)
             said = [self.text.mark(source)]
+            # The name after ``<`` is among the words. What it holds stands there.
+            inner = (inner[0], *(said[0] if _base(w) in self.kept else w for w in inner[1:]))
         for line in said:
             if not self.owned.work.spend_words(len(inner) + 1):
                 return GuardrailHit("settings", _TOO_LONG)
@@ -607,6 +614,11 @@ class _Reader:
         found: set[str] = set()
         for source in sources:
             found |= self._everything() if source.text is None else _pieces(source.text)
+            if self.kept and source.text is not None:
+                # What a file holds that this command wrote and now reads.
+                for name in set(map(_base, _PATH_SPLIT.split(source.text))) & self.kept.keys():
+                    self.owned.work.spend_words(len(self.kept[name]) // 8)
+                    found |= _pieces(self.kept[name])
         for program in self.surface.programs:
             if not found.isdisjoint(
                 name.casefold() for name in (*program.aliases, *program.modules)

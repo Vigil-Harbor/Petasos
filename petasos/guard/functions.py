@@ -26,8 +26,9 @@ _DEFINED = re.compile(
     r"\s*\{(?=\s)"
 )
 _PIECE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|\$\{[^}]*\}|[{}'\"]", re.DOTALL)
-# What may stand in front of a call. A pipe hands it text, so it is not here.
+# What may stand in front of a call. A pipe or a ``<`` hands it text to read.
 _BEFORE = re.compile(r"(?:^|[;&\n({!]|\|\||\b(?:then|do|else|elif|if|while|until))$")
+_FED = re.compile(r"(?<!\|)\|&?[\s\\]*$")
 _AFTER = re.compile(r"[ \t]*(?:$|[;&|\n)]|\d?>)")
 # These run text, or another shell, that may call a function by a name not seen here.
 _CALLS_UNSEEN = frozenset({"alias", "coproc", "declare", "eval", "source", ".", "trap", "typeset"})
@@ -93,6 +94,8 @@ def _inlined(name: str, body: str, text: str, work: _Work) -> str | None:
         if same[0].argv != call.argv[-len(same[0].argv) :]:
             return None
         if not _BEFORE.search(text[: match.start()].rstrip(" \t")) or not _AFTER.match(text, end):
+            return None
+        if _FED.search(text[: match.start()]) or "<" in text[end:].partition("\n")[0]:
             return None
         # ``shift`` drops words from the front, how many is not worked out.
         first = range(len(words) + 1 if shifts else 1)
