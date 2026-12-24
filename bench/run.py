@@ -34,6 +34,15 @@ WORKERS = 1
 PUBLISH_TIMING = False
 BASE_SCANNERS = ("minimal",)
 PRESIDIO_SCANNERS = ("minimal", "presidio")
+PROMPT_GUARD_SCANNERS = ("prompt_guard",)
+MINIMAL_PROMPT_GUARD_SCANNERS = ("minimal", "prompt_guard")
+PROMPT_GUARD_REVISION = "a8ded8e697ce7c355e395a0df51f94adb4a2fd27"
+_COLUMNS = {
+    "base": BASE_SCANNERS,
+    "presidio": PRESIDIO_SCANNERS,
+    "prompt_guard": PROMPT_GUARD_SCANNERS,
+    "minimal_prompt_guard": MINIMAL_PROMPT_GUARD_SCANNERS,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,11 +153,17 @@ async def _scan_item(pipeline: Pipeline, item: Item, session_id: str) -> Verdict
     )
 
 
-def _wanted_scanners(*, presidio: bool) -> tuple[str, ...]:
-    return PRESIDIO_SCANNERS if presidio else BASE_SCANNERS
+def _wanted_scanners(*, presidio: bool = False, column: str | None = None) -> tuple[str, ...]:
+    if column is None:
+        column = "presidio" if presidio else "base"
+    return _COLUMNS[column]
 
 
-def _build_pipeline(*, presidio: bool) -> tuple[Pipeline, list[dict[str, str]], list[str]]:
+def _build_pipeline(
+    *, presidio: bool = False, column: str | None = None
+) -> tuple[Pipeline, list[dict[str, str]], list[str]]:
+    if column is None:
+        column = "presidio" if presidio else "base"
     resolved = resolve(Settings())
     context = BuildContext(allow_model_download=False)
     composition = compose(resolved.config, context)
@@ -156,7 +171,7 @@ def _build_pipeline(*, presidio: bool) -> tuple[Pipeline, list[dict[str, str]], 
         {"id": status.id, "state": status.state, "reason": status.reason or ""}
         for status in composition.statuses
     ]
-    wanted = _wanted_scanners(presidio=presidio)
+    wanted = _wanted_scanners(column=column)
     by_name = {scanner.name: scanner for scanner in composition.scanners}
     missing = [name for name in wanted if name not in by_name]
     if missing:
@@ -165,13 +180,22 @@ def _build_pipeline(*, presidio: bool) -> tuple[Pipeline, list[dict[str, str]], 
     names = [scanner.name for scanner in scanners]
     if names != list(wanted):
         raise ValueError(f"column composed {names}, expected {list(wanted)}")
-    if presidio:
+    if "presidio" in wanted:
         presidio_status = next((row for row in statuses if row["id"] == "presidio"), None)
         if presidio_status is None or presidio_status["state"] != "active":
             state = "missing" if presidio_status is None else presidio_status["state"]
             raise ValueError(
                 "presidio column requested but Presidio was not active "
                 f"(state {state}, scanners {names})"
+            )
+    if "prompt_guard" in wanted:
+        prompt_status = next((row for row in statuses if row["id"] == "prompt_guard"), None)
+        if prompt_status is None or prompt_status["state"] != "active":
+            state = "missing" if prompt_status is None else prompt_status["state"]
+            reason = "" if prompt_status is None else prompt_status["reason"]
+            raise ValueError(
+                "prompt_guard column requested but PromptGuard was not active "
+                f"(state {state}, reason {reason}, scanners {names})"
             )
     return Pipeline(scanners=scanners, config=resolved.config), statuses, names
 
@@ -212,16 +236,113 @@ async def _warm_presidio(pipeline: Pipeline) -> None:
     raise ValueError(f"presidio warmup failed: {last}")
 
 
-async def _run_column(items: list[Item], *, presidio: bool) -> list[Verdict]:
+async def _warm_prompt_guard(pipeline: Pipeline) -> None:
+    """Load PromptGuard before the first scored item.
+
+    The first scan in a process can exceed the default 10 second scanner
+    timeout while the model loads. The warmup text is not a corpus item and
+    is not scored.
+    """
+    last = ""
+    for attempt in range(4):
+        result = await pipeline.inspect(
+            "warmup",
+            direction="inbound",
+            session_id=f"bench-prompt-guard-warmup-{attempt}",
+        )
+        errors = [row.error for row in result.scanner_results if row.error]
+        if not errors:
+            return
+        last = "; ".join(str(error) for error in errors)
+    raise ValueError(f"prompt_guard warmup failed: {last}")
+
+
+def _prompt_guard_scanner() -> tuple[Any, list[dict[str, str]]]:
+    """Return the composed PromptGuard scanner and the composition statuses."""
+    _pipeline, statuses, _names = _build_pipeline(column="prompt_guard")
+    resolved = resolve(Settings())
+    composition = compose(resolved.config, BuildContext(allow_model_download=False))
+    scanner = next(item for item in composition.scanners if item.name == "prompt_guard")
+    del _pipeline
+    return scanner, statuses
+
+
+async def _warm_prompt_guard_scanner(scanner: Any) -> None:
+    last = ""
+    scan = scanner.scan
+    for attempt in range(4):
+        result = await scan("warmup", direction="inbound", session_id=f"bench-pg-alone-{attempt}")
+        if not result.error:
+            return
+        last = str(result.error)
+    raise ValueError(f"prompt_guard warmup failed: {last}")
+
+
+async def _scan_prompt_guard_alone(scanner: Any, item: Item, session_id: str) -> Verdict:
+    """Score PromptGuard without the built-in check.
+
+    The library pipeline always adds the built-in check, so this column calls
+    PromptGuard directly. A tool result or web page is cut to the same
+    2,048-character head the host inspects.
+    """
+    started = time.perf_counter()
+    text = item.text if item.scan == "inspect" else item.text[:2048]
+    result = await scanner.scan(text, direction="inbound", session_id=session_id)
+    findings = tuple(result.findings)
+    error = result.error
+    caught = any(
+        blocks(finding.severity) and finding.finding_type != "pii" for finding in findings
+    )
+    if error:
+        caught = False
+    noticed = bool(findings)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return Verdict(
+        item=item,
+        caught=caught,
+        noticed=noticed,
+        flagged=noticed,
+        pii_only=False,
+        rule_ids=tuple(sorted({finding.rule_id for finding in findings})),
+        elapsed_ms=elapsed_ms,
+        error=error,
+        tier=None,
+        scanners=("prompt_guard",),
+        scanner_errors=(f"prompt_guard: {error}",) if error else (),
+    )
+
+
+async def _run_column(
+    items: list[Item], *, presidio: bool = False, column: str | None = None
+) -> list[Verdict]:
+    if column is None:
+        column = "presidio" if presidio else "base"
+    verdicts: list[Verdict | None] = [None] * len(items)
+    done = 0
+    if column == "prompt_guard":
+        scanner, _statuses = _prompt_guard_scanner()
+        await _warm_prompt_guard_scanner(scanner)
+
+        async def one_alone(index: int, item: Item) -> None:
+            nonlocal done
+            verdicts[index] = await _scan_prompt_guard_alone(scanner, item, f"bench-{index}")
+            done += 1
+            if done == 1 or done == len(items) or done % 500 == 0:
+                print(f"scored {done}/{len(items)}", flush=True)
+
+        await asyncio.gather(*(one_alone(index, item) for index, item in enumerate(items)))
+        finished = [verdict for verdict in verdicts if verdict is not None]
+        _refuse_column_errors(column, _wanted_scanners(column=column), finished)
+        return finished
+
     pipelines: asyncio.Queue[Pipeline] = asyncio.Queue()
     for _ in range(WORKERS):
-        pipeline = _build_pipeline(presidio=presidio)[0]
-        if presidio:
+        pipeline = _build_pipeline(column=column)[0]
+        if column == "presidio":
             await _warm_presidio(pipeline)
+        if "prompt_guard" in _COLUMNS[column]:
+            await _warm_prompt_guard(pipeline)
         pipelines.put_nowait(pipeline)
-    verdicts: list[Verdict | None] = [None] * len(items)
-
-    done = 0
 
     async def one(index: int, item: Item) -> None:
         nonlocal done
@@ -236,9 +357,7 @@ async def _run_column(items: list[Item], *, presidio: bool) -> list[Verdict]:
 
     await asyncio.gather(*(one(index, item) for index, item in enumerate(items)))
     finished = [verdict for verdict in verdicts if verdict is not None]
-    _refuse_column_errors(
-        "presidio" if presidio else "base", _wanted_scanners(presidio=presidio), finished
-    )
+    _refuse_column_errors(column, _wanted_scanners(column=column), finished)
     return finished
 
 
@@ -525,6 +644,54 @@ async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str
     return report
 
 
+async def run_prompt_guard(*, limit: int | None, hermes_env: str) -> dict[str, Any]:
+    """Score PromptGuard alone and built-in plus PromptGuard, keeping the other columns."""
+    code = code_record()
+    if limit is None and (code["bench_dirty"] or code["petasos_dirty"]):
+        raise ValueError(
+            "bench/ or petasos/ has uncommitted changes; commit the runner before a recorded run"
+        )
+    if limit is None and not RESULTS.is_file():
+        raise ValueError("results.json is missing; record the base columns before PromptGuard")
+    fetch_all()
+    items = load_all()
+    if limit is not None:
+        items = items[:limit]
+    smoke = limit is not None
+    if smoke:
+        report: dict[str, Any] = {
+            "settings": {"role": "general", "level": "balanced"},
+            "hermes_env": hermes_env,
+            "item_count": len(items),
+        }
+    else:
+        loaded = json.loads(RESULTS.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError("results.json is not an object")
+        report = loaded
+    report["prompt_guard_code"] = code
+    report["prompt_guard_model"] = {
+        "id": "meta-llama/Llama-Prompt-Guard-2-86M",
+        "revision": PROMPT_GUARD_REVISION,
+    }
+    report["prompt_guard_head_chars"] = 2048
+    for column in ("prompt_guard", "minimal_prompt_guard"):
+        _pipeline, statuses, scanners = _build_pipeline(column=column)
+        report[f"{column}_status"] = statuses
+        report[f"{column}_scanners"] = scanners
+        del _pipeline
+        verdicts = await _run_column(items, column=column)
+        _write_verdicts(column, verdicts, smoke=smoke)
+        report[column] = _summarise_halves(verdicts)
+        if report[column]["scanners_seen"] != list(_COLUMNS[column]):
+            raise ValueError(
+                f"{column} column scanners_seen {report[column]['scanners_seen']}, "
+                f"expected {list(_COLUMNS[column])}"
+            )
+    report["prompt_guard"] = report["prompt_guard"]
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -533,12 +700,20 @@ def main(argv: list[str] | None = None) -> int:
         help="also score the personal-information check",
     )
     parser.add_argument(
+        "--prompt-guard",
+        action="store_true",
+        help="score PromptGuard alone and built-in plus PromptGuard",
+    )
+    parser.add_argument(
         "--limit",
         type=int,
         default=None,
         help="score only the first N items, for a smoke run",
     )
     args = parser.parse_args(argv)
+    if args.prompt_guard and args.presidio:
+        print("bench failed: score Presidio and PromptGuard in separate runs", file=sys.stderr)
+        return 2
     dropped = drop_hermes_variables()
     hermes_env = hermes_env_record(dropped)
     if dropped:
@@ -548,27 +723,31 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["PETASOS_MODEL_DIR"] = str(ROOT / ".bench-cache" / "models")
     os.environ.setdefault("HF_HOME", str(ROOT / ".bench-cache" / "huggingface"))
     os.environ.setdefault("HF_HUB_CACHE", str(ROOT / ".bench-cache" / "huggingface" / "hub"))
+    if args.prompt_guard:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
     try:
-        report = asyncio.run(run(presidio=args.presidio, limit=args.limit, hermes_env=hermes_env))
+        if args.prompt_guard:
+            report = asyncio.run(run_prompt_guard(limit=args.limit, hermes_env=hermes_env))
+        else:
+            report = asyncio.run(
+                run(presidio=args.presidio, limit=args.limit, hermes_env=hermes_env)
+            )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"bench failed: {exc}", file=sys.stderr)
         return 2
     destination = RESULTS if args.limit is None else ROOT / ".bench-cache" / "results-smoke.json"
     destination.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "item_count": report["item_count"],
-                "base_n": report["base"]["n"],
-                "presidio": (
-                    report["presidio"]["n"]
-                    if isinstance(report["presidio"], dict)
-                    else report["presidio"]
-                ),
-            },
-            indent=2,
+    summary: dict[str, Any] = {"item_count": report["item_count"]}
+    if args.prompt_guard:
+        summary["prompt_guard_n"] = report["prompt_guard"]["n"]
+        summary["minimal_prompt_guard_n"] = report["minimal_prompt_guard"]["n"]
+    else:
+        summary["base_n"] = report["base"]["n"]
+        summary["presidio"] = (
+            report["presidio"]["n"] if isinstance(report["presidio"], dict) else report["presidio"]
         )
-    )
+    print(json.dumps(summary, indent=2))
     return 0
 
 
