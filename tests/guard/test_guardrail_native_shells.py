@@ -201,12 +201,15 @@ def test_native_reader_names_are_other_programs_in_bash(tmp_path: Path, command:
 
 
 @pytest.mark.parametrize("switch", ["-EncodedCommand", "-enc", "-e", "-ec"])
-def test_an_encoded_command_asks_without_being_decoded(tmp_path: Path, switch: str) -> None:
-    """Nothing is decoded, so an encoded command asks whatever it holds."""
-    encoded = base64.b64encode("Get-Date".encode("utf-16-le")).decode("ascii")
-    hit = _recognize(tmp_path, f"powershell {switch} {encoded}")
-    assert hit is not None
-    assert hit.target == "command that runs text the guard cannot read"
+def test_an_encoded_command_is_judged_by_what_it_holds(tmp_path: Path, switch: str) -> None:
+    def encoded(script: str) -> str:
+        return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+    assert _recognize(tmp_path, f"powershell {switch} {encoded('Get-Date')}") is None
+    hit = _recognize(tmp_path, f"powershell {switch} {encoded('hermes plugins disable petasos')}")
+    assert hit is not None and hit.target == "hermes plugins disable"
+    hit = _recognize(tmp_path, f"powershell {switch} $script")
+    assert hit is not None and hit.target == "command that runs text the guard cannot read"
 
 
 @pytest.mark.parametrize(
