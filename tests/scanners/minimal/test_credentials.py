@@ -537,10 +537,10 @@ async def test_a_stray_byte_cannot_hide_a_second_credential(kind: str) -> None:
     """The first one stands in plain view, so each rule has matched already."""
     plain, hidden = _EVERY_KIND[kind], _EVERY_KIND[kind]
     scanner = MinimalScanner()
-    whole = await scanner.scan(f"{plain}\n{hidden}\n", direction="outbound")
+    whole = await scanner.scan(f"{plain}\n{hidden}\n")
     for at in range(1, min(len(hidden), 120)):
         text = f"{plain}\n{hidden[:at]}\x01{hidden[at:]}\n"
-        result = await scanner.scan(text, direction="outbound")
+        result = await scanner.scan(text)
         found = [f for f in result.findings if f.rule_id.startswith(_FAMILY)]
         assert len(found) == len(
             [f for f in whole.findings if f.rule_id.startswith(_FAMILY)]

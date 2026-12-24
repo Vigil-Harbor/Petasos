@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import subprocess
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +31,7 @@ from petasos.enforce import (
 )
 from petasos.enforce.runtime import AsyncBridge
 from petasos.guard.surface import GuardrailSurface
+from petasos.scanners.minimal import MinimalScanner
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -306,11 +309,11 @@ def test_an_answer_that_comes_after_the_deadline_is_not_used(
 
     began = threading.Event()
     try:
-        assert bridge.run(answer(), time.monotonic() + 10, began) == "allow"
+        assert bridge.run(answer, time.monotonic() + 10, began) == "allow"
         assert began.is_set()
         monkeypatch.setattr(bridge, "_submit", wake_late)
         with pytest.raises(TimeoutError):
-            bridge.run(answer(), time.monotonic() + 0.25, threading.Event())
+            bridge.run(answer, time.monotonic() + 0.25, threading.Event())
     finally:
         bridge.close()
 
@@ -377,6 +380,66 @@ def test_the_scan_at_the_start_and_the_guard_share_one_limit(
     assert isinstance(refused, Block)
     assert "Petasos ran out of time" in refused.message
     assert reader.started == []
+
+
+@pytest.mark.parametrize("phase", ["ready", "starting", "failed"])
+def test_no_step_starts_after_the_deadline(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+    reader: _Reader,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    """The first look at the host's list runs long. Nothing comes after it."""
+    begun: list[tuple[str, float]] = []
+    looked = threading.Event()
+
+    def look(name: str, answer: Any) -> Callable[..., Any]:
+        def step(*_args: object, **_options: object) -> Any:
+            begun.append((name, time.monotonic()))
+            if name != "reading" and not looked.is_set():
+                looked.set()
+                time.sleep(_LIMIT * 1.3)
+            return answer
+
+        return step
+
+    enforcer, _sink = build(
+        phase,
+        "open",
+        guardrail_surface=look("surface", GuardrailSurface()),
+        protected_paths=look("paths", frozenset({"/home/owned/config.yaml"})),
+    )
+    monkeypatch.setattr("petasos.guard.selfmod.recognize", look("reading", None))
+    monkeypatch.setattr("petasos.enforce.guardrail.recognize", look("reading", None))
+    scan = MinimalScanner.scan
+
+    async def counted(self: MinimalScanner, *args: Any, **options: Any) -> Any:
+        begun.append(("scan", time.monotonic()))
+        return await scan(self, *args, **options)
+
+    monkeypatch.setattr(MinimalScanner, "scan", counted)
+    started = time.monotonic()
+    refused = _timed(enforcer, "echo hello")
+    assert isinstance(refused, Block) and refused.message == _NO_TIME
+    time.sleep(_LIMIT * 0.6)
+    assert looked.is_set()
+    assert [name for name, at in begun if at >= started + _LIMIT] == []
+    # The thread is free again, so nobody waits behind the call that was given up on.
+    assert isinstance(_timed(enforcer, "echo second", session="other"), Allow)
+
+
+def test_a_call_given_up_on_in_the_queue_leaves_no_warning(
+    build: Callable[..., tuple[Enforcer, _Sink]], reader: _Reader
+) -> None:
+    enforcer, _sink = build("ready", "open")
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        assert isinstance(_timed(enforcer, "first"), Block)
+        assert isinstance(_timed(enforcer, "second", session="other"), Block)
+        reader.let_go.set()
+        assert isinstance(_timed(enforcer, "third"), Allow)
+        gc.collect()
+    assert not [str(item.message) for item in seen if "never awaited" in str(item.message)]
 
 
 def test_a_tool_that_only_reads_is_let_through_and_recorded(

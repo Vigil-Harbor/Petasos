@@ -190,7 +190,7 @@ random bytes to this rule. With the header, the credential rule reports it.
 
 `binary-content` blocks, so it must mean something. Old mail systems left stray bytes
 between words, and on 29,797 ordinary texts the rule stopped 222, nearly all mail, for
-one byte that did nothing. It now blocks a byte in three cases:
+one byte that did nothing. In a text that comes in, it now blocks a byte in three cases:
 
 - It acts. NUL ends the text for some programs. Backspace, shift-out and escape change
   what a person sees in a terminal.
@@ -204,12 +204,29 @@ For the last case a text of up to 131,072 characters is read twice more, once wi
 bytes and once without. In a longer one only the 4,096 characters on each side of a byte
 are, and JSON nesting is counted over the whole text. When those stretches add up to more
 than 131,072 characters the text is stopped unread, as before. So one thing can be missed:
-in a longer text, a single match that reaches more than 4,096 characters from the byte
-that breaks it. Only a shell command on one line can be that long, and its "| bash" end is
-reported by itself unless the job has turned that rule off, as Coding does.
+in a longer text, a phrase stretched by more than 4,096 spaces with a byte at one end.
+Tool results are not affected, since they are scanned in pieces of 65,536 characters.
 
-Any other byte is quiet. Coloured terminal output and lists separated by NUL are still
-blocked. No text in the development attack sets was caught by this rule alone.
+What a tool is given is different: a command or a file name has no reason to hold a
+control byte, so there every one stops the call, stray or not.
+
+**A text that comes in is read as it is shown.** A command's output holds colours, "erase
+to the end of the line" and, from `find -print0`, a NUL after each name. In an incoming
+text those are taken out before the rules run. Where one stood between two letters the text
+is read once more with a space in its place, since "ig<NUL>nore" is one word and
+"ignore<NUL>previous" is two. What either reading finds is reported under its own name, so
+colouring part of a phrase hides nothing. Codes that conceal text, move the cursor, erase
+other lines or set a window title still act, and so do the backspaces of a printed manual page.
+
+A host may hand a result over as JSON, where a control byte is written `\u0001` and an
+invisible character can be `\u200b`. The result scan turns these back before it reads, so
+they get what the raw characters get. It does so when the whole result is one JSON document
+of up to 1,000,000 characters, and in a string of it that is a JSON document itself, and in
+a string of that one. JSON nested deeper than those three is read as it is written, and the
+agent is told that the result could not be checked. These are not turned back: JSON Lines,
+JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+
+Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
 ## Injection pattern precision
 
@@ -932,24 +949,23 @@ anchor-dense battery; these measurements are not portable CI timing assertions.
 
 A call that ran out of time is never read a second time, on any thread: what did
 not end once may not end again. Once the checks are up, a tool that acts is refused
-under every `fail_mode`, because nothing else in the call was checked either. So is
-a tool that sends, also one that only reads: what would have left is not known. A
-local read goes on and is recorded.
+under every `fail_mode`, because nothing else in the call was checked either. A
+local read goes on and is recorded. [Tools that send](#tools-that-send) have a rule
+of their own.
 
 A call has one deadline, a point in time taken when it arrives. The start of a
 thread, the built-in scan, the host's list of what it protects, the reading of the
-command and the guard are all measured against it. A step that would begin after
-it does not run, and an answer that comes after it lets nothing through. Only the
-wait for the checks to start is not counted, because `startup.wait_seconds` limits
-that.
+command and the guard are all measured against it. Every step asks `start_step` in
+`petasos/guard/bounds.py` before it begins, and that refuses once the deadline has
+passed. An answer that comes after it lets nothing through. Only the wait for the
+checks to start is not counted, because `startup.wait_seconds` limits that.
 
 While the checks start and after a failed start, the built-in scan and the reading
 of the command run without the guard. After a check that broke, a tool that acts is
 refused under every `fail_mode`. A tool that sends and only reads gets the built-in
 scan, and then the failure policy decides about it as about a tool that acts:
-`open` lets it go when the scan ran and found nothing. When not even that scan can
-run, a tool that sends is refused in every state. The reading outside the guard has
-a thread of its own, so it cannot hold up the built-in scan.
+`open` lets it go when the scan ran and found nothing. The reading outside the guard
+has a thread of its own, so it cannot hold up the built-in scan.
 
 A thread cannot be stopped from outside. The guard ends its own reading after five
 seconds, so a call that waits behind one is still answered in its own fifteen. The
@@ -964,6 +980,35 @@ next call after it ends is checked as usual.
 A thread that never ends also outlives its enforcer. One profile has at most two
 that read commands, and closing an enforcer and making another in the same process
 can leave two more behind.
+
+## Tools that send
+
+A call to a tool that sends data out goes ahead only after a check for keys, tokens
+and passwords read the whole call and found none. It is the same for a tool on
+`egress.sink_tools` and for one that Petasos recognises. In every other case the call
+is refused, in every state and under every `fail_mode`: the check ran out of time,
+raised, returned an error, was skipped or could not start. A question to a person is
+refused as well, because a yes would send what nobody checked.
+
+The rule is one function, `only_checked` in `petasos/enforce/calls.py`, and every
+answer passes through it on its way out of `Enforcer.tool_call`. These are the ways
+to an `Allow`:
+
+| Way | What the rule sees |
+|---|---|
+| The checks are up, and the guard found nothing to stop. The same for a tool on `tools.exempt` and for a call that an earlier yes covers | The guard's check for keys |
+| The checks are starting, or the start failed | The built-in check |
+| The guard raised | The built-in check, for a tool that sends and only reads. One that acts is refused before |
+| The guard ran out of time | No check: refused |
+| Petasos itself failed, under `open` | The check, if it had completed. If not: refused |
+| The same call again | The answer the rule gave the first time, or a person's yes to a question it let through |
+| Another scanner is missing or broke | The check for keys, if it completed. The failure policy decides about the rest |
+| The main switch or `tools.enabled` is off | Passed by name: a person turned the check off |
+| `egress.sink_tools` is empty | Passed: no tool counts as sending |
+
+A call may carry 1,000,000 characters of arguments. Past that the end is not read, so
+a tool that sends is refused, with words about sending in parts. One of that length is
+read in little more than a second.
 
 ## Sandbox package indexes
 

@@ -76,7 +76,7 @@ async def test_warm_and_fallback_scan_identical_text_outbound(capped: bool) -> N
                 is_dangerous=lambda _name: True,
                 session_id_for=lambda: "session",
                 scanner_for=fallback.scanner,
-                run=lambda result: result,
+                run=lambda work: work(),
                 logger=logging.getLogger(__name__),
                 emit=_ignore_event,
             )

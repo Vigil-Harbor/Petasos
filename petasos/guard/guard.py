@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.secrets import Secrets
+from petasos.guard.bounds import start_step
 from petasos.guard.fanout import SpawnBudget, _fanout_cap
 from petasos.guard.guardrail import CheckFailure, CheckFailures
 from petasos.guard.params import PARAM_SCAN_DIRECTION, ParamScan, _scan_params
@@ -75,6 +76,8 @@ class GuardResult:
     suppressed: tuple[SuppressedMatch, ...] = ()
     # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
     guardrail_sent: bool = False
+    # The built-in check read all of the parameters. Not serialised by ``to_dict``.
+    params_checked: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -399,13 +402,14 @@ class ToolCallGuard:
             parameter scan's failures and suppressed matches, once it has run,
             go on every result.
             """
-            if scan.faults or scan.incomplete or scan.suppressed:
+            if scan.faults or scan.incomplete or scan.suppressed or scan.checked:
                 result = replace(
                     result,
                     scanner_faults=scan.faults,
                     param_scan_incomplete=scan.incomplete,
                     failed_scanners=scan.failed,
                     suppressed=scan.suppressed,
+                    params_checked=scan.checked,
                 )
             if check_failed:
                 result = replace(result, guardrail_check_failed=True)
@@ -429,6 +433,7 @@ class ToolCallGuard:
             self._pipeline.record_selfmod(session_id, selfmod_finding)
             return result
 
+        start_step()
         tier = self._derive_tier(session_id)
 
         if tier == "tier3":

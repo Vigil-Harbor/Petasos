@@ -29,6 +29,7 @@ ContentBlockPath = Literal[
     "degraded",
     "out_of_time",
     "busy",
+    "unchecked_send",
     "non_pii_param",
     "credential_egress",
     "pii_egress",
@@ -47,6 +48,10 @@ _CONTENT_REASON: dict[str, str] = {
     "busy": (
         "Petasos is still busy with an earlier call, so it could not check this one in time. "
         "Try again in a minute. If this does not clear, a person should restart Hermes."
+    ),
+    "unchecked_send": (
+        "This tool sends data out, and Petasos could not check the whole call for keys, tokens "
+        "and passwords. If the call is very long, send it in parts."
     ),
     "non_pii_param": "Unsafe content detected in the tool parameters.",
     "credential_egress": (

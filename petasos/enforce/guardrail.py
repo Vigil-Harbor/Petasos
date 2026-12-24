@@ -18,7 +18,6 @@ from __future__ import annotations
 import logging
 import shlex
 import threading
-import time
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -27,7 +26,7 @@ from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
-from petasos.guard.bounds import UNREAD_KIND
+from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
@@ -506,12 +505,13 @@ def hit_for(
     began = threading.Event()
 
     async def read() -> GuardrailHit | None:
+        start_step()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
+        start_step()
         protected = core.host.protected_paths()
-        if time.monotonic() >= until:
-            raise TimeoutError
+        start_step()
         return recognize(
             call.tool if isinstance(call.tool, str) else "",
             call.args,
@@ -521,7 +521,7 @@ def hit_for(
         )
 
     try:
-        return core.runtime.run_reading(read(), until, began)
+        return core.runtime.run_reading(read, until, began)
     except TimeoutError:
         return how_late(began)
     except Exception as exc:

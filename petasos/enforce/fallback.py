@@ -42,12 +42,15 @@ class FallbackScan:
     ``block`` is set only for ``blocked``. ``credentials`` are the rules that
     matched a credential in a call this scan did not block, and ``notices`` those that
     matched hidden-instruction wording which the rule settings let pass.
+    ``whole`` says that all of the call was read, and not only the part up to the cap
+    on its length.
     """
 
     outcome: str
     block: Block | None
     credentials: tuple[str, ...] = ()
     notices: tuple[str, ...] = ()
+    whole: bool = False
 
 
 def let_pass(
@@ -110,8 +113,8 @@ def scan_fallback(
                 len(rendered.text),
             )
         if not rendered.text:
-            return FallbackScan("clean", None)
-        result = run(scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
+            return FallbackScan("clean", None, whole=True)
+        result = run(lambda: scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
         findings = result.findings
         upload = upload_finding(canonicalize_tool_name(tool_name), args)
         if upload is not None:
@@ -163,7 +166,8 @@ def scan_fallback(
         )
         late = isinstance(exc, concurrent.futures.TimeoutError)
         return FallbackScan("out_of_time" if late else "errored", None)
-    return FallbackScan("clean", None, tuple(f.rule_id for f in credentials), notices)
+    rules_found = tuple(f.rule_id for f in credentials)
+    return FallbackScan("clean", None, rules_found, notices, whole=not rendered.truncated)
 
 
 def fallback_decision(
@@ -177,15 +181,14 @@ def fallback_decision(
     is_dangerous: _Dangerous,
     logger: logging.Logger,
     emit: _Emit,
-    sending: Callable[[], bool] = lambda: False,
 ) -> Block | None:
     """Block a dangerous call the syntactic gate did not already block.
 
     Only ``fail_mode == "open"`` can allow one, and only when ``outcome`` is
     ``clean``. Any other fail mode, including a missing or unrecognized value,
     blocks. An unclassifiable tool name is treated as dangerous. A read-only
-    tool is allowed, unless its scan is not ``clean`` and ``sending`` says that it
-    sends: what would have left is not known. ``None`` means allow.
+    tool is allowed before the outcome is read. ``None`` means allow; for a tool
+    that sends, ``calls.only_checked`` has the last word.
     """
     message: ContentBlockPath = "degraded"
     if outcome in ("out_of_time", "busy"):
@@ -194,7 +197,7 @@ def fallback_decision(
         dangerous = is_dangerous(tool_name)
     except Exception:
         dangerous = True  # an unclassifiable name fails secure, it does not raise
-    if not dangerous and not (outcome != "clean" and sending()):
+    if not dangerous:
         return None
     if outcome == "clean" and fail_mode == "open":
         return None

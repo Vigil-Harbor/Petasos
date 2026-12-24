@@ -18,23 +18,24 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from petasos.guard.bounds import limit_call, start_step
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
 
 _T = TypeVar("_T")
 
 
-async def _unless_late(coro: Coroutine[Any, Any, _T], until: float, began: threading.Event) -> _T:
-    try:
-        # A call that was given up on while another held the loop is cancelled here,
-        # and not checked for nobody.
-        await asyncio.sleep(0)
-        if time.monotonic() >= until:
-            raise TimeoutError
-        began.set()
-        return await coro
-    finally:
-        coro.close()
+async def _unless_late(
+    work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
+) -> _T:
+    # A call that was given up on while another held the loop is cancelled here, and
+    # not checked for nobody.
+    await asyncio.sleep(0)
+    limit_call(until)
+    start_step()
+    began.set()
+    return await work()
 
 
 class AsyncBridge:
@@ -56,13 +57,15 @@ class AsyncBridge:
         self._lock = threading.Lock()
         self._pending: set[concurrent.futures.Future[Any]] = set()
 
-    def run(self, coro: Coroutine[Any, Any, _T], until: float, began: threading.Event) -> _T:
-        """Run ``coro`` on the evaluation loop, or raise ``TimeoutError`` at ``until``.
+    def run(
+        self, work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
+    ) -> _T:
+        """Run ``work`` on the evaluation loop, or raise ``TimeoutError`` at ``until``.
 
         ``began`` stays clear only when an earlier call was in the way until then. A
         result that is ready after ``until`` is not returned.
         """
-        return self._run_by(self._ensure_eval, coro, until, began)
+        return self._run_by(self._ensure_eval, work, until, began)
 
     def run_ingest(self, coro: Coroutine[Any, Any, _T], timeout: float) -> _T:
         """Run a result scan with a caller-side deadline, even if its loop stops."""
@@ -74,15 +77,15 @@ class AsyncBridge:
         return self._submit(coro, loop, timeout)
 
     def run_reading(
-        self, coro: Coroutine[Any, Any, _T], until: float, began: threading.Event
+        self, work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
     ) -> _T:
         """Read one command as ``run`` does, apart from the evaluation loop."""
-        return self._run_by(self._ensure_reading, coro, until, began)
+        return self._run_by(self._ensure_reading, work, until, began)
 
     def _run_by(
         self,
         ensure: Callable[[float], asyncio.AbstractEventLoop],
-        coro: Coroutine[Any, Any, _T],
+        work: Callable[[], Coroutine[Any, Any, _T]],
         until: float,
         began: threading.Event,
     ) -> _T:
@@ -91,22 +94,16 @@ class AsyncBridge:
             left = until - time.monotonic()
             if left <= 0:
                 raise TimeoutError
-        except Exception as exc:
-            coro.close()
-            if isinstance(exc, TimeoutError):
-                began.set()  # The loop was late. No other call was in the way.
+        except TimeoutError:
+            began.set()  # The loop was late. No other call was in the way.
             raise
-        result = self._submit(coro, loop, left, (until, began))
+        result = self._submit(_unless_late(work, until, began), loop, left)
         if time.monotonic() > until:
             raise TimeoutError
         return result
 
     def _submit(
-        self,
-        coro: Coroutine[Any, Any, _T],
-        loop: asyncio.AbstractEventLoop,
-        timeout: float,
-        deadline: tuple[float, threading.Event] | None = None,
+        self, coro: Coroutine[Any, Any, _T], loop: asyncio.AbstractEventLoop, timeout: float
     ) -> _T:
         # Submission and close are ordered: shutdown cannot miss a future that
         # has been handed to its loop but has not yet started running there.
@@ -114,8 +111,7 @@ class AsyncBridge:
             if self._closed or loop.is_closed():
                 coro.close()
                 raise RuntimeError("enforcer is closed")
-            work = coro if deadline is None else _unless_late(coro, *deadline)
-            future = asyncio.run_coroutine_threadsafe(work, loop)
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
             self._pending.add(future)
         try:
             return future.result(timeout=timeout)
