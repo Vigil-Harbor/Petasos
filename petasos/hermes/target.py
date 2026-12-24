@@ -52,6 +52,18 @@ def _expand_home(value: str) -> Path:
         raise ValueError(f"The home {value!r} could not be resolved: {exc}") from exc
 
 
+def uses_sdk(plugin_dir: Path) -> bool:
+    """Whether this Petasos plugin is the one written for Hermes's plugin SDK.
+
+    There are two: ``hermes-plugin/petasos`` for every supported Hermes, and
+    ``hermes-plugin/petasos-sdk`` for 1.1 and later. A home keeps the one it has.
+    """
+    try:
+        return "from hermes_sdk import" in (plugin_dir / "__init__.py").read_text("utf-8")
+    except (OSError, UnicodeError):
+        return False
+
+
 def profile_home(base: Path, name: str) -> Path:
     """The directory for profile ``name`` under ``base``.
 

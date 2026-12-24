@@ -19,6 +19,7 @@ from petasos.hermes.doctor_support import (
 from petasos.hermes.invocation import command
 from petasos.hermes.manifest import MIN_HERMES, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
+from petasos.hermes.target import uses_sdk
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -228,7 +229,11 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
     return Check(
         id="plugin_files",
         status="ok",
-        summary="The plugin files are in place.",
+        summary=(
+            "The plugin files are in place, from the plugin for Hermes 1.1 and later."
+            if uses_sdk(plugin_dir)
+            else "The plugin files are in place."
+        ),
     )
 
 
@@ -253,7 +258,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
             meaning=str(exc),
             next_step=install_command(home, registered_available=False),
         )
-    if text == render_manifest():
+    if text == render_manifest(sdk=uses_sdk(plugin_dir)):
         return Check(
             id="plugin_manifest",
             status="ok",

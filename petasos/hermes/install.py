@@ -28,10 +28,10 @@ from petasos.hermes.doctor_support import (
 from petasos.hermes.environment import Probe, probe_petasos, republish, runtime_python
 from petasos.hermes.file_write import atomic_write
 from petasos.hermes.home import profile_directories
-from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
+from petasos.hermes.invocation import command, released_command, released_spec
 from petasos.hermes.manifest import entry_source, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
-from petasos.hermes.target import profile_home
+from petasos.hermes.target import profile_home, uses_sdk
 from petasos.hermes.wheel import (
     place_wheel,
     prune_wheels,
@@ -191,8 +191,7 @@ def _development(
             "Remove the link before installing.\n",
             2,
         )
-    entry = entry_source()
-    if entry is None or tab_source() is None:
+    if entry_source() is None or tab_source() is None:
         text = (
             "Nothing was written. This copy of Petasos does not carry the plugin's "
             "files, so it cannot set up a profile.\n"
@@ -261,9 +260,8 @@ def _development(
         return InstallResult(text=text, exit_code=2, report=report)
     try:
         previous = wheel_source(target / "pyproject.toml")
-        text = entry.read_text(encoding="utf-8")
-        written = _write_tree(target, entry=text, wheel=wheel)
-        moved = [other for other in others if _write_tree(other, entry=text, wheel=wheel)]
+        written = _write_tree(target, wheel=wheel)
+        moved = [other for other in others if _write_tree(other, wheel=wheel)]
     except OSError as exc:
         return _save_failure(home, exc)
     if written:
@@ -556,7 +554,7 @@ def run_released_install(*, home: Path | None = None) -> tuple[bool, str]:
             f"Run this in your terminal: {released_command(home)}"
         )
     try:
-        command(RELEASED_SPEC, enable=True, yes_deps=True)
+        command(released_spec(home), enable=True, yes_deps=True)
     except SystemExit as exc:
         if exc.code in (0, None):
             return True, "Hermes finished the install."
@@ -584,11 +582,19 @@ def dashboard_texts() -> dict[str, str]:
     return texts
 
 
-def _write_tree(target: Path, *, entry: str, wheel: Path) -> bool:
-    """Write the plugin files and the dashboard tab. Return True when a byte changed."""
+def _write_tree(target: Path, *, wheel: Path) -> bool:
+    """Write the plugin files and the dashboard tab. Return True when a byte changed.
+
+    A plugin written for Hermes's plugin SDK stays one.
+    """
+    sdk = uses_sdk(target)
+    entry = entry_source(sdk=sdk)
+    if entry is None:
+        raise FileNotFoundError("This copy of Petasos does not carry the plugin's files.")
     target.mkdir(parents=True, exist_ok=True)
-    changed = _write_if_changed(target / "plugin.yaml", render_manifest())
-    changed = _write_if_changed(target / "__init__.py", entry) or changed
+    changed = _write_if_changed(target / "plugin.yaml", render_manifest(sdk=sdk))
+    text = entry.read_text(encoding="utf-8")
+    changed = _write_if_changed(target / "__init__.py", text) or changed
     project = target / "pyproject.toml"
     requirement = petasos_requirement(project)
     extras = requirement[0] if requirement is not None else ()

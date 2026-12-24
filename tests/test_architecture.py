@@ -562,8 +562,12 @@ def test_the_wheel_carries_the_tab_where_install_looks_for_it() -> None:
     source = manifest.DASHBOARD_DIR.relative_to(_REPO_ROOT).as_posix()
     packaged = manifest._PACKAGED_TAB.relative_to(_REPO_ROOT).as_posix()
     assert carried[source] == packaged
-    entry = plugin.ENTRY_PATH.relative_to(_REPO_ROOT).as_posix()
-    assert carried[entry] == plugin._PACKAGED_ENTRY.relative_to(_REPO_ROOT).as_posix()
+    for path, copy in (
+        (plugin.ENTRY_PATH, plugin._PACKAGED_ENTRY),
+        (plugin.SDK_ENTRY_PATH, plugin._PACKAGED_SDK_ENTRY),
+    ):
+        entry = path.relative_to(_REPO_ROOT).as_posix()
+        assert carried[entry] == copy.relative_to(_REPO_ROOT).as_posix()
 
 
 _SCANNER_CLASSES = frozenset(

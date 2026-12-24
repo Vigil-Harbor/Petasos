@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import types
 from typing import TYPE_CHECKING
 
@@ -15,10 +16,16 @@ from petasos.hermes import install
 from petasos.hermes import wheel as wheel_module
 from petasos.hermes.dashboard import manifest as tab_manifest
 from petasos.hermes.dashboard.manifest import render_dashboard_manifest
+from petasos.hermes.doctor_install import files_check, manifest_check
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.install import dashboard_texts, render_project
-from petasos.hermes.invocation import RELEASED_COMMAND
-from petasos.hermes.manifest import ENTRY_PATH, render_manifest, render_plugin_project
+from petasos.hermes.invocation import RELEASED_COMMAND, RELEASED_SPEC, released_command
+from petasos.hermes.manifest import (
+    ENTRY_PATH,
+    SDK_ENTRY_PATH,
+    render_manifest,
+    render_plugin_project,
+)
 from petasos.hermes.wheel import shared_wheels, wheel_source
 
 if TYPE_CHECKING:
@@ -297,6 +304,32 @@ def test_profiles_of_one_hermes_name_the_same_wheel(
     assert wheel_source(project) == wheel
     assert "petasos[pii]==" in project.read_text()
     assert released.read_text() == render_plugin_project()
+
+
+def test_a_plugin_written_for_the_sdk_stays_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Doctor has nothing to say about it, and no command it names replaces it."""
+    source = tmp_path / "build.whl"
+    source.write_bytes(b"wheel")
+    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
+    target = tmp_path / "home" / "plugins" / "petasos"
+    shutil.copytree(SDK_ENTRY_PATH.parent, target)
+    home = target.parents[1]
+    entry, manifest = target / "__init__.py", target / "plugin.yaml"
+    before = entry.read_text("utf-8"), manifest.read_text("utf-8")
+    assert files_check(target, home).status == manifest_check(target, home).status == "ok"
+    assert "Hermes 1.1 and later" in files_check(target, home).summary
+    assert "#hermes-plugin/petasos-sdk " in released_command(home)
+    entry.write_text(before[0] + "# an older build\n", encoding="utf-8")
+    _install(home)
+    assert (entry.read_text("utf-8"), manifest.read_text("utf-8")) == before
+    asked: list[str] = []
+    module = types.SimpleNamespace(cmd_install=lambda spec, **_: asked.append(spec))
+    monkeypatch.setattr("petasos.hermes.host.load_module", lambda _name: module)
+    install.run_released_install(home=home)
+    assert asked == [f"{RELEASED_SPEC}-sdk"]
 
 
 def test_unchanged_build_does_not_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

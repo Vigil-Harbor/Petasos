@@ -23,7 +23,7 @@ import pytest
 import petasos
 from petasos.hermes.invocation import RELEASED_COMMAND, RELEASED_SPEC
 from tests.hermes_host.client import fresh_home
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import requires_hermes_at_least, requires_hermes_sandbox
 from tests.hermes_host.test_environment import (
     _enforcing,
     _hermes,
@@ -105,7 +105,8 @@ class _Release:
         )
         assert changed == 1
         package.write_text(text, encoding="utf-8")
-        self._command([self.python, "-m", "scripts.write_plugin_version"])
+        for script in ("write_plugin_version", "write_sdk_plugin"):
+            self._command([self.python, "-m", f"scripts.{script}"])
         self._command(["uv", "build", "--wheel", "--out-dir", str(self.dist), "."])
 
     def run(
@@ -339,3 +340,47 @@ def test_the_reinstall_petasos_names_keeps_an_added_scanner(
     again = release.run(petasos_wheel, home, ["bash", "-c", named])
     assert "petasos[prompt-guard]" in listed.read_text("utf-8"), _said(again)
     _assert_protected(petasos_wheel, home, release.version)
+
+
+@requires_hermes_at_least((1, 1, 0))
+def test_a_home_with_the_sdk_plugin_keeps_it(
+    petasos_wheel: Path, release: _Release, request: pytest.FixtureRequest
+) -> None:
+    """Neither doctor's advice nor either install puts the older entry in its place."""
+    release.commit("release")
+    home = fresh_home(petasos_wheel, request.node.name)
+    from_sdk = RELEASED_COMMAND.replace(RELEASED_SPEC, f"{RELEASED_SPEC}-sdk")
+    installed = release.run(petasos_wheel, home, shlex.split(from_sdk))
+    assert installed.returncode == 0, _said(installed)
+    plugin = home / "plugins" / "petasos"
+    ours = [plugin / name for name in ("__init__.py", "plugin.yaml")]
+    before = [path.read_bytes() for path in ours]
+    assert b"from hermes_sdk import" in before[0]
+    _protected_with_nothing_to_do(petasos_wheel, home)
+
+    ours[1].unlink()
+    broken = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
+    step = next(
+        check["next_step"]
+        for check in json.loads(broken.stdout)["checks"]
+        if check["id"] == "plugin_manifest"
+    )
+    repaired = release.run(petasos_wheel, home, ["bash", "-c", step])
+    assert [path.read_bytes() for path in ours] == before, _said(repaired)
+    _protected_with_nothing_to_do(petasos_wheel, home)
+
+    developed = _petasos(petasos_wheel, home, ["hermes", "install", "--home", str(home)])
+    assert developed.returncode == 0, _said(developed)
+    assert b"from hermes_sdk import" in ours[0].read_bytes()
+    assert b">=1.1.0" in ours[1].read_bytes()
+    _protected_with_nothing_to_do(petasos_wheel, home)
+
+
+def _protected_with_nothing_to_do(sandbox: Path, home: Path) -> None:
+    state = _enforcing(sandbox, home)
+    assert state["error"] is None and state["block"] and state["clean"] is None, state
+    doctor = _hermes(sandbox, home, ["petasos", "doctor", "--json"])
+    report = json.loads(doctor.stdout)
+    assert doctor.returncode == 0 and report["verdict"] == "protected", _said(doctor)
+    files = next(check for check in report["checks"] if check["id"] == "plugin_files")
+    assert "Hermes 1.1 and later" in files["summary"]

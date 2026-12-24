@@ -17,7 +17,7 @@ from petasos.hermes.home import (
     read_active_profile,
     resolve_hermes_config_path,
 )
-from petasos.hermes.target import profile_home
+from petasos.hermes.target import profile_home, uses_sdk
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -126,13 +126,21 @@ def command(
     return f"petasos {tail}"
 
 
+def released_spec(home: Path | None) -> str:
+    """Where Hermes gets the published plugin of the kind ``home`` already has."""
+    sdk = home is not None and uses_sdk(home / "plugins" / "petasos")
+    return f"{RELEASED_SPEC}-sdk" if sdk else RELEASED_SPEC
+
+
 def released_command(home: Path | None = None, *, replace: bool = False) -> str:
     """The README's install command, scoped to the home being discussed.
 
     Hermes refuses to install over an existing plugin directory unless told to
     ``replace`` it.
     """
-    line = f"{RELEASED_COMMAND} --force" if replace else RELEASED_COMMAND
+    line = RELEASED_COMMAND.replace(RELEASED_SPEC, released_spec(home))
+    if replace:
+        line += " --force"
     return line if home is None else in_home(home, line)
 
 
