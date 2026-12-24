@@ -1570,7 +1570,8 @@
         word: "On, with a problem",
         title: warned.summary,
         reason: warned.meaning,
-        stepText: warned.next_step,
+        stepText: aboutProfile(warned) ? "" : warned.next_step,
+        command: aboutProfile(warned) ? warned.next_step : "",
       };
     }
     return {
@@ -1621,12 +1622,17 @@
     return h(KeyValues, { className: "petasos-coverage", rows: rows });
   }
 
+  // A note about another profile gives its next step as a bare command.
+  function aboutProfile(check) {
+    return check.id === "other_profiles" || String(check.id).indexOf("profile_") === 0;
+  }
+
   // What doctor says about this Hermes's other profiles. "Covers" speaks for this profile only, so
   // an unchecked neighbour is named under it. A warning can already be the headline; it is not repeated.
   function OtherProfiles(props) {
     var checks = ((props.status.doctor && props.status.doctor.checks) || []).filter(function (check) {
       return (
-        (check.id === "other_profiles" || String(check.id).indexOf("profile_") === 0) &&
+        aboutProfile(check) &&
         (check.status === "info" || check.status === "warn") &&
         check.summary !== props.headline
       );
@@ -1767,6 +1773,7 @@
         : null,
       verdict.reason && !verdict.older ? h("p", { className: "petasos-verdict-reason" }, verdict.reason) : null,
       verdict.stepText ? h("p", { className: "petasos-verdict-reason" }, h("strong", null, "Next step: "), verdict.stepText) : null,
+      verdict.command ? h(Command, { value: verdict.command, label: "Copy the command for the next step" }) : null,
       verdict.held ? h(HeldFix, { row: verdict.held, status: status }) : null,
       showCoverage ? h(CoverageRows, { status: status, paused: paused, onShowChecks: props.onShowChecks }) : null,
       showCoverage ? h(OtherProfiles, { status: status, headline: verdict.title }) : null,

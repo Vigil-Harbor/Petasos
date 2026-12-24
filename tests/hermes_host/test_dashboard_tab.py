@@ -191,6 +191,7 @@ def test_overview_names_another_profile_that_is_not_checked(
     # The warning is the headline, and is not said twice.
     assert report["old"]["title"] == old["summary"], report
     assert report["old"]["notes"] == [linked["summary"]], report
+    assert report["old"]["commands"] == [old["next_step"], linked["next_step"]], report
     # Behind another warning it is still said.
     assert report["behind"]["title"] == "Something else.", report
     assert report["behind"]["notes"] == [old["summary"]], report

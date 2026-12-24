@@ -164,7 +164,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                     "title": panel.locator(".petasos-verdict-title").inner_text(),
                     "state": panel.locator("[data-petasos-state]").first.inner_text(),
                     "notes": panel.locator("[data-petasos-profile] p").all_inner_texts(),
-                    "commands": panel.locator("[data-petasos-profile] code").all_inner_texts(),
+                    "commands": panel.locator(".petasos-command-text").all_inner_texts(),
                 }
 
             report["none"] = reading()
