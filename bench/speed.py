@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bench.env import drop_hermes_variables
+from bench.env import isolate_bench_home
 from bench.fetch import fetch_all
 from bench.items import load_all
 from bench.speed_measure import measure
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--limit", type=int, default=None)
     args = parser.parse_args(argv)
-    drop_hermes_variables()
+    isolate_bench_home()
     try:
         if args.measure is not None:
             print(json.dumps(asyncio.run(measure(args.measure)), indent=2))

@@ -4,12 +4,49 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 MILLION = 1_000_000
+_CACHE = Path(__file__).resolve().parents[1] / ".bench-cache"
+
+
+def _isolate_account_home() -> None:
+    """Keep a 0.5.0 measure process off the account Hermes folder.
+
+    This file cannot import the bench package: the baseline interpreter has
+    only the published wheel. The parent already isolates; this repeats it
+    so a direct run is safe too.
+    """
+    for name in tuple(key for key in os.environ if key.upper().startswith("HERMES_")):
+        del os.environ[name]
+    os.environ["PETASOS_MODEL_DIR"] = str(_CACHE / "models")
+    os.environ["HF_HOME"] = str(_CACHE / "huggingface")
+    os.environ["HF_HUB_CACHE"] = str(_CACHE / "huggingface" / "hub")
+    throwaway = Path(tempfile.mkdtemp(prefix="petasos-bench-home-"))
+    local = throwaway / "AppData" / "Local"
+    roaming = throwaway / "AppData" / "Roaming"
+    local.mkdir(parents=True, exist_ok=True)
+    roaming.mkdir(parents=True, exist_ok=True)
+    os.environ["HOME"] = str(throwaway)
+    os.environ["USERPROFILE"] = str(throwaway)
+    os.environ["LOCALAPPDATA"] = str(local)
+    os.environ["APPDATA"] = str(roaming)
+    account = Path.home().resolve()
+    base = throwaway.resolve()
+    if account != base and base not in account.parents:
+        raise RuntimeError("account home resolved outside the throwaway")
+    try:
+        from petasos.hermes.home import hermes_root
+    except ImportError:
+        return
+    root = hermes_root().resolve()
+    if root != base and base not in root.parents:
+        raise RuntimeError("Hermes root resolved outside the throwaway")
 
 
 def ms_per_million(elapsed_ms: float, characters: int) -> float:
@@ -52,6 +89,7 @@ async def measure(path: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _isolate_account_home()
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
         print("usage: speed_measure.py TEXTS.json", file=sys.stderr)
