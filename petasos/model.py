@@ -109,7 +109,14 @@ class Position:
 
 @dataclass(frozen=True)
 class ScanFinding:
-    """Hold immutable finding fields with validated confidence and position basis."""
+    """Hold immutable finding fields with validated confidence and position basis.
+
+    ``position`` is a place in the text passed to ``inspect`` only when
+    ``position_basis`` is ``"original"``. Any other position is where one
+    scanner found it in the form of the text that it read, which may be the
+    normalised text or the text around an encoded part. Do not use it to mark
+    either one. Use ``matched_text`` to show what was found.
+    """
 
     rule_id: str
     finding_type: str
