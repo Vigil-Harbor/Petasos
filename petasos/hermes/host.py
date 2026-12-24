@@ -9,7 +9,8 @@ from __future__ import annotations
 import importlib
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -298,24 +299,58 @@ def approval_policy_command(command: str) -> bool:
         return False
 
 
-def branched_from(home: str, session_id: str) -> str:
-    """The session ``session_id`` was branched from, or an empty string.
+# How far up a branch's history to look. Each branch and each id rotation is one step.
+_MAX_ANCESTORS = 32
 
-    One read of the session store in ``home``, opened read-only. No hook names
-    the parent of a branch. Raises when the store cannot be read.
-    """
+
+@contextmanager
+def _session_rows(home: str, patience: float) -> Iterator[Callable[[str], Mapping[str, Any]]]:
+    """A read-only look at the session store in ``home``. Raises when it cannot be read."""
+    path = Path(home) / "state.db"
+    # Hermes 1.0 and later. ``hermes_state``, the only way in on 0.23, goes away in 1.3.
+    reader = getattr(load_module("persistence_assembly"), "open_persistence_reader", None)
+    if callable(reader):
+        with reader(path, patience_s=patience) as store:
+
+            def stored(session_id: str) -> Mapping[str, Any]:
+                record = store.sessions.get(session_id)
+                return {} if record is None else cast("Mapping[str, Any]", record.as_session_row())
+
+            yield stored
+        return
     module = load_module("hermes_state")
     if module is None:
         raise RuntimeError("Hermes's session store is not available")
-    store = cast("Any", module).SessionDB(
-        Path(home) / "state.db" if home else None, read_only=True
-    )
-    try:
-        row = store.get_session(session_id) or {}
-    finally:
-        store.close()
-    parent = row.get("_branched_from")
-    return parent if isinstance(parent, str) else ""
+    with closing(cast("Any", module).SessionDB(path, read_only=True)) as db:
+        yield lambda session_id: db.get_session(session_id) or {}
+
+
+def branch_ancestors(home: str, session_id: str, *, patience: float) -> list[tuple[str, float]]:
+    """The sessions whose history ``session_id`` was branched from, nearest first.
+
+    Each comes with the time the copy was made: what happened in that session
+    later is not in this one. The list also holds the earlier ids of a session
+    Hermes compacted into a new one. It is empty for a session that is no
+    branch. No hook names any of this. Raises when the store cannot be read.
+    """
+    found: list[tuple[str, float]] = []
+    copied: float | None = None
+    with _session_rows(home, patience) as row_of:
+        while len(found) < _MAX_ANCESTORS:
+            row = row_of(session_id)
+            parent = row.get("_branched_from")
+            if parent:
+                made = float(row["started_at"])
+                copied = made if copied is None else min(copied, made)
+            elif copied is None or row.get("_reset_from"):
+                break
+            else:
+                parent = row.get("parent_session_id")
+            if not isinstance(parent, str) or not parent:
+                break
+            found.append((parent, copied))
+            session_id = parent
+    return found
 
 
 def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:

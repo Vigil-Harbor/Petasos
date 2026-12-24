@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
+import time
 import types
 from typing import TYPE_CHECKING, Any
 
@@ -770,21 +772,12 @@ def test_the_id_map_is_bounded_and_forgets_stopped_ids_last(
         close()
 
 
-def test_a_branch_is_reported_at_its_first_call(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Hermes's session store is read once for each conversation, and a failed read is logged."""
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    branched: list[tuple[str, str]] = []
+def _branch_store(
+    monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, object]], *, slow: str = ""
+) -> tuple[list[str], threading.Event]:
+    """Hermes's session store with ``rows``. ``slow`` is not answered until the event is set."""
     read: list[str] = []
-    parents = {"b1": "s1", "b2": "s2"}
-
-    class _Record(Enforcer):
-        def tool_call(self, call: ToolCall) -> Allow:
-            return Allow()
-
-        def session_branched(self, child: str, parent: str) -> None:
-            branched.append((child, parent))
+    answer = threading.Event()
 
     class _Store:
         def __init__(self, path: object, *, read_only: bool) -> None:
@@ -794,7 +787,9 @@ def test_a_branch_is_reported_at_its_first_call(
             read.append(session_id)
             if session_id == "broken":
                 raise OSError("locked")
-            return {"_branched_from": parents[session_id]} if session_id in parents else None
+            if session_id == slow:
+                assert answer.wait(20)
+            return rows.get(session_id)
 
         def close(self) -> None:
             read.append("closed")
@@ -803,28 +798,109 @@ def test_a_branch_is_reported_at_its_first_call(
     store.SessionDB = _Store  # type: ignore[attr-defined]
     _install_host(monkeypatch, approve=True, subagent=True, yolo=False)
     monkeypatch.setitem(sys.modules, "hermes_state", store)
-    monkeypatch.setattr(plugin_mod, "Enforcer", _Record)
+    return read, answer
+
+
+class _StopEnforcer(Enforcer):
+    """Stops a conversation when it runs ``stop``, and its branches when told to."""
+
+    ended: set[str]
+
+    def tool_call(self, call: ToolCall) -> Allow | Block:
+        if call.tool == "stop":
+            self.ended.add(call.session)
+        return Block("stopped") if self.session_tier(call.session) == "tier3" else Allow()
+
+    def session_tier(self, session_id: str) -> str:
+        return "tier3" if session_id in self.ended else "none"
+
+    def session_branched(self, child: str, parent: str) -> None:
+        if self.session_tier(parent) == "tier3":
+            self.ended.add(child)
+
+
+def test_a_branch_inherits_only_a_stop_its_history_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Up the stored parents, no further than the copy, and once for each conversation."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    now = time.time()
+    rows: dict[str, dict[str, object]] = {
+        "copy": {"_branched_from": "s1", "started_at": now + 60},
+        "copy-of-copy": {"_branched_from": "copy", "started_at": now + 90},
+        "after-rotation": {"_branched_from": "s1-next", "started_at": now + 90},
+        "s1-next": {"parent_session_id": "s1", "started_at": now + 80},
+        "earlier": {"_branched_from": "s1", "started_at": now - 60},
+        "copy-of-earlier": {"_branched_from": "earlier", "started_at": now + 90},
+        "after-reset": {"_branched_from": "new", "started_at": now + 90},
+        "new": {"_reset_from": "s1", "parent_session_id": "s1", "started_at": now + 80},
+        "round": {"_branched_from": "round", "started_at": now + 90},
+    }
+    read, _answer = _branch_store(monkeypatch, rows)
+    monkeypatch.setattr(plugin_mod, "Enforcer", _StopEnforcer)
+    monkeypatch.setattr(_StopEnforcer, "ended", set(), raising=False)
     ctx = _Ctx()
+
+    def runs(session: str, tool: str = "read_file") -> bool:
+        ids = {"session_id": session, "conversation_id": session}
+        return ctx.hooks["pre_tool_call"][0](tool_name=tool, args={}, **ids) is None
+
     try:
         register(ctx)
-
-        def call(session: str, root: str) -> object:
-            return ctx.hooks["pre_tool_call"][0](
-                tool_name="read_file", args={}, session_id=session, conversation_id=root
-            )
-
-        for session in ("s1", "s2", "b1", "b1", "b2", "broken", "broken"):
-            assert call(session, session) is None
+        assert not runs("s1", "stop")
+        for session in ("copy-of-copy", "after-rotation", "copy"):
+            assert not runs(session), session
+        for session in ("earlier", "copy-of-earlier", "after-reset", "round", "broken", "broken"):
+            assert runs(session), session
         # A helper is not a branch, so it is not looked up.
         ctx.hooks["subagent_start"][0](parent_session_id="s2", child_session_id="c1")
-        call("c1", "s2")
+        assert runs("c1")
     finally:
         close()
-    assert [name for name in read if name != "closed"] == ["s1", "s2", "b1", "b2", "broken"]
-    assert read.count("closed") == 5
-    assert branched == [("b1", "s1"), ("b2", "s2")]
+    assert read.count("broken") == 1 and "c1" not in read
     unchecked = [r.getMessage() for r in caplog.records if "BRANCH_UNCHECKED" in r.getMessage()]
     assert len(unchecked) == 1 and "broken" in unchecked[0]
+
+
+def test_a_slow_session_store_holds_up_nobody_else_and_a_late_answer_counts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Hermes suspends a hook that overruns for every conversation of the profile."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(plugin_mod, "_BRANCH_WAIT", 1.0)
+    rows: dict[str, dict[str, object]] = {
+        "copy": {"_branched_from": "s1", "started_at": time.time() + 60}
+    }
+    _read, answer = _branch_store(monkeypatch, rows, slow="copy")
+    monkeypatch.setattr(plugin_mod, "Enforcer", _StopEnforcer)
+    monkeypatch.setattr(_StopEnforcer, "ended", set(), raising=False)
+    ctx = _Ctx()
+
+    def runs(session: str, tool: str = "read_file") -> bool:
+        ids = {"session_id": session, "conversation_id": session}
+        return ctx.hooks["pre_tool_call"][0](tool_name=tool, args={}, **ids) is None
+
+    try:
+        register(ctx)
+        assert not runs("s1", "stop")
+        first: list[bool] = []
+        waiting = threading.Thread(target=lambda: first.append(runs("copy")))
+        waiting.start()
+        assert runs("other")
+        assert waiting.is_alive(), "the other conversation waited for the slow lookup"
+        waiting.join(10)
+        assert first == [True]
+        begun = time.monotonic()
+        assert runs("copy")
+        assert time.monotonic() - begun < 0.4, "only the first call waits"
+        answer.set()
+        assert plugin_mod._registrations[""]._seen["copy"][0].wait(10)
+        assert not runs("copy")
+    finally:
+        answer.set()
+        close()
+    unchecked = [r.getMessage() for r in caplog.records if "BRANCH_UNCHECKED" in r.getMessage()]
+    assert len(unchecked) == 1 and "did not answer in time" in unchecked[0]
 
 
 def test_an_approval_is_recorded_under_the_conversation_and_keeps_its_session(
