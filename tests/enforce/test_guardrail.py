@@ -968,6 +968,25 @@ def test_an_answer_about_an_unread_command_covers_that_call_only(
     assert [(row["decision"], row["kind"]) for row in answers] == [("once", "unread")]
 
 
+@pytest.mark.parametrize("beside", ["$FORMATTER", "eval " * 40 + "ls"])
+def test_a_change_beside_an_unread_part_is_asked_about_as_that_change(
+    tmp_path: Path, beside: str
+) -> None:
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    both = ToolCall("terminal", {"command": f"{beside}; hermes plugins disable petasos"}, "s1")
+    _answer(enforcer, calls["unread"], "session")
+    message = _answer(enforcer, both, "session")
+    assert "changing guardrails" in message and "the Petasos plugin" in message
+    assert "could not read" not in message
+    assert isinstance(enforcer.tool_call(calls["plugin"]), Allow)
+    assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
+    assert isinstance(enforcer.tool_call(calls["unread"]), Approve)
+
+
 @pytest.mark.parametrize("grant", [ApprovalGrant(yolo=True), None])
 def test_an_unread_command_that_cannot_be_asked_about_says_why(
     tmp_path: Path, grant: ApprovalGrant | None
