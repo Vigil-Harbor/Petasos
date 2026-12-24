@@ -622,6 +622,14 @@ last name, however the path to it is spelled.
     where its paths count from. A relative name is also tried against
     `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
     wherever it is.
+  - A command in a structure under a name that is not one for a command. A tool
+    call is read at every depth, but only `command`, `cmd`, `code`, `script` and
+    `input` hold commands and only names such as `path` and `file_path` hold
+    paths. So `{"steps": [{"command": "..."}]}` is read and
+    `{"steps": ["..."]}` is not. Under such a name every string counts, at any
+    depth: `{"command": {"text": "..."}}` is read too. No tool that Hermes 1.1.0 ships runs a command
+    given that way. Its `tool_call` runs each inner call through the hook, and
+    `manage_connections` shows the program it would start to a person first.
   - A command typed into a running process in pieces, over several calls. What
     one `process_manage` call types (`write` and `submit`) is read. Typed input
     is judged as the same text in a terminal call whose folder is unknown, so a
@@ -827,6 +835,8 @@ A path is compared by where it leads and by the links it crosses:
   changes.
 - A link that a protected path itself goes through (a `plugins` folder linked
   to another disk) is protected as a link: removing or replacing it asks.
+  A bare `plugins` means that folder only from the Hermes home, as it does
+  when the folder is not a link, so `mkdir plugins` in a project is quiet.
   Passing through it to a file that is not protected does not, and neither
   does copying another plugin into the folder it leads to. A slash after the
   source (`cp -r notes/ ~/.hermes/plugins/`) is read the same way for a plain

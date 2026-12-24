@@ -1051,7 +1051,8 @@ def _find_variant(
         located = _kind_of(candidate, owned)
         if located is not None and (hit := owned.new(*located)):
             return hit
-        # A link inside a protected folder is part of it, wherever it leads.
+        # A link inside a protected folder is part of it, wherever it leads. A linked
+        # folder above one counts from where the command runs, as a plain one does.
         whole = _leads(written, owned.places, owned.work)
         crossed = (
             _links_crossed(written, whole, owned.places, owned.targets, owned.work)
@@ -1066,6 +1067,7 @@ def _find_variant(
                 located is None
                 and not rest
                 and place in owned.links
+                and (written in here or _kind_of(whole, owned) is not None)
                 and not (
                     links == "entered" and disk.look(owned.work, os.path.isdir, candidate, True)
                 )
