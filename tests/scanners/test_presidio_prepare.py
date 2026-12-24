@@ -446,6 +446,35 @@ def test_crash_before_publication_resumes_without_network(
     assert server.ranges == [None]
 
 
+def test_stopping_the_check_of_a_working_model_does_not_call_it_missing(
+    server: Server, model_root: Path
+) -> None:
+    def stop(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    assert _prepare(server, validate=stop).state == "interrupted"
+    assert _prepare(server).ready
+    stopped = _prepare(server, validate=stop)
+    assert stopped.state == "check_stopped"
+    assert "in place" in stopped.sentence
+    assert _CONTEXT.retry_command in stopped.sentence
+    assert list(model_root.rglob(".petasos-verified"))
+    assert _prepare(server).ready
+
+
+def test_stopping_the_removal_of_a_damaged_model_does_not_call_it_in_place(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _prepare(server).ready
+    next(model_root.rglob("config.cfg")).write_bytes(b"damaged")
+
+    def stop(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("petasos.scanners.presidio_model.shutil.rmtree", stop)
+    assert _prepare(server).state == "interrupted"
+
+
 def test_disk_full_has_own_state(
     server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

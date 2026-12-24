@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -19,6 +22,7 @@ from petasos.scanners.prepare import PrepareResult, terminal_attached
 _HUB = "https://huggingface.co"
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from petasos.model import Scanner
@@ -60,13 +64,13 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
         return None
     needs = (
         "PromptGuard's model needs a Hugging Face read token from an account that Meta has "
-        f"given access to it. Ask for access at {MODEL_PAGE} and create the token at "
-        f"{TOKEN_PAGE}."
+        f"given access to it. Ask for access at {MODEL_PAGE}, wait until that page says you "
+        f"have it, and create the token at {TOKEN_PAGE}."
     )
     if terminal_attached():
         print(
             f"{needs} Setup asks for the token after it has installed about a gigabyte of "
-            "packages. If you do not have one yet, press Ctrl-C.",
+            "packages. If you have no token, or Meta has not given you access yet, press Ctrl-C.",
             file=sys.stderr,
             flush=True,
         )
@@ -77,6 +81,29 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
         f"PromptGuard was not added, and nothing was changed. {needs} Then set Hermes's "
         f"{HF_TOKEN_ENV} and run {retry}, or run it in a terminal, which asks for the token.",
     )
+
+
+@contextmanager
+def _child_answers_first() -> Iterator[None]:
+    """Let the setup process answer the first Ctrl-C.
+
+    The terminal sends it to both processes, and only the child knows what is
+    finished. The second one stops this process as usual.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    before = signal.getsignal(signal.SIGINT)
+
+    def wait(*_: object) -> None:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    # A handler and not SIG_IGN, which the child would inherit.
+    signal.signal(signal.SIGINT, wait)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def prepare_in_runtime(
@@ -115,25 +142,26 @@ def prepare_in_runtime(
         else:
             withheld = token is not None
     try:
-        result = subprocess.run(
-            [
-                str(runtime.python),
-                "-I",
-                "-m",
-                "petasos",
-                "scanner",
-                "prepare",
-                spec.id,
-                "--json",
-                "--retry-command",
-                retry,
-            ],
-            env=child_env,
-            stdout=subprocess.PIPE,
-            text=True,
-            check=False,
-            timeout=1800,
-        )
+        with _child_answers_first():
+            result = subprocess.run(
+                [
+                    str(runtime.python),
+                    "-I",
+                    "-m",
+                    "petasos",
+                    "scanner",
+                    "prepare",
+                    spec.id,
+                    "--json",
+                    "--retry-command",
+                    retry,
+                ],
+                env=child_env,
+                stdout=subprocess.PIPE,
+                text=True,
+                check=False,
+                timeout=1800,
+            )
         payload = json.loads(result.stdout)
         state, sentence = payload["state"], payload["sentence"]
         if (
@@ -152,8 +180,9 @@ def prepare_in_runtime(
                 )
             return PrepareResult(state, sentence)
     except KeyboardInterrupt:
+        # Stopped before the child answered, so whether the model is there is unknown.
         return PrepareResult(
-            "interrupted", f"{spec.label} setup was interrupted; run {retry} again to resume."
+            "stopped", f"{spec.label} setup was stopped; run {retry} again to finish it."
         )
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         pass

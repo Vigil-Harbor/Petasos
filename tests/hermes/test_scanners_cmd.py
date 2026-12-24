@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from petasos.cli import main
+from petasos.config.layers import resolve
 from petasos.hermes import semgrep_host
 from petasos.hermes.wheel import wheel_filename
 
@@ -271,7 +272,14 @@ def test_a_list_hermes_did_not_build_is_put_back(
 
 
 @pytest.mark.parametrize(
-    ("state", "undo"), [("interrupted", True), ("needs_token", True), ("runtime_missing", False)]
+    ("state", "undo"),
+    [
+        ("interrupted", True),
+        ("offline", True),
+        ("check_stopped", False),
+        ("stopped", False),
+        ("runtime_missing", False),
+    ],
 )
 def test_packages_without_a_model_name_the_way_back(
     tmp_path: Path,
@@ -291,6 +299,107 @@ def test_packages_without_a_model_name_the_way_back(
     code, out = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
     assert code == 2
     assert (f"scanner remove presidio --home {tmp_path}" in out) is undo
+
+
+@pytest.mark.parametrize("state", ["needs_token", "terms_required", "token_rejected"])
+@pytest.mark.parametrize(("listed", "undone"), [(False, True), (False, False), (True, False)])
+def test_waiting_for_access_leaves_no_check_that_cannot_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    state: str,
+    listed: bool,
+    undone: bool,
+) -> None:
+    """Meta can take days, and Hermes would hold tool calls for all of them."""
+    from petasos.scanners.prepare import PrepareResult
+
+    project = _project(tmp_path, "petasos[presidio]==0.4.0" if listed else "petasos==0.4.0")
+    before = project.read_bytes()
+    built: list[bytes] = []
+
+    def rebuild() -> tuple[bool, str]:
+        built.append(project.read_bytes())
+        return len(built) == 1 or undone, "Rebuilt."
+
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult(state, "Ask Meta for access."),
+    )
+    code, out = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
+    assert code == 2
+    assert "Ask Meta for access." in out
+    # An addition that was there before this command is not this command's to undo.
+    assert len(built) == (1 if listed else 2)
+    assert project.read_bytes() == before
+    assert ("was not added" in out) is undone
+    assert (f"scanner remove presidio --home {tmp_path}" in out) is not undone
+
+
+def _set_to_required(home: Path) -> None:
+    (home / "config.yaml").write_text(
+        "plugins:\n  entries:\n    petasos:\n      settings:\n        overrides:\n"
+        "          scanners:\n            presidio:\n              enabled: 'on'\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("action", ["add", "remove"])
+def test_a_required_scanner_is_let_go_by_its_setting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action: str,
+) -> None:
+    """Without its packages a required check still fails, so removing them frees nobody."""
+    from petasos.scanners.prepare import PrepareResult
+    from petasos.scanners.registry import BuildContext, compose, is_registered
+
+    _project(tmp_path, "petasos==0.4.0" if action == "add" else "petasos[presidio]==0.4.0")
+    _set_to_required(tmp_path)
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", lambda: (True, "Rebuilt."))
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult("offline", "The download is offline."),
+    )
+    _code, out = _run(["scanner", action, "presidio", "--home", str(tmp_path)], capsys)
+    assert f"config set scanners.presidio.enabled off --home {tmp_path}" in out
+    assert "scanner remove" not in out
+    assert "will be left out of the checks" not in out
+
+    config = resolve({"overrides": {"scanners": {"presidio": {"enabled": "off"}}}}).config
+    status = next(s for s in compose(config, BuildContext()).statuses if s.id == "presidio")
+    assert not is_registered(status.state)
+
+
+@pytest.mark.parametrize("presses", [1, 2])
+def test_the_setup_process_answers_the_first_ctrl_c(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, presses: int
+) -> None:
+    import json
+    import signal
+    import subprocess
+
+    from petasos.hermes.environment import Runtime
+    from petasos.hermes.scanner_setup import prepare_in_runtime
+    from petasos.scanners.registry import spec_for
+
+    def child(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        for _ in range(presses):
+            signal.raise_signal(signal.SIGINT)
+        answer = {"state": "check_stopped", "sentence": "The model is in place."}
+        return subprocess.CompletedProcess(argv, 2, json.dumps(answer))
+
+    monkeypatch.setattr(
+        "petasos.hermes.scanner_setup.runtime_python", lambda home: Runtime(tmp_path / "python")
+    )
+    monkeypatch.setattr("petasos.hermes.scanner_setup.subprocess.run", child)
+    spec = spec_for("presidio")
+    assert spec is not None
+    before = signal.getsignal(signal.SIGINT)
+    assert prepare_in_runtime(tmp_path, spec).state == ("check_stopped", "stopped")[presses - 1]
+    assert signal.getsignal(signal.SIGINT) is before
 
 
 @pytest.mark.parametrize("terminal", [False, True])

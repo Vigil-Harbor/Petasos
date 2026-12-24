@@ -248,6 +248,8 @@ def prepare_presidio(
 ) -> PrepareResult:
     """Resume, verify, unpack and validate the matching English model explicitly."""
     retry = context.retry_command
+    # The published model, while nothing has begun to replace it.
+    in_place: Path | None = None
     try:
         version = installed_spacy()
     except importlib.metadata.PackageNotFoundError:
@@ -265,6 +267,7 @@ def prepare_presidio(
         path = _destination(release)
         with model_lock(path.with_name(path.name + ".lock")):
             archive = path.with_name(path.name + ".whl")
+            in_place = path
             # The digest comes first, so spaCy never loads an altered folder.
             if _intact(path, release) and _loads(path, validate):
                 # Left behind when a setup stopped between publishing and cleanup.
@@ -272,6 +275,7 @@ def prepare_presidio(
                 return PrepareResult("ready", "Presidio's English model is ready.")
             if path.exists():
                 # Never load or merge a directory that is partial or does not load.
+                in_place = None
                 shutil.rmtree(path)
             if not archive.is_file():
                 partial = archive.with_suffix(".partial")
@@ -298,12 +302,19 @@ def prepare_presidio(
                     raise RuntimeError("model files do not match the shipped digest")
                 validate(stage)
 
+            in_place = path
             unpack_model(archive, path, release.prefix, release.sha256, validate=checked)
             # The published directory is the copy that is used; the archive would
             # only double the space the model takes.
             archive.unlink(missing_ok=True)
         return PrepareResult("ready", "Presidio's English model is ready.")
     except KeyboardInterrupt:
+        if in_place is not None and _complete(in_place, release):
+            return PrepareResult(
+                "check_stopped",
+                "Presidio's English model is in place, but the check of its files was stopped; "
+                f"run {retry} again to finish the check.",
+            )
         return PrepareResult(
             "interrupted", f"Presidio setup was interrupted; run {retry} again to resume."
         )
