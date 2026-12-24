@@ -7,6 +7,7 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,7 +48,23 @@ _Excerpt = Callable[[], str]
 _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
 
+ANOTHER_PLUGIN = "another plugin"
+A_SHELL_HOOK = "a shell hook in Hermes's settings"
+# The agent reads who was ahead. A folder can have any name, a sentence too.
+_PLAIN_PLUGIN = re.compile(r"the plugin '[A-Za-z0-9._-]{1,64}'")
 ONE_CALL = "An answer here covers this one call, also when it is given for the session."
+
+
+def not_shown(ahead: str) -> str:
+    """Why a call was refused when ``ahead`` could ask in Petasos's place."""
+    plain = ahead == A_SHELL_HOOK or _PLAIN_PLUGIN.fullmatch(ahead)
+    who = ahead if plain else ANOTHER_PLUGIN
+    who = who[0].upper() + who[1:]
+    return (
+        f"and a person has to say yes to Petasos's own question about it. {who} checks calls "
+        "before Petasos, and Hermes may show that question instead, so nobody was asked and "
+        "Petasos refused the call."
+    )
 
 
 def _no_judge(_command: str) -> CommandJudge:
@@ -247,6 +264,7 @@ def dangerous_tool_decision(
     own_file: bool = False,
     dangerous: bool = True,
     nobody: bool = False,
+    hidden_by: Callable[[], str] = str,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
@@ -272,7 +290,8 @@ def dangerous_tool_decision(
     since asking here as well would be a second question when the guardian passes
     it on. ``own_file`` marks an upload of Hermes's own file, which a guardian
     never judges alone. With ``nobody`` there an upload is refused here, whoever
-    the host would put it to.
+    the host would put it to. An upload Petasos would ask about is refused too when
+    ``hidden_by`` names a plugin whose question a person could see instead.
     """
     asks = posture == "approve" and approve_available
     approve_effective = asks and not yolo and not nobody
@@ -463,7 +482,8 @@ def dangerous_tool_decision(
                 **({"host_refuses": True} if host_refuses else {}),
             )
             return None
-        if approve_effective:
+        ahead = hidden_by() if approve_effective and uploads else ""
+        if approve_effective and not ahead:
             return approve_decision(
                 tool_name,
                 session_id,
@@ -487,10 +507,17 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
-            **unattended,
+            reason=f"{top.message} Its question could be hidden by {ahead}."
+            if ahead
+            else top.message,
+            **({"decision": "not_shown"} if ahead else unattended),
         )
         message = format_content_block("non_pii_param", tool_name, tuple(remaining))
+        if ahead:
+            message += (
+                f" This sends a file to another machine, {not_shown(ahead)} "
+                "The person can send it from their own terminal."
+            )
         return Block(message + _NOBODY_TO_ASK if alone else message)
     return None
 
