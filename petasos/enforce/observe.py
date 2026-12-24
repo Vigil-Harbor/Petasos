@@ -53,8 +53,14 @@ def subagent_stopped(core: Core, child: str) -> None:
 def session_branched(core: Core, child: str, parent: str) -> None:
     """Carry a stop of ``parent`` over to ``child``, a copy of it. Adds no link."""
     engine = core.engine
-    if engine is not None and child and parent:
-        engine.tracker.helper_started(child, parent)
+    if engine is None or not child or not parent:
+        return
+    # A person who lifted the stop of the copy meant the copy, not its parent.
+    if core.stops is not None and core.stops.lifted(child):
+        return
+    engine.tracker.helper_started(child, parent)
+    if engine.tracker.is_terminated(child):
+        core.keep_stop(child)
 
 
 def _fields(notice: ApprovalNotice) -> dict[str, object]:

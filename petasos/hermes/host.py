@@ -9,13 +9,12 @@ from __future__ import annotations
 import importlib
 import logging
 import os
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import Any, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +313,28 @@ def approval_policy_command(command: str) -> bool:
         return False
 
 
+@contextmanager
+def session_rows(home: str, patience: float) -> Iterator[Callable[[str], Mapping[str, Any]]]:
+    """A read-only look at the session store in ``home``. Raises when it cannot be read."""
+    path = Path(home) / "state.db"
+    # Hermes 1.0 and later. ``hermes_state``, the only way in on 0.23, goes away in 1.3.
+    reader = getattr(load_module("persistence_assembly"), "open_persistence_reader", None)
+    if callable(reader):
+        with reader(path, patience_s=patience) as store:
+
+            def stored(session_id: str) -> Mapping[str, Any]:
+                record = store.sessions.get(session_id)
+                return {} if record is None else cast("Mapping[str, Any]", record.as_session_row())
+
+            yield stored
+        return
+    module = load_module("hermes_state")
+    if module is None:
+        raise RuntimeError("Hermes's session store is not available")
+    with closing(cast("Any", module).SessionDB(path, read_only=True)) as db:
+        yield lambda session_id: db.get_session(session_id) or {}
+
+
 def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:
     """Unwrap Tool Search using Hermes's parser; unresolved wrappers stay closed.
 
@@ -572,6 +593,4 @@ def managed_config_path() -> str | None:
         directory = reader()
     except Exception:
         return None
-    from pathlib import Path
-
     return str(directory / "config.yaml") if isinstance(directory, Path) else None

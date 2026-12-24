@@ -162,6 +162,7 @@ def build_engine(
     secret_invalid: bool,
     origin: Mapping[str, str] | None = None,
     check_failures: CheckFailures | None = None,
+    on_stop: Callable[[str], None] | None = None,
 ) -> Engine:
     """Compose scanners and construct the pipeline, guard, and stores.
 
@@ -190,13 +191,16 @@ def build_engine(
             secrets=secrets,
             is_pinned=registry_live.is_pinned,
             on_terminate=registry_live.let_go,
+            on_stop=on_stop,
             helpers_of=registry_live.descendants,
             monotonic=clock.monotonic,
         )
         logger.info("Petasos sub-agent lineage active")
     else:
         lineage = None
-        tracker = FrequencyTracker(config, secrets=secrets, monotonic=clock.monotonic)
+        tracker = FrequencyTracker(
+            config, secrets=secrets, on_stop=on_stop, monotonic=clock.monotonic
+        )
         logger.info("Petasos sub-agent lineage inactive (sub-agent hooks unavailable)")
     pipeline = Pipeline(
         chosen,

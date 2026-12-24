@@ -8,6 +8,7 @@ The clocks come from the enforcer, so a test opens a window by advancing time.
 from __future__ import annotations
 
 import collections
+import re
 import threading
 import uuid
 import weakref
@@ -26,8 +27,15 @@ _INGEST_KEY_LEN = 64
 _MAX_DEGRADED = 10_000
 _MAX_EVAL_KEYS = 10_000
 _MAX_NOTICED = 10_000
+# The ids ``Book.session_id`` makes up for a call that names no conversation.
+_MADE_UP = re.compile(r"desktop-[0-9a-f]{12}|anon-[0-9a-f]{8}")
 
 _RECONFIGURED = "PETASOS_RECONFIGURED: live config.yaml change applied to the running session"
+
+
+def is_made_up(session_id: str) -> bool:
+    """True for an id that means nothing after this process, because Petasos made it."""
+    return not session_id or _MADE_UP.fullmatch(session_id) is not None
 
 
 class Cadence:

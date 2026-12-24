@@ -172,6 +172,10 @@ def _no_surface() -> GuardrailSurface:
     return GuardrailSurface()
 
 
+def _no_lift_command(_session_id: str) -> str:
+    return ""
+
+
 def library_retry_command(scanner_id: str) -> str:
     """The library's repair command for a scanner's model."""
     return f"petasos scanner prepare {scanner_id}"
@@ -199,6 +203,8 @@ class HostInfo:
     repairs that scanner's model; the default is the library's.
     ``sends`` takes a tool's name and its arguments, and says whether that call to
     one of the host's own tools reaches a person or another agent.
+    ``lift_command`` takes a conversation and returns the command that lifts its
+    stop, or ``""`` when there is none.
     """
 
     host_id: str = "petasos"
@@ -218,6 +224,7 @@ class HostInfo:
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
     sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
+    lift_command: Callable[[str], str] = _no_lift_command
 
 
 @dataclass(frozen=True, slots=True)

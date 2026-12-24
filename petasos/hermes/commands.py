@@ -20,6 +20,7 @@ from petasos.hermes.invocation import command as advice_command
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
 from petasos.hermes.scanners_cmd import change_scanner
+from petasos.hermes.stops_cmd import add_stops_parser, lift_stop, list_stops
 from petasos.hermes.target import resolve_target
 
 
@@ -75,6 +76,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if getattr(args, "scanner_command", None) == "prepare":
             return _prepare(args)
         return _scanner(args)
+    if command == "stops":
+        return _stops(args)
     parser.print_help(sys.stderr)
     return 2
 
@@ -254,6 +257,18 @@ def _migrate(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def _stops(args: argparse.Namespace) -> int:
+    try:
+        home, _reason = resolve_target(home=args.home, profile=args.profile)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    lifting = getattr(args, "stops_command", None) == "lift"
+    text, code = lift_stop(home, str(args.id)) if lifting else list_stops(home)
+    sys.stdout.write(text)
+    return code
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="petasos",
@@ -330,6 +345,7 @@ def _parser() -> argparse.ArgumentParser:
     _add_config_set(config_sub)
 
     _scanner_parser(sub)
+    add_stops_parser(sub, _target_flags)
     return parser
 
 
@@ -462,6 +478,7 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
     )
     _add_config_set(config_sub)
     _scanner_parser(sub)
+    add_stops_parser(sub, _target_flags)
 
 
 @invocation(registered=True)
@@ -487,8 +504,11 @@ def _dispatch_registered(args: argparse.Namespace) -> int:
         if getattr(args, "scanner_command", None) == "prepare":
             return _prepare(args)
         return _scanner(args)
+    if command == "stops":
+        return _stops(args)
     print(
-        "Choose a command: doctor, install, refresh, scanner, or config migrate.", file=sys.stderr
+        "Choose a command: doctor, install, refresh, scanner, stops, or config migrate.",
+        file=sys.stderr,
     )
     return 2
 

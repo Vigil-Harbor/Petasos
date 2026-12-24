@@ -9,6 +9,7 @@ readable snapshot.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections import deque
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.config.sections import PetasosConfig
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.book import Book
+from petasos.enforce.book import Book, is_made_up
 from petasos.enforce.engine import (
     Engine,
     apply_snapshot,
@@ -31,6 +32,7 @@ from petasos.enforce.guardrail import Grants, record_applied_settings
 from petasos.enforce.replays import Replays
 from petasos.enforce.runtime import AsyncBridge
 from petasos.enforce.sending import sending_tools
+from petasos.enforce.stops import KeptStops
 from petasos.enforce.types import (
     Clock,
     EvaluationFault,
@@ -91,6 +93,7 @@ class Core:
         init: InitGate | None,
         evaluation: EvaluationFault | None,
         spool_path: str | None,
+        stops_path: str | None = None,
     ) -> None:
         self.source = source
         self.host = host
@@ -137,6 +140,9 @@ class Core:
         if events is None and spool_path is not None:
             self._spool = EventSpool(spool_path)
             self._sink = self._spool
+        # The stops that outlast this process. Without a path they are only in memory.
+        self.stops = KeptStops(stops_path, now=self.clock.time) if stops_path is not None else None
+        self._stops_lock = threading.Lock()
 
     def start(self) -> None:
         """Begin initialisation on a background thread and return."""
@@ -348,12 +354,14 @@ class Core:
                 secret_invalid=self._secret_invalid,
                 origin=snap.origin if snap is not None and snap.error is None else None,
                 check_failures=self.check_failures,
+                on_stop=self._keep_stop,
             )
             with self._links_lock:
                 for child, parent in self._early_links:
                     link_helper(engine, child, parent)
                 self._early_links.clear()
                 self.engine = engine
+            self._restore_stops(engine)
             self.fail_mode = engine.fail_mode()
             self.phase = Phase.READY
         except Exception as exc:
@@ -366,6 +374,71 @@ class Core:
         finally:
             if owns_build:
                 self._init_done.set()
+
+    def _restore_stops(self, engine: Engine) -> None:
+        if self.stops is None:
+            return
+        self.stops.trim(engine.config.sessions.max_tombstones)
+        self.sync_stops()
+        with self._stops_lock:
+            for key in self.stops.stopped():
+                engine.tracker.stop(key)
+
+    def sync_stops(self) -> None:
+        """Apply the stops and lifts that others wrote to the file. Never raises."""
+        if self.stops is None:
+            return
+        try:
+            with self._stops_lock:
+                stopped, lifted, problem = self.stops.refresh()
+                if self.engine is not None:
+                    for key in stopped:
+                        self.engine.tracker.stop(key)
+                    for key in lifted:
+                        self.engine.tracker.force_reset(key)
+            if problem is not None:
+                self._note_stops_problem(problem)
+        except Exception:
+            logger.exception("Petasos could not read the stops that were kept")
+
+    def _keep_stop(self, session_id: str) -> None:
+        """Write a new stop to the file. The tracker calls this with its lock held."""
+        engine = self.engine
+        if self.stops is None or is_made_up(session_id):
+            return
+        lineage = engine.lineage if engine is not None else None
+        # A helper ends with this process, so its stop need not outlast it.
+        if lineage is None or not lineage.ancestors(session_id):
+            self.keep_stop(session_id)
+
+    def keep_stop(self, session_id: str) -> None:
+        """Write a stop to the file, or record that it could not be."""
+        problem = self.stops.add(session_id) if self.stops is not None else None
+        if problem is not None:
+            self._note_stops_problem(problem, session_id)
+
+    def _note_stops_problem(self, problem: str, session_id: str = "") -> None:
+        logger.warning("PETASOS_STOPS_PROBLEM session=%s: %s", session_id, problem)
+        self.emit(event_type="stops_problem", session_id=session_id, reason=problem)
+
+    def kept_stop(self, session_id: str, host_session: str | None) -> str | None:
+        """The kept stop that covers this call, by its conversation or its host session."""
+        if self.stops is None:
+            return None
+        self.sync_stops()
+        return self.stops.find(session_id, host_session)
+
+    def ways_on(self, session_id: str) -> str:
+        """What a person can do about a stopped conversation, or ``""`` when no stop is kept."""
+        if self.stops is None:
+            return ""
+        lift = ""
+        if self.stops.find(session_id) is not None:
+            with contextlib.suppress(Exception):
+                lift = self.host.lift_command(session_id)
+        if lift:
+            lift = f", or lift this stop by running `{lift}` in a terminal"
+        return f" A person can go on in a new conversation{lift}."
 
     def link_helper(self, child: str, parent: str | None) -> None:
         """Link ``child`` to ``parent``, or end its link. Held until there is an engine."""

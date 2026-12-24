@@ -72,7 +72,8 @@ class Enforcer:
     scanners. ``registry`` defaults to the built-in registry. ``limits``
     are this object's deadlines. ``init`` holds or fails background
     initialisation. ``evaluation`` replaces the guard when a test needs the
-    failure arms.
+    failure arms. ``stops_path`` names a file that keeps stopped conversations
+    stopped after a restart; without it a stop lasts as long as this object.
 
     ``start`` is non-blocking. ``close`` stops the background threads.
     """
@@ -90,6 +91,7 @@ class Enforcer:
         init: InitGate | None = None,
         evaluation: EvaluationFault | None = None,
         spool_path: str | None = None,
+        stops_path: str | None = None,
     ) -> None:
         self._core = Core(
             source,
@@ -102,6 +104,7 @@ class Enforcer:
             init=init,
             evaluation=evaluation,
             spool_path=spool_path,
+            stops_path=stops_path,
         )
 
     def start(self) -> None:
@@ -286,7 +289,11 @@ class Enforcer:
                     session_id = self._core.book.session_id(call.session, call.agent)
                     if _terminated(self._core, session_id):
                         return tier3_unavailable_block(
-                            call.tool, session_id, logger=logger, emit=self._core.emit
+                            call.tool,
+                            session_id,
+                            logger=logger,
+                            emit=self._core.emit,
+                            ways_on=self._core.ways_on(session_id),
                         )
                 self._core.emit(
                     session_id=call.session,

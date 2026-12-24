@@ -405,7 +405,7 @@ At this risk score tool calls are blocked, except tools allowed while blocked.
 
 ### `escalation.tier3` — Stop the conversation at
 
-At this risk score the conversation is stopped: every tool call in it, and in its helper agents, is blocked until Hermes restarts. Start a new conversation to carry on. It cannot be set below 30, so a hijacked conversation can always be stopped.
+At this risk score the conversation is stopped: every tool call in it, and in its helper agents, is blocked, also after Hermes restarts. Start a new conversation to carry on, or lift the stop with the stops lift command. It cannot be set below 30, so a hijacked conversation can always be stopped.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -793,7 +793,7 @@ How many new conversations may start per minute once the tracking is full.
 
 ### `sessions.max_tombstones` — Stopped conversations remembered
 
-How many stopped conversations are remembered, so one cannot restart with a clean score.
+How many stopped conversations are remembered, also after a restart, so one cannot go on with a clean score.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

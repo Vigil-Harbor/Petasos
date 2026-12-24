@@ -6,18 +6,19 @@ Regenerate with `python -m scripts.generate_reference`.
 ## `petasos`
 
 ```text
-usage: petasos [-h] {doctor,hermes,config,scanner} ...
+usage: petasos [-h] {doctor,hermes,config,scanner,stops} ...
 
 Set up Petasos and check that it is protecting a Hermes agent.
 
 positional arguments:
-  {doctor,hermes,config,scanner}
+  {doctor,hermes,config,scanner,stops}
     doctor              Say whether Petasos is protecting one Hermes profile, and what
                         to do if it is not.
     hermes              Install Petasos into a Hermes profile.
     config              Work with Petasos settings.
     scanner             Add or remove one scanner's packages in the environment Hermes
                         runs.
+    stops               List the conversations Petasos stopped, or let one go on.
 
 options:
   -h, --help            show this help message and exit
@@ -257,13 +258,52 @@ options:
                      profile.
 ```
 
+## `petasos stops`
+
+List the conversations Petasos stopped, or let one go on.
+
+```text
+usage: petasos stops [-h] [--home HOME] [--profile PROFILE] {lift} ...
+
+List the conversations Petasos stopped, or let one go on.
+
+positional arguments:
+  {lift}
+    lift             Let one stopped conversation go on. Its risk score starts at zero.
+
+options:
+  -h, --help         show this help message and exit
+  --home HOME        Hermes home to use. The default is the one the plugin would use.
+  --profile PROFILE  Profile name under that home. 'default' is the home with no
+                     profile.
+```
+
+## `petasos stops lift`
+
+Let one stopped conversation go on. Its risk score starts at zero.
+
+```text
+usage: petasos stops lift [-h] [--home HOME] [--profile PROFILE] id
+
+Let one stopped conversation go on. Its risk score starts at zero.
+
+positional arguments:
+  id                 The conversation's id, as the list shows it.
+
+options:
+  -h, --help         show this help message and exit
+  --home HOME        Hermes home to use. The default is the one the plugin would use.
+  --profile PROFILE  Profile name under that home. 'default' is the home with no
+                     profile.
+```
+
 ## `hermes petasos`
 
 ```text
-usage: hermes petasos [-h] {pin,unpin,refresh,doctor,install,config,scanner} ...
+usage: hermes petasos [-h] {pin,unpin,refresh,doctor,install,config,scanner,stops} ...
 
 positional arguments:
-  {pin,unpin,refresh,doctor,install,config,scanner}
+  {pin,unpin,refresh,doctor,install,config,scanner,stops}
     pin                 Fix settings at machine level, or remove that pin.
     unpin               Fix settings at machine level, or remove that pin.
     refresh             Ask Hermes to load the development wheel already saved in the
@@ -275,6 +315,7 @@ positional arguments:
     config              Work with Petasos settings.
     scanner             Add or remove one scanner's packages in the environment Hermes
                         runs.
+    stops               List the conversations Petasos stopped, or let one go on.
 
 options:
   -h, --help            show this help message and exit
@@ -486,6 +527,45 @@ Remove one scanner's packages. Example: hermes petasos scanner remove prompt_gua
 
 positional arguments:
   name               Scanner name, for example prompt_guard, presidio, or semgrep.
+
+options:
+  -h, --help         show this help message and exit
+  --home HOME        Hermes home to use. The default is the one the plugin would use.
+  --profile PROFILE  Profile name under that home. 'default' is the home with no
+                     profile.
+```
+
+## `hermes petasos stops`
+
+List the conversations Petasos stopped, or let one go on.
+
+```text
+usage: hermes petasos stops [-h] [--home HOME] [--profile PROFILE] {lift} ...
+
+List the conversations Petasos stopped, or let one go on.
+
+positional arguments:
+  {lift}
+    lift             Let one stopped conversation go on. Its risk score starts at zero.
+
+options:
+  -h, --help         show this help message and exit
+  --home HOME        Hermes home to use. The default is the one the plugin would use.
+  --profile PROFILE  Profile name under that home. 'default' is the home with no
+                     profile.
+```
+
+## `hermes petasos stops lift`
+
+Let one stopped conversation go on. Its risk score starts at zero.
+
+```text
+usage: hermes petasos stops lift [-h] [--home HOME] [--profile PROFILE] id
+
+Let one stopped conversation go on. Its risk score starts at zero.
+
+positional arguments:
+  id                 The conversation's id, as the list shows it.
 
 options:
   -h, --help         show this help message and exit

@@ -81,7 +81,8 @@ class FrequencyTracker:
     ``monotonic`` returns the seconds that scores decay by and sessions expire
     on. An owner that has a clock passes its reading here. Without one, the
     tracker reads ``time.monotonic``. ``helpers_of`` names every helper below a
-    session; they are terminated with it.
+    session; they are terminated with it. ``on_stop`` is told of each session that
+    is stopped for the first time, its helpers not included.
     """
 
     def __init__(
@@ -90,6 +91,7 @@ class FrequencyTracker:
         *,
         is_pinned: Callable[[str], bool] | None = None,
         on_terminate: Callable[[str], None] | None = None,
+        on_stop: Callable[[str], None] | None = None,
         helpers_of: Callable[[str], Iterable[str]] | None = None,
         secrets: Secrets | None = None,
         monotonic: Callable[[], float] | None = None,
@@ -113,6 +115,7 @@ class FrequencyTracker:
         # See docs/architecture/rationale.md, "Lineage lock order".
         self._is_pinned = is_pinned
         self._on_terminate = on_terminate
+        self._on_stop = on_stop
         self._helpers_of = helpers_of
 
         raw_weights = (
@@ -414,6 +417,11 @@ class FrequencyTracker:
         with self._lock:
             self._terminate(self._resolve_session_id(session))
 
+    def stop(self, session_id: str) -> None:
+        """Terminate a session by its plain id, as the owner of the tracker."""
+        with self._lock:
+            self._terminate(session_id)
+
     def helper_started(self, child: str, parent: str) -> None:
         """Terminate ``child`` at once when ``parent`` is already terminated."""
         with self._lock:
@@ -444,11 +452,18 @@ class FrequencyTracker:
             return is_new
 
     def _terminate(self, session_id: str) -> None:
+        is_new = session_id not in self._terminated_ids
         self._stop_helpers(*self._below(session_id))
         state = self._sessions.get(session_id)
         if state is not None:
             state.terminated = True
         self._add_tombstone(session_id)
+        # Before the links go: whether this is a helper shows in them.
+        if is_new and self._on_stop is not None:
+            try:
+                self._on_stop(session_id)
+            except Exception:
+                _logger.exception("on_stop callback failed for session %s", session_id)
         self._fire_on_terminate(session_id)
 
     def _below(self, session_id: str) -> Iterable[str]:

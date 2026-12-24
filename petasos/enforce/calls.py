@@ -372,6 +372,16 @@ def _terminated(core: Core, session_id: str) -> bool:
         return True
 
 
+def _stopped(core: Core, call: ToolCall, session_id: str, kept: str | None = None) -> Block:
+    return tier3_unavailable_block(
+        call.tool,
+        session_id,
+        logger=logger,
+        emit=core.emit,
+        ways_on=core.ways_on(kept or session_id),
+    )
+
+
 def _note_eval(
     core: Core, call: ToolCall, session_id: str, exc: BaseException, cause: str
 ) -> None:
@@ -442,6 +452,10 @@ def decide(core: Core, call: ToolCall) -> Decision:
 
     ready = core.ensure()
     session_id = core.book.session_id(call.session, call.agent)
+    kept = core.kept_stop(session_id, call.host_session)
+    # A stop under the conversation's own id is in the tracker once that is up.
+    if kept is not None and (not ready or kept != session_id):
+        return _stopped(core, call, session_id, kept)
     if not ready:
         latch = _latch_key(call, session_id)
         if core.phase is Phase.FAILED or core.init_error is not None:
@@ -521,7 +535,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             reason = _EVAL_ERROR_REASON
         _note_eval(core, call, session_id, exc, cause)
         if _terminated(core, session_id):
-            return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
+            return _stopped(core, call, session_id)
         decision = _guardrail_or_fallback(
             core,
             call,
@@ -627,7 +641,14 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             target=str(target),
         )
 
-    denied = guard_denial(call.tool, session_id, result, logger=logger, emit=core.emit)
+    denied = guard_denial(
+        call.tool,
+        session_id,
+        result,
+        logger=logger,
+        emit=core.emit,
+        ways_on=core.ways_on(session_id) if result.tier == "tier3" else "",
+    )
     decision = denied or _dangerous_or_allow(core, call, session_id, result)
     kind = getattr(result, "guardrail_kind", None)
     if isinstance(kind, str) and kind:
