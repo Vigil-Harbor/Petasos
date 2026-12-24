@@ -30,6 +30,7 @@ _ISSUED: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
         ("a GitHub token", "gh", r"gh[pousr]_[A-Za-z0-9]{36}"),
         ("a GitHub token", "github_pat_", r"github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}"),
         ("a GitLab token", "glpat-", r"glpat-[A-Za-z0-9_-]{20,64}"),
+        ("a GitLab token", "gldt-", r"gldt-[A-Za-z0-9_-]{20,64}"),
         ("an Anthropic key", "sk-ant-", r"sk-ant-[a-z]{3,8}\d\d-[A-Za-z0-9_-]{80,120}"),
         (
             "an OpenAI key",
@@ -69,9 +70,22 @@ _EXAMPLE = re.compile(r"EXAMPLE|abcdefgh|12345678", re.IGNORECASE)
 _WORD_TOKEN = re.compile(r"[a-z0-9_-]+")
 
 _KEY_HEADER = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,12} ){0,3}PRIVATE KEY(?: BLOCK)?-----")
-_KEY_RUN = re.compile(r"[A-Za-z0-9+/=]{16,}")
+# Between the header, the lines of the body and the footer: line breaks, also
+# written out, quotes, the marks of a diff, and the line numbers a file reader adds.
+_KEY_GAP = (
+    r"(?:\\{1,4}[nrt]|[^A-Za-z0-9+/=\\-]|-(?!-)|\+(?=\s)"
+    r"|(?<![A-Za-z0-9+/=])\d{1,6}[|:\t\u2192]){1,40}"
+)
+_KEY_FIELD = re.compile(_KEY_GAP + r"[A-Z][A-Za-z-]{2,15}: [^\n\\]{1,120}")
+_KEY_LINE = re.compile(_KEY_GAP + r"([A-Za-z0-9+/=]{16,})")
+# The last line can be short, and a PGP block has a checksum after it.
+_KEY_FOOTER = re.compile(
+    rf"(?:{_KEY_GAP}[A-Za-z0-9+/=]{{1,15}}){{0,2}}{_KEY_GAP}\+?-{{5,6}}END [A-Z0-9 ]{{1,50}}-----"
+)
+_KEY_REST = re.compile(_KEY_GAP + r"[A-Za-z0-9+/=]{1,15}\Z")
 # An Ed25519 key, the shortest in use, has 64 characters.
 _KEY_MIN = 60
+_HEX = re.compile(r"[0-9a-fA-F]*")
 
 _DATABASE_ADDRESS = re.compile(
     r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql|clickhouse)"
@@ -130,25 +144,34 @@ def _tokens(text: str) -> list[Credential]:
             and _WORD_TOKEN.fullmatch(issuer)
             and not _NOT_AN_ISSUER.match(issuer)
             and _looks_random(m.group(2))
+            and _filled_in(m.group(1))
         ):
             found.append(Credential(_TOKEN, "an access token", 0.8, m.start(1), m.end(1)))
     return found
 
 
 def _private_keys(text: str) -> list[Credential]:
+    """Key blocks whose body follows the header directly.
+
+    Prose about a key has words there. Without a footer the text was cut off
+    inside the key, or a checksum stands below a header somebody explains.
+    """
     found = []
     for m in _KEY_HEADER.finditer(text) if "PRIVATE KEY" in text else ():
-        end = text.find("-----", m.end())
-        if end < 0:
-            end = len(text)
-        size = 0
-        last = m.end()
-        # Counting runs reads a body with line numbers or written-out line breaks.
-        for run in _KEY_RUN.finditer(text, m.end(), end):
-            size += len(run.group())
-            last = run.end()
-        if size >= _KEY_MIN:
-            found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), last))
+        end = m.end()
+        while field := _KEY_FIELD.match(text, end):
+            end = field.end()
+        body = ""
+        while line := _KEY_LINE.match(text, end):
+            body += line.group(1)
+            end = line.end()
+        footer = _KEY_FOOTER.match(text, end)
+        if len(body) < _KEY_MIN or (footer is None and _HEX.fullmatch(body)):
+            continue
+        rest = footer or _KEY_REST.match(text, end)
+        found.append(
+            Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), rest.end() if rest else end)
+        )
     return found
 
 
@@ -170,12 +193,41 @@ def find_credentials(text: str) -> list[Credential]:
     return sorted(found, key=lambda credential: credential.start)
 
 
+# What the leet and decode rules quote in a message is decoded text, in which a
+# credential reads differently and cannot be looked for.
+_QUOTED = re.compile(r"-decoded: .*\)", re.DOTALL)
 _PIECE = 8
 
 
-def _shares(text: str | None, pieces: set[str]) -> bool:
-    return text is not None and any(
-        text[i : i + _PIECE] in pieces for i in range(len(text) - _PIECE + 1)
+def _without_credentials(
+    finding: ScanFinding, text: str, credentials: list[Credential], pieces: set[str]
+) -> ScanFinding:
+    """``finding`` without any part of a credential in what it quotes."""
+    message = _QUOTED.sub("-decoded)", finding.message)
+    quoted = finding.matched_text
+    if quoted is not None:
+        start = finding.position.start if finding.position is not None else 0
+        if finding.position is not None and text.startswith(quoted, start):
+            stops = [
+                c.start for c in credentials if c.start < start + len(quoted) and c.end > start
+            ]
+            quoted = text[start : max(start, min(stops))] if stops else quoted
+        elif any(_touches(quoted, text[c.start : c.end]) for c in credentials):
+            quoted = ""
+        if any(quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1)):
+            quoted = ""
+    return replace(finding, message=message, matched_text=quoted or None)
+
+
+def _touches(quoted: str, value: str) -> bool:
+    """Whether ``quoted`` can begin or end inside ``value``.
+
+    For a rule that quotes the text as it was before normalization, whose
+    offsets say nothing here. One equal character is enough.
+    """
+    return quoted in value or any(
+        quoted.startswith(value[-size:]) or quoted.endswith(value[:size])
+        for size in range(1, _PIECE)
     )
 
 
@@ -190,12 +242,7 @@ def _check_credentials(
     pieces = {
         text[i : i + _PIECE] for c in credentials for i in range(c.start, c.end - _PIECE + 1)
     }
-    for index, finding in enumerate(findings):
-        if _shares(finding.matched_text, pieces):
-            finding = replace(finding, matched_text=None)
-        if _shares(finding.message, pieces):
-            finding = replace(finding, message="Matched text holds a credential and is not shown")
-        findings[index] = finding
+    findings[:] = [_without_credentials(f, text, credentials, pieces) for f in findings]
     for credential in credentials:
         if credential.rule_id in self._suppress_rules:
             continue
