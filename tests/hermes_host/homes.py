@@ -3,7 +3,7 @@
 A home that installs anything is over a gigabyte. The pytest hooks in
 ``conftest.py`` say which test or module each home belongs to and whether it
 failed; this module owns the deletion. It deletes only a direct child of
-``<sandbox>/homes`` that no running process names.
+``<sandbox>/homes`` that no process of that sandbox names.
 """
 
 from __future__ import annotations
@@ -12,10 +12,11 @@ import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Iterator
 
 KEEP_ENV = "PETASOS_HERMES_KEEP_HOMES"
 # Homes from earlier runs (failures, interruptions, demo_home.py) a new run leaves in place.
@@ -31,6 +32,15 @@ notes: list[str] = []
 _created: list[tuple[str, Path, Path]] = []
 _busy: list[tuple[str, Path, Path]] = []
 _locks: dict[Path, IO[str]] = {}
+_PROC = Path("/proc")
+
+
+def directory(sandbox: Path) -> Path:
+    """``<sandbox>/homes``, the only directory homes are made in and deleted from."""
+    homes = sandbox.resolve() / "homes"
+    if homes.resolve() != homes:
+        raise RuntimeError(f"refusing {homes}: it is a link, and its homes get deleted")
+    return homes
 
 
 def record(sandbox: Path, home: Path) -> None:
@@ -69,7 +79,7 @@ def settle(seconds: float = SETTLE_SECONDS) -> None:
     while _busy and time.monotonic() < deadline:
         time.sleep(0.5)
         for entry in list(_busy):
-            if not _in_use(entry[2]):
+            if not _in_use(entry[1], entry[2]):
                 release(entry[0])
     for entry in _busy:
         _note(entry, _IN_USE)
@@ -85,13 +95,13 @@ def remove(sandbox: Path, home: Path) -> str:
     """Delete one home and its dashboard logs. Returns why it is still there, or ''."""
     from tests.hermes_host.sandbox_guard import _account_home, protected_directory
 
-    homes = sandbox.resolve() / "homes"
+    homes = directory(sandbox)
     # A link, or a path through one, does not resolve to itself.
     if home.parent != homes or home.resolve() != home:
         raise RuntimeError(f"refusing to delete a home outside {homes}: {home}")
     if banned := protected_directory(home, _account_home()):
         raise RuntimeError(f"refusing to delete a home under {banned}")
-    if _in_use(home):
+    if _in_use(sandbox, home):
         return _IN_USE
     try:
         shutil.rmtree(home)
@@ -117,7 +127,7 @@ def prune(sandbox: Path) -> None:
             return
         found = [
             path
-            for path in (sandbox / "homes").glob("*")
+            for path in directory(sandbox).glob("*")
             if path.is_dir() and not path.is_symlink()
         ]
         found.sort(key=lambda path: path.stat().st_mtime, reverse=True)
@@ -136,7 +146,31 @@ def _hold(sandbox: Path) -> None:
         _locks[sandbox] = lock
 
 
-def _in_use(home: Path) -> bool:
-    """True while a process names ``home`` in its arguments or environment."""
-    listing = subprocess.run(["ps", "axeww"], capture_output=True, check=True).stdout
-    return os.fsencode(home) in listing
+def _in_use(sandbox: Path, home: Path) -> bool:
+    """True while a process of this sandbox names ``home``."""
+    return any(os.fsencode(home) in process for process in processes(sandbox))
+
+
+def processes(sandbox: Path) -> Iterator[bytes]:
+    """The arguments and environment of each process whose program is in ``sandbox``.
+
+    Of any other process, a live Hermes included, only enough of the program's
+    path is read to tell that it is somewhere else.
+    """
+    inside = os.fsencode(sandbox.resolve()) + b"/"
+    if not _PROC.is_dir():  # macOS, where ``comm`` is the program's path
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,comm="], capture_output=True, check=True)
+        for line in listing.stdout.splitlines():
+            pid, _, program = line.strip().partition(b" ")
+            if program.strip().startswith(inside):
+                shown = ["ps", "eww", "-o", "command=", "-p", pid.decode()]
+                yield subprocess.run(shown, capture_output=True, check=False).stdout
+        return
+    for entry in _PROC.glob("[0-9]*"):
+        try:
+            with (entry / "cmdline").open("rb", buffering=0) as command:
+                if command.read(len(inside)) != inside:
+                    continue
+            yield (entry / "cmdline").read_bytes() + (entry / "environ").read_bytes()
+        except OSError:  # it ended, or it is another user's
+            continue

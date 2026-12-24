@@ -1,4 +1,7 @@
-"""Which Hermes test homes a harness run removes, and what it refuses to delete."""
+"""Which Hermes test homes a harness run removes, and what it refuses to delete.
+
+These run in the default suite, so the list of running processes is always made up.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +18,12 @@ from tests.hermes_host import homes  # noqa: E402
 from tests.hermes_host import prepare_sandbox as prep  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+_SCAN = homes.processes
+
+_NO_PROCESSES = """
+from tests.hermes_host import homes
+homes.processes = lambda _sandbox: []
+"""
 
 _SUITE = """
 import pytest
@@ -51,10 +60,18 @@ def sandbox(tmp_path: Path) -> Path:
     return root
 
 
+@pytest.fixture(autouse=True)
+def running(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """The processes the cleanup sees in this process. ``_run`` passes its own."""
+    listed: list[bytes] = []
+    monkeypatch.setattr(homes, "processes", lambda _sandbox: listed)
+    return listed
+
+
 def _run(sandbox: Path, body: str, **extra: str) -> tuple[int, list[str], str]:
     """Run ``body`` as a harness test file. Returns the homes left, without their ids."""
     suite = sandbox.parent / "test_suite.py"
-    suite.write_text(body, encoding="utf-8")
+    suite.write_text(_NO_PROCESSES + body, encoding="utf-8")
     env = os.environ | {"PETASOS_HERMES_SANDBOX": str(sandbox), homes.KEEP_ENV: ""} | extra
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     command += ["-p", "tests.hermes_host.conftest", "--rootdir", str(sandbox.parent), str(suite)]
@@ -142,38 +159,55 @@ def test_a_run_does_not_prune_a_sandbox_another_run_is_using(
 
 def test_a_home_in_use_after_its_test_goes_when_the_process_ends(sandbox: Path) -> None:
     body = (
-        "import os, subprocess, sys\n"
+        "import os\n"
         "from tests.hermes_host.client import fresh_home\n"
         "def test_leaves_a_process(hermes_sandbox):\n"
-        "    home = fresh_home(hermes_sandbox, 'busy')\n"
-        "    subprocess.Popen(\n"
-        "        [sys.executable, '-c', 'import time; print(flush=True); time.sleep(2)'],\n"
-        "        env=os.environ | {'HERMES_HOME': str(home)}, stdout=subprocess.PIPE\n"
-        "    ).stdout.readline()\n"
+        "    listings = [[os.fsencode(fresh_home(hermes_sandbox, 'busy'))]] * 2\n"
+        "    homes.processes = lambda _sandbox: listings.pop() if listings else []\n"
     )
     code, left, output = _run(sandbox, body)
     assert code == 0, output
     assert left == [], output
 
 
-def test_a_home_a_process_still_names_is_kept(sandbox: Path) -> None:
+def test_a_home_a_process_still_names_is_kept(sandbox: Path, running: list[bytes]) -> None:
     home = sandbox / "homes" / "busy-0"
     home.mkdir()
-    process = subprocess.Popen(
-        [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"],
-        env=os.environ | {"HERMES_HOME": str(home)},
-        stdout=subprocess.PIPE,
-    )
-    try:
-        assert process.stdout is not None
-        process.stdout.readline()
-        assert homes.remove(sandbox, home)
-        assert home.is_dir()
-    finally:
-        process.kill()
-        process.communicate()
+    running.append(b"python\0HERMES_HOME=" + os.fsencode(home) + b"\0")
+    assert homes.remove(sandbox, home)
+    assert home.is_dir()
+    running.clear()
     assert homes.remove(sandbox, home) == ""
     assert not home.exists()
+
+
+def test_the_scan_reports_only_processes_of_the_sandbox(
+    sandbox: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = {
+        "1": sandbox / "venv/bin/python",
+        "2": tmp_path / "live/venv/bin/python",
+        "3": sandbox.with_name("sandbox-2") / "venv/bin/python",
+    }
+    for pid, program in programs.items():
+        (tmp_path / "proc" / pid).mkdir(parents=True)
+        (tmp_path / "proc" / pid / "cmdline").write_bytes(os.fsencode(program) + b"\0-m\0x\0")
+        (tmp_path / "proc" / pid / "environ").write_bytes(b"PROCESS=" + pid.encode())
+    monkeypatch.setattr(homes, "_PROC", tmp_path / "proc")
+    seen = list(_SCAN(sandbox))
+    assert len(seen) == 1
+    assert seen[0].endswith(b"\0PROCESS=1")
+
+
+def test_homes_behind_a_link_are_refused(sandbox: Path) -> None:
+    (sandbox / "homes").rmdir()
+    (sandbox / "elsewhere").mkdir()
+    (sandbox / "homes").symlink_to(sandbox / "elsewhere")
+    code, _left, output = _run(sandbox, _SUITE)
+    assert code == 1
+    assert "it is a link" in output
+    assert "INTERNALERROR" not in output
+    assert list((sandbox / "elsewhere").iterdir()) == []
 
 
 def test_deletion_stays_directly_inside_the_sandbox_homes(sandbox: Path, tmp_path: Path) -> None:

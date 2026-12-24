@@ -44,7 +44,7 @@ def fresh_home(sandbox: Path, label: str) -> Path:
     """
     root = sandbox.resolve()
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", label).strip("-")[:60] or "home"
-    home = (root / "homes" / f"{slug}-{uuid.uuid4().hex[:8]}").resolve()
+    home = (homes.directory(root) / f"{slug}-{uuid.uuid4().hex[:8]}").resolve()
     if root not in home.parents:
         raise RuntimeError(f"refusing Hermes home outside the sandbox: {home}")
     home.mkdir(parents=True)

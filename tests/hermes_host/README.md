@@ -86,7 +86,10 @@ Stop processes in the source sandbox before copying it:
 ```
 
 The destination must be new and outside the source. The copy has independent
-files and starts with no homes and no scratch files. The command rewrites
+files. It leaves out the source's test homes, its default home (`hermes_home`)
+and its scratch files (`tmp`); the check at the end makes a new default home
+and scratch directory. It keeps `<sandbox>/home`, the account directory the
+wrapper gives Hermes, with the download caches in it. The command rewrites
 editable-install metadata, environment launchers and internal absolute links,
 including the Python interpreter and Node/npm/npx/pnpm links. It confirms that Hermes imports from the copy and
 that the toolchain runs. The original can then be renamed or removed without
@@ -114,7 +117,9 @@ removes it (`homes.py`):
 
 Only a direct child of `<sandbox>/homes`, and that home's dashboard logs in
 `<sandbox>/tmp`, are ever deleted: never through a link, and never while a
-running process names the home. Hermes 1.x installs its default plugins from a
+process of this sandbox names the home. A sandbox whose `homes` is a link is
+refused. A bind mount is not detected, so do not mount another directory at
+`<sandbox>/homes`. Hermes 1.x installs its default plugins from a
 detached process that can outlive a test, so a run waits up to a minute at its
 end for such homes to come free.
 
