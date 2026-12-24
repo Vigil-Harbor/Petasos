@@ -26,10 +26,13 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
+from petasos.guard.surface import GuardrailSurface
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+# Put together here, so that the file holds nothing shaped like a token.
+_VALUE = "ghp" + "_" + "".join(chr(97 + i * 7 % 26) + str(i * 3 % 10) for i in range(18))
 _LIMIT = 1.0
 # For a busy machine. A reading that is waited for never ends at all.
 _MARGIN = 10.0
@@ -41,6 +44,10 @@ _BUSY = (
     "[BLOCKED by Petasos] Tool 'terminal' was NOT executed. "
     "Petasos is still busy with an earlier call, so it could not check this one in time. "
     "Try again in a minute. If this does not clear, a person should restart Hermes."
+)
+_NOT_UP = (
+    "[BLOCKED by Petasos] Tool 'terminal' was NOT executed. "
+    "Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
 )
 
 
@@ -78,8 +85,9 @@ class _Sink:
 def build(reader: _Reader) -> Iterator[Callable[..., tuple[Enforcer, _Sink]]]:
     made: list[tuple[Enforcer, InitGate | None]] = []
 
-    def make(phase: str, fail_mode: str) -> tuple[Enforcer, _Sink]:
-        config = resolve({"role": "general", "overrides": {"fail_mode": fail_mode}}).config
+    def make(phase: str, fail_mode: str, **host: Any) -> tuple[Enforcer, _Sink]:
+        overrides = {"fail_mode": fail_mode, "egress": {"sink_tools": ["web_search"]}}
+        config = resolve({"role": "general", "overrides": overrides}).config
         snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
         gate = None
         if phase == "starting":
@@ -90,7 +98,7 @@ def build(reader: _Reader) -> Iterator[Callable[..., tuple[Enforcer, _Sink]]]:
         sink = _Sink()
         enforcer = Enforcer(
             lambda: snapshot,
-            host=HostInfo(redactor=lambda text, **_options: text),
+            host=HostInfo(redactor=lambda text, **_options: text, **host),
             registry=(),
             limits=Limits(eval_timeout_s=_LIMIT),
             events=sink,
@@ -146,26 +154,107 @@ def test_a_reading_that_never_ends_is_refused_in_time_and_not_started_again(
 
 
 @pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
-@pytest.mark.parametrize("phase", ["starting", "failed", "broken"])
-def test_the_reading_outside_the_guard_has_the_same_limit(
+@pytest.mark.parametrize("phase", ["starting", "failed"])
+def test_the_reading_before_the_guard_is_up_has_the_same_limit(
     build: Callable[..., tuple[Enforcer, _Sink]], reader: _Reader, phase: str, fail_mode: str
 ) -> None:
     enforcer, sink = build(phase, fail_mode)
-    for command in ("first", "second"):
+    for command, late in (("first", _NO_TIME), ("second", _BUSY)):
         refused = _timed(enforcer, command)
         assert isinstance(refused, Block)
-        if fail_mode == "open" and phase != "broken" and command == "first":
-            # A clean scan would have let this call through.
-            assert "Petasos could not read part of this command" in refused.message
-        elif phase == "broken" and command == "second":
-            assert refused.message == _BUSY
-        else:
-            assert "Parameter scan unavailable" in refused.message
+        # Only ``open`` lets a clean call through here, so only there is time the reason.
+        assert refused.message == (late if fail_mode == "open" else _NOT_UP)
     assert reader.started == ["first"]
-    unread = [row for row in sink.events if row["event_type"] == "unread_text"]
-    assert [row["reason"] for row in unread] == ["the call took too long to read"] * (
-        1 if phase == "broken" else 2
-    )
+    unread = [row["reason"] for row in sink.events if row["event_type"] == "unread_text"]
+    assert unread == ["the call took too long to read", "an earlier call was still being read"]
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+def test_a_reading_after_a_check_that_broke_does_not_hold_up_the_next_call(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+    reader: _Reader,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_mode: str,
+) -> None:
+    monkeypatch.setattr("petasos.guard.selfmod.recognize", lambda *_args, **_options: None)
+    enforcer, _sink = build("broken", fail_mode)
+    refused = _timed(enforcer, "first")
+    assert isinstance(refused, Block)
+    assert refused.message == _NOT_UP
+    assert reader.started == ["first"]
+    enforcer._core.fault = EvaluationFault()
+    assert isinstance(_timed(enforcer, "second", session="other"), Allow)
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+@pytest.mark.parametrize("phase", ["ready", "starting", "failed"])
+def test_a_tool_that_sends_never_goes_ahead_unchecked_behind_a_stuck_reading(
+    build: Callable[..., tuple[Enforcer, _Sink]], reader: _Reader, phase: str, fail_mode: str
+) -> None:
+    enforcer, _sink = build(phase, fail_mode)
+    assert isinstance(_timed(enforcer, "first"), Block)
+    search = ToolCall("web_search", {"query": f"what is {_VALUE}"}, session="other")
+    refused = enforcer.tool_call(search)
+    assert isinstance(refused, Block)
+    # Before the guard is up, the built-in scan does not wait for the reading.
+    held = "Petasos is still busy" if phase == "ready" else "key, token or password"
+    assert held in refused.message
+    assert reader.started == ["first"]
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+def test_a_tool_that_sends_is_refused_when_its_own_check_runs_out_of_time(
+    build: Callable[..., tuple[Enforcer, _Sink]], fail_mode: str
+) -> None:
+    enforcer, _sink = build("ready", fail_mode)
+    for tool, allowed in (("web_search", False), ("read_file", True)):
+        enforcer._core.fault.arm("timeout", timeout_s=0.05)
+        decision = enforcer.tool_call(ToolCall(tool, {"query": "tide times"}, session="s"))
+        assert isinstance(decision, Allow) is allowed
+        if isinstance(decision, Block):
+            assert "Petasos ran out of time checking this call" in decision.message
+
+
+@pytest.mark.parametrize("phase", ["starting", "failed"])
+def test_the_hosts_own_list_counts_toward_the_limit(
+    build: Callable[..., tuple[Enforcer, _Sink]], reader: _Reader, phase: str
+) -> None:
+    def surface() -> GuardrailSurface:
+        reader.let_go.wait(60)
+        return GuardrailSurface()
+
+    enforcer, _sink = build(phase, "open", guardrail_surface=surface)
+    refused = _timed(enforcer, "first")
+    assert isinstance(refused, Block)
+    assert refused.message == _NO_TIME
+
+
+def test_the_scan_at_the_start_and_the_guard_share_one_limit(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+    reader: _Reader,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The checks come up while the first scan runs, so the guard decides after it."""
+    enforcer, _sink = build("starting", "open")
+    scanner = enforcer._core.fallback_scanner()
+
+    class Slow:
+        async def scan(self, *args: Any, **options: Any) -> Any:
+            assert enforcer._core.gate is not None
+            enforcer._core.gate.release()
+            assert enforcer.settle(10)
+            time.sleep(_LIMIT * 0.6)
+            return await scanner.scan(*args, **options)
+
+    def slow(*_args: object, **_options: object) -> None:
+        time.sleep(_LIMIT * 0.6)
+
+    monkeypatch.setattr(enforcer._core, "fallback_scanner", Slow)
+    monkeypatch.setattr("petasos.guard.selfmod.recognize", slow)
+    refused = _timed(enforcer, "first")
+    assert isinstance(refused, Block)
+    assert "Petasos ran out of time" in refused.message
+    assert reader.started == []
 
 
 def test_a_tool_that_only_reads_is_let_through_and_recorded(
@@ -180,39 +269,44 @@ def test_a_tool_that_only_reads_is_let_through_and_recorded(
 
 
 _REAL = """
-import json, os, sys, time
+import json, os, sys, threading, time
 from petasos.config.layers import resolve
 from petasos.config.secrets import Secrets
-from petasos.enforce import Enforcer, HostInfo, Limits, SettingsSnapshot, ToolCall
+from petasos.enforce import Enforcer, HostInfo, SettingsSnapshot, ToolCall
 
 config = resolve({"role": "general"}).config
 snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
 owned = frozenset({os.path.abspath("owned/config.yaml")})
-enforcer = Enforcer(
-    lambda: snapshot,
-    host=HostInfo(protected_paths=lambda: owned),
-    registry=(),
-    limits=Limits(eval_timeout_s=2.0),
-)
+enforcer = Enforcer(lambda: snapshot, host=HostInfo(protected_paths=lambda: owned), registry=())
 enforcer.start()
 assert enforcer.settle(30)
-rows = []
-for session, command in (("a", "ln -s l/x l; rm l/y"), ("a", "ls"), ("b", "ls")):
+rows = {}
+
+def call(name, command):
     begun = time.monotonic()
-    decision = enforcer.tool_call(ToolCall("terminal", {"command": command}, session=session))
-    rows.append([type(decision).__name__, time.monotonic() - begun])
+    decision = enforcer.tool_call(ToolCall("terminal", {"command": command}, session=name))
+    rows[name] = [type(decision).__name__, time.monotonic() - begun, decision.message
+                  if hasattr(decision, "message") else ""]
+
+slow = threading.Thread(target=call, args=("a", sys.argv[1]))
+slow.start()
+time.sleep(0.5)
+call("b", "ls")
+slow.join(60)
 print(json.dumps(rows), flush=True)
-os._exit(0)  # The reading may still run.
+os._exit(0)
 """
 
 
-def test_a_link_that_leads_through_itself_gets_an_answer_in_time(tmp_path: Path) -> None:
-    """The guard's own reading, in a process of its own, because it may not end."""
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])}
+@pytest.mark.parametrize("command", ["ln -s l/x l; rm l/y", "ln -s l/config.yaml l; cat l"])
+def test_a_link_that_leads_through_itself_holds_nobody_up_for_long(
+    tmp_path: Path, command: str
+) -> None:
+    """The guard's own reading stops after five seconds, well inside the limit of a call."""
     done = subprocess.run(
-        [sys.executable, "-c", _REAL],
+        [sys.executable, "-c", _REAL, command],
         cwd=tmp_path,
-        env=env,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
         capture_output=True,
         text=True,
         timeout=120,
@@ -220,5 +314,8 @@ def test_a_link_that_leads_through_itself_gets_an_answer_in_time(tmp_path: Path)
     )
     assert done.returncode == 0, done.stderr
     rows = json.loads(done.stdout)
-    assert all(seconds < 2.0 + _MARGIN for _answer, seconds in rows), rows
     print(rows)
+    answer, seconds, _message = rows["b"]
+    assert answer == "Allow", rows
+    assert seconds < 5.0 + _MARGIN / 2
+    assert "ran out of time" not in rows["a"][2]

@@ -20,7 +20,7 @@ import shlex
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.enforce.core import Core
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 
 logger = logging.getLogger("petasos.enforce")
@@ -439,35 +440,35 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
 
 def hit_for(
     core: Core, call: ToolCall, session_id: str, *, within: float
-) -> GuardrailHit | CheckFailure | None:
-    """Recognise a change when the guard did not run.
+) -> GuardrailHit | CheckFailure | TimedOut | None:
+    """Recognise a change when the guard did not run. Never raises.
 
-    Raises ``TimeoutError`` when the call was not read ``within`` that many seconds,
-    and nothing else. The reading runs on the evaluation loop, so that a caller
-    never waits for one that does not end.
+    The whole check has ``within`` seconds, the host's list of what it protects
+    included, on a loop where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
-    try:
+    if within <= 0:
+        return "out_of_time"
+    began = threading.Event()
+
+    async def read() -> GuardrailHit | None:
+        await asyncio.sleep(0)  # As in ``calls._evaluate``.
+        began.set()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
-        protected = core.host.protected_paths()
+        return recognize(
+            call.tool if isinstance(call.tool, str) else "",
+            call.args,
+            protected=core.host.protected_paths(),
+            surface=surface,
+        )
 
-        async def read() -> GuardrailHit | None:
-            await asyncio.sleep(0)  # As in ``calls._evaluate``.
-            return recognize(
-                call.tool if isinstance(call.tool, str) else "",
-                call.args,
-                protected=protected,
-                surface=surface,
-            )
-
-        if within <= 0:
-            raise TimeoutError
-        return cast("GuardrailHit | None", core.run(read(), within))
+    try:
+        return core.runtime.run_reading(read(), within)
     except TimeoutError:
-        raise
+        return "out_of_time" if began.is_set() else "busy"
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)

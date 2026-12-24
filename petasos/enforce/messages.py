@@ -34,6 +34,9 @@ ContentBlockPath = Literal[
     "taint_egress",
 ]
 
+# Why a call was not checked in time: by its own length, or by an earlier call.
+TimedOut = Literal["out_of_time", "busy"]
+
 _CONTENT_REASON: dict[str, str] = {
     "init": "Blocked by the initialization-time security scan.",
     "degraded": "Parameter scan unavailable (scanner degraded); blocked by fail-mode policy.",

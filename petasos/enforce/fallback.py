@@ -7,9 +7,10 @@ when that scan came back clean.
 
 from __future__ import annotations
 
+import concurrent.futures
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
@@ -20,7 +21,7 @@ from petasos.pipeline.findings import is_credential
 if TYPE_CHECKING:
     import logging
 
-    from petasos.enforce.messages import ContentBlockPath
+    from petasos.enforce.messages import ContentBlockPath, TimedOut
     from petasos.model import ScanFinding
 
 _Emit = Callable[..., object]
@@ -32,7 +33,7 @@ _Dangerous = Callable[[str], bool]
 class FallbackScan:
     """What the syntactic gate did.
 
-    ``outcome`` is ``skipped``, ``clean``, ``errored``, or ``blocked``.
+    ``outcome`` is ``skipped``, ``clean``, ``errored``, ``out_of_time`` or ``blocked``.
     ``block`` is set only for ``blocked``. ``credentials`` are the rules that
     matched a credential in a call this scan did not block.
     """
@@ -124,7 +125,8 @@ def scan_fallback(
             tool_name,
             str(exc),
         )
-        return FallbackScan("errored", None)
+        late = isinstance(exc, concurrent.futures.TimeoutError)
+        return FallbackScan("out_of_time" if late else "errored", None)
     return FallbackScan("clean", None, tuple(f.rule_id for f in credentials))
 
 
@@ -139,20 +141,25 @@ def fallback_decision(
     is_dangerous: _Dangerous,
     logger: logging.Logger,
     emit: _Emit,
-    message: ContentBlockPath = "degraded",
+    sending: Callable[[], bool] = lambda: False,
 ) -> Block | None:
     """Block a dangerous call the syntactic gate did not already block.
 
     Only ``fail_mode == "open"`` can allow one, and only when ``outcome`` is
     ``clean``. Any other fail mode, including a missing or unrecognized value,
     blocks. An unclassifiable tool name is treated as dangerous. A read-only
-    tool is allowed before the outcome is read. ``None`` means allow.
+    tool is allowed before the outcome is read, unless its check ran out of time
+    (``out_of_time`` or ``busy``) and ``sending`` says that it sends: what would
+    have left is not known. ``None`` means allow.
     """
+    message: ContentBlockPath = "degraded"
+    if outcome in ("out_of_time", "busy"):
+        message = cast("TimedOut", outcome)
     try:
         dangerous = is_dangerous(tool_name)
     except Exception:
         dangerous = True  # an unclassifiable name fails secure, it does not raise
-    if not dangerous:
+    if not dangerous and not (message != "degraded" and sending()):
         return None
     if outcome == "clean" and fail_mode == "open":
         return None
@@ -161,7 +168,9 @@ def fallback_decision(
         tool_name,
         session_id,
         log_cause,
-        outcome if outcome in ("clean", "errored") else "unreadable",
+        "errored"
+        if message != "degraded"
+        else (outcome if outcome in ("clean", "errored") else "unreadable"),
     )
     emit(
         session_id=session_id,

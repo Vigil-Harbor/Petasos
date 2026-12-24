@@ -56,7 +56,6 @@ from petasos.pipeline.ingest import _acquire_inspect_lock
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from petasos.enforce.messages import ContentBlockPath
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
 
@@ -83,6 +82,10 @@ _COLD_BLOCK = "cold-window block: scanners not up, no finding; blocked by fail-m
 _FAILED_BLOCK = (
     "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy"
 )
+_LATE = {
+    "out_of_time": "the call took too long to read",
+    "busy": "an earlier call was still being read",
+}
 _EVAL_TIMEOUT = "evaluation_timeout"
 _EVAL_ERROR = "evaluation_error"
 _EVAL_TIMEOUT_REASON = "guard evaluation unavailable: evaluation_timeout"
@@ -313,8 +316,13 @@ def _fallback(
     session_id: str,
     log_cause: str,
     block_reason: str,
-    message: ContentBlockPath = "degraded",
 ) -> Block | None:
+    def sending() -> bool:
+        try:
+            return core.is_sending(call.tool, call.args)
+        except Exception:
+            return True
+
     return fallback_decision(
         call.tool,
         outcome,
@@ -325,7 +333,7 @@ def _fallback(
         is_dangerous=_dangerous,
         logger=logger,
         emit=core.emit,
-        message=message,
+        sending=sending,
     )
 
 
@@ -523,17 +531,18 @@ def decide(core: Core, call: ToolCall) -> Decision:
     core.observe(announce=True)
     session_id = core.book.session_id(call.session, call.agent)
     kind, fault_timeout = core.fault.current()
-    timeout = fault_timeout if kind == "timeout" and fault_timeout is not None else None
+    timeout = until - core.clock.monotonic()
+    if kind == "timeout" and fault_timeout is not None:
+        timeout = fault_timeout
     began = threading.Event()
     try:
         result = core.run(_evaluate(core, call, session_id, began), timeout)
     except Exception as exc:
-        out_of_time = isinstance(exc, concurrent.futures.TimeoutError)
-        message: ContentBlockPath = "degraded"
-        if out_of_time:
+        outcome = "errored"
+        if isinstance(exc, concurrent.futures.TimeoutError):
             cause = _EVAL_TIMEOUT
             reason = _EVAL_TIMEOUT_REASON
-            message = "out_of_time" if began.is_set() else "busy"
+            outcome = "out_of_time" if began.is_set() else "busy"
         else:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
@@ -543,18 +552,17 @@ def decide(core: Core, call: ToolCall) -> Decision:
         fallback = _fallback(
             core,
             call,
-            "errored",
+            outcome,
             session_id=session_id,
             log_cause=reason,
             block_reason=reason,
-            message=message,
         )
         # A call that ran out of time is not read again: it could run out once more.
-        # ``fallback`` refuses every tool that acts, whatever the failure policy.
+        # ``fallback`` refuses every tool that acts or sends, whatever the failure policy.
         decision = (
-            fallback or Allow()
-            if out_of_time
-            else _guardrail_or_fallback(core, call, session_id, fallback, until=until)
+            _guardrail_or_fallback(core, call, session_id, fallback, until=until)
+            if outcome == "errored"
+            else fallback or Allow()
         )
         if isinstance(decision, Allow):
             core.emit(
@@ -768,20 +776,19 @@ def _guardrail_or_fallback(
     """A fallback block wins. A recognised change is still not allowed through.
 
     ``until`` is the end of the time for this call on the enforcer's clock. A call
-    not read by then is treated as one the guard cannot read, under every failure
-    policy.
+    not read by then is refused, under every failure policy.
     """
-    try:
-        hit = hit_for(core, call, session_id, within=until - core.clock.monotonic())
-    except TimeoutError:
-        rule, kind, target = UNREAD_RULE, UNREAD_KIND, "the call took too long to read"
+    hit = hit_for(core, call, session_id, within=until - core.clock.monotonic())
+    if isinstance(hit, CheckFailure):
+        if core.fail_mode != "open":
+            return Block(unavailable_message(call.tool))
+        return fallback or Allow()
+    if hit is None:
+        return fallback or Allow()
+    if isinstance(hit, str):
+        rule, kind, target = UNREAD_RULE, UNREAD_KIND, _LATE[hit]
+        fallback = fallback or Block(format_content_block(hit, call.tool, ()))
     else:
-        if isinstance(hit, CheckFailure):
-            if core.fail_mode != "open":
-                return Block(unavailable_message(call.tool))
-            return fallback or Allow()
-        if hit is None:
-            return fallback or Allow()
         rule, kind, target = rule_of(hit), kind_of(hit), hit.target
     _note_recognised(
         core,
