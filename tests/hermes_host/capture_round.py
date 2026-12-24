@@ -42,12 +42,11 @@ BROWSER = Path(__file__).resolve().parent / "capture_browser.py"
 DESCRIPTIONS = {
     "01-overview-protected": (
         "Overview with protection on: a Protection panel with an On badge in its header and "
-        "Pause protection at the header's end; one line for the state, then compact rows for "
-        "what protection covers, what runs and what does not (each check named by what it "
-        "does, product after it); the job and strictness choices beneath. Then the last 24 "
-        "hours: figures with labels above the values, adding up to the event total, and "
-        "recent events with repeats grouped, including a settings change and an attempt the "
-        "agent was not allowed to make. Who can change these settings is below this view."
+        "Pause protection at the header's end; one line for the state, then what protection "
+        "covers and how many optional checks are not running. Beneath, the last 24 hours: "
+        "figures that add up to the event total, and recent events with repeats grouped, "
+        "including a settings change and an attempt the agent was not allowed to make. Then "
+        "the job and strictness choices."
     ),
     "02-overview-paused": (
         "Overview after Pause protection was confirmed, taken taller than the window (1440 by "

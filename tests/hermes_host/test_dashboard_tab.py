@@ -116,7 +116,7 @@ def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> No
     assert "Nobody could be asked" in activity
     assert "not allowed to change its own guardrails" in activity
     assert "Changed " in activity
-    assert "No approval for a guardrail change was live" in activity
+    assert "The agent had no approval to change guardrails" in activity
     assert "signatures verified" in activity
     assert "Signed ·" not in activity
     assert "Conversation risk" in activity

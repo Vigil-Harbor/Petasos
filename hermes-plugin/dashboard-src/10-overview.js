@@ -76,7 +76,7 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Each one is recorded in Activity.",
+      reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {
@@ -1087,8 +1087,9 @@ function Overview(props) {
           onChoose: reveal("petasos-setup"),
         })
       : null,
-    setup,
-    recent,
+    // Evidence before controls. A first visit is asked for its choices above it.
+    starting ? setup : recent,
+    starting ? recent : setup,
     h(
       "div",
       { className: "petasos-grid-2" },

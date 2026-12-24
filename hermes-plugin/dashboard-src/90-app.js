@@ -615,7 +615,7 @@ function PetasosTab() {
       open: pauseState[0],
       title: "Pause protection?",
       description:
-        "Until you resume, the agent's actions run unchecked. Each one is still recorded in Activity. Applies from the agent's next action.",
+        "Until you resume, the agent's actions run unchecked. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
       confirmLabel: "Pause",
       cancelLabel: "Keep protecting",
       destructive: true,

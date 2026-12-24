@@ -1078,10 +1078,14 @@ function Activity(props) {
 
   // The badge speaks for every counted event, not only the page on screen.
   var listIntegrity = (counts && counts.integrity) || (page && page.integrity);
+  // Count what the rows show, as Overview does: one blocked call can have two rows.
+  var blocked = ((counts && counts.figures) || []).filter(function (figure) {
+    return figure.code === "blocked";
+  })[0];
   var count = counts
     ? plural(counts.total, "event") +
       " · " +
-      plural(counts.blocked || 0, "tool call") +
+      (blocked ? blocked.count : 0) +
       " blocked" +
       (counts.complete === false ? " · counted in the part of the record that was read" : "")
     : "";

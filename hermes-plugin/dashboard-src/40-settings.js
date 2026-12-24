@@ -1305,7 +1305,7 @@ function Settings(props) {
               title: "Saved at " + clockTime(saved.at),
               action: h(Btn, { ghost: true, onClick: function () { savedState[1](null); } }, "Dismiss"),
             },
-            h("p", null, saved.message)
+            h("p", null, saved.message.replace(/^Saved\. /, ""))
           )
         )
       : null,
