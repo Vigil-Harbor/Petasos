@@ -744,6 +744,15 @@ def test_a_key_the_agent_handled_is_not_called_a_hidden_instruction(tmp_path: Pa
         assert event["rule_sentence"] == "Looks for access tokens and API keys."
 
 
+@pytest.mark.parametrize("tool", ["mcp__acme__write_file", "Write_File", "PATCH"])
+def test_a_file_write_is_known_by_any_name_hermes_gives_it(tmp_path: Path, tool: str) -> None:
+    """The live check withholds the notice for these too, so the row must not say it was given."""
+    live = tmp_path / "events.jsonl"
+    rule = "petasos.syntactic.injection.ignore-previous"
+    _emit(live, [{"event_type": "noticed_in_call", "tool": tool, "rule_id": rule}])
+    assert "not usually told" in _page(live)["events"][0]["summary"]
+
+
 def test_a_notice_is_told_apart_from_a_flag_and_from_a_stop(tmp_path: Path) -> None:
     """A weak sign of a hidden instruction says it stopped nothing and may be wrong."""
     live = tmp_path / "events.jsonl"

@@ -35,6 +35,11 @@ function heldChecks(status) {
   });
 }
 
+// A pin is applied when the settings are read, so a pause does not lift it. One this account can write holds nothing.
+function pinHolds(status) {
+  return ["pinned", "partly_pinned"].indexOf((status.pin || {}).state) >= 0;
+}
+
 function verdictOf(status) {
   var switches = status.switches || {};
   var doctor = status.doctor || {};
@@ -76,7 +81,9 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
+      reason: (pinHolds(status)
+        ? "Petasos does not check what the agent does. The administrator's pin still holds the settings it fixes. "
+        : "Petasos does not check what the agent does, including changes to Petasos's own settings. ") + "Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {

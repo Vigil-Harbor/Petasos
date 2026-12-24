@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from petasos.hermes.host import GUARDIAN_NAME
+from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -357,7 +358,7 @@ def describe_event(
             "Noticed wording that reads like a hidden instruction to an AI in something the "
             "agent {}. Petasos did not stop the call for it. "
         )
-        if tool in _SAVES_TEXT:
+        if canonicalize_tool_name(tool) in _SAVES_TEXT:
             return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
         return saw.format("sent") + (
             "The agent is told with the call's result, if that is text and protection is "
@@ -768,6 +769,15 @@ def flag_risk_sentence(event: Mapping[str, object]) -> str:
 RISK_NOTE = (
     "This is for this input alone. A real conversation's score also depends on what came "
     "before and fades with time. No conversation is read or changed."
+)
+# What a pause leaves open, in front of the sentence about who can change settings.
+OPEN_WHILE_PAUSED = (
+    "While protection is paused, Petasos does not stop the agent from changing these "
+    "settings. Once you resume:"
+)
+PIN_WHILE_PAUSED = (
+    "The administrator's pin stays in force while protection is paused. Petasos checks "
+    "nothing else the agent does until you resume."
 )
 PIN_SCOPE = (
     "The plugin's files, the Python environment and the event record still belong to "
