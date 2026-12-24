@@ -1,3 +1,4 @@
+# One table decides what each program does to its paths; the readers of it stay beside it.
 """Recognize shell writes and distinguish plain readers."""
 
 from __future__ import annotations
@@ -5,14 +6,19 @@ from __future__ import annotations
 import os
 import re
 import sys
-from itertools import pairwise
+from dataclasses import replace
+from fnmatch import fnmatchcase
+from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.credentials import _without_sent
 from petasos.guard.paths import (
+    _GLOB,
     _BraceLimit,
     _holds_home,
     _is_folder,
+    _is_root,
     _links_carried,
     _match_path,
     _names_made_link,
@@ -29,7 +35,7 @@ from petasos.guard.shell_parse import _program, _strip_wrappers
 from petasos.guard.surface import GuardrailHit
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from petasos.guard.paths import _Links
 
@@ -200,6 +206,22 @@ _PS_WRITES = frozenset(
         "set-item",
     }
 )
+# The forms of ``find`` that are known to only read (see ``_find_prints``). The
+# programs have no option that writes a file, so their options need no reading.
+_FIND_PLAIN = frozenset(
+    {"!", "(", ")", "-H", "-L", "-P", "-a", "-and", "-empty", "-not", "-o", "-or", "-print"}
+) | {"-print0", "-prune"}
+_FIND_VALUES = frozenset(
+    {"-iname", "-ipath", "-maxdepth", "-mindepth", "-mmin", "-mtime", "-name", "-newer", "-path"}
+) | {"-size", "-type"}
+_PRINTERS = frozenset(
+    {"basename", "cat", "dirname", "echo", "egrep", "fgrep", "grep", "head", "ls", "md5sum"}
+) | {"sha1sum", "sha256sum", "sha512sum", "stat", "tail", "wc"}
+_SED_FLAGS = re.compile(r"-[nEr]*e?|--quiet|--silent")
+_SED_PICKS = re.compile(r"(?:[0-9]+(?:,[0-9]+)?|/[A-Za-z0-9 _.-]*/)?!?[pdq=]")
+# Short options of ``cp -r`` and ``mv`` that do not change where a folder lands.
+_PLAIN_COPY = re.compile(r"-[Raprfivnu]+")
+_PLAIN_REMOVE = re.compile(r"-[rRfivdI]+")
 # Programs that take away what they name.
 _REMOVES = frozenset({"del", "erase", "rd", "remove-item", "ri", "rm", "rmdir", "unlink"})
 _MORE = re.compile(r"[*?\[{$`]")
@@ -223,6 +245,19 @@ def _mutation(
             return hit
     if not argv:
         return None
+    kept = _without_sent(argv)
+    if len(kept) < len(argv):
+        # A file that is sent counts whatever kind of change was found before. The
+        # rest of the call may still change something, which comes first.
+        hit = _acts_on(argv, replace(owned, found=frozenset(), seen={}), env, cwd)
+        if hit is not None:
+            owned.sent.append(replace(hit, kind="upload", sent=True))
+    return _acts_on(kept, owned, env, cwd)
+
+
+def _acts_on(
+    argv: tuple[str, ...], owned: _Owned, env: Mapping[str, str], cwd: str
+) -> GuardrailHit | None:
     program = _program(argv[0])
     if program in _TEXT_ONLY or _powershell_reads(program, argv):
         return None
@@ -230,7 +265,7 @@ def _mutation(
         return _dd_hit(argv, owned, env, cwd)
     if program in _COPIES or program == "mv":
         return _copy_hit(argv, owned, env, cwd, moves=program == "mv")
-    if _reads(program, argv):
+    if _reads(program, argv) or (owned.straight and _find_prints(argv)):
         return None
     words = _operands(argv)
     if program in _VERB_PROGRAMS:
@@ -251,6 +286,8 @@ def _mutation(
             return GuardrailHit("settings", _UNREADABLE)
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
+        if owned.straight and _removes_plainly(argv, word):
+            links = "removed"
         tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
         # Removing a link this call made leaves what it leads to alone.
         made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
@@ -282,6 +319,16 @@ def _mutation(
 def _plain_name(word: str) -> bool:
     """A path with no wildcard, brace, variable or slash at its end that could name more."""
     return not word.endswith(("/", "\\", ".")) and not _MORE.search(word)
+
+
+def _removes_plainly(argv: tuple[str, ...], word: str) -> bool:
+    """``rm`` or ``unlink`` in a form read whole, and ``word`` one plain name in it."""
+    flags = [other for other in argv[1:] if other.startswith("-")]
+    return (
+        argv[0] in {"rm", "unlink"}
+        and _plain_name(word)
+        and all(_PLAIN_REMOVE.fullmatch(flag) for flag in flags)
+    )
 
 
 def _takes_whole(program: str, argv: tuple[str, ...]) -> bool:
@@ -412,6 +459,55 @@ def _find_reads(argv: tuple[str, ...]) -> frozenset[str]:
     return frozenset(argv) - written
 
 
+def _find_prints(argv: tuple[str, ...]) -> bool:
+    """Whether ``argv`` is a ``find`` that only prints, with every word of it known.
+
+    Each command it starts is one of ``_PRINTERS`` or a ``sed`` that picks
+    lines. A word the shell could turn into others says no, and so does any
+    option not listed here: the paths are then judged as for any program.
+    """
+    if argv[0] != "find":
+        return False
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        index += 1
+        if word in _FIND_STARTS:
+            start = index
+            while index < len(argv) and argv[index] != ";" and argv[index - 1] != "{}":
+                index += 1
+            command = argv[start:index]
+            if argv[index : index + 1] not in {(";",), ("+",)} or not _prints(command):
+                return False
+            index += 1
+        elif word in _FIND_VALUES:
+            value = argv[index] if index < len(argv) else "$"
+            index += 1
+            if not {"$", "`", "{"}.isdisjoint(value):
+                return False
+            # Without quotes the shell may put the name of a file here.
+            if any(fnmatchcase(option, value) for option in _FIND_WRITES):
+                return False
+        elif word not in _FIND_PLAIN and (word.startswith("-") or _MORE.search(word)):
+            return False
+    return True
+
+
+def _prints(command: tuple[str, ...]) -> bool:
+    if not command or any(_MORE.search(word) for word in command if word != "{}"):
+        return False
+    return command[0] in _PRINTERS or _sed_prints(command)
+
+
+def _sed_prints(argv: tuple[str, ...]) -> bool:
+    """``sed`` with one script that only picks lines to print, by number or plain text."""
+    words = list(argv[1:])
+    while words and _SED_FLAGS.fullmatch(words[0]):
+        words.pop(0)
+    picks = len(words) == 2 and _SED_PICKS.fullmatch(words[0]) is not None
+    return argv[0] == "sed" and picks and words[1] == "{}"
+
+
 def _written_as_path(word: str) -> bool:
     return "/" in word or os.sep in word or word.startswith(("~", ".", "$"))
 
@@ -439,6 +535,9 @@ def _reads(program: str, argv: tuple[str, ...]) -> bool:
 def _in_place(argv: tuple[str, ...]) -> bool:
     for word in argv[1:]:
         if word in _IN_PLACE or word.startswith("--in-place=") or word.startswith("--inplace="):
+            return True
+        # Short options can be written together (``yq -Pi``).
+        if word.startswith("-") and not word.startswith("--") and "i" in word:
             return True
     return False
 
@@ -481,29 +580,38 @@ def _copy_hit(
         # ``ln file`` puts the link in the working directory.
         sources, destination = [destination], "./"
     # What this takes away from where it stands, or gives a second name.
-    doubled = sources if moves or removes_source or linking == "hard" else []
+    doubled: Iterable[str] = sources if moves or removes_source or linking == "hard" else []
     if moves and destination is not None and (not sources or _swaps(argv, destination)):
         doubled = [*sources, destination]
     if _program(argv[0]) == "rsync" and not _dry_run(argv):
         # Files that match one there are linked to it, not copied.
+        # A relative folder is read from the destination, which may not be there
+        # yet, so the working directory's reading is kept too. An option's value
+        # can stand last, so each word that may be the destination is tried.
         pairs = zip(argv, (*argv[1:], ""), strict=True)
-        doubled = [
-            *doubled,
-            *(after for word, after in pairs if word == "--link-dest"),
-            *(word.partition("=")[2] for word in argv if word.startswith("--link-dest=")),
-        ]
+        models = [after for word, after in pairs if word == "--link-dest"]
+        models += [word.partition("=")[2] for word in argv if word.startswith("--link-dest=")]
+        models, places = list(dict.fromkeys(models)), dict.fromkeys((*sources, destination or ""))
+        beneath = (os.path.join(place, model) for model in models for place in places)
+        doubled = chain(doubled, models, beneath)
+    # A plain ``mv`` renames a link and leaves what it leads to.
+    renames = moves and owned.straight and _copies_plainly(argv) and "{" not in argv[-1]
     for source in doubled:
-        hit = _match_path(source, owned, env, cwd, above=True, tree=True)
+        unlinks = renames and _plain_name(source)
+        hit = _match_path(source, owned, env, cwd, above=True, tree=True, unlinks=unlinks)
         if hit is not None:
             return hit
     if destination is None:
         return None
     # A line can be read more than once. The link a command made the first
     # time is not something it then writes through.
-    made = argv not in owned.makers
+    number = owned.number(argv)
+    made = number not in owned.makers
     replaces = _replaces_link(argv)
     links: _Links = "replaced" if replaces else "entered"
-    hit = _match_path(destination, owned, env, cwd, links=links, wild=True, made=made, reader=argv)
+    hit = _match_path(
+        destination, owned, env, cwd, links=links, wild=True, made=made, reader=number
+    )
     if hit is not None:
         return hit
     # ``rsync --delete`` removes what the source does not have.
@@ -512,16 +620,60 @@ def _copy_hit(
         and any(word.startswith("--del") for word in argv)
         and not _dry_run(argv)
     )
+    keeps_name = any(not os.path.basename(source) for source in sources) and _keeps_name(
+        argv, destination, owned, env, cwd
+    )
     for source in sources:
-        landed = os.path.join(destination, os.path.basename(source))
+        name = os.path.basename(source)
+        if not name and keeps_name and _plain_name(_unslashed(source)):
+            name = os.path.basename(_unslashed(source))
+        landed = os.path.join(destination, name)
         hit = _match_path(
-            landed, owned, env, cwd, above=True, hedge=False, made=made, tree=mirrors, reader=argv
+            landed,
+            owned,
+            env,
+            cwd,
+            above=True,
+            hedge=False,
+            made=made,
+            tree=mirrors,
+            reader=number,
         )
         if hit is not None:
             return hit
     if moves or linking in {"symbolic", "kept"}:
         return _note_links(argv, destination, sources, linking, owned, env, cwd)
     return None
+
+
+def _keeps_name(
+    argv: tuple[str, ...], destination: str, owned: _Owned, env: Mapping[str, str], cwd: str
+) -> bool:
+    """Whether a folder written with a slash at its end lands under its own name.
+
+    ``cp -r notes/ x`` makes ``x/notes`` when ``x`` is a folder. The ``cp`` of
+    BSD and macOS copies what ``notes`` holds instead, as ``-T`` and ``rsync``
+    do. Anything but the plain form of ``cp`` or ``mv`` says no, and so does
+    a protected root itself, where the contents would land on the settings.
+    """
+    return (
+        owned.straight
+        and sys.platform in _GNU
+        and _copies_plainly(argv)
+        and not _MORE.search(destination)
+        and _surely_folder(owned, destination, env, cwd)
+        and not _is_root(owned, destination, env, cwd)
+    )
+
+
+def _copies_plainly(argv: tuple[str, ...]) -> bool:
+    """``cp`` or ``mv`` with only the common short options."""
+    flags = [word for word in argv[1:] if word.startswith("-")]
+    return argv[0] in {"cp", "mv"} and all(_PLAIN_COPY.fullmatch(flag) for flag in flags)
+
+
+def _unslashed(source: str) -> str:
+    return source.rstrip("/\\" if sys.platform == "win32" else "/")
 
 
 def _swaps(argv: tuple[str, ...], destination: str) -> bool:
@@ -545,29 +697,46 @@ def _note_links(
         there = _is_folder(destination, env, cwd)
         there = there and _surely_folder(owned, destination, env, cwd)
         enters = destination.endswith("/") or there
+        # Read once: a command can name thousands of files.
+        number, replaces = owned.number(argv), _replaces_link(argv)
+        takes = _takes_links(argv, linking)
         for source in sources:
             # Text alone does not say whether a missing destination is a folder.
-            spots = [] if enters and not _replaces_link(argv) else [destination]
-            if not _replaces_link(argv):
+            spots = [] if enters and not replaces else [destination]
+            if not replaces:
                 spots.append(os.path.join(destination, os.path.basename(source.rstrip("/"))))
             carried = [(source, "")]
             if linking != "symbolic":
                 carried = _links_carried(source, owned, env, cwd, itself=linking == "kept")
             for target, beneath in carried:
                 for spot in spots:
-                    if not _note_link(owned, spot + beneath, target, env, cwd, maker=argv):
+                    if not _note_link(owned, spot + beneath, target, env, cwd, maker=number):
                         return GuardrailHit("settings", _UNREADABLE)
-            if _takes_links(argv, linking):
-                within, itself = _lands(argv, destination, source, len(sources), owned, env, cwd)
+            places = [source] if takes else []
+            if linking == "symbolic" and (_GLOB.search(source) or _GLOB.search(destination)):
+                # A link that a wildcard names is looked up as a copy is. Its
+                # text is read from the folder it stands in.
+                places = [source, os.path.join(destination, source)]
+            for place in places:
+                within, itself = _lands(
+                    _program(argv[0]),
+                    destination,
+                    source,
+                    owned,
+                    env,
+                    cwd,
+                    replaces=replaces,
+                    many=len(sources) > 1,
+                )
                 _note_carried(
                     owned,
                     destination,
-                    source,
+                    place,
                     env,
                     cwd,
                     within=within,
                     itself=itself,
-                    maker=argv,
+                    maker=number,
                 )
         if linking is None:
             for source in sources:
@@ -607,13 +776,15 @@ def _takes_links(argv: tuple[str, ...], linking: str | None) -> bool:
 
 
 def _lands(
-    argv: tuple[str, ...],
+    program: str,
     destination: str,
     source: str,
-    count: int,
     owned: _Owned,
     env: Mapping[str, str],
     cwd: str,
+    *,
+    replaces: bool,
+    many: bool,
 ) -> tuple[bool, bool]:
     """Whether ``source`` lands in ``destination`` under its name, and whether as it.
 
@@ -621,13 +792,13 @@ def _lands(
     """
     slash = source.endswith(("/", "\\"))
     contents = os.path.basename(source.rstrip("/\\")) in {"", ".", ".."}
-    if _program(argv[0]) == "rsync":
+    if program == "rsync":
         return not (slash or contents), slash or contents
-    if contents or _replaces_link(argv):
+    if contents or replaces:
         return False, True
-    if count > 1 or _surely_folder(owned, destination, env, cwd):
+    if many or _surely_folder(owned, destination, env, cwd):
         # The ``cp`` of BSD and macOS copies what a source with a slash holds.
-        return True, slash and _program(argv[0]) == "cp" and sys.platform not in _GNU
+        return True, slash and program == "cp" and sys.platform not in _GNU
     return True, True
 
 

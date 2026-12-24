@@ -90,7 +90,7 @@ def test_every_kind_in_use_is_explained() -> None:
     explained = set(
         re.findall(r"^\| `(\w+)` \|", _section().split("| Rule |", 1)[0], re.MULTILINE)
     )
-    assert {kind for _name, kind in _rules()} | {"record", "whole"} == explained
+    assert {kind for _name, kind in _rules()} | {"record", "whole", "upload"} == explained
 
 
 def _listed(start: str, end: str) -> set[str]:
