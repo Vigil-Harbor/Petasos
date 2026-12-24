@@ -230,13 +230,18 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
-def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+@pytest.mark.parametrize("size", [(1440, 900), (800, 620)], ids=["wide", "narrow"])
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(
+    petasos_wheel: Path, size: tuple[int, int]
+) -> None:
     """The page waits past any number of starting replies and never drops a finished answer."""
     home = prepare_trial(petasos_wheel)
     board = start(petasos_wheel, home)
     try:
         report = run_browser(
-            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+            petasos_wheel,
+            {"action": "compare_while_loading", "url": board.url, "size": size},
+            timeout=180,
         )
     finally:
         assert stop(board.pid)
@@ -244,7 +249,10 @@ def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_whee
     assert report["failed"] == []
     assert report["starting"] == 40
     # The button sits below a long form: pressing it brings the start of the result into view.
-    assert 0 < report["top"] < 740
+    assert 0 < report["top"] < size[1] - 160
+    # The finished pair is taller than the loading card: both verdicts show without scrolling.
+    assert report["both_top"] >= 0
+    assert report["live_bottom"] <= size[1], report
     half = report["half"].casefold()
     assert "with trial settings" in half
     assert "your live settings is still starting" in half
@@ -317,6 +325,26 @@ def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel:
     assert "Petasos recognised this, but would let it through" in report["file"]
     assert "The Coding job turns this rule off for text the agent writes" in report["file"]
     assert "counts as a match" not in report["file"]
+
+
+def test_a_comparison_shows_what_the_saved_run_ignored_and_did_not_finish(
+    petasos_wheel: Path,
+) -> None:
+    """Regression: the saved side gave a count, and the only list of checks was the trial's."""
+    home = Path(prepare(petasos_wheel, "saved-side", populate=False)["home"])
+    choose(home, {"role": "coding", "level": "strict"})
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "saved_side", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    result = report["result"]
+    assert "With your live settings, Petasos recognised this" in result
+    assert "The Coding job turns this rule off for text the agent writes" in result
+    assert "checks with your live settings" in result.casefold()
+    assert "Did not finish in the saved run." in result
 
 
 def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: Path) -> None:

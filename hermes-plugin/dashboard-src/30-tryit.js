@@ -281,7 +281,10 @@ function ignoredIn(run) {
 function IgnoredMatch(props) {
   return h(
     Notice,
-    { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it" },
+    {
+      tone: "warning",
+      title: (props.live ? "With your live settings, " : "") + (props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it"),
+    },
     props.ignored.rules.map(function (item) {
       return h(
         "p",
@@ -325,6 +328,9 @@ function trialNames(candidate, catalog) {
 // Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
 // It says so only while the load is running, so there is no point at which to give up.
 var LONG_START_S = 180;
+// The longest one answer can take: five seconds for the load, then a check as long as the enforcer
+// allows a tool result (65 seconds), and that check again as a scanner that has not loaded meets it.
+var TRIAL_TIMEOUT_MS = 150000;
 
 function isStarting(answer) {
   return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
@@ -333,7 +339,7 @@ function isStarting(answer) {
 function askTrial(request, wanted, onStarting) {
   var began = Date.now();
   function ask() {
-    return call("/playground", { method: "POST", body: request }).then(function (answer) {
+    return call("/playground", { method: "POST", body: request, timeout: TRIAL_TIMEOUT_MS }).then(function (answer) {
       if (!isStarting(answer) || !wanted()) return answer;
       onStarting(Math.round((Date.now() - began) / 1000));
       return new Promise(function (resolve) {
@@ -654,12 +660,19 @@ function TryIt(props) {
   useEffect(
     function () {
       // A check still loading has something to say too: how long, and any half that is done.
-      if (!showResult.current || (runningState[0] && !startingState[0])) return;
-      showResult.current = false;
+      // The loading card is short, so the finished result, which is taller, is brought into view again.
+      var loading = runningState[0] && Boolean(startingState[0]);
+      if (!showResult.current || (runningState[0] && !loading)) return;
+      if (loading && showResult.current === "loading") return;
+      showResult.current = loading ? "loading" : false;
       var panel = document.getElementById("petasos-try-result");
       if (!panel) return;
+      // On a narrow page the two verdicts of a comparison sit under each other: the last one has to show.
+      var verdicts = panel.querySelectorAll("[data-petasos-run] [data-petasos-state], .petasos-decision");
+      var last = verdicts[verdicts.length - 1];
       var top = panel.getBoundingClientRect().top;
-      if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
+      var end = Math.max(top + 160, last ? last.getBoundingClientRect().bottom : 0);
+      if (top < 80 || end > window.innerHeight) revealInView(panel, "start");
     },
     [resultState[0], failureState[0], runningState[0], startingState[0]]
   );
@@ -1004,6 +1017,7 @@ function TryIt(props) {
       focusLine = "This rule recognised this text, but these settings ignore the match.";
     else if (focus) focusLine = "This rule did not match this text.";
     var trialPaused = Boolean(active && active.enabled === false);
+    var liveIncomplete = Boolean(baseline && (baseline.timed_out || baseline.checks_incomplete));
     var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
     output = h(
       Panel,
@@ -1054,18 +1068,24 @@ function TryIt(props) {
       h(ColdStart, { answer: result, prefix: baseline ? "With trial settings: " : "" }),
       baseline ? h(ColdStart, { answer: baseline, prefix: "With your live settings: " }) : null,
       baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
-      incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
+      incomplete || liveIncomplete
         ? h(
             Notice,
             { tone: "warning", title: "This result is incomplete" },
-            (incomplete && baseline && (baseline.timed_out || baseline.checks_incomplete)
+            (incomplete && liveIncomplete
               ? "Neither run completed every check"
               : incomplete
                 ? baseline
                   ? why + " in the run with trial settings"
                   : why
                 : "The run with your live settings did not complete every check") +
-              ", so matches may be missing. “Checks in this run” shows which checks are confirmed."
+              ", so matches may be missing. " +
+              (!liveIncomplete
+                ? "“Checks in this run” shows"
+                : incomplete
+                  ? "“Checks in this run” and “Checks with your live settings” show"
+                  : "“Checks with your live settings” shows") +
+              " which checks are confirmed."
           )
         : null,
       ran && ran.text
@@ -1104,6 +1124,7 @@ function TryIt(props) {
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
       ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: result.outcome.code === "allow" }) : null,
+      ignoredIn(baseline).length ? h(IgnoredMatch, { ignored: baseline.turned_off, allowed: baseline.outcome.code === "allow", live: true }) : null,
       (result.findings || []).length
         ? h(
             Fragment,
@@ -1138,6 +1159,14 @@ function TryIt(props) {
       ),
       h("h4", { className: "petasos-subhead" }, "Checks in this run"),
       h(ScannerTakePart, { scanners: result.scanners }),
+      liveIncomplete
+        ? h(
+            Fragment,
+            null,
+            h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
+            h(ScannerTakePart, { scanners: baseline.scanners })
+          )
+        : null,
       h(
         Disclosure,
         { label: "Technical detail", openLabel: "Hide technical detail", remember: "tryit-technical" },

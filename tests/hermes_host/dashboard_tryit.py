@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from tests.hermes_host.capture_browser import (
     HEIGHT,
@@ -79,10 +81,11 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         out.mkdir(parents=True, exist_ok=True)
     report: dict[str, Any] = {"shots": [], "starting": 0}
     replies = int(request.get("replies", 40))
+    width, height = request.get("size", (WIDTH, HEIGHT))
 
     with _playwright().sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
-        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
+        page = browser.new_context(viewport={"width": width, "height": height}).new_page()
         watch = Watch(page)
         _theme(page, base, dict(THEMES)[prefix])
         _open(page, base, "tryit")
@@ -114,11 +117,56 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         if out is not None:
             page.mouse.move(2, HEIGHT - 2)
             _shot(page, out, f"{prefix}-tryit-half", report["shots"])
-        page.locator("[data-petasos-run=live]").wait_for(timeout=60000)
+        live = page.locator("[data-petasos-run=live] [data-petasos-state]").first
+        live.wait_for(timeout=60000)
+        _settle(page)
         report["result"] = result.inner_text()
+        report["both_top"] = result.evaluate("node => node.getBoundingClientRect().top")
+        report["live_bottom"] = live.evaluate("node => node.getBoundingClientRect().bottom")
         if out is not None:
             _settle(page)
             _shot(page, out, f"{prefix}-tryit-both", report["shots"])
+        report["errors"] = watch.errors
+        report["failed"] = watch.failed
+        browser.close()
+    return report
+
+
+def saved_side(request: dict[str, Any]) -> dict[str, Any]:
+    """A comparison whose saved run ignores a rule, answers late, and has an unfinished check."""
+    base = str(request["url"])
+    report: dict[str, Any] = {}
+    held: list[Any] = []
+
+    def reply(route: Any) -> None:
+        if "settings" in (route.request.post_data_json or {}):
+            route.continue_()
+            return
+        held.append(route)
+
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
+        watch = Watch(page)
+        page.clock.install()
+        _open(page, base, "overview")
+        page.route(lambda url: url.split("?")[0].endswith("/petasos/playground"), reply)
+        trial = quote(json.dumps({"role": "general"}))
+        _open(page, base, "tryit", f"?example=notes&settings={trial}")
+        while not held:
+            page.wait_for_timeout(100)
+        # Longer than any other write may take, and shorter than the enforcer's own limits.
+        page.clock.fast_forward(100_000)
+        page.wait_for_timeout(300)
+        answer = held[0].fetch()
+        body = answer.json()
+        body["checks_incomplete"] = True
+        for row in body["scanners"]:
+            if row["id"] == "presidio":
+                row["reason"] = "Did not finish in the saved run."
+        held[0].fulfill(response=answer, json=body)
+        page.locator("[data-petasos-run=live]").wait_for(timeout=30000)
+        report["result"] = page.locator("#petasos-try-result").inner_text()
         report["errors"] = watch.errors
         report["failed"] = watch.failed
         browser.close()

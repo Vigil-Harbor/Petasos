@@ -577,6 +577,7 @@ def main() -> None:
         first_look,
         not_served,
         own_text,
+        saved_side,
     )
 
     request = json.loads(sys.stdin.read() or "{}")
@@ -593,6 +594,7 @@ def main() -> None:
         "not_served": not_served,
         "own_text": own_text,
         "compare_while_loading": check_compare_while_loading,
+        "saved_side": saved_side,
     }
     handler = handlers.get(action)
     if handler is None:
