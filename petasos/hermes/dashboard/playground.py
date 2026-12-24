@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from petasos.config.layers import ROLES, resolve
+from petasos.config.layers import LEVELS, ROLES, resolve
 from petasos.config.schema import ConfigError
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
@@ -72,6 +72,8 @@ MAX_CHARS = 20_000
 # How long one call waits for the scanners to load. The load goes on after it,
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
+# How long a trial may take beyond the limit a live check has. That limit normally
+# ends a slow check first, so the trial gets the answer a live call would.
 SCAN_BUDGET_S = 2.0
 _KEEP_EACH = 2
 _SESSION = "petasos-playground"
@@ -167,7 +169,7 @@ async def try_input(
     redactor: _Redactor | None = None,
     protected_paths: Callable[[], Iterable[str]] | None = None,
     guardrail_surface: Callable[[], GuardrailSurface] | None = None,
-    time_budget: float = SCAN_BUDGET_S,
+    time_budget: float | None = None,
     max_chars: int = MAX_CHARS,
     trials: TrialScanners | None = None,
 ) -> dict[str, Any]:
@@ -179,6 +181,7 @@ async def try_input(
     download. ``protected_paths`` defaults to an empty set. A tool trial's
     guardrail surface defaults to the plugin's surface for the resolved
     Hermes home; pass ``guardrail_surface`` to read a chosen home instead.
+    ``time_budget`` defaults to a little more than the live limit for one check.
     ``trials`` keeps loaded scanners for the next call; without it none are kept.
     """
     document = combine(stored, candidate or {})
@@ -378,7 +381,7 @@ async def _try(
     redactor: _Redactor | None,
     protected_paths: Callable[[], Iterable[str]] | None,
     guardrail_surface: Callable[[], GuardrailSurface] | None,
-    time_budget: float,
+    time_budget: float | None,
     max_chars: int,
     trials: TrialScanners,
 ) -> dict[str, Any]:
@@ -416,6 +419,11 @@ async def _try(
         logger.info("playground scanners still starting after %ss", START_WAIT_S)
         return _not_started(resolved, redactor)
 
+    if time_budget is None:
+        budget = resolved.config.scanners.timeout_seconds + SCAN_BUDGET_S
+    else:
+        budget = time_budget
+
     async def answer(scanners: tuple[Any, ...]) -> dict[str, Any]:
         if text is not None:
             return await _text(
@@ -425,7 +433,7 @@ async def _try(
                 text,
                 direction,
                 redactor,
-                time_budget,
+                budget,
             )
         return await _tool(
             resolved,
@@ -436,7 +444,7 @@ async def _try(
             redactor,
             paths,
             guardrail_surface,
-            time_budget,
+            budget,
         )
 
     body = await answer(composition.scanners)
@@ -541,13 +549,13 @@ async def _text(
         message,
         findings,
         text,
-        _scanner_rows(statuses, timed_out, result),
+        _scanner_rows(statuses, timed_out, result, resolved.config.scanners.timeout_seconds),
         timed_out,
         redactor,
         subject="text_out" if way == "outbound" else "text_in",
     )
-    body["checks_incomplete"] = _errored(result)
-    body["turned_off"] = await _turned_off(resolved, text, way or resolved.config.direction)
+    body["checks_incomplete"] = _errored(result) or bool(_failed(result))
+    body["turned_off"] = _turned_off(resolved, result, way or resolved.config.direction)
     body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))
     if decision == "allow" and body["anonymization"]["code"] == "hidden":
         body["outcome"]["sentence"] = (
@@ -584,7 +592,7 @@ async def _tool(
     time_budget: float,
 ) -> dict[str, Any]:
     from petasos.guard.guard import ToolCallGuard
-    from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
+    from petasos.guard.params import PARAM_SCAN_DIRECTION
     from petasos.guard.tools import READ_ONLY_TOOLS
     from petasos.session.taint import SessionTaintStore
 
@@ -705,14 +713,16 @@ async def _tool(
         message,
         findings,
         rendered,
-        _scanner_rows(statuses, timed_out, pipeline.result),
+        _scanner_rows(
+            statuses, timed_out, pipeline.result, resolved.config.scanners.timeout_seconds
+        ),
         timed_out,
         redactor,
     )
-    body["checks_incomplete"] = timed_out or _errored(pipeline.result)
-    body["turned_off"] = await _turned_off(
-        resolved, render_param_text(dict(arguments)).text, PARAM_SCAN_DIRECTION
+    body["checks_incomplete"] = (
+        timed_out or _errored(pipeline.result) or bool(_failed(pipeline.result))
     )
+    body["turned_off"] = _turned_off(resolved, pipeline.result, PARAM_SCAN_DIRECTION)
     if deferred_to is not None:
         body["outcome"] = {
             "code": "allow",
@@ -729,46 +739,76 @@ async def _tool(
     return body
 
 
-async def _turned_off(resolved: Any, text: str, direction: Direction) -> dict[str, Any] | None:
-    """The basic rules that recognise this input and that these settings ignore.
+def _turned_off(
+    resolved: Any, result: PipelineResult | None, direction: Direction
+) -> dict[str, Any] | None:
+    """The rules that recognised this input and that these settings told Petasos to ignore.
 
-    The scan drops such a match without a trace, so a page that knew only the
-    findings would say nothing matched. The basic checks run again with no rule
-    turned off; the other checks do not, because they can take seconds.
+    Without this, a page that knew only the findings would say nothing matched.
     """
+    if result is None:
+        return None
+    acted_on = {item.rule_id for item in result.findings}
+    ignored = {"rules.suppress": set[str](), "rules.confidence_floor": set[str]()}
+    for match in result.suppressed:
+        if match.rule_id not in acted_on:
+            ignored[match.setting].add(match.rule_id)
+    off = sorted(ignored["rules.suppress"])
+    unsure = sorted(ignored["rules.confidence_floor"] - ignored["rules.suppress"])
+    if not off and not unsure:
+        return None
     rules = resolved.config.rules
-    if not rules.suppress or not text:
-        return None
-    every = replace(resolved.config, rules=replace(rules, suppress=()))
-    scan = await Pipeline((), config=every, secrets=Secrets()).inspect(text, direction=direction)
-    seen = {
-        item.rule_id: item.message
-        for item in scan.findings
-        if item.rule_id in rules.suppress
-        and not _is_floor_rule(item.rule_id, direction, rules.injection_floor_scope)
-    }
-    names = sorted(seen)
-    if not names:
-        return None
-    one = len(names) == 1
-    rule, them, are = ("this rule", "it", "is") if one else ("these rules", "them", "are")
-    role = resolved.settings.role
-    if resolved.origin.get("rules.suppress") == "role" and role in ROLES:
-        sentence = f"The {ROLES[role].label} job turns {rule} off"
-        if direction == "outbound" and all(
-            _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in names
-        ):
-            sentence += (
-                " for text the agent writes, so that code and notes quoting such lines do not "
-                f"raise false alarms. {'It' if one else 'They'} {are} still used on text the "
-                "agent reads"
-            )
-    else:
-        sentence = f"These settings turn {rule} off, so Petasos does not act on {them}"
+    sentences = []
+    if off:
+        one = len(off) == 1
+        rule, them, are = ("this rule", "it", "is") if one else ("these rules", "them", "are")
+        if unsure:
+            rule = _listed(off)
+        chosen_by = _chosen_by(resolved, "rules.suppress")
+        if chosen_by is None:
+            sentence = f"These settings turn {rule} off, so Petasos does not act on {them}"
+        else:
+            sentence = f"{chosen_by} turns {rule} off"
+            if direction == "outbound" and all(
+                _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in off
+            ):
+                sentence += (
+                    " for text the agent writes, so that code and notes quoting such lines do "
+                    f"not raise false alarms. {'It' if one else 'They'} {are} still used on text "
+                    "the agent reads"
+                )
+        sentences.append(sentence + ".")
+    if unsure:
+        chosen_by = _chosen_by(resolved, "rules.confidence_floor")
+        ignores = "These settings ignore" if chosen_by is None else f"{chosen_by} ignores"
+        which = _listed(unsure) if off else "this one" if len(unsure) == 1 else "these"
+        was = "was" if len(unsure) == 1 else "were"
+        sentences.append(
+            f"{ignores} a match less certain than {rules.confidence_floor:g} out of 1, "
+            f"and {which} {was} less certain."
+        )
     return {
-        "rules": [{"rule": name, "sentence": looks_for(name, seen[name])} for name in names],
-        "sentence": sentence + ".",
+        "rules": [
+            {"rule": name, "sentence": looks_for(name, f"The rule {name} recognised this")}
+            for name in (*off, *unsure)
+        ],
+        "sentence": " ".join(sentences),
     }
+
+
+def _listed(names: list[str]) -> str:
+    return ", ".join(name.rsplit(".", 1)[-1] for name in names)
+
+
+def _chosen_by(resolved: Any, path: str) -> str | None:
+    """The job or strictness that set ``path``, or None when a person did."""
+    settings = resolved.settings
+    source = resolved.origin.get(path)
+    if source == "role" and settings.role in ROLES:
+        return f"The {ROLES[settings.role].label} job"
+    if source == "level" and settings.level in LEVELS:
+        return f"The {LEVELS[settings.level].label} strictness"
+    return None
 
 
 def _hidden_text(
@@ -941,10 +981,16 @@ def _errored(result: PipelineResult | None) -> bool:
     return result is not None and any(error != "CancelledError" for error in result.errors)
 
 
+def _failed(result: PipelineResult | None) -> tuple[ScanResult, ...]:
+    """The checks that took part and gave no answer: each hit its own limit or an error."""
+    return () if result is None else tuple(item for item in result.scanner_results if item.error)
+
+
 def _scanner_rows(
     statuses: tuple[ScannerStatus, ...],
     timed_out: bool,
     result: PipelineResult | None,
+    limit: float,
 ) -> list[dict[str, Any]]:
     """Which checks took part in this run.
 
@@ -956,6 +1002,7 @@ def _scanner_rows(
         if result is not None and not timed_out
         else set()
     )
+    failed = {item.scanner_name: item.error for item in _failed(result)}
     basic_ran = "minimal" in completed
     errored = _errored(result)
     no_scan = "This run has no completed result for this check."
@@ -975,6 +1022,13 @@ def _scanner_rows(
         reason = _PLAIN_REASON.get(status.state, status.reason)
         if status.state == "active" and timed_out:
             reason = _TIME_LIMIT
+        elif status.state == "active" and status.id in failed:
+            slow = str(failed[status.id]).startswith(_TIMEOUT_ERROR_PREFIX)
+            reason = (
+                f"Did not finish in the {_seconds(limit)} these settings allow a check."
+                if slow
+                else "This check reported an error and did not finish."
+            )
         elif status.state == "active" and not participated:
             reason = no_scan
         row: dict[str, Any] = {

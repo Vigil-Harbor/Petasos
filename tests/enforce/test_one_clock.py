@@ -143,3 +143,17 @@ def test_a_scanner_that_timed_out_is_tried_again_on_the_enforcers_clock(
         assert scanner.calls > tried
     finally:
         enforcer.close()
+
+
+def test_a_helper_launch_budget_refills_on_the_enforcers_clock(
+    enforcer: Enforcer, clock: ManualClock
+) -> None:
+    launch = ToolCall("delegate_task", {"goal": "list the files"}, session="s")
+    window = PetasosConfig().tools.fanout.window_seconds
+    allowed = 0
+    while not isinstance(enforcer.tool_call(launch), Block):
+        allowed += 1
+        assert allowed < 1_000
+    assert allowed > 0
+    clock.advance(window + 1)
+    assert not isinstance(enforcer.tool_call(launch), Block)
