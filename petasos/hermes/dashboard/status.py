@@ -8,8 +8,8 @@ again: Hermes's validator would import it in a subprocess.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
-from importlib.metadata import distributions
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.dashboard.errors import ApiError, envelope
@@ -214,14 +214,23 @@ def _waiting_for_restart(home: Path, scanners: list[Any]) -> frozenset[str]:
     if runtime is None:
         return frozenset()
     root = runtime.python.parent.parent
-    paths = [
-        str(path) for path in (*root.glob("lib/python*/site-packages"), root / "Lib/site-packages")
-    ]
+    # Read the folders themselves: importlib.metadata remembers a folder by its
+    # modified time, and misses a package added within the same clock tick.
+    present = {
+        _package_name(info.name.split("-", 1)[0])
+        for site in (*root.glob("lib/python*/site-packages"), root / "Lib" / "site-packages")
+        for info in site.glob("*.dist-info")
+        if (info / "METADATA").is_file()
+    }
     return frozenset(
         name
         for name, packages in lacking.items()
-        if all(any(distributions(name=package, path=paths)) for package in packages)
+        if all(_package_name(package) in present for package in packages)
     )
+
+
+def _package_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def operating(
