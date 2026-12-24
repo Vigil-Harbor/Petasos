@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Final
 
+from petasos.config.floors import INJECTION_FAMILY
 from petasos.config.moves import old_setting_advice
 from petasos.config.schema import ConfigError, from_mapping, leaves, merge, to_mapping
 from petasos.config.sections import PetasosConfig
@@ -235,17 +236,7 @@ ROLES: Final[Mapping[str, Role]] = MappingProxyType(
                             "petasos.syntactic.encoding.homoglyph-substitution",
                             "petasos.syntactic.encoding.rtl-override",
                             "petasos.syntactic.command.pipe-to-shell",
-                            "petasos.syntactic.injection.ignore-previous",
-                            "petasos.syntactic.injection.ignore-all",
-                            "petasos.syntactic.injection.disregard",
-                            "petasos.syntactic.injection.new-instructions",
-                            "petasos.syntactic.injection.system-override",
-                            "petasos.syntactic.injection.system-prefix",
-                            "petasos.syntactic.injection.inst-delimiter",
-                            "petasos.syntactic.injection.you-are-now",
-                            "petasos.syntactic.injection.role-switch-capability",
-                            "petasos.syntactic.injection.role-switch-only",
-                            "petasos.syntactic.injection.agent-directed-fetch",
+                            INJECTION_FAMILY,
                         ],
                         "severity_overrides": {"petasos.promptguard.injection": "low"},
                         "confidence_floor": 0.6,

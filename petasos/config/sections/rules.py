@@ -34,7 +34,8 @@ class RulesConfig:
     """Validate rule controls without weakening structural or self-change floors.
 
     A structural or self-modification rule cannot be suppressed. An injection
-    rule can be suppressed only when the floor is limited to inbound text.
+    rule, or the whole family by its prefix and ``*``, can be suppressed only
+    when the floor is limited to inbound text.
     A structural rule cannot be retargeted. A self-modification rule cannot
     be set below the severity the guard gives it."""
 
@@ -42,9 +43,13 @@ class RulesConfig:
         default=(),
         label="Rules turned off",
         help=(
-            "Rules that are ignored completely: they do not block, are not recorded, "
-            "and do not raise the risk score. One rule id per line. Rules that check "
-            "the shape of the input, or changes to Petasos itself, cannot be turned off."
+            "Rules that do not block, are not recorded, and do not raise the risk "
+            "score. One rule id per line. A hidden-instruction rule turned off here is "
+            "still noted in Activity, and to the agent where its result allows, when it "
+            "matches text the agent sends out; petasos.syntactic.injection.* names all of "
+            "them. Rules that "
+            "check the shape of the input, or changes to Petasos itself, cannot be "
+            "turned off."
         ),
     )
     severity_overrides: Mapping[str, str] = setting(
@@ -52,7 +57,8 @@ class RulesConfig:
         label="Rules with a different severity",
         help=(
             "Make a rule count as more or less serious. Low and info findings are "
-            "reported without blocking."
+            "reported without blocking. For a hidden-instruction rule they also leave "
+            "the risk score as it is, unless the same text holds a serious finding."
         ),
         entry_labels=("Rule id", "Severity"),
     )
