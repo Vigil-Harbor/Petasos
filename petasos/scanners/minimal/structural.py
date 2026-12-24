@@ -26,6 +26,13 @@ _CONTROL_RUN = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]+")
 _ACTING = re.compile(r"[\x00\x08\x0e\x1b]")
 # Any control byte inside a word or an encoded run splits it.
 _JOINED = re.compile(r"[\w+/=]")
+# Ordinary in what a command prints: a NUL between names, a colour, "erase to the end
+# of the line", and one of these cut off by the end of the text. Code 8 hides the text
+# after it, and an 8 after 38 or 48 is a colour.
+_COLOUR = r"(?:[345]8[;:](?:5[;:]\d{1,3}|2(?:[;:]\d{0,3}){3,5})|(?!0*8(?!\d))\d{0,3})"
+_PRINTED = re.compile(
+    rf"(?:\x00|\x1b(?:\[(?:{_COLOUR}(?:[;:]{_COLOUR}){{0,15}}m|0?K)|(?:\[[\d;:]{{0,40}})?\Z))+"
+)
 # How much is read again on each side of a stray byte, and in all. A text up to the
 # second size is read again whole. A longer one with bytes all over it is reported unread.
 _AROUND = 4_096
@@ -34,7 +41,7 @@ _MOST_REREAD = 131_072
 _JSON_BETWEEN = frozenset(" \t\r\n,:0123456789+-.eEtrufalsn")
 
 
-def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFinding]) -> None:
+def _check_size(self: MinimalScanner, text: str, findings: list[ScanFinding]) -> None:
     payload_size = len(text.encode("utf-8", errors="surrogatepass"))
     if payload_size > self._max_payload_bytes:
         findings.append(
@@ -50,6 +57,8 @@ def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFindin
             )
         )
 
+
+def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFinding]) -> None:
     max_depth = self._check_json_depth(text)
     if max_depth > self._max_json_depth:
         findings.append(
@@ -62,6 +71,23 @@ def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFindin
                 scanner_name=self.name,
             )
         )
+
+
+def _as_printed(text: str) -> tuple[str, str]:
+    """``text`` without colours and NULs, and with a space for each that joins two words.
+
+    The two differ only in the second case: "ig<NUL>nore" is a word in the first and
+    "ignore<NUL>previous" is two in the second.
+    """
+
+    def space(marks: re.Match[str]) -> str:
+        before, after = (
+            text[max(0, marks.start() - 1) : marks.start()],
+            text[marks.end() : marks.end() + 1],
+        )
+        return " " if _JOINED.match(before) and _JOINED.match(after) else ""
+
+    return _PRINTED.sub("", text), _PRINTED.sub(space, text)
 
 
 def _acting_byte(text: str) -> int | None:
@@ -78,22 +104,19 @@ def _acting_byte(text: str) -> int | None:
     return None
 
 
+def _identity(finding: ScanFinding, normalized: NormalizedText) -> tuple[str, str | None]:
+    """The rule and what it matched, without control bytes and spaces."""
+    if finding.position is None:
+        return finding.rule_id, None
+    matched = normalized.normalized[finding.position.start : finding.position.end]
+    return finding.rule_id, re.sub(r"\s+", "", _BINARY_PATTERN.sub("", matched))
+
+
 def _matches(
     self: MinimalScanner, text: str, direction: Direction
 ) -> Counter[tuple[str, str | None]]:
-    """Each match in ``text``: its rule and what it matched, without control bytes."""
     findings, normalized = self._scan_rules(text, direction)
-    read = normalized.normalized
-    return Counter(
-        (
-            f.rule_id,
-            None
-            if f.position is None
-            else _BINARY_PATTERN.sub("", read[f.position.start : f.position.end]),
-        )
-        for f in findings
-        if f.finding_type != "encoding"
-    )
+    return Counter(_identity(f, normalized) for f in findings if f.finding_type != "encoding")
 
 
 def _hides_a_match(self: MinimalScanner, text: str, direction: Direction) -> bool:
@@ -129,7 +152,8 @@ def _check_control_bytes(
 ) -> None:
     """Report control bytes that act on the text or hide something in it.
 
-    A stray one between words, as old mail systems leave behind, is quiet. See
+    A stray one between words, as old mail systems leave behind, is quiet in a text
+    that comes in. What a tool is given has no reason to hold any. See
     docs/architecture/rationale.md, "Control bytes".
     """
     first = _BINARY_PATTERN.search(text)
@@ -138,7 +162,8 @@ def _check_control_bytes(
     # A letter's neighbour may be an invisible character, which normalizing removes.
     at = _acting_byte(text)
     if (
-        at is None
+        direction == "inbound"
+        and at is None
         and _acting_byte(normalized.normalized) is None
         and not _hides_a_match(self, text, direction)
     ):
