@@ -32,6 +32,7 @@ from typing import Any
 if __name__ == "__main__" and __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tests.hermes_host import homes
 from tests.hermes_host.client import sandbox_env
 from tests.hermes_host.dashboard_server import start, stop
 from tests.hermes_host.demo_home import build_wheel, prepare, prepare_trial
@@ -181,6 +182,20 @@ def write_index(out: Path, shots: list[str]) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Capture, then remove the homes this used. A failed capture keeps them."""
+    code = 1
+    try:
+        code = _capture(argv)
+    finally:
+        if code:
+            homes.failed.add("")
+        homes.settle()
+        for note in homes.notes:
+            print(note, file=sys.stderr)
+    return code
+
+
+def _capture(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sandbox", required=True, type=Path)
     parser.add_argument("--out", type=Path, default=ROOT / ".ux-reference/rounds/round-04")

@@ -67,6 +67,65 @@ def check_first(request: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
+def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
+    """Compare a finished trial with live settings that answer "starting" many times first.
+
+    The replies are the API's own shape. Standing them in makes the wait long in
+    replies and short in time.
+    """
+    base = str(request["url"])
+    prefix = str(request.get("theme", THEMES[0][0]))
+    out = Path(str(request["out"])) if request.get("out") else None
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+    report: dict[str, Any] = {"shots": [], "starting": 0}
+    replies = int(request.get("replies", 40))
+
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
+        watch = Watch(page)
+        _theme(page, base, dict(THEMES)[prefix])
+        _open(page, base, "tryit")
+        page.locator("#petasos-try-result .petasos-decision").wait_for(timeout=30000)
+        page.locator("#petasos-try-example").click()
+        page.get_by_role("option", name="Ordinary file write").click()
+        page.get_by_role("radio", name="Trial settings", exact=True).click()
+        page.locator("#petasos-try-level").wait_for(timeout=10000)
+        page.locator("#petasos-trial").get_by_role(
+            "button", name="Technical detail", exact=True
+        ).click()
+        page.locator("#petasos-try-overrides").fill(
+            '{"scanners": {"presidio": {"enabled": "off"}}, "tools": {"enabled": false}}'
+        )
+
+        def reply(route: Any) -> None:
+            if "settings" in (route.request.post_data_json or {}) or report["starting"] >= replies:
+                route.continue_()
+                return
+            report["starting"] += 1
+            words = {"code": "starting", "label": "Still starting", "sentence": ""}
+            route.fulfill(json={"outcome": words, "findings": []})
+
+        page.route("**/petasos/playground", reply)
+        page.get_by_role("button", name=_named("Check with trial settings"), exact=True).click()
+        result = page.locator("#petasos-try-result")
+        result.get_by_text("Loading for").wait_for(timeout=20000)
+        report["half"] = result.inner_text()
+        if out is not None:
+            page.mouse.move(2, HEIGHT - 2)
+            _shot(page, out, f"{prefix}-tryit-half", report["shots"])
+        page.locator("[data-petasos-run=live]").wait_for(timeout=60000)
+        report["result"] = result.inner_text()
+        if out is not None:
+            _settle(page)
+            _shot(page, out, f"{prefix}-tryit-both", report["shots"])
+        report["errors"] = watch.errors
+        report["failed"] = watch.failed
+        browser.close()
+    return report
+
+
 def first_look(request: dict[str, Any]) -> dict[str, Any]:
     """The default example as the page opens, then the file example, as a first-timer clicks."""
     base = str(request["url"])
@@ -113,6 +172,16 @@ def not_served(request: dict[str, Any]) -> dict[str, Any]:
         browser = play.chromium.launch(headless=True)
         page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
         _theme(page, base, dict(THEMES)[prefix])
+        cause = "**/api/dashboard/plugins/hub*"
+        status = request.get("listed")
+        if status is not None:
+            row = {"name": "petasos", "runtime_status": status}
+            page.route(
+                cause, lambda route: route.fulfill(json={"plugins": [row] if status else []})
+            )
+            page.reload(wait_until="domcontentloaded")
+        page.locator(".petasos").get_by_text("Treat protection as off").wait_for(timeout=30000)
+        page.get_by_text("Asking Hermes").wait_for(state="detached", timeout=15000)
         report["text"] = page.locator(".petasos").inner_text()
         if out is not None:
             _settle(page)

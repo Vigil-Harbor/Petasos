@@ -7,13 +7,27 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
+from petasos.config import resolve
+from petasos.config.secrets import Secrets
+from petasos.enforce import (
+    Allow,
+    Block,
+    Enforcer,
+    HostInfo,
+    ManualClock,
+    SettingsSnapshot,
+    ToolCall,
+)
+from petasos.enforce.decisions import Approve
 from petasos.hermes.dashboard import playground
 from petasos.model import Position, ScanFinding, ScanResult, Severity
 from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.registry import ScannerSpec
 
 if TYPE_CHECKING:
-    import pytest
+    from pathlib import Path
 
     from petasos.model import Direction
 
@@ -91,6 +105,8 @@ class _Load:
                 except RuntimeError as error:
                     return ScanResult(self.name, (), 0.0, error=str(error))
                 at = text.find(_ADDRESS)
+                if at < 0:
+                    return ScanResult(self.name, (), 0.0)
                 found = (
                     ScanFinding(
                         rule_id="petasos.presidio.email_address",
@@ -102,7 +118,7 @@ class _Load:
                         position=Position(at, at + len(_ADDRESS)),
                     ),
                 )
-                return ScanResult(self.name, found if at >= 0 else (), 0.0)
+                return ScanResult(self.name, found, 0.0)
 
         return Detector()
 
@@ -179,3 +195,81 @@ async def test_live_and_trial_settings_each_keep_their_scanner() -> None:
     for threshold in (0.7, 0.8, 0.9):
         await load.check(candidate=trial(threshold))
     assert len(load.trials._loaded) == playground._KEEP_EACH
+
+
+_WRITE = {"path": "notes.txt", "content": "hello"}
+
+
+def _document(fail_mode: str, posture: str, timeout: float) -> dict[str, Any]:
+    return {
+        "overrides": {
+            "fail_mode": fail_mode,
+            "tools": {"dangerous_posture": posture},
+            "scanners": {"timeout_seconds": timeout},
+        }
+    }
+
+
+@pytest.mark.parametrize("fail_mode", ["open", "degraded", "closed"])
+@pytest.mark.parametrize("posture", ["block", "approve"])
+@pytest.mark.parametrize("tool", ["write_file", "read_file"])
+async def test_a_load_longer_than_the_time_limit_says_what_the_first_live_call_gets(
+    tmp_path: Path, fail_mode: str, posture: str, tool: str
+) -> None:
+    """The trial loads before its timer starts and a live call does not, so hold it to one."""
+    document = _document(fail_mode, posture, 0.2)
+    snapshot = SettingsSnapshot(
+        armed=True,
+        config=resolve(document).config,
+        secrets=Secrets(),
+        token=1,
+        error=None,
+    )
+    enforcer = Enforcer(
+        lambda: snapshot,
+        host=HostInfo(subagent_hooks=False, approve_directive=True),
+        clock=ManualClock(monotonic=1_000.0),
+        spool_path=str(tmp_path / "events.jsonl"),
+        registry=(_spec(_Load(seconds=1.0).build),),
+    )
+
+    def first_call() -> object:
+        enforcer.start()
+        enforcer.settle(20)
+        try:
+            return enforcer.tool_call(ToolCall(tool=tool, args=_WRITE, session="s"))
+        finally:
+            enforcer.close()
+
+    live = await asyncio.to_thread(first_call)
+    slow = _Load(seconds=1.0)
+    body = await playground.try_input(
+        document, tool=tool, arguments=_WRITE, registry=(_spec(slow.build),), trials=slow.trials
+    )
+    assert body["outcome"]["label"] == "Allowed"
+    said = {Allow: None, Block: "Blocked", Approve: "Asks a person"}[type(live)]
+    if said is None:
+        assert body["cold_start"] is None
+        return
+    assert body["cold_start"]["expected"] is True
+    assert f"the answer is: {said}." in body["cold_start"]["sentence"]
+    assert "allow a check 0.2 seconds" in body["cold_start"]["sentence"]
+
+
+async def test_a_load_inside_the_time_limit_is_told_as_a_possibility() -> None:
+    quick = _Load()
+    body = await playground.try_input(
+        _document("closed", "block", 10.0),
+        tool="write_file",
+        arguments=_WRITE,
+        registry=(_spec(quick.build),),
+        trials=quick.trials,
+    )
+    assert body["outcome"]["label"] == "Allowed"
+    assert body["cold_start"]["expected"] is False
+    assert "If that takes longer than the 10 seconds" in body["cold_start"]["sentence"]
+
+
+async def test_nothing_is_said_of_loading_when_no_check_loads() -> None:
+    body = await playground.try_input({}, tool="write_file", arguments=_WRITE, registry=())
+    assert body["cold_start"] is None
