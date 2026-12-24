@@ -759,7 +759,10 @@ live pipeline. A non-clean scan stays on the fallback.
 No host-facing method raises. `tool_call` turns an internal failure into
 `Allow` or `Block` under `fail_mode`, with an event and a log line. Under
 `open` a failure after the scan made a blocking finding still blocks on that
-finding (PET-299). A block always has a message. `tool_result` returns `None` when the text is unchanged
+finding (PET-299). A block always has a message. The event for a call that
+`open` let through this way is `passed_unchecked`. Settings that are read but
+not applied are a `settings_rejected` event, once per distinct failure, beside
+the rate-limited `PETASOS_RELOAD_FAILED` line. `tool_result` returns `None` when the text is unchanged
 or the scan fails, which is the host's signal to keep the original string. A
 value that is not text is not scanned.
 
@@ -1780,7 +1783,9 @@ does). They differ only for `admin` and `research`. After B4a every
 `plugin:` arrangement, and every arrangement of the other profiles, must
 replay with no change to the record; the `admin` and `research`
 guard-with-profile entries become equal to their `plugin:` twins and are
-re-recorded in the same commit.
+re-recorded in the same commit. (That re-record has since been undone: the
+original record is back, and these entries are the rows of
+`tests/parity/differences.json`.)
 
 **B4c is done.** The flat config, the bridge, `session/profiles/`, and the old
 bootstrap are gone. `PetasosConfig` is the tree. The parity adapter builds each
