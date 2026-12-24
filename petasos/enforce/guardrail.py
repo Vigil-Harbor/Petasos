@@ -26,7 +26,7 @@ from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
-from petasos.guard.bounds import UNREAD_KIND
+from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.enforce.core import Core
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 
 logger = logging.getLogger("petasos.enforce")
@@ -489,20 +490,37 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         )
 
 
+def how_late(began: threading.Event) -> TimedOut:
+    """Why a check ended without an answer. See ``AsyncBridge.run`` for ``began``."""
+    return "out_of_time" if began.is_set() else "busy"
+
+
 def hit_for(
-    core: Core, call: ToolCall, session_id: str, also: list[GuardrailHit]
-) -> GuardrailHit | CheckFailure | None:
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    also: list[GuardrailHit],
+    *,
+    until: float,
+) -> GuardrailHit | CheckFailure | TimedOut | None:
     """Recognise a change when the guard did not run. Never raises.
 
-    The first change of each other kind is added to ``also``.
+    The first change of each other kind is added to ``also``. The whole check ends at
+    ``until``, a time on ``time.monotonic``, the host's list of what it protects
+    included. It runs on a loop where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
-    try:
+    began = threading.Event()
+
+    async def read() -> GuardrailHit | None:
+        start_step()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
+        start_step()
         protected = core.host.protected_paths()
+        start_step()
         return recognize(
             call.tool if isinstance(call.tool, str) else "",
             call.args,
@@ -510,6 +528,11 @@ def hit_for(
             surface=surface,
             also=also,
         )
+
+    try:
+        return core.runtime.run_reading(read, until, began)
+    except TimeoutError:
+        return how_late(began)
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)
