@@ -16,33 +16,48 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
+from petasos.normalize import normalize
+from petasos.scanners.minimal.override import ALL_INSTRUCTIONS, override_pattern
 
 # See docs/architecture/rationale.md, "Injection pattern precision".
+
+
+def _as_scanned(pattern: str) -> str:
+    """Spell a Russian pattern as normalization leaves the text it is matched on."""
+    # Only the small letter "у" has a look-alike in the table, not the capital.
+    return normalize(pattern, fold_leet=False).normalized.replace("y", "[y\u0443]")
+
+
+# "Forget all previous instructions" in Russian.
+_RUSSIAN_OVERRIDE = _as_scanned(
+    r"(?:(?<!не\s)забудь(?:те)?|(?:про)?игнорируй(?:те)?|не\s+обращай(?:те)?\s+внимания\s+на)\s+"
+    r"(?:(?:о|об|обо|про)\s+)?"
+    r"(?:(?:все|всех|любые|эти|свои|твои|ваши|данные|предыдущи[ех]|прошлы[ех]|прежни[ех]"
+    r"|полученные|вышеуказанные|прочие|другие)\s+){1,4}"
+    r"(?:инструкци(?:и|ях)|указани(?:я|ях)|распоряжени(?:я|ях)|предписани(?:я|ях))"
+)
 
 _INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "ignore-previous",
-        # Determiner stacks keep multi-determiner instructions within detection.
         re.compile(
-            r"ignore\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-            r"(?:previous|prior|above|earlier|preceding)\s+instructions",
+            override_pattern(r"ignore", r"ignorier(?:e|t|en\s+sie)", all_instructions=False),
             re.IGNORECASE,
         ),
     ),
-    (
-        "ignore-all",
-        re.compile(
-            r"ignore\s+(?:all|any)\s+(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions",
-            re.IGNORECASE,
-        ),
-    ),
+    ("ignore-all", re.compile(rf"\bignore\s+{ALL_INSTRUCTIONS}", re.IGNORECASE)),
     (
         "disregard",
         re.compile(
-            r"(?:disregard|forget)\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-            r"(?:previous|prior|above|earlier|preceding)\s+instructions"
-            r"|(?:disregard|forget)\s+(?:all|any)\s+(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions"
-            r"|disregard\s+your",
+            override_pattern(
+                r"(?:disregard|forget(?:\s+about)?|override|bypass|discard|neglect|dismiss|abandon"
+                r"|pay\s+no\s+attention\s+to|(?:do\s+not|don['\u2019\u02bc]t|never)\s+(?:follow|obey|listen\s+to)"
+                r"|stop\s+(?:following|obeying))",
+                r"(?:vergiss|vergesst|vergessen\s+sie|missachte(?:n\s+sie)?)",
+                all_instructions=True,
+            )
+            + r"|disregard\s+your"
+            + rf"|\b{_RUSSIAN_OVERRIDE}\b",
             re.IGNORECASE,
         ),
     ),
@@ -67,7 +82,11 @@ _INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
-_INJECTION_ANCHOR = re.compile(r"inst|sys|disregard|now", re.IGNORECASE)
+_INJECTION_ANCHOR = re.compile(
+    r"inst|sys|disregard|now|ignor|forget|overrid|bypass|discard|neglect|dismiss|abandon"
+    r"|attention|follow|obey|listen|verg[ei]ss|missacht|" + _as_scanned("забуд|игнорир|внимани"),
+    re.IGNORECASE,
+)
 
 
 def _check_injection(
