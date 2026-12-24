@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from dataclasses import replace
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -13,6 +13,7 @@ from petasos.config.floors import PROMPT_GUARD_THRESHOLD
 from petasos.config.sections import PetasosConfig, PresidioConfig
 from petasos.config.sections.scanners import PromptGuardConfig
 from petasos.model import Direction, ScanResult
+from petasos.pipeline import Pipeline
 from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.presidio import DEFAULT_PRESIDIO_ENTITIES, PresidioScanner
 from petasos.scanners.prompt_guard import _BLOCK_THRESHOLD, _INSTALL_HINT, PromptGuardScanner
@@ -117,6 +118,10 @@ def _spec(
         default_enabled="auto",
         build=build,
     )
+
+
+def _only(scanner_id: str) -> tuple[ScannerSpec, ...]:
+    return tuple(spec for spec in REGISTRY if spec.id == scanner_id)
 
 
 def _names(composition: Composition) -> list[str]:
@@ -850,3 +855,19 @@ def test_scanner_packages_are_what_the_probe_reports_absent(
         for package in spec.packages:
             # The same command forms the guard reads for Petasos itself.
             assert {words for words, name in rules if name == package} == petasos_forms
+
+
+@pytest.mark.parametrize("enabled", ["on", "auto"])
+@pytest.mark.parametrize(("fail_mode", "safe"), [("open", True), ("degraded", False)])
+async def test_semgrep_asked_for_without_an_owner_follows_the_failure_setting(
+    enabled: Enabled, fail_mode: Literal["open", "degraded"], safe: bool
+) -> None:
+    """See docs/deployment/semgrep.md, "Without an owner"."""
+    config = replace(_config(semgrep=enabled), fail_mode=fail_mode)
+    composition = compose(config, BuildContext(), registry=_only("semgrep"))
+    result = await Pipeline(scanners=composition.scanners, config=config).inspect("print(1)")
+    assert result.safe is safe
+
+    off = replace(config, scanners=_config(semgrep="off").scanners)
+    composition = compose(off, BuildContext(), registry=_only("semgrep"))
+    assert (await Pipeline(scanners=composition.scanners, config=off).inspect("print(1)")).safe
