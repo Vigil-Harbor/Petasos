@@ -78,6 +78,7 @@ def change_pin(
                 registered_available=registered_available,
                 home=home,
                 expected=expected,
+                pinned=not remove,
             ), 0
     except (OSError, ValueError, RuntimeError) as exc:
         return f"Nothing was written. {exc}\n", 2
@@ -117,6 +118,7 @@ def write_document(
     registered_available: bool = True,
     home: Path | None = None,
     expected: bytes | None | Literal[False] = False,
+    pinned: bool = True,
 ) -> str:
     """Atomically replace a writable file, or stage the complete document privately."""
     body = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
@@ -143,11 +145,13 @@ def write_document(
             os.replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
-        return (
-            f"Wrote {target}.\n"
+        effect = (
             "This account can write the managed directory, so this pin does not protect "
-            f"settings from this account.\nRun {doctor} to check what is in force.\n"
+            "settings from this account."
+            if pinned
+            else "The pin is removed."
         )
+        return f"Wrote {target}.\n{effect}\nRun {doctor} to check what is in force.\n"
     staging = Path(tempfile.mkdtemp(prefix="petasos-pin-"))
     source = staging / "config.yaml"
     source.write_text(body, encoding="utf-8")
