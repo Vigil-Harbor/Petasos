@@ -204,6 +204,23 @@ def _unattended_modes() -> list[object]:
     return modes
 
 
+def _loop_tick() -> bool:
+    """True when a ``/loop`` in a gateway chat started the current turn.
+
+    To Hermes that is an ordinary turn of the chat, whoever is there. Its helper
+    names the tick a turn runs as, but not one whose prompt is a slash command:
+    that carries the same mark with nothing in it. Hermes 0.23 has no helper.
+    """
+    loops = load_module("gateway.run_loop_acceptance")
+    tick_id = getattr(loops, "loop_tick_id", None)
+    turn = getattr(load_module("gateway.session_context"), "_SESSION_TURN_EVENT", None)
+    if not callable(tick_id) or turn is None:
+        return False
+    event = turn.get()
+    marks = getattr(event, "metadata", None) or {}
+    return tick_id(event) is not None or getattr(loops, "LOOP_TICK_METADATA", None) in marks
+
+
 def approval_grant() -> ApprovalGrant:
     """Why an approve would be granted with nobody attached.
 
@@ -219,7 +236,7 @@ def approval_grant() -> ApprovalGrant:
             mode_off=_approval_mode() == "off",
             yolo=_yolo(),
             context="approve" in modes,
-            nobody=bool(modes),
+            nobody=bool(modes) or _loop_tick(),
         )
     except Exception:
         return ApprovalGrant(yolo=True)

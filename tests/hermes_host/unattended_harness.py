@@ -12,6 +12,7 @@ import contextvars
 import json
 import os
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -37,6 +38,8 @@ _TURNS = {
     "chat_yes": ("unattended_mode", "deny", {}),
     "yes_cron": ("cron_mode", "deny", {"HERMES_CRON_SESSION": "1"}),
     "yes_own_turn": ("unattended_mode", "deny", {}),
+    "yes_loop": ("unattended_mode", "deny", {}),
+    "yes_slash_loop": ("unattended_mode", "deny", {}),
 }
 
 
@@ -49,6 +52,18 @@ def _spool() -> list[dict[str, Any]]:
     return [json.loads(line) for line in lines]
 
 
+def _loop_event(name: str) -> Any:
+    """The event of a ``/loop`` tick, as the gateway's own code marks it."""
+    event = _import("gateway.platforms.base").MessageEvent(text="go on", internal=True)
+    if name == "yes_slash_loop":
+        event.metadata = {"loop_tick_id": ""}
+    else:
+        runner = SimpleNamespace(_session_key_for_source=lambda _source: "chat")
+        automation = _import("gateway.session_automation")
+        event.message_id = automation.route_wake_identity(runner, None, "loop-tick", "claim")
+    return event
+
+
 def _turn(name: str, marks: dict[str, str]) -> dict[str, Any]:
     session = _import("gateway.session_context")
     for key, value in marks.items():
@@ -57,6 +72,8 @@ def _turn(name: str, marks: dict[str, str]) -> dict[str, Any]:
         # What a turn has when Hermes starts it because a background process ended.
         starter = SimpleNamespace(turn_origin=lambda: "process_notification")
         session._SESSION_TURN_EVENT.set(starter)
+    if name.endswith("loop"):
+        session._SESSION_TURN_EVENT.set(_loop_event(name))
     seen = {}
     talk = "chat_yes" if name.startswith("yes") else name
     for label, command in _CALLS.items():
@@ -108,11 +125,12 @@ def run() -> dict[str, Any]:
         _NOW[:] = [name]
         turns[name] = contextvars.copy_context().run(_turn, name, marks)
     context = _import("tools.approval_context")
-    return {
-        "turns": turns,
-        # Hermes 0.23 does not mark a turn it started itself, and waits for an answer.
-        "knows_own_turns": hasattr(context, "_is_unattended_turn_approval_context"),
+    marked = {
+        "own_turn": hasattr(context, "_is_unattended_turn_approval_context"),
+        "loop": find_spec("gateway.run_loop_acceptance") is not None,
     }
+    # Hermes 0.23 marks neither kind of turn, and waits for an answer in the chat.
+    return {"turns": turns, "unmarked": [kind for kind, known in marked.items() if not known]}
 
 
 def main() -> None:

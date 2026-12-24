@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any
 
@@ -91,3 +92,34 @@ def test_a_failing_look_at_the_turn_counts_as_nobody_there(
     monkeypatch.setattr(host, "_approval", lambda: approval)
     monkeypatch.setattr(host, "_config", lambda: SimpleNamespace(load_config=lambda: {}))
     assert host.approval_grant().unattended
+
+
+@pytest.mark.parametrize(
+    ("claim", "marks", "loop"),
+    [("token", {}, True), (None, {"loop_tick_id": ""}, True), (None, {"other": ""}, False)],
+)
+def test_a_loop_tick_in_a_chat_has_nobody_there(
+    monkeypatch: pytest.MonkeyPatch, claim: str | None, marks: dict[str, str], loop: bool
+) -> None:
+    """Hermes says a person can answer in both kinds of turn."""
+    turn: ContextVar[Any] = ContextVar("turn", default=None)
+    modules = {
+        "tools.approval": SimpleNamespace(
+            _yolo_active=lambda: False,
+            _presence=lambda: (None, False, True, False),
+            _unattended_contexts=lambda: [],
+        ),
+        "gateway.session_context": SimpleNamespace(_SESSION_TURN_EVENT=turn),
+        "gateway.run_loop_acceptance": SimpleNamespace(
+            loop_tick_id=lambda event: event and event.claim, LOOP_TICK_METADATA="loop_tick_id"
+        ),
+    }
+    monkeypatch.setattr(host, "load_module", modules.get)
+    assert not host.approval_grant().nobody
+    turn.set(SimpleNamespace(claim=claim, metadata=marks))
+    grant = host.approval_grant()
+    assert (grant.nobody, grant.unattended) == (loop, False)
+
+    # A Hermes without the helper cannot say, so the turn stays an ordinary one.
+    del modules["gateway.run_loop_acceptance"]
+    assert not host.approval_grant().nobody
