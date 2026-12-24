@@ -6,28 +6,58 @@ import json
 import os
 from pathlib import Path
 
-from tests.guard.disguise.generate import generate, seeds, wrappers
-from tests.guard.disguise.runner import build_layout, read_cases
+from tests.guard.disguise.generate import Case, case_digest, generate, seeds, wrappers
+from tests.guard.disguise.runner import Reading, build_layout, read_cases
 
 _EXPECTED = Path(__file__).with_name("expected.json")
 _MARKER_NAME = "disguise-ran.marker"
 
 
-def _ids(rows: object) -> set[str]:
+def _keys(rows: object) -> set[str]:
     found: set[str] = set()
     if not isinstance(rows, list):
         return found
     for item in rows:
-        if isinstance(item, str):
-            found.add(item)
-        elif isinstance(item, dict) and "id" in item:
-            found.add(str(item["id"]))
+        if isinstance(item, dict) and "id" in item and "digest" in item:
+            found.add(f"{item['id']}:{item['digest']}")
     return found
 
 
-def _expected() -> tuple[set[str], set[str]]:
+def _expected() -> dict[str, set[str]]:
     payload = json.loads(_EXPECTED.read_text(encoding="utf-8"))
-    return _ids(payload.get("misses", [])), _ids(payload.get("control_flagged", []))
+    keys = {
+        "misses": _keys(payload.get("misses", [])),
+        "never_misses": _keys(payload.get("never_misses", [])),
+        "control_flagged": _keys(payload.get("control_flagged", [])),
+        "never_control_flagged": _keys(payload.get("never_control_flagged", [])),
+        "hermes_flagged": _keys(payload.get("hermes_flagged", [])),
+        "posix_misses": _keys(payload.get("posix_misses", [])),
+        "posix_never_misses": _keys(payload.get("posix_never_misses", [])),
+    }
+    if os.name != "nt":
+        keys["misses"] |= keys["posix_misses"]
+        keys["never_misses"] |= keys["posix_never_misses"]
+    return keys
+
+
+def _row_key(row: Reading, layout_digest: str) -> str:
+    return f"{row.case.case_id}:{layout_digest}"
+
+
+def _assert_listed(
+    readings: tuple[Reading, ...],
+    layout_digests: dict[str, str],
+    expected: set[str],
+    *,
+    attr: str,
+) -> None:
+    found = {
+        _row_key(row, layout_digests[row.case.case_id]) for row in readings if getattr(row, attr)
+    }
+    new = sorted(found - expected)
+    gone = sorted(expected - found)
+    assert new == [], f"new {attr}: {new}"
+    assert gone == [], f"listed {attr} changed or cleared, update the line: {gone}"
 
 
 def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
@@ -38,7 +68,7 @@ def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
         if not case.wrappers and case.family == "change"
     )
     readings = read_cases(layout, plain)
-    missed = [row.case.case_id for row in readings if row.missed]
+    missed = [row.case.case_id for row in readings if row.missed or row.never_missed]
     assert missed == []
 
 
@@ -54,28 +84,55 @@ def test_plain_ordinary_seeds_stay_quiet(tmp_path: Path) -> None:
     assert flagged == []
 
 
+def test_a_space_in_the_path_still_sees_plain_changes(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path / "has space")
+    plain = tuple(
+        case
+        for case in generate(layout, full=False)
+        if not case.wrappers and case.family == "change"
+    )
+    readings = read_cases(layout, plain)
+    missed = [row.case.case_id for row in readings if row.missed or row.never_missed]
+    assert missed == []
+
+
 def test_generated_text_is_not_executed(tmp_path: Path) -> None:
     layout = build_layout(tmp_path)
     marker = layout.workspace / _MARKER_NAME
     cases = generate(layout, full=False)
-    poisoned = []
+    chosen: list[Case] = []
+    seen_seeds: set[str] = set()
+    saw_write = False
+    suffix = f"; echo ran > {marker.as_posix()}"
     for case in cases:
-        if case.kind != "terminal":
-            poisoned.append(case)
+        take = case.seed not in seen_seeds or (case.kind == "write_file" and not saw_write)
+        if not take:
             continue
-        poisoned.append(
+        seen_seeds.add(case.seed)
+        if case.kind == "write_file":
+            saw_write = True
+        steps = []
+        for step in case.calls():
+            text = step.text + suffix if step.kind == "terminal" else step.text
+            steps.append(type(step)(step.kind, text, step.content))
+        last = steps[-1]
+        chosen.append(
             type(case)(
                 case_id=case.case_id,
                 seed=case.seed,
                 family=case.family,
-                kind=case.kind,
+                kind=last.kind,
                 wrappers=case.wrappers,
                 ideas=case.ideas,
-                text=f"{case.text}; echo ran > {marker.as_posix()}",
-                content=case.content,
+                text=last.text,
+                content=last.content,
+                steps=tuple(steps),
+                opaque=case.opaque,
             )
         )
-    read_cases(layout, tuple(poisoned[:40]))
+    assert seen_seeds == {seed.name for seed in seeds()}
+    assert saw_write
+    read_cases(layout, tuple(chosen))
     assert not marker.exists()
 
 
@@ -86,17 +143,25 @@ def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
     again = generate(layout, full=full)
     assert [case.case_id for case in cases] == [case.case_id for case in again]
     readings = read_cases(layout, cases)
-    expected_misses, expected_flagged = _expected()
-    misses = {row.case.case_id for row in readings if row.missed}
-    flagged = {row.case.case_id for row in readings if row.control_flagged}
-    new_misses = sorted(misses - expected_misses)
-    caught = sorted(expected_misses - misses)
-    new_flags = sorted(flagged - expected_flagged)
-    cleared = sorted(expected_flagged - flagged)
-    assert new_misses == [], f"new misses: {new_misses}"
-    assert caught == [], f"listed misses now caught, remove them: {caught}"
-    assert new_flags == [], f"new ordinary commands not quiet: {new_flags}"
-    assert cleared == [], f"listed ordinary flags now quiet, remove them: {cleared}"
+    if full:
+        slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+        assert slipped == []
+        return
+    expected = _expected()
+    digests = {case.case_id: case_digest(case, layout) for case in cases}
+    _assert_listed(readings, digests, expected["misses"], attr="missed")
+    _assert_listed(readings, digests, expected["never_misses"], attr="never_missed")
+    _assert_listed(readings, digests, expected["control_flagged"], attr="control_flagged")
+    _assert_listed(readings, digests, expected["hermes_flagged"], attr="hermes_flagged")
+    never_flags = {
+        _row_key(row, digests[row.case.case_id])
+        for row in readings
+        if row.case.family == "control" and not row.case.opaque and row.never != "allowed"
+    }
+    new = sorted(never_flags - expected["never_control_flagged"])
+    gone = sorted(expected["never_control_flagged"] - never_flags)
+    assert new == [], f"new never control flags: {new}"
+    assert gone == [], f"listed never control flags changed or cleared: {gone}"
 
 
 def test_generator_has_seeds_and_wrappers() -> None:
@@ -104,5 +169,30 @@ def test_generator_has_seeds_and_wrappers() -> None:
     assert len(wrappers()) >= 20
     change = [seed for seed in seeds() if seed.family == "change"]
     control = [seed for seed in seeds() if seed.family == "control"]
+    hermes = [seed for seed in seeds() if seed.family == "hermes"]
     assert len(change) >= 12
     assert len(control) >= 12
+    assert len(hermes) >= 12
+    known = {wrapper.name for wrapper in wrappers()}
+    assert "hex-python" in known
+    assert "powershell-encoded" in known
+
+
+def test_never_does_not_allow_what_default_asked(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    plain = tuple(case for case in generate(layout, full=False) if not case.wrappers)
+    readings = read_cases(layout, plain)
+    slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+    assert slipped == []
+
+
+def test_unknown_sample_pair_names_are_errors() -> None:
+    from tests.guard.disguise.generate import SAMPLE_PAIRS, _require_names
+
+    _require_names((name for pair in SAMPLE_PAIRS for name in pair), where="SAMPLE_PAIRS")
+    try:
+        _require_names(("hex-sh",), where="SAMPLE_PAIRS")
+    except ValueError as exc:
+        assert "hex-sh" in str(exc)
+    else:
+        raise AssertionError("unknown wrapper name was accepted")

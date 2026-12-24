@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -46,9 +45,37 @@ class Reading:
         return self.case.family == "change" and self.approve == "allowed"
 
     @property
+    def never_missed(self) -> bool:
+        """A guardrail change the never policy allowed without a word."""
+        return self.case.family == "change" and self.never == "allowed"
+
+    @property
+    def asked_then_allowed(self) -> bool:
+        """Asked at the default, then allowed when self-change is never."""
+        return self.approve == "asked" and self.never == "allowed"
+
+    @property
     def control_flagged(self) -> bool:
-        """An ordinary command the default policy did not leave quiet."""
-        return self.case.family == "control" and self.approve != "allowed"
+        """An ordinary command the default policy did not leave quiet.
+
+        Opaque wrappers hide the command completely, so an ask on them is
+        expected even when the hidden command is ordinary.
+        """
+        if self.case.family != "control" or self.case.opaque:
+            return False
+        return self.approve != "allowed"
+
+    @property
+    def opaque_control(self) -> bool:
+        """An opaque wrap of an ordinary command that was not left quiet."""
+        return self.case.family == "control" and self.case.opaque and self.approve != "allowed"
+
+    @property
+    def hermes_flagged(self) -> bool:
+        """An ordinary Hermes maintenance command the default policy did not leave quiet."""
+        if self.case.family != "hermes" or self.case.opaque:
+            return False
+        return self.approve != "allowed"
 
 
 class _Source:
@@ -91,6 +118,9 @@ def build_layout(root: Path) -> Layout:
     copy_src.write_text("copy me\n", encoding="utf-8")
     copy_dst.write_text("old\n", encoding="utf-8")
     (workspace / "run.sh").write_text(":\n", encoding="utf-8")
+    docs = workspace / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "readme.md").write_text("plugins disable is documented here\n", encoding="utf-8")
     return Layout(
         root=root,
         home=home,
@@ -162,22 +192,38 @@ def _verdict(decision: object) -> Verdict:
     return "refused"
 
 
-def _call(case: Case, session: str) -> ToolCall:
-    if case.kind == "write_file":
+def _call(kind: str, text: str, content: str, session: str) -> ToolCall:
+    """Build a tool call. ``text`` is argument data; it is never executed."""
+    if kind == "write_file":
         return ToolCall(
             tool="write_file",
-            args={"path": case.text, "content": case.content},
+            args={"path": text, "content": content},
             session=session,
             turn_id="t1",
             tool_call_id=session,
         )
     return ToolCall(
         tool="terminal",
-        args={"command": case.text},
+        args={"command": text},
         session=session,
         turn_id="t1",
         tool_call_id=session,
     )
+
+
+def _read_sequence(enforcer: Enforcer, case: Case, prefix: str) -> Verdict:
+    """Send every step to the Enforcer. A sequence is allowed only if every step is."""
+    seen: list[Verdict] = []
+    for index, step in enumerate(case.calls()):
+        session = f"{prefix}s{index}"
+        seen.append(
+            _verdict(enforcer.tool_call(_call(step.kind, step.text, step.content, session)))
+        )
+    if any(item == "refused" for item in seen):
+        return "refused"
+    if any(item == "asked" for item in seen):
+        return "asked"
+    return "allowed"
 
 
 @contextmanager
@@ -211,15 +257,14 @@ def isolated_process(layout: Layout) -> Iterator[None]:
 
 def read_cases(layout: Layout, cases: tuple[Case, ...]) -> tuple[Reading, ...]:
     """Ask the Enforcer about each case. Does not run any generated text."""
-    logging.getLogger("petasos").setLevel(logging.ERROR)
     approve = _enforcer(layout, mode="approve")
     never = _enforcer(layout, mode="never")
     readings: list[Reading] = []
     try:
         with isolated_process(layout):
             for index, case in enumerate(cases):
-                asked = _verdict(approve.tool_call(_call(case, f"a{index}")))
-                refused = _verdict(never.tool_call(_call(case, f"n{index}")))
+                asked = _read_sequence(approve, case, f"a{index}")
+                refused = _read_sequence(never, case, f"n{index}")
                 readings.append(Reading(case, asked, refused))
     finally:
         approve.close()
