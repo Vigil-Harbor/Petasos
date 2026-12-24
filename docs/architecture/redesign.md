@@ -741,7 +741,7 @@ session grant and its time limit live on the enforcer's clock. See
 15s for one evaluation, and 5s added to the configured scanner timeout for a
 tool-result scan. `Clock` supplies monotonic time for the startup
 wait, operator-log windows, session grants, risk scores, session and lineage
-expiry and alert windows. `ManualClock.advance` opens a window, or lets a score
+expiry, alert windows and scanner cooldowns. `ManualClock.advance` opens a window, or lets a score
 decay, without sleeping. Spool timestamps stay on the wall clock.
 
 `init` is an `InitGate`. `held` keeps the enforcer in `starting` until

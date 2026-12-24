@@ -111,7 +111,7 @@ class Pipeline:
         else:
             self._frequency_tracker = FrequencyTracker(self._config, secrets=self._secrets)
         self._audit_emitter = AuditEmitter(self._config, on_audit=on_audit)
-        # Alert windows and risk scores describe one conversation, so they share a clock.
+        # Alert windows, scanner cooldowns and risk scores share the tracker's clock.
         self._alert_manager = AlertManager(
             self._config, on_alert=on_alert, monotonic=self._frequency_tracker.monotonic
         )
@@ -302,7 +302,7 @@ class Pipeline:
         refusal = None
         with self._semgrep_lock:
             until = self._breaker_open_until.get(slot)
-            if until is not None and time.monotonic() < until:
+            if until is not None and self._frequency_tracker.monotonic() < until:
                 refusal = "ScannerCircuitOpen: semgrep.cooldown"
             elif until is not None:
                 self._breaker_open_until.pop(slot, None)
@@ -345,7 +345,8 @@ class Pipeline:
                 self._breaker_consecutive_timeouts[slot] = count
                 if count >= self._config.scanners.breaker_threshold:
                     self._breaker_open_until[slot] = (
-                        time.monotonic() + self._config.scanners.breaker_cooldown_seconds
+                        self._frequency_tracker.monotonic()
+                        + self._config.scanners.breaker_cooldown_seconds
                     )
             else:
                 self._breaker_consecutive_timeouts.pop(slot, None)
