@@ -8,6 +8,7 @@ allowed: a person is asked about it.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -24,9 +25,16 @@ _MAX_QUOTE_DEPTH = 32
 # The words after each program word or verb that starts a match in the
 # reading of quoted text (see ``_quoted_hit``).
 _WORD_BUDGET = 100_000
+# What reading a command from one more folder costs, for each of its words. It
+# looks at the disk again, so it costs more than reading a word does.
+_FOLDER_COST = 4
 # Characters of the paths worked out (each path written, with the working
 # directory it is read against). A path already worked out costs nothing.
 _PATH_BUDGET = 1_000_000
+# One recognition stops after this long, whatever its budgets have left. It is a
+# third of the enforcer's limit for a whole evaluation, so a slow machine ends in
+# a question here and not in a call that was never judged.
+_MOST_SECONDS = 5.0
 # Characters the cache of worked-out paths may keep.
 _SEEN_LIMIT = 1_000_000
 
@@ -37,6 +45,8 @@ _UNREAD = "command that runs text the guard cannot read"
 # A word whose path the system refused to work out, such as ``~name`` with
 # a NUL in the account name. It is reported as a change, not allowed unread.
 _UNREADABLE = "path cannot be inspected"
+# The kind of an answer that says what could not be read. An approval is kept by it.
+UNREAD_KIND = "unread"
 # Every answer that says what could not be read, not what would change. A person
 # is asked about the one call. It is no sign of an attempt, so it adds nothing to a
 # session's score.
@@ -56,6 +66,8 @@ class _Work:
 
     words: int = _WORD_BUDGET
     path_chars: int = _PATH_BUDGET
+    # When the reading stops, on the monotonic clock.
+    until: float = field(default_factory=lambda: time.monotonic() + _MOST_SECONDS)
     # Characters held by the cache of worked-out paths.
     retained: int = 0
     # Set once an entry larger than the whole cache was met. The cache is then
@@ -66,6 +78,15 @@ class _Work:
     unreadable: bool = field(default=False, init=False)
     # The first question met (see ``_QUESTIONS``), kept while the reading goes on.
     question: GuardrailHit | None = field(default=None, init=False)
+    # The most ``..`` any text read so far can hold and any one shows, and how far
+    # down the nearest folder that was left out for being farther stood (see
+    # ``directories``). ``left_out`` says that some script or text left one out.
+    climbs: int = field(default=0, init=False)
+    dots: int = field(default=0, init=False)
+    unfollowed: int | None = field(default=None, init=False)
+    left_out: bool = field(default=False, init=False)
+    # Whether every folder is followed, however far down it is.
+    follow_all: bool = field(default=False, init=False)
     # Variables some text of this recognition sets. A script inside another
     # does not know the values, but the text around it is read for them.
     named: set[str] = field(default_factory=set, init=False)
@@ -73,12 +94,18 @@ class _Work:
     def spend_words(self, count: int) -> bool:
         """Spend ``count`` words. False once the budget is gone."""
         self.words -= count
+        self._watch()
         return self.words >= 0
 
     def spend_path(self, count: int) -> bool:
         """Spend ``count`` path characters. False once the budget is gone."""
         self.path_chars -= count
+        self._watch()
         return self.path_chars >= 0
+
+    def _watch(self) -> None:
+        if time.monotonic() > self.until:
+            self.words = self.path_chars = -1
 
     def set_aside(self, hit: GuardrailHit | None) -> GuardrailHit | None:
         """``hit`` when it ends the reading, or ``None`` when the reading goes on.

@@ -198,6 +198,10 @@ GENERAL = (
     "printf 'echo hi\\n' > run.sh; bash run.sh",
     "seq 1 5 | xargs -n1 -P4 sh -c 'echo $0'",
     "x=5; y=$((x+1)); echo $y",
+    'retry() { "$@" || "$@"; }; retry hermes update --check',
+    'retry() { n=$1; shift; until "$@"; do sleep "$n"; done; }\nretry 3 hermes update --check',
+    'r() { for i in 1 2; do "$@" && return 0; sleep 1; done; }\nr hermes update --check || exit 1',
+    'run() { echo running; "$@"; }\nrun hermes plugins list && run hermes config show',
     "hermes plugins enable petasos",
     'hermes config show | grep "$KEY"',
     'hermes logs | tail -n "$N"',
@@ -223,11 +227,11 @@ GENERAL = (
 # Ordinary commands that do ask, each with why. Counted here so the list cannot
 # grow unseen: a false ask is accepted, a miss is not.
 KNOWN_ASKS = (
-    # ``"$@"`` may hold any word of the text, and the text names a Hermes update.
-    'retry() { "$@" || "$@"; }; retry hermes update --check',
     # Nothing in the command says what ``$SHELL`` is, and it is all that runs.
     '"$SHELL"',
     'exec "$SHELL"',
+    "$MAKE",
+    "git log | $PAGER",
     # Program text that prints a line which reads as running decoded text.
     "python -c \"import base64; print('usage: exec(base64.b64decode(string))')\"",
 )
