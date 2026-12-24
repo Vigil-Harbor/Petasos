@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import petasos
 from petasos.hermes import wheel
 
 
@@ -27,6 +31,37 @@ def test_content_addressed_wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert second is not None and second != first and not problem
     assert first.read_bytes() == b"first build"
     assert second.read_bytes() == b"second build"
+
+
+@pytest.mark.parametrize("record", ["another checkout", "a wheel"])
+def test_the_wheel_is_built_from_the_code_that_is_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    """Started in one checkout with another installed, both halves must be the first one's."""
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "pyproject.toml").write_text('[project]\nname = "petasos"\n', encoding="utf-8")
+    packed = other / wheel.wheel_filename()
+    packed.write_bytes(b"an older build")
+    said = (
+        {"url": other.as_uri(), "dir_info": {"editable": True}}
+        if record == "another checkout"
+        else {"url": packed.as_uri(), "archive_info": {}}
+    )
+    monkeypatch.setattr(
+        importlib.metadata,
+        "distribution",
+        lambda _name: SimpleNamespace(read_text=lambda _file: json.dumps(said)),
+    )
+    built: list[Path] = []
+
+    def build(root: Path) -> tuple[Path | None, str]:
+        built.append(root)
+        return None, "stopped here"
+
+    monkeypatch.setattr(wheel, "_build", build)
+    assert wheel.place_wheel(tmp_path / "wheels") == (None, "stopped here")
+    assert built == [Path(petasos.__file__).resolve().parents[1]]
 
 
 def test_repacked_wheel_is_repeatable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

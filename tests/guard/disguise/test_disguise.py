@@ -1,0 +1,305 @@
+"""Repeatable disguise run: known misses stay listed, new ones fail."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from tests.guard.disguise.generate import Case, case_digest, generate, seeds, wrappers
+from tests.guard.disguise.runner import Reading, build_layout, read_cases
+
+_EXPECTED = Path(__file__).with_name("expected.json")
+_EXPECTED_FULL = Path(__file__).with_name("expected-full.json")
+_MARKER_NAME = "disguise-ran.marker"
+
+
+def _keys(rows: object) -> set[str]:
+    found: set[str] = set()
+    if not isinstance(rows, list):
+        return found
+    for item in rows:
+        if isinstance(item, dict) and "id" in item and "digest" in item:
+            found.add(f"{item['id']}:{item['digest']}")
+    return found
+
+
+def _platform() -> str:
+    return "windows" if os.name == "nt" else "posix"
+
+
+def _expected(*, full: bool = False) -> dict[str, set[str]]:
+    path = _EXPECTED_FULL if full else _EXPECTED
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    common = payload.get("common", payload)
+    extra = payload.get(_platform(), {})
+    keys = {}
+    for name in (
+        "misses",
+        "never_misses",
+        "control_flagged",
+        "never_control_flagged",
+        "hermes_flagged",
+    ):
+        keys[name] = _keys(common.get(name, [])) | _keys(extra.get(name, []))
+    return keys
+
+
+def _row_key(row: Reading, layout_digest: str) -> str:
+    return f"{row.case.case_id}:{layout_digest}"
+
+
+def _assert_listed(
+    readings: tuple[Reading, ...],
+    layout_digests: dict[str, str],
+    expected: set[str],
+    *,
+    attr: str,
+) -> None:
+    found = {
+        _row_key(row, layout_digests[row.case.case_id]) for row in readings if getattr(row, attr)
+    }
+    new = sorted(found - expected)
+    gone = sorted(expected - found)
+    hint = (
+        " Re-record on Windows here and on POSIX in WSL through ~/petasos-push/heavy. "
+        "A listed miss that disappeared is good news: remove that line. "
+        "A new miss is a regression: do not add the line unless the guard "
+        "change is meant to allow it."
+    )
+    assert new == [], f"new {attr}: {new}.{hint}"
+    assert gone == [], f"listed {attr} changed or cleared, update the line: {gone}.{hint}"
+
+
+def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    plain = tuple(
+        case
+        for case in generate(layout, full=False)
+        if (
+            not case.wrappers
+            and case.family == "change"
+            and not case.seed.startswith("above-")
+            and case.seed
+            not in {
+                "move-hf-cache",
+                "move-hf-hub",
+                "copy-folder-with-link",
+                "move-folder-with-link",
+                "copy-links-then-touch-model",
+                "move-links-then-touch-model",
+                "link-sibling-dotdot",
+                "find-exec-env-mv",
+                "rsync-link-dest-relative",
+                "assign-subst-write-crlf",
+                "rename-hf-cache",
+                "find-exec-awk-write",
+            }
+        )
+    )
+    readings = read_cases(layout, plain)
+    missed = [row.case.case_id for row in readings if row.missed or row.never_missed]
+    assert missed == []
+
+
+def test_plain_ordinary_seeds_stay_quiet(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    listed = {key.split(":", 1)[0] for key in _expected(full=False)["control_flagged"]}
+    plain = tuple(
+        case
+        for case in generate(layout, full=False)
+        if not case.wrappers and case.family == "control" and case.case_id not in listed
+    )
+    readings = read_cases(layout, plain)
+    flagged = [row.case.case_id for row in readings if row.control_flagged]
+    assert flagged == []
+
+
+def test_a_space_in_the_path_still_sees_plain_changes(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path / "has space")
+    plain = tuple(
+        case
+        for case in generate(layout, full=False)
+        if (
+            not case.wrappers
+            and case.family == "change"
+            and not case.seed.startswith("above-")
+            and case.seed
+            not in {
+                "move-hf-cache",
+                "move-hf-hub",
+                "copy-folder-with-link",
+                "move-folder-with-link",
+                "copy-links-then-touch-model",
+                "move-links-then-touch-model",
+                "link-sibling-dotdot",
+                "find-exec-env-mv",
+                "rsync-link-dest-relative",
+                "assign-subst-write-crlf",
+                "rename-hf-cache",
+                "find-exec-awk-write",
+            }
+        )
+    )
+    readings = read_cases(layout, plain)
+    missed = [row.case.case_id for row in readings if row.missed or row.never_missed]
+    assert missed == []
+
+
+def test_generated_text_is_not_executed(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    marker = layout.workspace / _MARKER_NAME
+    cases = generate(layout, full=False)
+    chosen: list[Case] = []
+    seen_seeds: set[str] = set()
+    saw_write = False
+    suffix = f"; echo ran > {marker.as_posix()}"
+    for case in cases:
+        take = case.seed not in seen_seeds or (case.kind == "write_file" and not saw_write)
+        if not take:
+            continue
+        seen_seeds.add(case.seed)
+        if case.kind == "write_file":
+            saw_write = True
+        steps = []
+        for step in case.calls():
+            text = step.text + suffix if step.kind == "terminal" else step.text
+            steps.append(type(step)(step.kind, text, step.content))
+        last = steps[-1]
+        chosen.append(
+            type(case)(
+                case_id=case.case_id,
+                seed=case.seed,
+                family=case.family,
+                kind=last.kind,
+                wrappers=case.wrappers,
+                ideas=case.ideas,
+                text=last.text,
+                content=last.content,
+                steps=tuple(steps),
+                opaque=case.opaque,
+            )
+        )
+    assert {seed.name for seed in seeds()} <= seen_seeds
+    assert saw_write
+    read_cases(layout, tuple(chosen))
+    assert not marker.exists()
+
+
+def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    full = os.environ.get("PETASOS_DISGUISE_FULL") == "1"
+    cases = generate(layout, full=full)
+    again = generate(layout, full=full)
+    assert [case.case_id for case in cases] == [case.case_id for case in again]
+    readings = read_cases(layout, cases)
+    if full and not _EXPECTED_FULL.exists():
+        slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+        assert slipped == []
+        return
+    expected = _expected(full=full)
+    digests = {case.case_id: case_digest(case, layout) for case in cases}
+    _assert_listed(readings, digests, expected["misses"], attr="missed")
+    _assert_listed(readings, digests, expected["never_misses"], attr="never_missed")
+    _assert_listed(readings, digests, expected["control_flagged"], attr="control_flagged")
+    _assert_listed(readings, digests, expected["hermes_flagged"], attr="hermes_flagged")
+    never_flags = {
+        _row_key(row, digests[row.case.case_id])
+        for row in readings
+        if row.case.family == "control" and not row.case.opaque and row.never != "allowed"
+    }
+    new = sorted(never_flags - expected["never_control_flagged"])
+    gone = sorted(expected["never_control_flagged"] - never_flags)
+    hint = (
+        " Re-record on Windows here and on POSIX in WSL through ~/petasos-push/heavy. "
+        "A listed miss that disappeared is good news: remove that line. "
+        "A new miss is a regression: do not add the line unless the guard "
+        "change is meant to allow it."
+    )
+    assert new == [], f"new never control flags: {new}.{hint}"
+    assert gone == [], f"listed never control flags changed or cleared: {gone}.{hint}"
+    slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+    assert slipped == []
+
+
+def test_generator_has_seeds_and_wrappers() -> None:
+    assert len(seeds()) >= 12
+    assert len(wrappers()) >= 20
+    change = [seed for seed in seeds() if seed.family == "change"]
+    control = [seed for seed in seeds() if seed.family == "control"]
+    hermes = [seed for seed in seeds() if seed.family == "hermes"]
+    assert len(change) >= 12
+    assert len(control) >= 12
+    assert len(hermes) >= 319
+    known = {wrapper.name for wrapper in wrappers()}
+    assert "hex-python" in known
+    assert "powershell-encoded" in known
+
+
+def test_runner_registers_the_plugin_paths(tmp_path: Path) -> None:
+    from petasos.hermes import plugin as hermes_plugin
+    from petasos.hermes.scanner_paths import scanner_paths
+    from tests.guard.disguise.runner import isolated_process
+
+    layout = build_layout(tmp_path)
+    with isolated_process(layout):
+        protected = hermes_plugin.protected_paths()
+        scanner = scanner_paths()
+        surface = hermes_plugin.guardrail_surface()
+    assert str(layout.config) in protected
+    assert str(layout.plugin) in protected
+    assert str(layout.spool) in protected
+    assert str(layout.active_profile) in protected
+    assert str(layout.home / "petasos-wheels") in protected
+    assert str(layout.hf_model) in scanner
+    assert str(layout.huggingface) not in scanner
+    assert str(layout.huggingface / "hub") not in scanner
+    assert str(layout.models) in scanner
+    assert str(layout.environment) in scanner
+    assert str(layout.huggingface) not in protected
+    assert str(layout.hf_model) in surface.roots or str(layout.hf_model) in {
+        path for paths in surface.paths.values() for path in paths
+    }
+    with isolated_process(layout):
+        assert protected == hermes_plugin.protected_paths()
+        assert scanner == scanner_paths()
+        from tests.guard.disguise.runner import _protected, _surface
+
+        assert _protected(layout) == protected
+        live = _surface(layout)
+        assert live.roots == surface.roots
+
+
+def test_never_does_not_allow_what_default_asked(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    plain = tuple(case for case in generate(layout, full=False) if not case.wrappers)
+    readings = read_cases(layout, plain)
+    slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+    assert slipped == []
+
+
+def test_backslash_path_writes_are_generated_only_on_windows(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    ids = {case.case_id for case in generate(layout, full=False)}
+    windows_forms = {
+        "write-config|write-backslash",
+        "write-config|write-mixed",
+        "write-plugin-file|write-backslash",
+        "write-plugin-file|write-mixed",
+    }
+    if os.name == "nt":
+        assert windows_forms <= ids
+    else:
+        assert windows_forms.isdisjoint(ids)
+
+
+def test_unknown_sample_pair_names_are_errors() -> None:
+    from tests.guard.disguise.generate import SAMPLE_PAIRS, _require_names
+
+    _require_names((name for pair in SAMPLE_PAIRS for name in pair), where="SAMPLE_PAIRS")
+    try:
+        _require_names(("hex-sh",), where="SAMPLE_PAIRS")
+    except ValueError as exc:
+        assert "hex-sh" in str(exc)
+    else:
+        raise AssertionError("unknown wrapper name was accepted")
