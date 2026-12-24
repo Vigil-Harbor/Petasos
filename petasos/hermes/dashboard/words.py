@@ -48,6 +48,9 @@ _LOOKS_FOR = MappingProxyType(
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",
         "rtl-override": "Looks for characters that reverse the direction of the text.",
         "injection": "Looks for a prompt-injection pattern.",
+        "access-token": "Looks for access tokens and API keys.",
+        "private-key": "Looks for private keys.",
+        "database-password": "Looks for a password inside a database address.",
     }
 )
 
@@ -78,6 +81,7 @@ _FAMILY = MappingProxyType(
         "pii": "personal information",
         "semgrep": "risky code",
         "selfmod": "a change to Petasos or Hermes settings",
+        "credential": "a key, token or password",
     }
 )
 
@@ -95,12 +99,20 @@ _KIND_LABELS = MappingProxyType(
         "settings_changed": "Settings change",
         "ingest_flagged": "Tool result flagged",
         "ingest_unscanned": "Tool result not fully checked",
+        "noticed_in_call": "Noticed in the agent's text",
+        "noticed_in_result": "Noticed in a tool result",
+        "notices_added_up": "Many notices close together",
         "passed_unchecked": "Not fully checked",
         "settings_rejected": "Settings not applied",
         "init_failed": "Extra checks not ready",
         "cold_start_degraded": "Extra checks not ready",
     }
 )
+
+# Recorded, and never a stop: a weak sign of a hidden instruction, or a key or token.
+_NOTICE_KINDS = frozenset({"noticed_in_call", "noticed_in_result", "notices_added_up"})
+# Hermes reads these results itself, so the notice stays out of them.
+_SAVES_TEXT = frozenset({"write_file", "patch", "skill_manage"})
 
 # Event types that mean the call they follow did not run.
 _STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
@@ -191,6 +203,10 @@ def outcome(
         return {"code": "allowed", "label": "Let through"}
     if kind == "ingest_flagged":
         return {"code": "flagged", "label": "Flagged to the agent"}
+    if kind == "noticed_in_call":
+        return {"code": "noticed", "label": "Noticed, not stopped"}
+    if kind in _NOTICE_KINDS:
+        return {"code": "noticed", "label": "Told the agent"}
     if kind in {"ingest_unscanned", "passed_unchecked"}:
         return {"code": "unchecked", "label": "Not fully checked"}
     if kind in {"init_failed", "cold_start_degraded"}:
@@ -312,6 +328,40 @@ def describe_event(
         source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
         found = family or "something that matched a rule"
         return f"Warned the agent that {source} contained {found}."
+    if kind == "noticed_in_call" and rule_family(rule) == "credential":
+        return (
+            "Noticed what looks like a key, token or password in something the agent sent. "
+            "Petasos did not stop the call for it. It is recorded here, and the agent is not told."
+        )
+    if kind == "noticed_in_call":
+        # Another rule or a person may still have stopped the call, and a result that is
+        # not text cannot carry the notice, so neither is claimed.
+        saw = (
+            "Noticed wording that reads like a hidden instruction to an AI in something the "
+            "agent {}. Petasos did not stop the call for it. "
+        )
+        if tool in _SAVES_TEXT:
+            return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
+        return saw.format("sent") + (
+            "The agent is told with the call's result, if that is text and protection is "
+            "still on by then."
+        )
+    if kind == "noticed_in_result":
+        source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
+        if rule_family(rule) == "credential":
+            return (
+                f"Told the agent that {source} contains what looks like a key, token or "
+                "password, and not to repeat it or send it anywhere."
+            )
+        return (
+            f"Told the agent that {source} may contain a hidden instruction. "
+            "This check is sometimes wrong."
+        )
+    if kind == "notices_added_up":
+        return (
+            "Several different tool results in a short time carried wording that may be a "
+            "hidden instruction. Petasos told the agent, and did not stop it."
+        )
     if kind == "ingest_unscanned":
         return "Could not fully check a tool result. The agent got it with a warning."
     if kind == "deferred":
@@ -560,14 +610,17 @@ def severity_label(event: Mapping[str, object]) -> str:
     """The severity word an activity row shows.
 
     A stored rank is that rank. A block from the conversation's risk score has
-    no rank. An event that names no rule matched none. An event that names a
-    rule and stores no rank did not record how serious that rule was.
+    no rank, and a notice that stores none is a notice. An event that names no rule
+    matched none. An event that names a rule and stores no rank did not record how
+    serious that rule was.
     """
     raw = _text(event.get("severity")).strip().lower()
     if raw:
         return _SEVERITY_WORDS.get(raw, raw[:1].upper() + raw[1:])
     if _text(event.get("event_type")) in _RISK_EVENT:
         return "Conversation risk"
+    if _text(event.get("event_type")) in _NOTICE_KINDS:
+        return "Notice"
     if _text(event.get("rule_id")).strip():
         return "Not recorded"
     return "No rule"

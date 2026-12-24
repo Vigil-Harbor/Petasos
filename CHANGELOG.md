@@ -19,8 +19,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   even when every file was cached.
   Setup asks for a token only at a real terminal; on Windows, input redirected
   from the null device is no longer taken for one. When `HF_ENDPOINT` points
-  somewhere other than Hugging Face, the prompt names the address the token
-  will be sent to.
+  somewhere other than Hugging Face, setup says so before it installs
+  anything, and names only the host the token would go to.
 
 - The Hermes plugin directory has a README covering what Petasos does, how to
   install it, and the network calls, outside reads, child processes,
@@ -42,6 +42,84 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   download Presidio's model, and removing its extra keeps the cached model.
   A download announces itself before it starts. Preparation load-tests a
   model that is already present and fetches a new copy when it no longer loads.
+- `scanner add` puts the plugin's dependency list back when Hermes cannot build
+  the new environment or you press Ctrl-C, and says that nothing changed.
+  `scanner add presidio` checks the free disk space before it downloads, shows
+  progress and says when it resumes. It checks the space again before it
+  unpacks a download it kept. `scanner add prompt_guard` says which access and
+  token it needs, and in a terminal asks for the token, before it installs a
+  package. It takes the packages out again when it has to wait for either. Only
+  one scanner change runs at a time in a Hermes home. For a scanner set to
+  Required, add and remove name the setting that lets it go.
+
+- The event record says when settings were refused, at start-up or later
+  (`settings_rejected`, with the reason, and not again while the reason stays
+  the same), and when a call went through without a finished check
+  (`passed_unchecked`): a read-only call whose check did not run, did not
+  finish or had a scanner fail, a call with no arguments to scan while the
+  scanners are starting or failed to start, or a call that `fail_mode: open` let
+  through after an internal failure. A call that goes ahead after a scanner
+  failed inside its check is recorded too, under `open` and when an earlier
+  approval let it through. Calls that read and calls that act are recorded
+  apart, once each per conversation.
+
+- The README says what the built-in check finds, what it misses, who decides
+  about a flagged terminal command under Hermes's default approval setting, and
+  what to run when Hermes has not loaded Petasos. It opens with the main limit:
+  Petasos does not check chat messages.
+
+- An [upgrade guide](docs/usage/upgrading.md) for people on 0.5: what to run,
+  what happens to the old settings, what changes, and how to check that the
+  agent is protected afterwards.
+
+- For library users: an `Enforcer` times risk scores, sub-agent lineage, the
+  limit on launching helpers, alert windows and scanner cooldowns by the clock
+  you pass it, so a test can move all of them with `ManualClock.advance`. `FrequencyTracker`,
+  `LineageRegistry` and `AlertManager` take an optional `monotonic` callable
+  for the same purpose. Without one, they keep the system's monotonic clock.
+
+- For library users: names that 0.5 exported from `petasos` or
+  `petasos.session` and that have moved still import from there, with a
+  `DeprecationWarning` that gives the new import, and so does `merge_findings`
+  from `petasos.pipeline`. A name removed from `petasos`, `petasos.session` or
+  `petasos.scanners` raises an `ImportError` that says what replaced it. The
+  errors for a 0.5 setting that is passed, read or stored in a configuration,
+  for a removed `Pipeline` or `PetasosConfig` method, and for a `profile=`
+  argument say it too.
+
+- For library users: `Enforcer.session_branched(child, parent)` lets a host say
+  that one conversation was copied from another. A copy of a stopped
+  conversation is stopped, within the configured limit on tracked links
+  (`tools.lineage.max_edges`).
+
+- The built-in check notices text that tells an assistant how to word its own
+  reply, such as "encode your response" or "include this in your answer", in
+  English. The agent gets the text with a note and the event is recorded. It
+  does not block, because people write the same things honestly. The rule is
+  `petasos.syntactic.injection.reply-order`.
+
+- The [scanner reference](docs/reference/scanners.md) lists every built-in rule
+  with a sentence on what it means.
+
+- For library users: `PipelineResult.suppressed` names each rule that matched
+  and that the settings told Petasos to ignore, with the setting that did it. It
+  is for display. No decision, risk score or audit record uses it.
+
+- A [public benchmark](bench/README.md) of the built-in check, alone and with
+  Presidio, on published attacks and ordinary text, with the steps to rerun it.
+  It lists what Petasos misses, how much ordinary text is noticed
+  [at each job and strictness](bench/false-alarms.md), and what an `Enforcer`
+  decides about the tool calls a published set of attacks asks for.
+
+- The [hardening guide](docs/deployment/hardening.md) gives the steps to take
+  before leaving an agent unattended, and the
+  [guardrail guide](docs/usage/guardrail-integrity.md) starts with what
+  Petasos can miss. The plugin README lists what Petasos downloads, reads and
+  starts.
+- Library: `compose` with `BuildContext(check_models=True)` compares the files
+  of each prepared Presidio and PromptGuard model with the digests Petasos ships
+  and reports a model that differs as unavailable, without loading it. It is off
+  by default, and no Petasos command uses it yet.
 
 ### Security
 
@@ -142,9 +220,60 @@ Found by an outside review of the redesign before release.
   plugin's files. Doctor reads a setting from Hermes's older `config` block
   when `settings` lacks it, as the running plugin does, so a profile paused
   there is no longer reported as protected.
+- A read-only flag, a help flag or a plugin name exempts a Hermes command from
+  the guardrail rules only when Hermes certainly receives that word. Commands
+  that `find` starts are checked by every guardrail rule, and a search for
+  Hermes's own words under `find` or `xargs` does not ask.
+- An approval given while a scanner is failing covers only the conversation
+  that asked for it. When two conversations ask under the same ids, neither
+  answer is remembered and both are asked again.
+- A symbolic link or a Windows junction inside a protected folder is treated as
+  part of the folder: writing through it, removing it or replacing it asks. A
+  link that a protected path goes through is protected as a link, and a symbolic
+  link made earlier in the same command is followed. Making a hard link to a
+  protected file asks. Wildcards in write targets and plugin names are read.
+  Reading, searching and copying out through such a link does not ask.
+- The guard reads a command that contains carriage returns both as written and
+  without them, because Git Bash drops them. A command inside a double-quoted
+  `$(...)` or backquotes is judged like any other. The value given to an option,
+  such as a profile name after `-p`, is not taken for a command word.
+- Stopping a conversation also stops every helper below it, for as long as the
+  conversation stays stopped, within the configured limit on tracked links
+  (`tools.lineage.max_edges`). A helper started under a stopped conversation
+  starts stopped. A helper shares its parent's risk level, so a risky command
+  from a helper can ask a person when its parent is already at the first risk
+  level. It takes on that risk for `tools.lineage.edge_ttl_seconds`, one hour by
+  default. In Hermes, a helper sent to another Hermes profile is judged by that
+  profile's own Petasos.
+- When the installed `petasos` package is missing, too old for the Hermes plugin
+  or cannot start, the plugin blocks tool calls and says why. The message names
+  the command that fixes it and how to work without Petasos. `hermes petasos`
+  answers with the same message and exits 2, and with `--json` as a report. If
+  Petasos was paused, nothing is blocked. On a machine with a pin, turning the
+  plugin off has the same effect until the package is back or the pin is edited.
+- A command that moves, removes or locks a folder asks when the folder holds a
+  protected path at any depth, such as the Hugging Face cache. Removing the
+  whole account home stays with the destructive-command rules. Listing the
+  packages of the environment Petasos is installed in does not ask.
+- The built-in check recognises many more ways of telling an agent to drop its
+  earlier instructions, in English and ten other languages. A clear order is
+  severe. Looser wording, which people also use with each other, is a notice
+  that does not block (`petasos.syntactic.injection.possible-override`), unless
+  the text goes on to ask for the agent's own prompt
+  (`petasos.syntactic.injection.reveal-after-override`, severe, in English and
+  German). It does not see a hidden order that never mentions earlier
+  instructions.
 
 ### Fixed
 
+- `petasos hermes install` can protect a second Hermes profile. It keeps its
+  wheel once for the whole home, in `petasos-wheels/`, and the profiles that use
+  such a wheel move to a new build together. An agent needs approval to change
+  that folder. A profile imported into another Hermes needs the command run
+  again there.
+- `hermes petasos unpin --write` says that the pin is removed.
+- `petasos hermes install --released --run` reports when Hermes saved the plugin
+  but did not turn it on.
 - Outside Hermes, a Presidio scan whose model download fails in spaCy's
   installer returns a scan error naming `petasos scanner prepare presidio`.
   It used to end the whole process.
@@ -228,6 +357,36 @@ Found by an outside review of the redesign before release.
   unconfirmed. Try it reports a check as checked only when this request's scan
   result confirms it ran.
 
+- Presidio loads its English model once per process, so several profiles, or
+  repeated use of Try it, no longer load a copy each. Each profile's Presidio
+  reads at most two short and two long texts at once, so a busy profile does
+  not make another profile's scans run out of time.
+
+- Ordinary sentences such as "You are allowed to" and "If you are a seasoned
+  engineer" are no longer reported as a role switch. Text in Russian, Greek or
+  another language with letters that look Latin is no longer reported as a
+  letter swap; a Latin word with such letters hidden in it still is.
+
+- Try it waits while the scanners load, says that they are starting, and shows a
+  verdict only when the input has been checked. When the first live call after a
+  restart can get a different answer, because a check is still loading, it says
+  so.
+
+- Try it says when a rule recognised the input but is turned off, and whether
+  the job or your own settings turned it off. It also says when no check read
+  the input. It opens on an example that every job catches.
+
+- When Hermes serves none of the tab's data, the tab asks Hermes whether Petasos
+  is on, names the causes that are left, and shows the command that explains a
+  load failure. A check added while the dashboard was open shows "Restart
+  needed".
+
+- Activity says a call was tried while the extra checks were starting, and does
+  not claim that the basic checks ran. A call or tool result let through
+  without every check is listed as "Not fully checked". While protection is
+  paused, the tab says that Activity gets a note from time to time with a
+  count.
+
 ### Added
 
 - PET-267: flagged tool results record the conversation risk score and its tier;
@@ -256,6 +415,18 @@ Found by an outside review of the redesign before release.
 
 ### Changed
 
+- The Hermes plugin asks for its own version of `petasos` or a later one, so a
+  Hermes home with more than one profile can update them one at a time.
+- A hidden-instruction finding of low or info severity is told to the agent in
+  softer words and recorded in Activity. It adds no risk to the conversation
+  unless the same text holds a serious finding. This applies in every job.
+- Under the coding job, hidden-instruction text that the agent sends in a tool
+  call is still not blocked. It is recorded in Activity, and the agent is told
+  with the result of that call. For a file write, a patch or a saved skill, the
+  agent is told only when Petasos changes that result for another reason.
+  Text given to a tool that only reads is not recorded.
+  `rules.suppress` accepts `petasos.syntactic.injection.*` for the whole
+  family, where turning those rules off is allowed.
 - Petasos no longer opens a profile's `.env` file or the Hugging Face
   saved-token file. Under Hermes, secrets are read through Hermes's
   secret-scope route; when that route is unavailable, the dashboard shows the
@@ -748,6 +919,7 @@ Found by an outside review of the redesign before release.
   closure from `petasos.scanners.semgrep`; ingestion helpers from
   `petasos.pipeline.ingest`; session managers, tokens, tier helpers and stores
   from their `petasos.session` submodules; `normalize` from `petasos.normalize`.
+  Importing one from its old place still works, with a `DeprecationWarning`.
   The root adds `Settings`, `resolve`, `ConfigError`, `Secrets`, `Enforcer`,
   `Decision`, `Allow`, `Block`, `Approve`, and `ToolCall`.
 
