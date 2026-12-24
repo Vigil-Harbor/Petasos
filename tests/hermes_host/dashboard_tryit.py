@@ -8,6 +8,7 @@ from typing import Any
 from tests.hermes_host.capture_browser import (
     HEIGHT,
     THEMES,
+    TOOK_PART,
     WIDTH,
     Watch,
     _named,
@@ -141,7 +142,7 @@ def first_look(request: dict[str, Any]) -> dict[str, Any]:
         _open(page, base, "tryit")
         page.locator("[data-petasos-example]").first.click()
         result = page.locator("#petasos-try-result")
-        result.get_by_text("Checks in this run").wait_for(timeout=30000)
+        result.get_by_role("button", name=TOOK_PART).wait_for(timeout=30000)
         report["default"] = result.inner_text()
         if out is not None:
             _settle(page)

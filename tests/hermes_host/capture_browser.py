@@ -284,6 +284,10 @@ def _named(text: str) -> Any:
 _PROTECTED = ".petasos-verdict [data-petasos-state=protected]"
 
 
+# The fold under a Try it result that lists the checks of that run.
+TOOK_PART = re.compile(r"took part")
+
+
 _STATES = """() => Array.from(document.querySelectorAll('.petasos-view [data-petasos-state]'))
   .filter((el) => el.closest('.petasos-scanners, .petasos-took-part'))
   .map((el) => el.getAttribute('data-petasos-state'))"""
@@ -305,6 +309,7 @@ def paused_states(page: Any, base: str) -> dict[str, Any]:
     found: dict[str, Any] = {"overview": page.evaluate(_STATES)}
     found["overview_text"] = page.locator(".petasos-view").inner_text()
     _open(page, base, "tryit", "?example=notes")
+    page.get_by_role("button", name=TOOK_PART).click(timeout=20000)
     page.locator(".petasos-took-part [data-petasos-state]").first.wait_for(timeout=20000)
     _settle(page, 600)
     found["tryit"] = page.evaluate(_STATES)
@@ -542,9 +547,8 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
                 page.get_by_role("button", name=_named("Check"), exact=True).click()
                 preview = page.get_by_label("Text with personal information hidden")
                 preview.wait_for(timeout=20000)
-                explain = page.get_by_role("button", name="How conversation risk works")
-                if explain.count():
-                    explain.first.click()
+                page.get_by_role("button", name=TOOK_PART).click()
+                page.get_by_role("button", name=re.compile("Conversation risk")).click()
                 _unscroll(page)
                 _settle(page)
                 report["states"].append(

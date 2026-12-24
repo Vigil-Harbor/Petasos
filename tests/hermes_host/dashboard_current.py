@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from tests.hermes_host.capture_browser import (
     HEIGHT,
+    TOOK_PART,
     WIDTH,
     _enter,
     _named,
@@ -210,7 +211,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                 params += "&settings=" + quote(json.dumps({"role": "coding"}))
             _open(page, base, "tryit", params)
             result = page.locator("#petasos-try-result")
-            result.locator(".petasos-took-part [data-petasos-state]").first.wait_for()
+            result.get_by_role("button", name=TOOK_PART).wait_for()
             _settle(page, 50)
             if case == "resume_compare":
                 live_note = result.locator("[data-petasos-run=live] .petasos-compare-note").last
@@ -232,7 +233,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             report["stale_result_notices"] = result.locator(
                 ".petasos-notice-title"
             ).all_text_contents()
-            report["result_retained"] = result.locator(".petasos-took-part").count() > 0
+            report["result_retained"] = result.get_by_role("button", name=TOOK_PART).count() > 0
             if case == "resume_compare":
                 report["stale_live_notes"] = result.locator(
                     "[data-petasos-run=live] .petasos-compare-note"

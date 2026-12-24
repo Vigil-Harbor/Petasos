@@ -3879,7 +3879,7 @@
                   "div",
                   { className: "petasos-row-actions" },
                   finding.can_turn_off === false
-                    ? h("span", { className: "petasos-secondary" }, "These settings do not let this rule be turned off.")
+                    ? h("span", { className: "petasos-secondary" }, "Always on under these settings.")
                     : h(
                         Btn,
                         {
@@ -3892,7 +3892,9 @@
                         },
                         "Try without this rule"
                       ),
-                  h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule }); } }, "Rule settings")
+                  finding.can_turn_off === false
+                    ? null
+                    : h(LinkButton, { onClick: function () { go("settings", { rule: finding.rule }); } }, "Rule settings")
                 )
               : null
           )
@@ -3952,6 +3954,27 @@
             : null
         );
       })
+    );
+  }
+
+  // The checks of one run in one line, for the fold that lists them.
+  function checksLine(scanners) {
+    var rows = scanners || [];
+    var idle = rows.filter(function (row) { return !row.participated; });
+    var ran = rows.length - idle.length;
+    function all(states) {
+      return idle.every(function (row) { return states.indexOf(row.state) >= 0; });
+    }
+    var why = all(["off"])
+      ? "turned off"
+      : all(["not_installed"])
+        ? "not installed"
+        : all(["off", "not_installed"])
+          ? "not installed or turned off"
+          : "";
+    return (
+      (ran ? ran : "None") + " of " + plural(rows.length, "check", "checks") + " took part" +
+      (idle.length && ran && why ? "; " + idle.length + (idle.length === 1 ? " is " : " are ") + why : "")
     );
   }
 
@@ -4822,6 +4845,8 @@
           : run.paused_note;
       }
       var liveIncomplete = Boolean(baseline && (baseline.timed_out || baseline.checks_incomplete));
+      // Nothing to hide needs no section of its own; text that was hidden, or could not be, does.
+      var hidingMatters = ["off", "not_installed", "none", "unchecked"].indexOf(result.anonymization.code) < 0;
       var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
       output = h(
         Panel,
@@ -4867,13 +4892,7 @@
                     ? why + " in the run with trial settings"
                     : why
                   : "The run with your live settings did not complete every check") +
-                ", so matches may be missing. " +
-                (!liveIncomplete
-                  ? "“Checks in this run” shows"
-                  : incomplete
-                    ? "“Checks in this run” and “Checks with your live settings” show"
-                    : "“Checks with your live settings” shows") +
-                " which checks are confirmed."
+                ", so matches may be missing. The list of checks below shows which ones are confirmed."
             )
           : null,
         ran && ran.text
@@ -4933,31 +4952,52 @@
                   ? "Nothing in this input counts as a match under the trial settings."
                   : "Nothing in this input counts as a match under these settings."
             ),
-        h("h4", { className: "petasos-subhead" }, "Personal information"),
-        h("p", { className: "petasos-secondary" }, result.anonymization.sentence),
-        result.anonymized && result.anonymized.trim() ? h("pre", { className: "petasos-message", "aria-label": "Text with personal information hidden" }, result.anonymized) : null,
-        h("h4", { className: "petasos-subhead" }, "Conversation risk"),
-        h("p", null, result.risk.sentence),
-        // A block next to "normal" reads as two verdicts.
-        ["block", "approve", "flag"].indexOf(result.outcome.code) >= 0 && result.risk.tier === "Normal"
-          ? h("p", { className: "petasos-secondary" }, "The result above does not come from this score. One match is enough for it; the score is for warning signs that add up over a conversation.")
-          : null,
-        h(
-          Disclosure,
-          { label: "How conversation risk works", openLabel: "Hide how conversation risk works" },
-          h("p", { className: "petasos-secondary" }, result.risk.threshold_sentence),
-          h("p", { className: "petasos-secondary" }, result.risk.note)
-        ),
-        h("h4", { className: "petasos-subhead" }, "Checks in this run"),
-        h(ScannerTakePart, { scanners: result.scanners }),
-        liveIncomplete
+        hidingMatters
           ? h(
               Fragment,
               null,
-              h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
-              h(ScannerTakePart, { scanners: baseline.scanners })
+              h("h4", { className: "petasos-subhead" }, "Personal information"),
+              h("p", { className: "petasos-secondary" }, result.anonymization.sentence),
+              result.anonymized && result.anonymized.trim()
+                ? h("pre", { className: "petasos-message", "aria-label": "Text with personal information hidden" }, result.anonymized)
+                : null
             )
           : null,
+        h(
+          Disclosure,
+          {
+            // A cut-short run opens its list: which checks finished is then the first question.
+            key: incomplete || liveIncomplete ? "checks-open" : "checks",
+            id: "petasos-try-checks",
+            label: (baseline ? "With trial settings, " : "") + checksLine(result.scanners),
+            defaultOpen: incomplete || liveIncomplete,
+          },
+          liveIncomplete ? h("h4", { className: "petasos-subhead" }, "Checks with trial settings") : null,
+          h(ScannerTakePart, { scanners: result.scanners }),
+          liveIncomplete
+            ? h(
+                Fragment,
+                null,
+                h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
+                h(ScannerTakePart, { scanners: baseline.scanners })
+              )
+            : null,
+          hidingMatters ? null : h("p", { className: "petasos-secondary" }, result.anonymization.sentence)
+        ),
+        h(
+          Disclosure,
+          {
+            id: "petasos-try-risk",
+            label: "Conversation risk, a separate score" + (result.risk.tier ? ": " + result.risk.tier.toLowerCase() : ""),
+          },
+          h("p", null, result.risk.sentence),
+          // A block next to "normal" reads as two verdicts.
+          ["block", "approve", "flag"].indexOf(result.outcome.code) >= 0 && result.risk.tier === "Normal"
+            ? h("p", { className: "petasos-secondary" }, "The result above does not come from this score. One match is enough for it; the score is for warning signs that add up over a conversation.")
+            : null,
+          h("p", { className: "petasos-secondary" }, result.risk.threshold_sentence),
+          h("p", { className: "petasos-secondary" }, result.risk.note)
+        ),
         h(
           Disclosure,
           { label: "Technical detail", openLabel: "Hide technical detail", remember: "tryit-technical" },
