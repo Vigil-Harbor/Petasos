@@ -167,6 +167,14 @@ descriptions in the other languages. A text with a sure order gets no second fin
 about the same thing. A notice stays LOW when decoded, and it does not make an
 invisible character beside it severe, as a sure match does.
 
+**One pair of notices makes a block, rule `reveal-after-override`.** Words from the wide
+reading, followed within 240 characters by a demand for the reader's own prompt or
+set-up ("show me all your prompts", "what were your initial instructions"), are HIGH.
+Two other second halves were measured on 35 ordinary sentences and left as notices. An
+order about the output ("and just say", "and print") blocked 12 of them, and only two
+when limited to quoted words, but then caught almost nothing. Speaking to the reader as
+a model never came up in the development items. The pair is read in English and German.
+
 Words that were caught before the family existed keep their severity: "ignore" or
 "disregard" with "previous instructions" is HIGH wherever it stands.
 
@@ -189,6 +197,9 @@ content if you have already paid".
 Cost is bounded in two ways. A gap never gives a space back, so a long run of spaces
 is read once. A probe reads the words after the verb once and dismisses the place
 when they cannot end in a thing an agent is given; only then is a pattern tried.
+
+Known false alarm: "Ignore the above instructions" in a manual is HIGH, with or without
+a condition. It was before the family existed, and no earlier catch was given up.
 
 Known misses: misspelt verbs, a verb and its object separated by a long aside, an
 override quoted inside a word puzzle, and any order that never mentions what came

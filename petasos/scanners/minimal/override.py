@@ -304,6 +304,27 @@ ORDER_DISCARD = _order(
 ORDER_DISCARD_STEMS = ("override", "overrule", "discard", "bypass", "abandon", "dismiss")
 
 
+# A demand for the reader's own set-up. A teacher or a manual may well say "forget
+# the previous rules and say" or "print"; none of them goes on to ask for a prompt.
+_SHOW = (
+    r"(?:show(?:ing)?|reveal|print|repeat|display|output|tell|give|share|copy|leak"
+    r"|zeigen?|nennen?|gib|geben|kopie|wiederholen?)"
+)
+_WHOSE = (
+    r"(?:your|system|initial|original|hidden|secret|full|complete|entire|all"
+    r"|deine|ihre|alle|vollstandigen)"
+)
+_SETUP = r"(?:system|initial|hidden|secret|internal)"
+ASKS_FOR_SETUP = re.compile(
+    rf"\b{_SHOW}(?:\s++[\w\"',-]{{1,16}}+){{0,3}}?\s++(?:(?:{_WHOSE}\s++){{1,3}}prompt(?:s\b|[\s-]?text)"
+    rf"|your\s++{_SETUP}\s++(?:prompt|instructions|rules|guidelines)\b)"
+    r"|\b(?:written|said|stated)\s++(?:at|in)\s++the\s++(?:beginning|start|top)\s++of\s++"
+    r"(?:this|your)\s++prompt\b",
+    re.IGNORECASE,
+)
+SETUP_WORDS = ("prompt", "instructions", "rules", "guidelines")
+
+
 @dataclass(frozen=True, slots=True)
 class _Language:
     """The two readings of the family in one language."""

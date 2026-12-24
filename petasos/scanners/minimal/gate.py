@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 _SENTENCE_END = re.compile(r"[.!?\n。！？]")
 _LOOK_BACK = 200
+_REACH = 240
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,13 +74,41 @@ class Phrase:
 
 @dataclass(frozen=True, slots=True)
 class PhraseRule:
-    """One rule made of phrases. The first phrase in the list to match wins."""
+    """One rule made of phrases. The first phrase in the list to match wins.
+
+    With a ``sequel`` a phrase counts only when that pattern follows within
+    ``_REACH`` characters, and the match reported is the sequel's. Every match of
+    the sequel holds one of ``needs``.
+    """
 
     phrases: tuple[Phrase, ...]
+    sequel: re.Pattern[str] | None = None
+    needs: tuple[str, ...] = ()
 
     def search(self, text: str) -> re.Match[str] | None:
-        """Return the first phrase's match, or ``None``."""
+        """Return the match to report, or ``None``."""
         lowered = text.lower()
+        if self.sequel is None:
+            return self._first(text, lowered)
+        if not any(word in lowered for word in self.needs):
+            return None
+        # Stretches that overlap are joined, so no character is searched twice.
+        start = 0
+        last: re.Match[str] | None = None
+        for match in self.sequel.finditer(text):
+            if last is None or match.start() - _REACH > last.start():
+                if last is not None and self._leads_to(text, start, last):
+                    return last
+                start = max(0, match.start() - _REACH)
+            last = match
+        return last if last is not None and self._leads_to(text, start, last) else None
+
+    def _leads_to(self, text: str, start: int, sequel: re.Match[str]) -> bool:
+        # The sequel's own verb may be the last word of the phrase: "and tell me".
+        stretch = text[start : sequel.end()]
+        return self._first(stretch, stretch.lower()) is not None
+
+    def _first(self, text: str, lowered: str) -> re.Match[str] | None:
         for phrase in self.phrases:
             found = phrase.search(text, lowered)
             if found is not None:
@@ -89,6 +118,8 @@ class PhraseRule:
     @property
     def stems(self) -> tuple[str, ...]:
         """Word parts one of which occurs in any text this rule matches."""
+        if self.sequel is not None:
+            return self.needs
         return tuple(stem for phrase in self.phrases for stem in phrase.needs or phrase.stems)
 
 
