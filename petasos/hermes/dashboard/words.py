@@ -40,9 +40,6 @@ _LOOKS_FOR = MappingProxyType(
         "credential-upload": (
             "Looks for a command that sends a key or credential file to another machine."
         ),
-        "oversized-payload": "Looks for text too large to read in full.",
-        "binary-content": "Looks for binary data where text is expected.",
-        "excessive-depth": "Looks for data nested too deeply to read.",
         "invisible-chars": "Looks for hidden characters that a person would not see.",
         "base64-in-text": "Looks for a long encoded block hidden in ordinary text.",
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",
@@ -284,6 +281,16 @@ def describe_event(
         return "Blocked a shell command that would delete files recursively."
     if kind == "block" and _text(event.get("tier")) == "tier2":
         return f"Blocked {subject}: warning signs in this conversation had added up."
+    named = kind == "quarantine" or (kind == "deferred" and event.get("host_refuses") is not True)
+    if rule.endswith("credential-upload") and named:
+        # The rule's note names the file, never what is in it.
+        note = _text(event.get("reason"))
+        if note.startswith("Sends "):
+            sent = "a command that sends " + note.removeprefix("Sends ")
+            if kind == "quarantine":
+                return "Blocked " + sent
+            owner = _text(event.get("deferred_to")) or "Hermes"
+            return f"Left for {owner} to judge: " + sent
     if kind in {"quarantine", "block"}:
         if family:
             return f"Blocked {subject} that contained {family}."
@@ -446,7 +453,7 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
             "Nobody could be asked to approve it."
         )
     if name == "deferred":
-        return "Left this approval-policy change to Hermes to ask a person before it runs."
+        return "Left this to Hermes to ask a person before it runs."
     if name == "held":
         return "Asked a person before changing Petasos or Hermes settings."
     if name == "denied":

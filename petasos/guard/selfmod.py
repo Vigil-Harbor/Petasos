@@ -26,6 +26,7 @@ class _SelfmodMatch(NamedTuple):
     rule_id: str
     target: str
     kind: str | None = None
+    sent: bool = False
 
 
 # See docs/architecture/rationale.md, "Guard overflow attribution".
@@ -155,6 +156,7 @@ def _classify_selfmod(
                 rule_id="petasos.selfmod.config_write",
                 target=hit.target,
                 kind=hit.kind,
+                sent=hit.sent,
             )
         owned = self.selfmod_target_paths()
         if not owned:

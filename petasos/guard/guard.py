@@ -66,6 +66,8 @@ class GuardResult:
     param_scan_incomplete: bool = False
     # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
     suppressed: tuple[SuppressedMatch, ...] = ()
+    # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
+    guardrail_sent: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -406,6 +408,7 @@ class ToolCallGuard:
                 selfmod_target=selfmod.target,
                 selfmod_finding=selfmod_finding,
                 guardrail_kind=selfmod.kind,
+                guardrail_sent=selfmod.sent,
             )
             if result.tier != "tier3":
                 self._record_selfmod_weight(session_id, selfmod_finding)

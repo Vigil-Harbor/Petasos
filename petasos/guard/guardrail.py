@@ -182,7 +182,7 @@ def recognize(
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
-    return hit
+    return owned.sent[0] if hit is None and owned.sent else hit
 
 
 def _runs_out_of_order(params: Mapping[str, object]) -> bool:

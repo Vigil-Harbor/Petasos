@@ -268,6 +268,7 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
             is_dangerous=_dangerous,
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
+            rules=core.rules(),
             run=run,
             logger=logger,
             emit=core.emit,
@@ -615,6 +616,7 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             session_id,
             kind=kind,
             target=target,
+            sent=result.guardrail_sent,
         )
         if isinstance(ruling.decision, Approve) and isinstance(decision, Approve):
             return Approve(
@@ -675,6 +677,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         # The message builder calls it inside ``try`` and falls back to the
         # library's command.
         retry_command=core.host.retry_command,
+        own_file=getattr(result, "guardrail_sent", False),
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(
@@ -712,7 +715,7 @@ def _guardrail_or_fallback(
     if fallback is not None:
         note_blocked(core, call, session_id, kind=hit.kind, target=hit.target)
         return fallback
-    ruling = ruling_for(core, call, session_id, kind=hit.kind, target=hit.target)
+    ruling = ruling_for(core, call, session_id, kind=hit.kind, target=hit.target, sent=hit.sent)
     if ruling.decision is not None:
         return ruling.decision
     note_covered(core, call, session_id, ruling)

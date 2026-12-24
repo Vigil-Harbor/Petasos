@@ -19,6 +19,7 @@ from petasos.enforce.messages import (
     format_result_notice,
 )
 from petasos.enforce.types import CommandJudge
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_notice
@@ -160,10 +161,12 @@ def approve_message(
     *,
     faults: Sequence[ModelFault] = (),
     retry_command: RetryCommand | None = None,
+    detail: str = "",
 ) -> str:
     """The model-facing text for one approval ask.
 
-    For a degraded scan, each model fault is named with its repair command.
+    ``detail`` is a sentence that says what the command does. For a degraded
+    scan, each model fault is named with its repair command.
     """
     label = f"Command (from tool arguments): {excerpt}"
     if rule_key == "petasos.degraded":
@@ -173,7 +176,10 @@ def approve_message(
             f"Petasos asks for approval before running '{tool_name}'. "
             f"Parameter scan is unreliable (petasos.degraded). {detail}{label}"
         )
-    return f"Petasos asks for approval before running '{tool_name}'. Rule: {rule_key}. {label}"
+    said = f"{detail} " if detail else ""
+    return (
+        f"Petasos asks for approval before running '{tool_name}'. {said}Rule: {rule_key}. {label}"
+    )
 
 
 def approve_decision(
@@ -185,11 +191,12 @@ def approve_decision(
     logger: logging.Logger,
     faults: Sequence[ModelFault] = (),
     retry_command: RetryCommand | None = None,
+    detail: str = "",
 ) -> Approve:
     """Ask the host to approve one call. Logs the ask on ``logger``."""
     logger.info("PETASOS_APPROVE tool=%s session=%s rule_key=%s", tool_name, session_id, rule_key)
     message = approve_message(
-        tool_name, rule_key, excerpt, faults=faults, retry_command=retry_command
+        tool_name, rule_key, excerpt, faults=faults, retry_command=retry_command, detail=detail
     )
     return Approve(message, rule_key)
 
@@ -218,6 +225,7 @@ def dangerous_tool_decision(
     score: float | None = None,
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
+    own_file: bool = False,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
@@ -234,6 +242,11 @@ def dangerous_tool_decision(
     A loaded ``command_checker`` owns the three execution
     rules in ``CHECKER_COMMAND_RULES``. Every remaining command finding must
     have an owner before standing aside. Anything else is decided as before.
+
+    An upload has one judge. Hermes's guardian judges it at every readable tier,
+    since asking here as well would be a second question when the guardian passes
+    it on. ``own_file`` marks an upload of Hermes's own file, which a guardian
+    never judges alone.
     """
     approve_effective = posture == "approve" and approve_available and not yolo
     blocking = [f for f in result.findings if blocks(f.severity)]
@@ -336,6 +349,7 @@ def dangerous_tool_decision(
     remaining = [f for f in command if not always_approved(f.rule_id)]
     if remaining:
         top = worst(remaining)
+        uploads = [f for f in remaining if f.rule_id == UPLOAD_RULE]
         command_text = _command_text(args)
         owners: list[str] = []
         host_refuses = False
@@ -358,7 +372,12 @@ def dangerous_tool_decision(
             elif unowned:
                 if judge is CommandJudge.PERSON and not yolo:
                     owners.append(command_prompt_name)
-                elif judge is CommandJudge.GUARDIAN and tier == "none" and not yolo:
+                elif (
+                    judge is CommandJudge.GUARDIAN
+                    and not yolo
+                    and not own_file
+                    and (tier == "none" or (tier is not None and uploads == unowned))
+                ):
                     owners.append(command_guardian_name)
                 else:
                     owners.clear()
@@ -395,6 +414,7 @@ def dangerous_tool_decision(
                 top.rule_id,
                 excerpt_for(),
                 logger=logger,
+                detail=uploads[0].message if uploads else "",
             )
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",

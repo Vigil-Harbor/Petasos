@@ -22,9 +22,6 @@ from petasos.guard.credentials import (
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.guard.uploads import SENDERS
 from petasos.hermes.commands import _parser, install_registered_cli
-from petasos.hermes.dashboard.words import looks_for
-from petasos.pipeline.findings import _is_floor_rule
-from petasos.scanners.minimal import RULE_TAXONOMY
 from petasos.scanners.minimal.taxonomy import RULE_HELP
 from petasos.scanners.registry import REGISTRY
 
@@ -158,9 +155,17 @@ def layers_page() -> str:
     return "\n".join(lines)
 
 
+def _names(values: Iterable[str]) -> str:
+    return ", ".join(f"`{value}`" for value in sorted(values))
+
+
 def scanners_page() -> str:
     """Describe optional checks without constructing or probing a backend."""
-    lines = _header("Scanner reference", "`petasos.scanners.registry.REGISTRY`")
+    lines = _header(
+        "Scanner reference",
+        "`petasos.scanners.registry.REGISTRY`, `petasos.guard.uploads` "
+        "and `petasos.guard.credentials`",
+    )
     lines += [
         "The registry lists optional backends. "
         "The pipeline also runs its built-in syntactic scanner.",
@@ -186,57 +191,27 @@ def scanners_page() -> str:
         "|---|---|",
         *(f"| `{rule}` | {_cell(sentence)} |" for rule, sentence in RULE_HELP.items()),
         "",
-    ]
-    return "\n".join(lines)
-
-
-def _names(values: Iterable[str]) -> str:
-    return ", ".join(f"`{value}`" for value in sorted(values))
-
-
-def rules_page() -> str:
-    """The built-in rules, and what the upload rule takes for a sender and a credential."""
-    lines = _header(
-        "Rule reference",
-        "`petasos.scanners.minimal.RULE_TAXONOMY`, `petasos.guard.uploads` "
-        "and `petasos.guard.credentials`",
-    )
-    lines += [
-        "These rules need no model and no extra. Rules from an installed scanner extra",
-        "are listed by that scanner.",
+        "## Sending a key or credential file",
         "",
-        "A rule that can be turned off is turned off by adding its id to `rules.suppress`.",
+        f"`{UPLOAD_RULE}` belongs to the tool guard. It asks before a command sends a key or",
+        "credential file to another machine, and `rules.suppress` turns it off. It follows a file",
+        "through pipes, substitutions, loops, variables and copies made in the same command. When",
+        "Hermes itself puts the command to a person or its guardian, Petasos records that and",
+        "does not ask as well. A file of Hermes's own is the exception: when only the guardian",
+        "would judge it, Petasos asks a person.",
         "",
-        "| Rule | What it does | Can be turned off |",
-        "|---|---|---|",
-    ]
-    for rule in sorted(RULE_TAXONOMY | {UPLOAD_RULE}):
-        if not _is_floor_rule(rule):
-            off = "Yes"
-        elif _is_floor_rule(rule, "outbound", "inbound"):
-            off = "No"
-        else:
-            off = "Only for text the agent sends out, with `rules.injection_floor_scope`"
-        lines.append(f"| `{rule}` | {_cell(looks_for(rule, ''))} | {off} |")
-    lines += [
-        "",
-        f"## `{UPLOAD_RULE}`",
-        "",
-        "It follows a file through pipes, substitutions, loops, variables and copies made in",
-        "the same command to a program that sends. When Hermes itself puts the command to a",
-        "person or its guardian, Petasos records that and does not ask as well.",
+        "A file is known by its name, its folder, or where a link leads. The rule opens no file.",
         "",
         "- **Programs that send:** " + _names(SENDERS) + ", `openssl s_client`, and a shell's",
         "  `/dev/tcp`.",
         "- **Key files, by name:** " + _names(KEY_NAMES) + ".",
-        "- **Key files, by ending:** " + _names(KEY_SUFFIXES) + ".",
+        "- **Key files, by ending:** " + _names(KEY_SUFFIXES) + ". A `.pem` named as a public",
+        "  certificate or key (`ca.pem`, `fullchain.pem`, `public-key.pem`) is not one.",
         "- **Key folders:** " + _names(KEY_FOLDERS) + ".",
         "- **Credential files, by name:** " + _names(VALUE_NAMES) + ", and `.env.*` or `*.env`",
         "  unless it is an example or a template.",
         "- **Credential folders, sent whole:** " + _names(VALUE_FOLDERS) + ".",
         "- **Credential files, by path:** " + _names(VALUE_PATHS) + ".",
-        "- **By content:** a file on this disk that holds a private key, or a link to one of",
-        "  the files above.",
         "",
     ]
     return "\n".join(lines)
@@ -282,7 +257,6 @@ def write_reference(output: Path) -> None:
         ("layers.md", layers_page()),
         ("scanners.md", scanners_page()),
         ("commands.md", commands_page()),
-        ("rules.md", rules_page()),
     ):
         (output / name).write_text(content, encoding="utf-8")
 

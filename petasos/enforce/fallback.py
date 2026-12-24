@@ -17,9 +17,12 @@ from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
 from petasos.guard.uploads import upload_finding
 from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.findings import apply_rules
 
 if TYPE_CHECKING:
     import logging
+
+    from petasos.config.sections import RulesConfig
 
 _Emit = Callable[..., object]
 _Run = Callable[[Any], Any]
@@ -45,17 +48,19 @@ def scan_fallback(
     is_dangerous: _Dangerous,
     session_id_for: Callable[[], str],
     scanner_for: Callable[[], Any],
+    rules: RulesConfig | None = None,
     run: _Run,
     logger: logging.Logger,
     emit: _Emit,
 ) -> FallbackScan:
     """Scan one dangerous tool's parameters, or skip a read-only tool.
 
-    ``is_dangerous`` is called outside the scan's own error boundary, so an
-    unclassifiable name propagates. A scan that raises, or a scan result that
-    carries an error and no blocking finding, is ``errored`` and returns no
-    block. A blocking finding returns ``blocked`` and has already been logged
-    and emitted.
+    The syntactic scanner runs with its own settings here. ``rules`` applies to
+    the upload rule, which can be turned off. ``is_dangerous`` is called outside
+    the scan's own error boundary, so an unclassifiable name propagates. A scan
+    that raises, or a scan result that carries an error and no blocking finding,
+    is ``errored`` and returns no block. A blocking finding returns ``blocked``
+    and has already been logged and emitted.
     """
     if not is_dangerous(tool_name):
         return FallbackScan("skipped", None)
@@ -75,7 +80,10 @@ def scan_fallback(
             return FallbackScan("clean", None)
         result = run(scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
         upload = upload_finding(canonicalize_tool_name(tool_name), args)
-        findings = result.findings if upload is None else (*result.findings, upload)
+        findings = result.findings
+        if upload is not None:
+            sent = (upload,)
+            findings += sent if rules is None else apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
         if findings:
             top = worst(findings)
             if blocks(top.severity):

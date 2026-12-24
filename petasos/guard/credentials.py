@@ -1,4 +1,8 @@
-"""Which files hold a key or a credential, by name, by folder and by what is inside."""
+"""Which files hold a key or a credential, by name, by folder and by where a link leads.
+
+No file is opened to find out: a guard that read a ``.env`` or a saved token
+to decide whether it is one would be the leak it looks for.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,6 @@ import fnmatch
 import glob
 import os
 import re
-import stat
 from itertools import islice
 
 from petasos.guard.paths import _native_drive
@@ -69,11 +72,16 @@ _ENV_SAMPLE = (".defaults", ".dist", ".example", ".sample", ".schema", ".templat
 _KNOWN = KEY_NAMES | VALUE_NAMES | KEY_FOLDERS | VALUE_FOLDERS
 _GLOB = re.compile(r"[*?\[]")
 _MAX_MATCHES = 10_000
+_MAX_LINKS = 64
 _SENDS = {
     "curl": frozenset({"-T", "--upload-file"}),
     "wget": frozenset({"--body-file", "--post-file"}),
 }
-_HEADER_BYTES = 4096
+# A ``.pem`` whose name says that it is a certificate or a public key.
+_PUBLIC_PEM = re.compile(
+    r"(?:.*[-_.])?(?:ca|cacert|ca-?(?:bundle|cert|chain)|cert|chain|fullchain"
+    r"|pub(?:lic)?(?:[-_]?key)?)\d*\.pem"
+)
 
 
 def _file_kind(path: str) -> int:
@@ -87,8 +95,10 @@ def _file_kind(path: str) -> int:
         return _NONE
     if name == "config" and ".ssh" in folders:
         return _NONE
-    if name in KEY_NAMES or name.endswith(KEY_SUFFIXES) or not KEY_FOLDERS.isdisjoint(parts):
+    if name in KEY_NAMES or not KEY_FOLDERS.isdisjoint(parts):
         return _KEY
+    if name.endswith(KEY_SUFFIXES):
+        return _NONE if _PUBLIC_PEM.fullmatch(name) and "priv" not in name else _KEY
     if name in VALUE_NAMES or name in VALUE_FOLDERS:
         return _VALUES
     if _ENV_FILE.fullmatch(name) and not name.endswith(_ENV_SAMPLE):
@@ -99,9 +109,7 @@ def _file_kind(path: str) -> int:
 def _without_sent(argv: tuple[str, ...]) -> tuple[str, ...]:
     """``argv`` of ``curl`` or ``wget`` without the credential file it is told to send.
 
-    Sending ``.env`` changes nothing here, so it is not a change to a
-    guardrail. The upload rule judges it (see ``uploads``), and one command is
-    then one question.
+    What is left tells a file that is only sent from one that also changes.
     """
     options = _SENDS.get(_program(argv[0])) if argv else None
     if options is None:
@@ -135,37 +143,17 @@ def _wild_kind(path: str) -> int:
     return kind
 
 
-def _holds_private_key(path: str) -> bool:
-    try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return False
-        with open(path, "rb") as handle:
-            head = handle.read(_HEADER_BYTES)
-    except (OSError, ValueError):
-        return False
-    return b"PRIVATE KEY-----" in head or head.startswith(b"PuTTY-User-Key-File")
-
-
-def _opened_kind(path: str) -> int:
-    """The kind of ``path`` by its name, by where it leads, and last by its first bytes.
-
-    A file already known by name is never opened: Petasos reads no ``.env``
-    and no saved token (see ``tests/test_credential_file_audit.py``).
-    """
-    kind = max(_file_kind(path), _file_kind(os.path.realpath(path)))
-    if kind == _NONE and _holds_private_key(path):
-        return _KEY
-    return kind
-
-
 def _disk_kind(place: str) -> int:
+    """The kind of ``place`` by where it leads, and of what a wildcard matches there."""
     native = _native_drive(place) if os.name == "nt" else place
     try:
         if not _GLOB.search(native):
-            return _opened_kind(native)
+            return _file_kind(os.path.realpath(native))
         kind = _NONE
         for index, match in enumerate(islice(glob.iglob(native), _MAX_MATCHES)):
-            kind = max(kind, _opened_kind(match) if index < 64 else _file_kind(match))
+            kind = max(kind, _file_kind(match))
+            if index < _MAX_LINKS:
+                kind = max(kind, _file_kind(os.path.realpath(match)))
             if kind == _KEY:
                 return kind
         return kind

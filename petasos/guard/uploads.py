@@ -9,12 +9,12 @@ the part of it that leaves the machine.
 
 A key that a program uses to identify itself (``ssh -i``, ``curl --key``) is
 not sent, and neither is a copy between two folders of this machine. A file is
-known by its name or folder, and on this disk also by the file a link leads to
-and by the private-key header inside it.
+known by its name or folder, and on this disk also by where a link leads. No
+file is opened to decide.
 
-It is not a sandbox. A file copied under another name by an earlier call is
-known only if it is a private key, a script file is not opened, and a program
-that talks to the network by itself (Python's ``requests``) is not read.
+It is not a sandbox. A file copied under another name by an earlier call is not
+known, a script file is not read, and neither is a program that talks to the
+network by itself (Python's ``requests``).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import os
 import posixpath
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from petasos.guard.bounds import _Work
 from petasos.guard.credentials import (
@@ -125,6 +125,10 @@ _CURL_KEEPS_LONG = re.compile(
     r"|trace-ascii|write-out)"
 )
 _CURL_FILE = re.compile(r"(?:^[\w.-]*@|[=,][@<])([^;]+)")
+# A quoted name may hold a comma or a semicolon.
+_CURL_FORM = re.compile(r"[^=]*=[@<]")
+_CURL_QUOTED = re.compile(r'[=,][@<]?"((?:[^"\\]|\\.)*)"')
+_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _WGET_IDENTIFIES = re.compile(r"--(?:header|user|password|http-\w+)")
 _COPY_VALUED = {
     "scp": frozenset("cDFiJloPSX"),
@@ -136,8 +140,37 @@ _RSYNC_VALUED = re.compile(
     r"|backup-dir|partial-dir|link-dest|compare-dest|copy-dest|chmod|chown|bwlimit|port|suffix)"
 )
 _REMOTE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+://|(?![A-Za-z]:(?:[\\/]|$))[^/\\]+:")
+_PUTS = re.compile(r"\b(?:m|re)?put\b|\bsend\b")
+# Commands of ``sftp`` and its relatives that bring a file here or send none.
+_FETCHES = frozenset(
+    {"!", "?", "bye", "cd", "chmod", "close", "delete", "dir", "exit", "get", "glob", "help"}
+    | {"lcd", "lls", "lpwd", "ls", "mget", "mkdir", "open", "pget", "progress", "pwd", "quit"}
+    | {"recv", "reget", "rename", "rm", "rmdir", "user", "version"}
+)
+_RUNS = frozenset({"-c", "-e", "--exec", "--sh-exec"})
 _VARIABLE = re.compile(r"\$\{?!?([A-Za-z_][A-Za-z0-9_]*)")
 _SOCKET = ("/dev/tcp/", "/dev/udp/")
+
+
+_NAME_LIMIT = 60
+
+
+class _Kind(int):
+    """How much of a credential a text holds, and the name of the file it is from."""
+
+    file: str
+
+    def __new__(cls, kind: int, file: str) -> _Kind:
+        self = super().__new__(cls, kind)
+        self.file = file
+        return self
+
+
+class _Sent(NamedTuple):
+    """The program that sends, and the file. No file when the text ran out of budget."""
+
+    program: str
+    file: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,18 +197,24 @@ _EMPTY = _Flow()
 class _Found(Exception):
     """A credential reached a program that sends it."""
 
+    def __init__(self, kind: int) -> None:
+        self.file = getattr(kind, "file", "")
+
 
 def upload_finding(tool: str, params: Mapping[str, object]) -> ScanFinding | None:
     """The finding for a tool call that sends a key or credential file, or ``None``."""
-    program = _sender(tool, params)
-    if program is None:
+    sent = _sender(tool, params)
+    if sent is None:
         return None
+    message = f"Sends a key or credential file to another machine: {sent.file} ({sent.program})."
+    if not sent.file:
+        message = f"Sends to another machine ({sent.program}) in a command too long to check."
     return ScanFinding(
         rule_id=RULE_ID,
         finding_type="command",
         severity=Severity.HIGH,
         confidence=0.95,
-        message=f"Sends a key or credential file to another machine ({program}).",
+        message=message,
         scanner_name="tool_guard",
     )
 
@@ -186,8 +225,8 @@ def _sender(
     *,
     env: Mapping[str, str] | None = None,
     cwd: str | None = None,
-) -> str | None:
-    """The program that sends a credential when ``tool`` runs with ``params``."""
+) -> _Sent | None:
+    """What sends a credential, and which, when ``tool`` runs with ``params``."""
     folder = next(
         (v for v in (params.get("workdir"), params.get("cwd")) if isinstance(v, str) and v),
         "",
@@ -230,6 +269,9 @@ class _Reader:
         self, env: Mapping[str, str], folder: str, work: _Work, *, disk: bool = False
     ) -> None:
         self.env = dict(env)
+        # The variables this text sets. Only they are spelled out for a person to
+        # read: the value of any other could be a secret itself.
+        self.set: dict[str, str] = {}
         self.home = env.get("HOME") or os.path.expanduser("~")
         self.folder = folder
         self.work = work
@@ -242,14 +284,14 @@ class _Reader:
         self.socket = False
         self.depth = 0
 
-    def judge(self, commands: Sequence[_Simple]) -> str | None:
+    def judge(self, commands: Sequence[_Simple]) -> _Sent | None:
         try:
             self._run(_lines(commands), _EMPTY)
-        except _Found:
-            return self.sender
+        except _Found as found:
+            return _Sent(self.sender, found.file)
         except _Spent:
             # Unread text is not waved through when something in the call sends.
-            return self.sender or None
+            return _Sent(self.sender, "") if self.sender else None
         return None
 
     def _text(self, text: str, fed: _Flow = _EMPTY) -> _Flow:
@@ -298,9 +340,9 @@ class _Reader:
                 self.sender = self.sender or "/dev/tcp"
                 self.socket = True
                 if flow.content:
-                    raise _Found
+                    raise _Found(flow.content)
             elif self.socket and flow.content and target.isdigit() and target not in {"1", "2"}:
-                raise _Found
+                raise _Found(flow.content)
             elif flow.content:
                 self._keep(target, flow.content)
         self.socket = self.socket or any(word.startswith(_SOCKET) for word in part.inputs)
@@ -341,14 +383,19 @@ class _Reader:
         if script is not None:
             return self._text(script, fed)
         if program == "python":
-            code = _c_argument(argv)
+            try:
+                code = _c_argument(argv)
+            except ValueError:
+                code = None  # ``python -c`` with nothing after it runs nothing.
             if code is not None:
                 for text in _embedded(_strip_python_comments(code), code)[0]:
                     self._text(text)
         elif program in _SHELLS and fed.said:
             return self._text(fed.said)
-        if program in self._verbs() and any(self._file(word) >= _VALUES for word in argv[1:]):
-            raise _Found
+        if program in self._verbs():
+            kind = max((self._file(word) for word in argv[1:]), default=_NONE)
+            if kind >= _VALUES:
+                raise _Found(kind)
         return self._ordinary(program, argv, held, fed, carried)
 
     def _verbs(self) -> frozenset[str]:
@@ -395,7 +442,7 @@ class _Reader:
         if program in _PASSIVE and not any(word.startswith("-exec") for word in argv):
             return _Flow(_NONE, max(named, fed.named))
         if program in _PICKERS and content == _VALUES:
-            content = _PICKED
+            content = _Kind(_PICKED, getattr(content, "file", ""))
         if content and program not in _READERS:
             for word in argv[1:]:
                 for piece in _pieces(word):
@@ -429,10 +476,10 @@ class _Reader:
         elif program in _BATCH:
             sent = self._batches(argv, held, fed, loose, items)
         elif program in _CLOUD:
-            sent = self._stores(argv, held, loose, items)
+            sent = self._stores(argv, held, fed, loose, items)
         else:
             # Standard input goes out, whatever else the words say.
-            sent = bool(fed.content or loose.content) or items >= _VALUES
+            sent = max(fed.content, loose.content, _over(items, _PICKED))
             if program in _CURL:
                 sent = sent or self._curl(argv, held)
             elif program in _WGET:
@@ -442,11 +489,17 @@ class _Reader:
             else:
                 sent = sent or self._streams(program, argv, held)
         if sent:
-            raise _Found
+            raise _Found(sent)
         local = (word[7:] for word in argv[1:] if word.startswith("file://"))
         return _Flow(max((self._file(word) for word in local), default=_NONE))
 
-    def _curl(self, argv: tuple[str, ...], held: list[_Flow]) -> bool:
+    def _named(self, words: Iterable[str]) -> int:
+        """The kind of the first whole key or credential file in ``words``, or none."""
+        return next((kind for word in words if (kind := self._file(word)) >= _VALUES), _NONE)
+
+    # Each of these returns the kind of what is sent, or none.
+
+    def _curl(self, argv: tuple[str, ...], held: list[_Flow]) -> int:
         index = 1
         while index < len(argv):
             word = argv[index]
@@ -460,6 +513,8 @@ class _Reader:
                     role = "keeps"
                 elif _CURL_IDENTIFIES_LONG.fullmatch(name):
                     role = "identifies"
+                elif name == "--form-string":
+                    role = "text"
                 elif name.startswith("--up"):
                     role = "file"
                 else:
@@ -491,31 +546,32 @@ class _Reader:
             if role == "keeps":
                 continue
             # A header may carry the one value it exists to carry, not a file.
-            if held[at].content > (_PICKED if role == "identifies" else _NONE):
-                return True
-            if role == "file" and self._file(value) >= _VALUES:
-                return True
-            if "://" not in value and any(
-                self._file(name) >= _VALUES
-                for match in _CURL_FILE.findall(value)
-                for name in match.split(",")
-            ):
-                return True
-        return False
+            sent = _over(held[at].content, _PICKED if role == "identifies" else _NONE)
+            if role == "file":
+                sent = sent or self._named([value])
+            if role != "text" and not _ADDRESS.match(value):
+                quoted = _CURL_QUOTED.findall(value) if _CURL_FORM.match(value) else []
+                names = [re.sub(r"\\(.)", r"\1", name) for name in quoted]
+                for listed in _CURL_FILE.findall(value):
+                    names += [listed, *listed.split(",")] if "," in listed else [listed]
+                sent = sent or self._named(names)
+            if sent:
+                return sent
+        return _NONE
 
-    def _wget(self, argv: tuple[str, ...], held: list[_Flow]) -> bool:
+    def _wget(self, argv: tuple[str, ...], held: list[_Flow]) -> int:
         for index, word in enumerate(argv[1:], start=1):
             name, glued, rest = word.partition("=")
+            sent = _NONE
             if name.startswith(("--post-f", "--body-f")):
-                value = rest if glued else (*argv, "")[index + 1]
-                if self._file(value) >= _VALUES:
-                    return True
+                sent = self._named([rest if glued else (*argv, "")[index + 1]])
             named = _WGET_IDENTIFIES.fullmatch(name) or _WGET_IDENTIFIES.fullmatch(argv[index - 1])
-            if held[index].content > (_PICKED if named else _NONE):
-                return True
-        return False
+            sent = sent or _over(held[index].content, _PICKED if named else _NONE)
+            if sent:
+                return sent
+        return _NONE
 
-    def _requests(self, program: str, argv: tuple[str, ...], held: list[_Flow]) -> bool:
+    def _requests(self, program: str, argv: tuple[str, ...], held: list[_Flow]) -> int:
         if program == "gh":
             uploads = argv[1:3] in {
                 ("gist", "create"),
@@ -523,34 +579,33 @@ class _Reader:
                 ("release", "create"),
                 ("release", "upload"),
             }
-            return uploads and any(self._file(word) >= _VALUES for word in argv[3:])
+            return self._named(argv[3:]) if uploads else _NONE
         for index, word in enumerate(argv[1:], start=1):
-            if held[index].content > _PICKED:
-                return True
-            if argv[index - 1].casefold().startswith("-inf") and self._file(word) >= _VALUES:
-                return True
+            sent = _over(held[index].content, _PICKED)
+            if argv[index - 1].casefold().startswith("-inf"):
+                sent = sent or self._named([word])
             _, sign, path = word.rpartition("@")
-            if sign and "://" not in word and self._file(path) >= _VALUES:
-                return True
-        return False
+            if sign and "://" not in word:
+                sent = sent or self._named([path])
+            if sent:
+                return sent
+        return _NONE
 
-    def _streams(self, program: str, argv: tuple[str, ...], held: list[_Flow]) -> bool:
+    def _streams(self, program: str, argv: tuple[str, ...], held: list[_Flow]) -> int:
         limit = _PICKED if program in {"plink", "ssh"} else _NONE
-        if any(item.content > limit for item in held[1:]):
-            return True
+        sent = max((_over(item.content, limit) for item in held[1:]), default=_NONE)
         for index, word in enumerate(argv[1:], start=1):
+            if sent:
+                break
             if program == "socat":
                 kind, _, rest = word.partition(":")
                 if kind.casefold() in {"file", "gopen", "open"}:
-                    if self._file(rest.partition(",")[0]) >= _VALUES:
-                        return True
-                elif kind.casefold() in {"exec", "system"} and self._text(rest).content:
-                    return True
-            elif program in {"nc", "ncat", "netcat"}:
-                runs = argv[index - 1] in {"-c", "-e", "--exec", "--sh-exec"}
-                if runs and self._text(word).content:
-                    return True
-        return False
+                    sent = self._named([rest.partition(",")[0]])
+                elif kind.casefold() in {"exec", "system"}:
+                    sent = self._text(rest).content
+            elif program in {"nc", "ncat", "netcat"} and argv[index - 1] in _RUNS:
+                sent = self._text(word).content
+        return sent
 
     def _copies(
         self,
@@ -560,8 +615,8 @@ class _Reader:
         fed: _Flow,
         loose: _Flow,
         items: int,
-    ) -> bool:
-        """Whether a local credential comes before a destination on another machine."""
+    ) -> int:
+        """A local credential that comes before a destination on another machine."""
         kind = max(items, loose.any)
         listed = any(word.startswith("--files-from") for word in argv)
         if listed:
@@ -580,41 +635,43 @@ class _Reader:
             # A destination that cannot be read may be another machine.
             if _REMOTE.match(plain) or (kind and "$" in plain):
                 if kind >= _VALUES:
-                    return True
+                    return kind
                 continue
             kind = max(kind, self._file(word, True), held[index - 1].any)
-        return False
+        return _NONE
 
     def _batches(
         self, argv: tuple[str, ...], held: list[_Flow], fed: _Flow, loose: _Flow, items: int
-    ) -> bool:
+    ) -> int:
         self.batch = True
-        if max(items, loose.content, fed.content) >= _VALUES:
-            return True
-        if fed.named >= _VALUES and "put" in fed.said:
-            return True
+        sent = _over(max(items, loose.content, fed.content), _PICKED)
+        if _PUTS.search(fed.said):
+            sent = sent or _over(fed.named, _PICKED)
         puts = any(word in {"put", "mput"} for word in argv)
         for index, word in enumerate(argv[1:], start=1):
-            if held[index].content or (
-                (puts or " " in word)
-                and not self._identifies(argv, index)
-                and any(self._file(token.strip(";,'\"")) >= _VALUES for token in word.split())
-            ):
-                return True
-        return False
+            sent = sent or held[index].content
+            setting = argv[index - 1] == "-o" or self._identifies(argv, index)
+            if not setting and (puts or _not_only_fetches(word)):
+                sent = sent or self._named(token.strip(";,'\"") for token in word.split())
+            if sent:
+                return sent
+        return sent
 
-    def _stores(self, argv: tuple[str, ...], held: list[_Flow], loose: _Flow, items: int) -> bool:
-        kind = max(items, loose.any)
+    def _stores(
+        self, argv: tuple[str, ...], held: list[_Flow], fed: _Flow, loose: _Flow, items: int
+    ) -> int:
+        # Standard input is sent by a word (``-``), a subcommand (``rcat``) or an option.
+        kind = max(items, loose.any, fed.content)
         for index, word in enumerate(argv[1:], start=1):
             upload = argv[index - 1] in {"--body", "--file", "-f"}
             if _REMOTE.match(_expand_vars(word, self.env)):
                 if kind >= _VALUES:
-                    return True
+                    return kind
             elif upload or not self._identifies(argv, index):
                 kind = max(kind, held[index].content, self._file(word, True))
                 if upload and kind >= _VALUES:
-                    return True
-        return kind >= _VALUES and argv[1:2] == ("s3cmd",)
+                    return kind
+        return _NONE
 
     # What a word names.
 
@@ -622,11 +679,12 @@ class _Reader:
         listed = list(words)
         held = next((word for word in listed if self._file(word)), None)
         if held is not None or listed:
-            self.env[name] = held if held is not None else listed[0]
+            self.env[name] = self.set[name] = held if held is not None else listed[0]
         self._hold(name, carried.any)
 
     def _assign(self, name: str, value: str, loose: _Flow) -> None:
         self.env[name] = _expand_vars(value, self.env)
+        self.set[name] = _expand_vars(value, self.set)
         self._hold(name, max(loose.any, self._carried(value).any))
 
     def _hold(self, name: str, kind: int) -> None:
@@ -668,14 +726,37 @@ class _Reader:
         kind = max((self.names.get(n, _NONE) for n in _VARIABLE.findall(word)), default=_NONE)
         for variant in variants:
             place = self._place(variant)
-            kind = max(kind, _file_kind(place), self.files.get(place, _NONE))
+            kind = max(kind, self.files.get(place, _NONE))
+            here = _file_kind(place)
             if _GLOB.search(variant):
-                kind = max(kind, _wild_kind(place))
+                here = max(here, _wild_kind(place))
             if bundles and _above(place, self.home):
-                kind = _KEY
-            if self.disk and kind < _VALUES:
-                kind = max(kind, _disk_kind(place))
+                here = _KEY
+            if self.disk and max(kind, here) < _VALUES:
+                here = max(here, _disk_kind(place))
+            if here > kind:
+                kind = _Kind(here, self._shown(variant))
         return kind
+
+    def _shown(self, word: str) -> str:
+        """The name a person reads. The folder is part of it when the name alone says little."""
+        text = _expand_vars(word, self.set).replace("\\", "/").rstrip("/")
+        parts = text.split("/")
+        name = parts[-1] if _file_kind(parts[-1]) else "/".join(parts[-2:])
+        clean = "".join(char if char.isprintable() else "?" for char in name) or "/"
+        return clean if len(clean) <= _NAME_LIMIT else clean[: _NAME_LIMIT - 1] + "\u2026"
+
+
+def _over(kind: int, limit: int) -> int:
+    return kind if kind > limit else _NONE
+
+
+def _not_only_fetches(word: str) -> bool:
+    """Whether ``word`` is a line of commands for ``sftp`` that may send a file."""
+    if " " not in word:
+        return False
+    lines = [line.split() for line in re.split(r"[;\n]|&&|\\n", word)]
+    return any(line and line[0].lstrip("-@").casefold() not in _FETCHES for line in lines)
 
 
 def _above(place: str, home: str) -> bool:

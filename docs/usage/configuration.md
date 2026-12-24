@@ -19,6 +19,6 @@ plugins:
 
 `mcp_mail_send` stands for your own tool's name. The list replaces the default list. `hermes petasos doctor` names the home that holds the file, and `hermes petasos doctor --verbose` shows the list in use.
 
-The [generated settings reference](../reference/settings.md) lists every path, label, help sentence, type, choice, bound, default and restart requirement. [Generated layer tables](../reference/layers.md) show what the job and strictness contribute. The [generated rule reference](../reference/rules.md) lists each built-in rule and whether it can be turned off. Hand-written configuration does not bypass validation.
+The [generated settings reference](../reference/settings.md) lists every path, label, help sentence, type, choice, bound, default and restart requirement. [Generated layer tables](../reference/layers.md) show what the job and strictness contribute. Hand-written configuration does not bypass validation.
 
 Secrets are supplied separately from settings; see [credentials](../deployment/credentials.md). Library callers can build a tree directly or resolve a settings document; see [library use](library.md).

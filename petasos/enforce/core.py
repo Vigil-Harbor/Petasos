@@ -49,6 +49,7 @@ from petasos.scanners.registry import REGISTRY, ScannerSpec
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from petasos.config.sections import RulesConfig
     from petasos.model import Scanner
 
 logger = logging.getLogger("petasos.enforce")
@@ -280,6 +281,13 @@ class Core:
             if self._fallback is None:
                 self._fallback = syntactic_scanner()
             return self._fallback
+
+    def rules(self) -> RulesConfig | None:
+        """The rule settings in use, or those read while the engine starts."""
+        if self.engine is not None:
+            return self.engine.config.rules
+        snap = self._pending
+        return None if snap is None or snap.config is None else snap.config.rules
 
     def run(self, coro: Any, timeout: float | None = None) -> Any:
         """Run ``coro`` on the evaluation loop."""
