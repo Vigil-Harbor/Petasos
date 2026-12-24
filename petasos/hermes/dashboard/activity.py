@@ -614,7 +614,14 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
     """
     found: dict[int, dict[str, Any]] = {}
     calls: dict[tuple[str, str, str], dict[str, Any]] = {}
-    answers: dict[tuple[str, str], dict[str, Any]] = {}
+    # One answer can allow several kinds of change, with a record for each.
+    answers: dict[tuple[str, str], dict[object, dict[str, Any]]] = {}
+
+    def answered(session: str, held: dict[str, Any]) -> dict[str, Any]:
+        """The answer to ``held``, about the kind it names where there is one, or ``held``."""
+        given = answers.get((session, _rule(held)), {})
+        return given.get(held.get("kind")) or next(iter(given.values()), held)
+
     for index, item in enumerate(located):
         if item.corrupt:
             continue
@@ -644,9 +651,9 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
                 and rule
                 and isinstance(session, str)
             ):
-                answers.setdefault((session, rule), record)
+                answers.setdefault((session, rule), {}).setdefault(record.get("kind"), record)
             if record.get("decision") == "held" and isinstance(session, str):
-                record = answers.get((session, rule), record)
+                record = answered(session, record)
         key = _call_key(item.record)
         if kind in RECOGNISED_KINDS:
             follower = calls.get(key) if key is not None else None
@@ -670,7 +677,7 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
                     follower = other
                     session = _conversation(other)
                     if isinstance(session, str) and other.get("decision") == "held":
-                        follower = answers.get((session, _rule(other)), other)
+                        follower = answered(session, other)
             if follower is not None:
                 found[id(item)] = follower
         elif key is not None and kind in {

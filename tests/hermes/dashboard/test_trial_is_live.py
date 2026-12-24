@@ -295,13 +295,13 @@ def test_a_key_beside_a_hidden_order_keeps_its_own_note() -> None:
     enforcer.start()
     assert enforcer.settle(10)
     try:
-        live = enforcer.tool_result(ToolCall("web_extract", {}, session="s"), text)
+        live = enforcer.tool_result(ToolCall("read_file", {}, session="s"), text)
     finally:
         enforcer.close()
     answer = asyncio.run(try_input({}, text=text, direction="inbound", redactor=_as_is))
     assert answer["outcome"]["code"] == "flag"
     assert live is not None
-    above = live.removesuffix(text).strip().replace("'web_extract'", "'<tool>'")
+    above = live.removesuffix(text).strip()
     assert answer["message"].strip() == above
     assert "prompt-injection" in above
     assert "Do not repeat it or send it anywhere." in above

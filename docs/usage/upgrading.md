@@ -73,7 +73,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
 | Profiles (`profile_name`) | A [job](jobs-and-strictness.md). `code_generation` is now `coding` and `customer_service` is `support`. `general`, `research` and `admin` keep their names. |
 | The console's strength presets | Strictness: relaxed, balanced or strict. |
 | The flat `petasos:` section in `config.yaml` | Settings held by Hermes under `plugins.entries.petasos.settings`, changed in the tab or with `hermes petasos config set`. |
-| LLM Guard and LlamaFirewall | PromptGuard, for injection only. |
+| LLM Guard and LlamaFirewall | PromptGuard, for injection. The built-in check finds invisible characters, keys and tokens in place of LLM Guard's. |
 | License keys, `PETASOS_LICENSE_KEY` | Nothing. Every feature was and is free. |
 
 Some things have no replacement: LLM Guard's toxicity and topic detectors, LlamaFirewall's alignment check and CodeShield, the console's list of past refusals, and editing one profile from another profile's dashboard. The full list of console features is in [console retirement](../architecture/console-retirement.md).
@@ -82,6 +82,7 @@ Some things have no replacement: LLM Guard's toxicity and topic detectors, Llama
 
 - **The general job asks.** It used to block a risky tool call. It now asks a person when one is there, and blocks when nobody is. Settings converted from the old `general` profile keep blocking until you change `tools.dangerous_posture`.
 - **Petasos watches for an agent changing its own protection.** A recognised change to Petasos's or Hermes's guardrails needs your approval, or is refused in the customer support job. See [guardrail integrity](guardrail-integrity.md).
+- **Petasos asks before commands it recognises as running text it cannot see**, such as `bash -c "$BUILD"`. When nobody can be asked, it blocks them. Look for such commands in the skills and prompts of jobs that run without you. It does not recognise every one: `sh job.sh` goes through when an earlier call wrote `job.sh`.
 - **Under Hermes, scans never download a model.** `scanner add` downloads it once and checks it. A library program still downloads on first use unless you pass `BuildContext(allow_model_download=False)` to [`compose`](#building-the-scanners).
 - **Semgrep does not run inside Hermes.** It is still available to library applications.
 
@@ -236,7 +237,7 @@ If you wrote your own code around `ToolCallGuard`, look at `Enforcer` first: it 
 | `TierThresholds` | `escalation.tier1`, `escalation.tier2` and `escalation.tier3` in the settings |
 | `LicenseClaims`, `LicenseState`, `LicenseValidator`, `validate_license`, `Pipeline.activate`, `Pipeline.deactivate` | Delete the call. No feature needs a license. |
 | `build_scanners`, `ScannerBuildStatus`, `ScannerOutcome` | `compose`: see [building the scanners](#building-the-scanners) |
-| `LlmGuardScanner`, `LlamaFirewallScanner` | `PromptGuardScanner`, for injection only |
+| `LlmGuardScanner`, `LlamaFirewallScanner` | `PromptGuardScanner`, for injection. The built-in check finds invisible characters, keys and tokens in place of LLM Guard's. |
 
 ### Modules that are gone
 

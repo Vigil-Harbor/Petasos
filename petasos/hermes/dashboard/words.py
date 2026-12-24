@@ -572,7 +572,7 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
             return f"A person allowed the agent to {to_do}, for this session{lasts}."
         return (
             f"A person allowed the agent to {to_do}. The answer also covers later changes "
-            f"of this kind in this conversation{lasts}, and no other kind."
+            f"of this kind in this conversation{lasts}."
         )
     return f"Recorded a decision about {doing}."
 
@@ -634,7 +634,7 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
 _UNREAD_WHY = MappingProxyType(
     {
         "command nested too deeply to inspect": "It is nested too deeply. ",
-        "command too long to inspect": "It is too long. ",
+        "command too long to inspect": "It is too long, or takes too long to read. ",
         "command that runs text the guard cannot read": (
             "It runs text that the command itself does not show. "
         ),

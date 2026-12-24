@@ -858,9 +858,11 @@ def test_scanner_packages_are_what_the_probe_reports_absent(
 
 
 @pytest.mark.parametrize("enabled", ["on", "auto"])
-@pytest.mark.parametrize(("fail_mode", "safe"), [("open", True), ("degraded", False)])
+@pytest.mark.parametrize(
+    ("fail_mode", "safe"), [("open", True), ("degraded", False), ("closed", False)]
+)
 async def test_semgrep_asked_for_without_an_owner_follows_the_failure_setting(
-    enabled: Enabled, fail_mode: Literal["open", "degraded"], safe: bool
+    enabled: Enabled, fail_mode: Literal["open", "degraded", "closed"], safe: bool
 ) -> None:
     """See docs/deployment/semgrep.md, "Without an owner"."""
     config = replace(_config(semgrep=enabled), fail_mode=fail_mode)

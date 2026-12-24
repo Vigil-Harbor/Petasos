@@ -31,7 +31,7 @@ def test_text_coming_in_is_flagged_not_blocked() -> None:
     assert flagged["outcome"]["code"] == "flag"
     assert flagged["outcome"]["label"] == "Flagged to the agent"
     assert "not withheld" in flagged["outcome"]["sentence"]
-    assert flagged["message"].startswith("[Petasos] Output from tool '<tool>'.")
+    assert flagged["message"].startswith("[Petasos] Output from tool 'read_file'.")
     assert "NOT executed" not in flagged["message"]
     finding = flagged["findings"][0]
     assert finding["rule"] == "petasos.syntactic.injection.ignore-previous"

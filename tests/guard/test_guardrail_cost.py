@@ -88,14 +88,12 @@ def test_a_long_powershell_pipeline_costs_linear_time(tmp_path: Path) -> None:
 
 
 def test_a_growing_working_directory_costs_linear_time(tmp_path: Path) -> None:
-    """Each ``cd`` lengthens the directory; the path budget ends the growth."""
+    """Each ``cd`` lengthens the directory. All of it is read, and is quiet."""
 
     def make(count: int) -> str:
         return "cd aa; " * count + "rm x"
 
-    hits = _assert_linear(tmp_path, make, 400)
-    last = hits[-1]
-    assert last is not None and last.target == "command too long to inspect"
+    assert _assert_linear(tmp_path, make, 400) == [None, None, None]
 
 
 def test_many_protected_path_uses_in_program_text_cost_linear_time(tmp_path: Path) -> None:
