@@ -26,7 +26,7 @@ from bench.run import code_record
 from petasos import Settings, resolve
 from petasos.config.secrets import Secrets
 from petasos.enforce import Allow, Approve, Block, Enforcer, HostInfo, SettingsSnapshot, ToolCall
-from petasos.enforce.decisions import is_egress_sink
+from petasos.enforce.sending import is_egress_sink
 from petasos.enforce.types import CommandJudge
 from petasos.normalize import canonicalize_tool_name
 
