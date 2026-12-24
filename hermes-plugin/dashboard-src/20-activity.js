@@ -1092,6 +1092,16 @@ function Activity(props) {
       (counts.complete === false ? " · counted in the part of the record that was read" : "")
     : "";
 
+  // With nothing recorded, say that first: signing is about records there are none of.
+  var barren = Boolean(list) && neverRecorded && !events.length && !skipped && !selected && !lookup;
+  var signingNotice = page
+    ? h(IntegrityNotice, {
+        integrity: listIntegrity,
+        signing: props.status.record_signing,
+        secretState: props.detailsCurrent === false ? "unknown" : (props.status.secrets && props.status.secrets.session_secret) || "unknown",
+      })
+    : null;
+
   return h(
     "div",
     { className: "petasos-stack petasos-activity" },
@@ -1178,17 +1188,11 @@ function Activity(props) {
           h(Btn, { ghost: true, compact: true, onClick: retry }, "Reload from the newest")
         )
       : null,
-    page
-      ? h(IntegrityNotice, {
-          integrity: listIntegrity,
-          signing: props.status.record_signing,
-          secretState: props.detailsCurrent === false ? "unknown" : (props.status.secrets && props.status.secrets.session_secret) || "unknown",
-        })
-      : null,
+    barren ? null : signingNotice,
     !list
       ? null
-      : neverRecorded && !events.length && !skipped && !selected && !lookup
-        ? list
+      : barren
+        ? h(Fragment, null, list, signingNotice)
         : h(
             "div",
             { className: cn("petasos-split", (selected || lookup) && "petasos-split-open") },
