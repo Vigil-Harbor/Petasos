@@ -490,6 +490,20 @@ def test_degraded_messages_carry_the_model_faults() -> None:
     )
 
 
+def test_a_failed_check_is_named_once_and_an_unknown_one_is_not() -> None:
+    from petasos.scanners.model_check import ModelFault
+
+    text = approve_message("terminal", "petasos.degraded", "echo", failed=("semgrep", "mine"))
+    assert "Checks that could not run: Semgrep. Command" in text
+    assert "mine" not in text
+    fault = ModelFault("presidio", "Presidio", "missing")
+    both = format_content_block(
+        "degraded", "terminal", (), faults=(fault,), failed=("presidio", "semgrep")
+    )
+    assert "Presidio's model is missing" in both
+    assert both.endswith("Checks that could not run: Semgrep.")
+
+
 def test_approve_message_names_the_rule() -> None:
     text = approve_message("terminal", "petasos.syntactic.command.fetch-exec", "echo")
     assert "fetch-exec" in text

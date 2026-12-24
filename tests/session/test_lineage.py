@@ -158,6 +158,20 @@ class TestTtlAndCap:
         with patch(_CLOCK, return_value=20.0):
             assert reg.ancestors("c") == []
 
+    def test_a_lowered_limit_counts_when_the_next_helper_starts(self) -> None:
+        def limited(count: int) -> PetasosConfig:
+            return _cfg({"tools": {"lineage": {"max_edges": count}}})
+
+        reg = LineageRegistry(limited(4))
+        for child in ("a", "b", "c", "d"):
+            reg.register(child, "p")
+        reg.let_go("c")
+        reg.apply_config(limited(2))
+        assert sorted(reg.descendants("p")) == ["a", "b", "c", "d"]
+        # The link that no longer counts goes first, then the oldest.
+        reg.register("e", "p")
+        assert sorted(reg.descendants("p")) == ["d", "e"]
+
     def test_max_edges_evicts_oldest(self) -> None:
         reg = _registry(
             {

@@ -77,8 +77,9 @@ class LineageRegistry:
         re-parented child points at its newest parent and a stale clean parent
         cannot mask an escalating one) — an in-place update is *not* a new
         insertion, so it never evicts an unrelated oldest edge. A genuinely new
-        ``child`` key enforces ``lineage_max_edges`` by evicting the oldest edge
-        that is no longer live, or the oldest edge when all are live.
+        ``child`` key enforces ``lineage_max_edges`` as it stands now, so a lowered
+        limit takes effect here. The oldest edges that are no longer live go first,
+        then the oldest live ones. A stopped helper stays stopped without its edge.
         """
         if not child or not parent:
             _logger.warning(
@@ -91,9 +92,10 @@ class LineageRegistry:
         now = self._now()
         with self._lock:
             # Reparenting must not evict an unrelated edge.
-            if child not in self._edges and len(self._edges) >= self._max_edges:
-                spent = (c for c in self._edges if not self._live(c, now))
-                self._unlink(next(spent, next(iter(self._edges))))
+            excess = len(self._edges) + 1 - self._max_edges
+            if child not in self._edges and excess > 0:
+                for spare in sorted(self._edges, key=lambda c: self._live(c, now))[:excess]:
+                    self._unlink(spare)
             self._unlink(child)
             self._edges[child] = (parent, now, True)
             self._children.setdefault(parent, set()).add(child)

@@ -31,6 +31,8 @@ _OTHER_VERBS = frozenset(
 # the other word may be a verb that sends nothing.
 _SENT_THINGS = frozenset(["mail", "email", "message", "sms", "tweet", "comment", "webhook"])
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
+# Each place in a name right after a ``__``, also where three or more stand together.
+_BREAK = re.compile(r"(?<=__)")
 
 # Hermes cuts an MCP tool's name to 64 characters and ends it in a hash. The tool's
 # own name can be gone then. Checked in v0.23.1 and v1.1.0.
@@ -61,8 +63,19 @@ def _own_name(tool_name: str) -> str:
 
 
 def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
-    """True when ``sinks`` holds the tool, by its whole name or by its own name."""
-    return canonicalize_tool_name(tool_name) in sinks or _own_name(tool_name) in sinks
+    """True when ``sinks`` holds the tool, by its whole name or by its own name.
+
+    The tool's own name can hold ``__`` too, so every ending of an MCP tool's name
+    that follows a ``__`` is looked up. That can only add a tool that sends.
+    """
+    if canonicalize_tool_name(tool_name) in sinks:
+        return True
+    name = tool_name.strip()
+    if not name.startswith("mcp__"):
+        return False
+    name = name.rstrip("_")
+    endings = (name[mark.end() :] for mark in _BREAK.finditer(name))
+    return any(canonicalize_tool_name(ending) in sinks for ending in endings)
 
 
 def _named_as_sender(tool_name: str) -> bool:
