@@ -69,7 +69,7 @@ def _scan(
         is_dangerous=is_dangerous,
         session_id_for=lambda: "sess",
         scanner_for=lambda: scanner,
-        run=lambda value: value,
+        run=lambda work: work(),
         logger=logging.getLogger("petasos.enforce.test.fallback"),
         emit=lambda **fields: events.append(fields),
     )
@@ -112,7 +112,7 @@ def test_scan_error_and_exception_are_errored_without_a_block() -> None:
             is_dangerous=explode,
             session_id_for=lambda: "sess",
             scanner_for=lambda: _Scanner(_Result()),
-            run=lambda value: value,
+            run=lambda work: work(),
             logger=logging.getLogger("petasos.enforce.test.fallback"),
             emit=lambda **_fields: None,
         )

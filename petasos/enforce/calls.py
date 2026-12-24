@@ -17,6 +17,7 @@ import logging
 import math
 import threading
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
@@ -47,7 +48,7 @@ from petasos.enforce.messages import (
     format_content_block,
     shorten_rule_id,
 )
-from petasos.guard.bounds import UNREAD_KIND
+from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.selfmod import UNREAD_RULE, rule_of
@@ -59,6 +60,7 @@ from petasos.pipeline.ingest import _acquire_inspect_lock
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
     from petasos.guard.surface import GuardrailHit
@@ -95,6 +97,50 @@ _EVAL_ERROR = "evaluation_error"
 _EVAL_TIMEOUT_REASON = "guard evaluation unavailable: evaluation_timeout"
 _EVAL_ERROR_REASON = "guard evaluation unavailable: evaluation_error"
 _MAX_INIT_ERROR = 60
+
+
+@dataclass(slots=True)
+class Checked:
+    """What the check for keys, tokens and passwords made of one call.
+
+    ``done`` is true once it read the whole call and found none. ``late`` says why it
+    ran out of time. ``off`` is the main switch.
+    """
+
+    done: bool = False
+    late: TimedOut | None = None
+    off: bool = False
+
+
+def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decision) -> Decision:
+    """The one rule for a tool that sends: it goes only after a completed check.
+
+    A question to a person is refused as well: a yes would send what nobody checked.
+    Every decision passes here on its way out (``Enforcer.tool_call``). It is asked
+    earlier too, where a record says that a call went ahead. A person can turn the
+    check off, with the main switch or ``tools.enabled``. Nothing else gets past.
+    """
+    if isinstance(decision, Block) or checked.done or checked.off:
+        return decision
+    engine = core.engine
+    if engine is not None and not engine.config.tools.enabled:
+        return decision
+    if not _sends(core, call):
+        return decision
+    session_id = core.book.session_id(call.session, call.agent)
+    logger.warning(
+        "PETASOS_QUARANTINE tool=%s session=%s — it sends, and its check did not complete",
+        call.tool,
+        session_id,
+    )
+    core.emit(
+        session_id=session_id,
+        tool=call.tool,
+        event_type="quarantine",
+        param_scan_degraded=True,
+        reason="a tool that sends; the check for keys in the call did not complete",
+    )
+    return Block(format_content_block(checked.late or "unchecked_send", call.tool, ()))
 
 
 def _dangerous(tool_name: str) -> bool:
@@ -291,12 +337,12 @@ def add_call_notice(
 
 
 def _scan(
-    core: Core, call: ToolCall, until: float
+    core: Core, call: ToolCall, until: float, checked: Checked
 ) -> tuple[Block | None, str | None, tuple[str, ...]]:
     began = threading.Event()
 
-    def run(coro: Any) -> Any:
-        return core.runtime.run(coro, until, began)
+    def run(work: Any) -> Any:
+        return core.runtime.run(work, until, began)
 
     try:
         scanned = scan_fallback(
@@ -313,7 +359,10 @@ def _scan(
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
         return None, None, ()
-    outcome = how_late(began) if scanned.outcome == "late" else scanned.outcome
+    checked.done = scanned.outcome == "clean" and scanned.whole and not scanned.credentials
+    outcome = scanned.outcome
+    if outcome == "late":
+        outcome = checked.late = how_late(began)
     return scanned.block, outcome, scanned.credentials
 
 
@@ -345,7 +394,6 @@ def _fallback(
         is_dangerous=(lambda _tool: True) if acts else _dangerous,
         logger=logger,
         emit=core.emit,
-        sending=lambda: _sends(core, call),
     )
 
 
@@ -363,6 +411,7 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threadin
         began.clear()
         await _acquire_inspect_lock(core.runtime.inspect)
         acquired = True
+        start_step()
         began.set()
         engine = core.engine
         if engine is None:
@@ -448,11 +497,15 @@ def _always(core: Core, rule_key: str) -> bool:
         return False
 
 
-def decide(core: Core, call: ToolCall) -> Decision:
-    """Decide one tool call. Raises only on a programming error the caller wraps."""
+def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
+    """Decide one tool call. Raises only on a programming error the caller wraps.
+
+    ``checked`` is filled for :func:`only_checked`, which the caller asks last.
+    """
     entered = time.monotonic()
     core.observe(announce=False)
     if not core.armed:
+        checked.off = True
         session_id = core.book.session_id(call.session, call.agent)
         count = core.book.bump_bypass(session_id)
         if core.book.disarm.due():
@@ -489,7 +542,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     event_type="init_failed",
                     reason=_FAILED_PREFIX + detail,
                 )
-            block, outcome, keys = _scan(core, call, until)
+            block, outcome, keys = _scan(core, call, until, checked)
             decision = _guardrail_or_fallback(
                 core,
                 call,
@@ -506,6 +559,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 found=block is not None,
                 until=until,
             )
+            decision = only_checked(core, call, checked, decision)
             _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
@@ -520,7 +574,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 event_type="cold_start_degraded",
                 reason=reason,
             )
-        block, outcome, keys = _scan(core, call, until)
+        block, outcome, keys = _scan(core, call, until, checked)
         if block is not None or outcome != "clean" or core.phase is not Phase.READY:
             decision = _guardrail_or_fallback(
                 core,
@@ -538,6 +592,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 found=block is not None,
                 until=until,
             )
+            decision = only_checked(core, call, checked, decision)
             _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why="scanners not up"
@@ -549,15 +604,17 @@ def decide(core: Core, call: ToolCall) -> Decision:
     if kind == "timeout" and fault_timeout is not None:
         until = time.monotonic() + fault_timeout
     began = threading.Event()
+    checked.done = False
     try:
-        result = core.runtime.run(_evaluate(core, call, session_id, began), until, began)
+        result = core.runtime.run(lambda: _evaluate(core, call, session_id, began), until, began)
+        checked.done = result.params_checked and not any(map(is_credential, result.findings))
     except Exception as exc:
         found, outcome = None, "errored"
         broke = not isinstance(exc, TimeoutError)
         if not broke:
             cause = _EVAL_TIMEOUT
             reason = _EVAL_TIMEOUT_REASON
-            outcome = how_late(began)
+            outcome = checked.late = how_late(began)
         else:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
@@ -568,7 +625,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
         # broke, and then the failure policy decides about it as about one that acts.
         sends = broke and _read_only(call.tool) and _sends(core, call)
         if sends:
-            found, outcome, _keys = _scan(core, call, until)
+            found, outcome, _keys = _scan(core, call, until, checked)
         fallback = found or _fallback(
             core,
             call,
@@ -579,7 +636,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             acts=sends,
         )
         # A call that ran out of time is not read again: it could run out once more.
-        # ``fallback`` refuses every tool that acts or sends, whatever the failure policy.
+        # ``fallback`` refuses every tool that acts, whatever the failure policy.
         decision = (
             _guardrail_or_fallback(
                 core, call, session_id, fallback, found=found is not None, until=until
@@ -587,6 +644,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             if broke
             else fallback or Allow()
         )
+        decision = only_checked(core, call, checked, decision)
         if isinstance(decision, Allow):
             core.emit(
                 session_id=session_id,
@@ -599,6 +657,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
 
     try:
         decision = _decide_evaluated(core, call, session_id, result)
+        decision = only_checked(core, call, checked, decision)
         # Last, so a call that something else stopped is not recorded as let through.
         # A person who is asked about one call has a record of that.
         if isinstance(decision, Allow) and getattr(result, "param_scan_incomplete", False) is True:
