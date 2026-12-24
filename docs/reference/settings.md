@@ -496,7 +496,7 @@ How many helper-to-parent links Petasos remembers at once.
 
 ### `tools.lineage.edge_ttl_seconds` — Link lifetime (seconds)
 
-How long a helper's link to the conversation that launched it is kept.
+How long a helper takes on the risk of the conversation that launched it. If that conversation is stopped, the helper is stopped too, however old the link is.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

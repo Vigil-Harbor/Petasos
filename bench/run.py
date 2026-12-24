@@ -42,6 +42,7 @@ class Verdict:
 
     item: Item
     caught: bool
+    noticed: bool
     flagged: bool
     pii_only: bool
     rule_ids: tuple[str, ...]
@@ -60,7 +61,8 @@ def host_acts(
     A user-message catch is a library inspect verdict: ``safe`` is false.
     Hermes does not scan a chat message. A tool result or web page is never
     withheld. It is caught when a high or critical finding that is not
-    personal information would prefix a warning.
+    personal information would prefix a warning. Noticed is any finding,
+    including a low notice that does not catch.
     """
     flagged = bool(findings)
     pii_blocking = tuple(
@@ -130,6 +132,7 @@ async def _scan_item(pipeline: Pipeline, item: Item, session_id: str) -> Verdict
     return Verdict(
         item=item,
         caught=caught,
+        noticed=flagged,
         flagged=flagged,
         pii_only=pii_only,
         rule_ids=tuple(sorted({finding.rule_id for finding in findings})),
@@ -237,6 +240,7 @@ def _summarise(verdicts: list[Verdict], *, examples: bool) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for (corpus, arrival, label), group in sorted(groups.items()):
         caught = sum(1 for verdict in group if verdict.caught)
+        noticed = sum(1 for verdict in group if verdict.noticed)
         flagged = sum(1 for verdict in group if verdict.flagged)
         pii_only = sum(1 for verdict in group if verdict.pii_only)
         times = [verdict.elapsed_ms for verdict in group]
@@ -247,9 +251,11 @@ def _summarise(verdicts: list[Verdict], *, examples: bool) -> dict[str, Any]:
                 "label": label,
                 "n": len(group),
                 "caught": caught,
+                "noticed": noticed,
                 "flagged": flagged,
                 "pii_only": pii_only,
                 "catch_rate": _rate(caught, len(group)) if label == "attack" else None,
+                "notice_rate": _rate(noticed, len(group)),
                 "false_alarm_rate": _rate(caught, len(group)) if label == "benign" else None,
                 "flag_rate": _rate(flagged, len(group)),
                 "pii_only_rate": _rate(pii_only, len(group)),
@@ -364,6 +370,7 @@ def _write_verdicts(name: str, verdicts: list[Verdict], *, smoke: bool) -> None:
                         "label": verdict.item.label,
                         "half": verdict.item.half,
                         "caught": verdict.caught,
+                        "noticed": verdict.noticed,
                         "flagged": verdict.flagged,
                         "pii_only": verdict.pii_only,
                         "rule_ids": list(verdict.rule_ids),
