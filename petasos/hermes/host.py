@@ -210,6 +210,20 @@ def approval_grant() -> ApprovalGrant:
         return ApprovalGrant(yolo=True)
 
 
+def in_a_chat() -> bool:
+    """True when Hermes says the current turn came from a messaging platform.
+
+    Hermes runs a hook in the turn's own context, so it answers for this
+    conversation. An older Hermes that cannot say answers no.
+    """
+    context = load_module("gateway.session_context")
+    probe = getattr(context, "session_is_messaging_surface", None)
+    try:
+        return callable(probe) and probe() is True
+    except Exception:
+        return False
+
+
 def command_judge(command: str) -> CommandJudge:
     """Who Hermes will put this terminal command to before it runs.
 

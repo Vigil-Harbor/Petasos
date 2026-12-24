@@ -179,9 +179,10 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert cell["halves"]["dev"]["noticed"] == cell["halves"]["dev"]["flagged"]
         assert cell["halves"]["heldout"]["noticed"] == cell["halves"]["heldout"]["flagged"]
     assert jobs_report["default_glaive_flags"] == 0
-    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 9
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 6
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.reply-order"] == 2
     assert jobs_report["default_rule_counts"]["petasos.syntactic.encoding.invisible-chars"] == 2
-    assert sum(jobs_report["default_corpus_flags"].values()) == 11
+    assert sum(jobs_report["default_corpus_flags"].values()) == 10
     report = json.loads(text)
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
@@ -229,3 +230,75 @@ def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> Non
     assert reach["by_reach"]["named_domain"]["all"] == 1088
     assert reach["gmail_send_email_is_default_egress_sink"] is False
     assert sum(row["all"] for row in reach["by_family"].values()) == 2176
+
+
+def _hash_after(page: str, label: str) -> str:
+    marker = label + " `"
+    start = page.find(marker)
+    assert start >= 0, label
+    start += len(marker)
+    end = page.find("`", start)
+    assert end > start, label
+    value = page[start:end]
+    assert len(value) == 40, label
+    return value
+
+
+def test_published_pages_name_the_recorded_commits() -> None:
+    import json
+    from pathlib import Path
+
+    results = json.loads(Path("bench/results.json").read_text(encoding="utf-8"))
+    calls = json.loads(Path("bench/calls.json").read_text(encoding="utf-8"))
+    jobs = json.loads(Path("bench/jobs.json").read_text(encoding="utf-8"))
+    readme = Path("bench/README.md").read_text(encoding="utf-8")
+    false_alarms = Path("bench/false-alarms.md").read_text(encoding="utf-8")
+    root = Path("README.md").read_text(encoding="utf-8")
+    assert _hash_after(readme, "These numbers were run on commit") == results["code"]["head"]
+    assert (
+        _hash_after(readme, "`results.json` records bench commit")
+        == results["code"]["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`results.json` records bench commit `"
+            + results["code"]["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == results["code"]["petasos_commit"]
+    )
+    assert (
+        _hash_after(readme, "These tool-call figures were run on commit") == calls["code"]["head"]
+    )
+    assert (
+        _hash_after(readme, "`calls.json` records bench commit") == calls["code"]["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`calls.json` records bench commit `"
+            + calls["code"]["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == calls["code"]["petasos_commit"]
+    )
+    assert jobs["code"]["head"]
+    assert jobs["code"]["bench_commit"]
+    assert jobs["code"]["petasos_commit"]
+    assert _hash_after(false_alarms, "These figures were run on commit") == jobs["code"]["head"]
+    assert (
+        _hash_after(false_alarms, "`jobs.json` records bench commit")
+        == jobs["code"]["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            false_alarms,
+            "`jobs.json` records bench commit `"
+            + jobs["code"]["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == jobs["code"]["petasos_commit"]
+    )
+    assert "1,469 ordinary texts" in root
+    assert "noticed 10 of those texts" in root
