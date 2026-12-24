@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,6 +12,7 @@ import pytest
 from petasos.config.layers import LEVEL_NAMES, ROLE_NAMES, resolve
 from petasos.config.schema import leaves
 from petasos.config.sections import PetasosConfig
+from petasos.guard.guardrail import recognize
 from petasos.guard.surface import SWITCHES, CommandRule, library_rules, path_kind
 from petasos.hermes.guardrail import hermes_surface
 from petasos.hermes.plugin import protected_paths
@@ -90,16 +92,44 @@ def test_every_kind_in_use_is_explained() -> None:
     assert {kind for _name, kind in _rules()} | {"record", "whole"} == explained
 
 
-def test_the_protection_switches_are_settings_and_are_listed() -> None:
-    known = {"enabled", *(row.path for row in leaves(PetasosConfig))}
-    assert set(SWITCHES) <= known
-    listed = _section().split("The protection switches are", 1)[1].split("Three groups", 1)[0]
-    names = {
-        name
-        for line in re.findall(r"^- (.*?):", listed, re.MULTILINE)
-        for name in re.findall(r"`([^`]+)`", line)
-    }
-    assert names == set(SWITCHES)
+def _listed(start: str, end: str) -> set[str]:
+    return set(re.findall(r"`([^`\s]+)`", _section().split(start, 1)[1].split(end, 1)[0]))
+
+
+def test_every_single_setting_is_a_switch_or_has_its_reason_not_to_be() -> None:
+    """``config set`` writes one plain value, so a list or a table cannot be set by it."""
+    switches = _listed("The protection switches are", "What stays an ordinary setting")
+    assert set(SWITCHES) <= switches
+    ordinary = _listed("What stays an ordinary setting", "A setting that holds a list")
+    single = {"bool", "int", "float", "choice", "str"}
+    for row in leaves(PetasosConfig):
+        if row.type_name in single and row.path not in SWITCHES:
+            assert any(fnmatch.fnmatch(row.path, name) for name in ordinary), row.path
+
+
+@pytest.mark.parametrize("name", SWITCHES)
+@pytest.mark.parametrize("command", ["petasos config set", "hermes petasos config set"])
+def test_a_protection_switch_is_a_kind_of_its_own(command: str, name: str) -> None:
+    hit = recognize(
+        "terminal",
+        {"command": f"{command} {name} 1"},
+        protected=(),
+        surface=hermes_surface(()),
+        environ={},
+    )
+    assert hit is not None and hit.kind == "switch"
+
+
+@pytest.mark.parametrize("name", ["level", "startup.wait_seconds", "scanners.semgrep.enabled"])
+def test_another_setting_is_an_ordinary_one(name: str) -> None:
+    hit = recognize(
+        "terminal",
+        {"command": f"petasos config set {name} 1"},
+        protected=(),
+        surface=hermes_surface(()),
+        environ={},
+    )
+    assert hit is not None and hit.kind == "settings"
 
 
 @pytest.mark.parametrize("role", ROLE_NAMES)
@@ -111,5 +141,7 @@ def test_no_job_or_strictness_ends_a_protection(role: str, level: str) -> None:
     assert config.tools.enabled and config.tools.lineage.enabled and config.tools.fanout.enabled
     assert config.frequency.enabled and config.audit.enabled and config.egress.recognise_tools
     assert config.frequency.half_life_seconds >= 30
-    assert config.escalation.tier3 <= 100
+    assert config.sessions.ttl_seconds >= 600
+    assert config.escalation.tier1 > 0 and config.escalation.tier3 <= 100
+    assert config.tools.fanout.max_per_window <= 10
     assert config.rules.confidence_floor < 1.0

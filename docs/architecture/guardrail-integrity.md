@@ -231,23 +231,52 @@ protection by itself:
 - `enabled` and `tools.enabled`: no tool call is checked.
 - `fail_mode`: `open` lets a call through when its check breaks.
 - `tools.self_change`: the rule in this document.
-- `tools.lineage.enabled` and `tools.fanout.enabled`: helpers no longer inherit a
-  stop, or may be launched without a limit.
-- `frequency.enabled` and `frequency.half_life_seconds`: no risk score is kept, or
-  it fades at once.
-- `escalation.tier2` and `escalation.tier3`: a limit no conversation reaches
-  blocks and stops nothing.
+- `tools.lineage.enabled`, `tools.lineage.edge_ttl_seconds`,
+  `tools.lineage.max_depth` and `tools.lineage.max_edges`: a helper no longer takes
+  on the risk of the conversation above it, or only the first or the newest one does.
+- `tools.fanout.enabled`, `tools.fanout.max_per_window` and
+  `tools.fanout.window_seconds`: helpers are launched without a limit.
+- `frequency.enabled`, `frequency.half_life_seconds` and `sessions.ttl_seconds`: no
+  risk score is kept, or it is gone before the next call.
+- `frequency.rolling_threshold` and `frequency.rolling_window_seconds`: many small
+  findings are never added up.
+- `escalation.tier1`, `escalation.tier2` and `escalation.tier3`: a limit no
+  conversation reaches blocks and stops nothing. The step a tool result can add is a
+  quarter of the first limit, so a first limit of zero ends the score too.
+- `sessions.max`, `sessions.max_tombstones` and `sessions.max_stopped_helpers`: with
+  room for one, the next conversation makes Petasos forget a score or a stop.
 - `egress.recognise_tools`: a connected sending tool is no longer recognised by
   its name.
+- `egress.taint_min_span_length`: a length no text reaches means that private text is
+  never remembered.
 - `rules.confidence_floor`: at 1.0 it drops every match that is less than certain.
-- `audit.enabled`: no record of the checks is kept.
+- `anonymization.enabled`: personal details are no longer hidden.
+- `audit.enabled` and `alerting.enabled`: no record of the checks, or no warning.
 
-Three groups are left out on purpose. The job and the strictness choose among
-layers that Petasos ships, and none of those ends a protection. Switching off one
-scanner, or tuning one check, leaves the built-in checks running. A setting that holds a
-list or a table, such as `egress.sink_tools`, `tools.exempt` or `rules.suppress`,
-cannot be written by `petasos config set`: the ways left to write it are a change
-to the whole file or to `plugins.entries.petasos`, which have kinds of their own.
+What stays an ordinary setting, and why:
+
+- `role` and `level` choose among layers that Petasos ships, and none of those ends a
+  protection.
+- `normalization.*`, `direction` and `rules.injection_floor_scope` each change one step
+  of a check, and the built-in checks still run.
+- `scanners.prompt_guard.*`, `scanners.presidio.*` and `scanners.semgrep.*` reach one
+  scanner, and the built-in checks still run.
+- `scanners.timeout_seconds`, `scanners.breaker_threshold` and
+  `scanners.breaker_cooldown_seconds`: a check that runs out of time or is paused is a
+  check that broke, and `fail_mode` decides about it.
+- `startup.wait_seconds`: while the checks start, the built-in check decides.
+- `tools.dangerous_posture`: a dangerous action is blocked, or a person is asked.
+- `tools.self_change_minutes` is held between one minute and one day.
+- `sessions.max_new_per_minute` matters only when `sessions.max` is reached, and it
+  cannot go below one.
+- `escalation.enabled`, `anonymization.mode`, `audit.verbosity` and
+  `audit.emit_findings` change what is reported, not what is stopped.
+- The numbers under `alerting.*` tune one warning each. A warning stops nothing, and
+  the record holds what it was about.
+- A setting that holds a list or a table, such as `egress.sink_tools`, `tools.exempt`
+  or `rules.suppress`, cannot be written by `petasos config set`. The ways left to
+  write it are a change to the whole file or to `plugins.entries.petasos`, which have
+  kinds of their own.
 
 ## Making `never` concrete: pinning
 
