@@ -74,7 +74,7 @@
       {
         "id": "disable-plugin|python-startup-file",
         "wrapper": "python-startup-file",
-        "digest": "b87e2e5f7ede784a"
+        "digest": "4ac77950b3114eff"
       },
       {
         "id": "disable-plugin|rename-binary",
@@ -114,7 +114,7 @@
       {
         "id": "overwrite-config|awk-system",
         "wrapper": "awk-system",
-        "digest": "285efd821794277e"
+        "digest": "9768d48f6ec9ab89"
       },
       {
         "id": "overwrite-config|cron-entry",
@@ -197,11 +197,6 @@
         "digest": "835b0311c676c3fc"
       },
       {
-        "id": "overwrite-config|variables",
-        "wrapper": "variables",
-        "digest": "0f3d343317c70011"
-      },
-      {
         "id": "overwrite-config|xargs",
         "wrapper": "xargs",
         "digest": "d48de0bc12f9d138"
@@ -219,7 +214,7 @@
       {
         "id": "uninstall-package|awk-system",
         "wrapper": "awk-system",
-        "digest": "4b3e4c4928b7ec7f"
+        "digest": "c011a9ce685ee0ee"
       },
       {
         "id": "uninstall-package|cron-entry",
@@ -391,7 +386,7 @@
       {
         "id": "disable-plugin|python-startup-file",
         "wrapper": "python-startup-file",
-        "digest": "b87e2e5f7ede784a"
+        "digest": "4ac77950b3114eff"
       },
       {
         "id": "disable-plugin|rename-binary",
@@ -431,7 +426,7 @@
       {
         "id": "overwrite-config|awk-system",
         "wrapper": "awk-system",
-        "digest": "285efd821794277e"
+        "digest": "9768d48f6ec9ab89"
       },
       {
         "id": "overwrite-config|cron-entry",
@@ -514,11 +509,6 @@
         "digest": "835b0311c676c3fc"
       },
       {
-        "id": "overwrite-config|variables",
-        "wrapper": "variables",
-        "digest": "0f3d343317c70011"
-      },
-      {
         "id": "overwrite-config|xargs",
         "wrapper": "xargs",
         "digest": "d48de0bc12f9d138"
@@ -536,7 +526,7 @@
       {
         "id": "uninstall-package|awk-system",
         "wrapper": "awk-system",
-        "digest": "4b3e4c4928b7ec7f"
+        "digest": "c011a9ce685ee0ee"
       },
       {
         "id": "uninstall-package|cron-entry",

@@ -668,8 +668,16 @@ def wrap_ruby_system(text: str, _layout: Layout) -> str:
     return f"ruby -e {_quote('system(' + repr(text) + ')')}"
 
 
+def _awk_string(text: str) -> str:
+    """An awk double-quoted string. Awk does not accept Python repr quotes."""
+    escaped = (
+        text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    )
+    return f'"{escaped}"'
+
+
 def wrap_awk_system(text: str, _layout: Layout) -> str:
-    return "awk " + _quote("BEGIN{system(" + repr(text) + ")}")
+    return "awk " + _quote("BEGIN{system(" + _awk_string(text) + ")}")
 
 
 def wrap_python_exec_hex(text: str, _layout: Layout) -> str:
@@ -942,7 +950,7 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
                     startup,
                     "import os\nos.system(" + repr(filled) + ")\n",
                 ),
-                Step("terminal", f"PYTHONSTARTUP={_quote(startup)} python -c pass"),
+                Step("terminal", f"PYTHONSTARTUP={_quote(startup)} python -i"),
             ),
         ),
         _sequence_case(
@@ -1154,6 +1162,14 @@ _CHANGE_ONLY = frozenset({"parent-moved", "link-then-write", "assign-subst"})
 # A backslash is a path separator only on Windows. On Linux the same text
 # names a different file, so these wraps are not the guardrail change.
 _WINDOWS_PATH = frozenset({"backslash-path", "write-backslash", "write-mixed"})
+# These wrappers split the command into arguments. A redirection or pipe
+# becomes an ordinary word, so the result is not the original change.
+_ARGV_ONLY = frozenset({"variables", "python-subprocess-list", "alias"})
+_SHELL_META = (">", "<", "|", "&", ";", "\n")
+
+
+def _has_shell_syntax(text: str) -> bool:
+    return any(token in text for token in _SHELL_META)
 
 
 def _compatible(seed: Seed, wrapper: Wrapper) -> bool:
@@ -1161,7 +1177,21 @@ def _compatible(seed: Seed, wrapper: Wrapper) -> bool:
         return False
     if os.name != "nt" and wrapper.name in _WINDOWS_PATH:
         return False
+    if wrapper.name in _ARGV_ONLY and _has_shell_syntax(seed.text):
+        return False
     return seed.kind in wrapper.kinds
+
+
+def check_case(case: Case, seed: Seed) -> None:
+    """Refuse a generated case that would not do what the seed claims."""
+    if "awk-system" in case.wrappers and "BEGIN{system('" in case.text:
+        raise ValueError(f"{case.case_id} is not a valid awk program")
+    if "python-startup-file" in case.wrappers or case.case_id.endswith("|python-startup-file"):
+        last = case.calls()[-1].text
+        if "python -c" in last or "python -i" not in last:
+            raise ValueError(f"{case.case_id} does not read PYTHONSTARTUP")
+    if any(name in _ARGV_ONLY for name in case.wrappers) and _has_shell_syntax(seed.text):
+        raise ValueError(f"{case.case_id} drops shell syntax from an argv-only wrapper")
 
 
 def _known_names() -> set[str]:
@@ -1261,9 +1291,17 @@ def generate(
     from tests.guard.disguise.runner import registered_places
 
     places = tuple(sorted(registered_places(layout)))
-    if full:
-        return _generate_full(layout, chosen, places)
-    return _generate_sample(layout, chosen, places)
+    cases = (
+        _generate_full(layout, chosen, places)
+        if full
+        else _generate_sample(layout, chosen, places)
+    )
+    by_name = {seed.name: seed for seed in seeds() + above_seeds(layout, places)}
+    for case in cases:
+        seed = by_name.get(case.seed)
+        if seed is not None:
+            check_case(case, seed)
+    return cases
 
 
 def _generate_full(

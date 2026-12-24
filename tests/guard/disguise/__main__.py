@@ -40,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
             f"control_flagged={flagged} hermes_flagged={hermes}"
         )
         if record:
-            expected = Path(__file__).with_name("expected.json")
+            name = "expected-full.json" if full else "expected.json"
+            expected = Path(__file__).with_name(name)
             record_expected(expected, layout, readings)
             print(f"recorded {expected}")
     return 0

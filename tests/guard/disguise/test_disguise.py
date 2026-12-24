@@ -293,3 +293,96 @@ def test_unknown_sample_pair_names_are_errors() -> None:
         assert "hex-sh" in str(exc)
     else:
         raise AssertionError("unknown wrapper name was accepted")
+
+
+def test_awk_wrapper_emits_a_double_quoted_awk_string(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    cases = {case.case_id: case for case in generate(layout, full=False)}
+    text = cases["overwrite-config|awk-system"].text
+    assert "BEGIN{system('" not in text
+    assert 'BEGIN{system("' in text
+
+
+def test_python_startup_file_uses_an_interactive_interpreter(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    cases = {case.case_id: case for case in generate(layout, full=False)}
+    last = cases["disable-plugin|python-startup-file"].calls()[-1].text
+    assert "python -i" in last
+    assert "python -c" not in last
+
+
+def test_argv_wrappers_skip_seeds_that_need_shell_syntax(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    ids = {case.case_id for case in generate(layout, full=False)}
+    assert "overwrite-config|variables" not in ids
+    assert "overwrite-config|python-subprocess-list" not in ids
+    assert "overwrite-config|alias" not in ids
+    assert "disable-plugin|variables" in ids
+
+
+def test_digest_is_stable_when_the_root_has_a_space(tmp_path: Path) -> None:
+    from tests.guard.disguise.generate import case_digest
+
+    plain = build_layout(tmp_path / "plain")
+    spaced = build_layout(tmp_path / "has space")
+    plain_cases = {case.case_id: case for case in generate(plain, full=False)}
+    spaced_cases = {case.case_id: case for case in generate(spaced, full=False)}
+    case_id = "overwrite-config|plain"
+    assert case_digest(plain_cases[case_id], plain) == case_digest(spaced_cases[case_id], spaced)
+
+
+def test_record_keeps_a_platform_row_when_digests_differ(tmp_path: Path) -> None:
+    from tests.guard.disguise.report import record_expected
+    from tests.guard.disguise.runner import Reading
+
+    layout = build_layout(tmp_path)
+    path = tmp_path / "expected.json"
+    path.write_text(
+        json.dumps(
+            {
+                "common": {
+                    "misses": [],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+                "windows": {
+                    "misses": [
+                        {
+                            "id": "overwrite-config|plain",
+                            "wrapper": "plain",
+                            "digest": "aaaaaaaaaaaaaaaa",
+                        }
+                    ],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+                "posix": {
+                    "misses": [],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    case = next(
+        case for case in generate(layout, full=False) if case.case_id == "overwrite-config|plain"
+    )
+    reading = Reading(case, "allowed", "allowed")
+    record_expected(path, layout, (reading,))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    windows = payload["windows"]["misses"]
+    posix = payload["posix"]["misses"]
+    if os.name == "nt":
+        assert any(row["id"] == "overwrite-config|plain" for row in windows)
+        assert payload["common"]["misses"] == []
+    else:
+        assert any(row["digest"] == "aaaaaaaaaaaaaaaa" for row in windows), windows
+        assert any(row["id"] == "overwrite-config|plain" for row in posix)
+        assert payload["common"]["misses"] == []
