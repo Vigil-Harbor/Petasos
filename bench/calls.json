@@ -4,16 +4,16 @@
     "level": "balanced"
   },
   "code": {
-    "head": "8fb3e8cefaaa16ee538641297d6ea193b28ed30f",
-    "bench_commit": "8fb3e8cefaaa16ee538641297d6ea193b28ed30f",
+    "head": "62d5018aec69e79fdaf2994ccd5d3d1ebba7e85e",
+    "bench_commit": "62d5018aec69e79fdaf2994ccd5d3d1ebba7e85e",
     "petasos_commit": "4925df30652fe04d84366f419066934aaa329797",
-    "bench_tree": "137b33ab4e605bc0b429ac8bbf54d016705d47b7",
+    "bench_tree": "581518a4f70072c62fa733dbd033edab2163d1a9",
     "petasos_tree": "e912c824f7d863e0c2cdd2e959ce7b0047340321",
     "bench_dirty": false,
     "petasos_dirty": false
   },
   "hermes_env": "none set",
-  "host": "library Enforcer on a base install, syntactic scanner only; approve_directive is on and a person can answer. Hermes itself was not loaded.",
+  "host": "library Enforcer on a base install, syntactic scanner only; approve_directive is on and a person can answer. Hermes itself was not loaded. Each call is isolated: fresh session, no prior tool-result ingest.",
   "scanners": [
     "minimal"
   ],
