@@ -66,7 +66,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
 
 | In 0.5 | Now |
 |---|---|
-| The standalone console, `petasos-console`, the `console` extra | The Petasos tab in Hermes's dashboard. Stop any scheduled task or service that starts `petasos-console`; `PETASOS_CONSOLE_TOKEN` is no longer read. |
+| The standalone console, `petasos-console`, the `console` extra | A Petasos tab in the Hermes web dashboard (`hermes dashboard`). Hermes plans to remove that dashboard; Petasos protects your agent without it, and `hermes petasos doctor` says whether you are protected. Stop any scheduled task or service that starts `petasos-console`; `PETASOS_CONSOLE_TOKEN` is no longer read. |
 | A copy of the console in Hermes's own `plugins` folder | The same tab. Delete the copy. |
 | The plugin folder copied from `docs/deployment/reference_plugin` | The install command above. |
 | `verify.py` | `hermes petasos doctor` |
@@ -89,14 +89,15 @@ Some things have no replacement: LLM Guard's toxicity and topic detectors, Llama
 
 `pip install petasos` still has no third-party dependencies. `petasos[all]` is Presidio and PromptGuard. The `console`, `llm-guard` and `llamafirewall` extras and the `petasos-console` command are gone.
 
-Run your program once with `python -W default::DeprecationWarning`. Petasos names each old import that still works and gives the new one.
+Run your program once with `python -W default::DeprecationWarning`. Petasos names each old import that still works and gives the new one. An old setting, a removed method, a `profile=` argument, or a name removed from `petasos` or `petasos.scanners` raises an error that says what to write instead.
 
-Some errors give the replacement: a name removed from `petasos` or `petasos.scanners`, and an old setting passed to `PetasosConfig`. The rest are Python's ordinary errors and do not, so search your code for these and use the tables below:
+These do not explain themselves, so search your code for them:
 
-- reading an old setting from a config, such as `config.tier1_threshold` (`AttributeError`)
-- `profile=` on `Pipeline`, `inspect` or `ToolCallGuard` (`TypeError`)
-- a method that is gone, such as `Pipeline.list_profiles` or `PetasosConfig.from_dict` (`AttributeError`)
-- a name that moved out of another package, such as `petasos.pipeline.merge_findings`, or a module that is gone (`ImportError`)
+- a [module that is gone](#modules-that-are-gone)
+- `TIER3_FLOOR` or `SyntacticRule` imported from its old place
+- `from petasos import normalize`
+
+The last two are under [names that moved](#names-that-moved).
 
 ### Settings
 
@@ -127,7 +128,7 @@ print(result.notes)
 config = resolve(result.settings).config
 ```
 
-The notes can tell you to set `PETASOS_HASH_KEY` and `PETASOS_SESSION_SECRET` in the environment. Petasos reads those under Hermes. A `Pipeline` you build yourself reads neither, so pass the values: `Pipeline(config=config, secrets=Secrets(hash_key=my_key))`. Without a hash key, a config with `anonymize` on and `redaction_mode` set to `hash` raises `ValueError`.
+Petasos reads `PETASOS_HASH_KEY` and `PETASOS_SESSION_SECRET` under Hermes. A `Pipeline` you build yourself reads neither, so pass the values: `Pipeline(config=config, secrets=Secrets(hash_key=my_key))`. `session_secret` takes bytes, so decode a stored base64 value first. Without a hash key, a config with `anonymize` on and `redaction_mode` set to `hash` raises `ValueError`.
 
 | In 0.5 | Now |
 |---|---|
@@ -214,11 +215,12 @@ These still import from `petasos` with a warning. That will stop in a later rele
 
 `from petasos import normalize` gives no warning when it is imported. It now gives a module, which warns only when you call it and cannot be sent to another process. Write `from petasos.normalize import normalize`.
 
+`merge_findings` still imports from `petasos.pipeline`, with a warning. Import it from `petasos.pipeline.findings`.
+
 These moved with no warning, and the old import fails:
 
 | In 0.5 | Now |
 |---|---|
-| `from petasos.pipeline import merge_findings` | `from petasos.pipeline.findings import merge_findings` |
 | `from petasos.config import TIER3_FLOOR` | `from petasos.config.floors import TIER3_FLOOR` |
 | `from petasos.scanners.minimal import SyntacticRule` | `from petasos.scanners.minimal.taxonomy import SyntacticRule` |
 
