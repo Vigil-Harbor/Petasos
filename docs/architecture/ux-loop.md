@@ -21,12 +21,17 @@ when every score reaches the bar.
 
 ## Scores
 
-| Round | Visual design | Usability | Conventions | Fit with Hermes |
-|---|---|---|---|---|
-| 1 | 6 | 6 | 7 | 7 |
-| 2 | 7 | 7 | 7 | 8 |
-| 3 | 7 | 7 | 7 | 8 |
-| 4 | 7 | 7 | 7 | 8 |
+| Round | Honesty | Visual design | Usability | Conventions | Fit with Hermes |
+|---|---|---|---|---|---|
+| 1 | | 6 | 6 | 7 | 7 |
+| 2 | | 7 | 7 | 7 | 8 |
+| 3 | | 7 | 7 | 7 | 8 |
+| 4 | | 7 | 7 | 7 | 8 |
+| 5 | 7 | 7 | 7 | 7 | 7 |
+
+Rounds 1 to 4 and rounds 5 on were judged from different briefs, so the two
+groups do not compare. In particular, fit going from 8 to 7 between rounds 4
+and 5 is a new brief and a new set of pictures as much as a changed tab.
 
 ## Round 1
 
@@ -455,3 +460,51 @@ needs:
   statements that let someone believe more than was true. They were found
   under usability; they deserve a judge whose only question is whether each
   sentence on screen is true in the state shown.
+
+## Round 5, 2026-12-23
+
+A second loop, opened after the tab had changed a good deal and judged the way
+the owner's decision above asks:
+
+- Five judges, one per criterion, with honesty as its own. Each works through
+  a written checklist, marks every item passed or failed with the picture
+  that shows it, and sorts its problems into major (someone would be misled,
+  stuck or slowed) and minor.
+- Hermes's palette, typefaces and stock controls are given as facts.
+  Complaints about them are listed apart and do not lower a score.
+- The judges are still not told the bar, who built the tab, or that it will
+  be revised, and still quote small text first to show they can see.
+- The set is `tests/hermes_host/capture_round.py`: 31 pictures in both
+  themes, and eight pictures of Hermes's own pages beside them. The earlier
+  briefs and the secrets manager reference were not kept, so the briefs were
+  written again and there is no outside reference.
+
+Revised before it was judged: the last 24 hours moved above the choice of job
+and strictness, except on a first visit. This reverses the order round 3 was
+judged on. The first screen answers "am I protected, and how do I know", and
+the record is the second half of that answer.
+
+### Round 5 scores
+
+Honesty 7, visual design 7, usability 7, conventions 7, fit 7.
+
+Found by more than one judge, and major:
+
+- **A settings change read as the agent's own** (honesty, conventions, fit).
+  "The agent had no approval to change guardrails at the time" was added for
+  this round to say who made a change. Beside a change that went through, it
+  says the opposite of what was meant. The record does not hold who made it.
+- **A saved check shown as failing now** (honesty, usability, conventions,
+  fit). "Check failed" and "tool calls that change things wait for a person"
+  are true of an agent started after the save, not of one already running.
+- **A job being looked at drawn as the job in use** (honesty, design,
+  conventions, fit): the same filled segment for both.
+
+Found by one judge, and major: "On" in the page header says nothing about its
+limits outside Overview (honesty); a check that is not running says what it
+looks for and not what is lost without it (usability); a reset does not name
+the value it returns to (usability; minor to two others).
+
+Every one was a fault of the tab and none was a matter of taste, which is the
+difference from round 4. All of them, and most of the minor ones, were fixed
+for round 6.
