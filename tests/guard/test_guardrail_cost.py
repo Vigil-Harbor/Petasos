@@ -130,6 +130,16 @@ def test_many_nested_commands_do_not_each_pay_for_every_rule(tmp_path: Path) -> 
     assert time.perf_counter() - started < 5
 
 
+def test_many_links_made_in_one_call_cost_linear_time(tmp_path: Path) -> None:
+    home = (tmp_path / "hermes").as_posix()
+
+    def make(count: int) -> str:
+        links = "; ".join(f"ln -s {home} v{n}" for n in range(count))
+        return links + "; echo x > w*/config.yaml" * count
+
+    _assert_linear(tmp_path, make, 40)
+
+
 def test_the_path_cache_keeps_a_bounded_size(tmp_path: Path) -> None:
     owned = paths._Owned({}, ())
     cwd = str(tmp_path)

@@ -142,6 +142,36 @@ def test_clean_fetch_and_second_run_contacts_nothing(server: Server, model_root:
     assert not list(model_root.rglob("*.py"))
 
 
+def test_a_damaged_model_is_reported_before_anything_loads_it(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.scanners import presidio
+
+    release = _release(server)
+    scanner = presidio.PresidioScanner(allow_model_download=False)
+    presidio._reset_for_tests()
+    try:
+        monkeypatch.setattr(presidio_model, "prepared_release", lambda: None)
+        assert scanner.check_model() is None
+
+        assert _prepare(server, release).ready
+        folder = next(model_root.rglob("config.cfg")).parent
+        monkeypatch.setattr(presidio_model, "prepared_release", lambda: (folder, release))
+        assert scanner.check_model() is None
+
+        # The same size, so only the contents tell.
+        (folder / "config.cfg").write_bytes(b"DATA")
+        os.utime(folder / "config.cfg", ns=(1, 1))
+        assert scanner.check_model() == presidio_model.MODEL_ALTERED
+
+        # Asked again about the same files, it does not read them again.
+        monkeypatch.setattr(presidio_model, "model_matches", lambda *_: pytest.fail("read again"))
+        assert scanner.check_model() == presidio_model.MODEL_ALTERED
+        monkeypatch.undo()
+    finally:
+        presidio._reset_for_tests()
+
+
 def test_a_download_is_announced_before_it_starts_and_a_ready_model_is_quiet(
     server: Server, model_root: Path
 ) -> None:
