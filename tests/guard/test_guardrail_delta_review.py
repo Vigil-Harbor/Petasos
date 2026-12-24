@@ -53,7 +53,7 @@ def _recognize(
 def _path_budget(monkeypatch: pytest.MonkeyPatch, chars: int) -> None:
     defaults = bounds._Work.__init__.__defaults__
     assert defaults is not None
-    monkeypatch.setattr(bounds._Work.__init__, "__defaults__", (defaults[0], chars, defaults[2]))
+    monkeypatch.setattr(bounds._Work.__init__, "__defaults__", (defaults[0], chars, *defaults[2:]))
 
 
 def test_a_spent_path_budget_inside_a_read_expression_is_not_an_allow(
