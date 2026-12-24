@@ -161,12 +161,46 @@ _SHARED: _SharedEngine | None = None
 # then. Live while the files keep that signature; never latched.
 _ALTERED: tuple[Path, Signature] | None = None
 _SHARED_LOCK = threading.Lock()
-# How many texts the analyzer reads at once. Analysis is mostly Python, so more
+# How many texts one scanner reads at once. Analysis is mostly Python, so more
 # threads only contend for the interpreter: eight 2,000-character scans together
-# took 5 to 27 seconds unbounded and under 2 with three slots. One slot would be
-# quickest, but then a single long text holds up every other agent's scan.
-_ANALYZE_SLOTS = threading.BoundedSemaphore(3)
+# took 5 to 27 seconds unbounded. The slots belong to the scanner and not to the
+# process, so one profile's scans never wait for another's, and a short text
+# never waits behind a long one.
+_SLOTS = 2
+_LONG_TEXT = 8_000
 _SLOT_POLL_SECONDS = 0.25
+
+
+class _Turn:
+    """One scan's place among the scans its scanner runs at once.
+
+    The caller gives the slot back, not the worker thread. A scan whose caller
+    has gone cannot be stopped, but it holds up nobody.
+    """
+
+    def __init__(self, slots: threading.BoundedSemaphore) -> None:
+        self._slots = slots
+        self._lock = threading.Lock()
+        self._holds = False
+        self._over = False
+
+    def wait(self) -> bool:
+        """Take a slot, or return False once the caller has gone."""
+        while not self._over:
+            if self._slots.acquire(timeout=_SLOT_POLL_SECONDS):
+                with self._lock:
+                    if not self._over:
+                        self._holds = True
+                        return True
+                self._slots.release()
+        return False
+
+    def end(self) -> None:
+        with self._lock:
+            self._over = True
+            if self._holds:
+                self._holds = False
+                self._slots.release()
 
 
 def _reset_for_tests() -> None:
@@ -247,11 +281,12 @@ def _shared_engine(*, allow_model_download: bool) -> Any:
     """This process's analyzer, loaded on first use.
 
     A scanner that loads after another still sees the folder as it is now: a
-    model that is gone or was altered is refused, as it would be by a load of
-    its own. Files that changed and still match are the model already in memory.
+    model that is gone, was altered or cannot be read is refused, as it would be
+    by a load of its own. Files that changed and still match are the model
+    already in memory.
     """
     global _SHARED
-    from petasos.scanners.model_check import signature
+    from petasos.scanners.model_check import readable, signature
     from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
 
     with _SHARED_LOCK:
@@ -261,7 +296,7 @@ def _shared_engine(*, allow_model_download: bool) -> Any:
         held = _SHARED if _SHARED is not None and _SHARED.model == model else None
         if model is None:
             held = held or _SharedEngine(None, None, _engine_with_fallback())
-        elif held is None or held.files != signature(model):
+        elif held is None or held.files != signature(model) or not readable(model):
             files = _check_model(model)
             engine = _engine_from_folder(model) if held is None else held.engine
             held = _SharedEngine(model, files, engine)
@@ -289,6 +324,9 @@ class PresidioScanner:
         self._loaded = False
         self._load_error: BaseException | None = None
         self._load_error_retryable: bool = False
+        self._failed_beside: _SharedEngine | None = None
+        self._short_slots = threading.BoundedSemaphore(_SLOTS)
+        self._long_slots = threading.BoundedSemaphore(_SLOTS)
         self._load_lock = threading.Lock()
 
     @property
@@ -301,7 +339,7 @@ class PresidioScanner:
 
         Returns ``(ok, reason, cause)``; a missing-package load error is absent,
         while other terminal load errors are load_failed."""
-        if self._load_error is not None and not self._load_error_retryable:
+        if self._load_error is not None and not self._may_retry():
             msg = self._load_error_message(self._load_error)
             cause: AvailabilityCause = (
                 AVAILABILITY_CAUSE_ABSENT
@@ -348,31 +386,29 @@ class PresidioScanner:
             return "Presidio's spaCy model unavailable; run petasos scanner prepare presidio."
         return msg
 
+    def _may_retry(self) -> bool:
+        """Whether a failed load is worth another try.
+
+        True when a missing package may have been installed since, and when
+        another scanner has loaded the analyzer after this one failed.
+        """
+        return self._load_error_retryable or (
+            _SHARED is not None and _SHARED is not self._failed_beside
+        )
+
     def _ensure_loaded(self) -> None:
         if self._loaded:
             return
-        if self._load_error is not None:
-            if not self._load_error_retryable:
-                raise self._load_error
-            with self._load_lock:
-                if self._loaded:
-                    return
-                if self._load_error is not None and not self._load_error_retryable:
-                    raise self._load_error
-                if self._load_error is not None and self._load_error_retryable:
-                    avail, _reason, _cause = self.availability()
-                    if not avail:
-                        raise self._load_error
-                    self._load_error = None
-                    self._load_error_retryable = False
-                    self._loaded = False
-                self._do_load()
-            return
+        if self._load_error is not None and not self._may_retry():
+            raise self._load_error
         with self._load_lock:
             if self._loaded:
                 return
             if self._load_error is not None:
-                raise self._load_error
+                if not self._may_retry() or not self.availability()[0]:
+                    raise self._load_error
+                self._load_error = None
+                self._load_error_retryable = False
             self._do_load()
 
     def _do_load(self) -> None:
@@ -390,6 +426,7 @@ class PresidioScanner:
             # effect without a restart.
             if str(exc) in (MODEL_MISSING, MODEL_ALTERED):
                 raise
+            self._failed_beside = _SHARED
             if isinstance(exc, ImportError) and _is_missing_package(exc, set(_REQUIRED_PACKAGES)):
                 self._load_error = exc
                 self._load_error_retryable = True
@@ -418,11 +455,11 @@ class PresidioScanner:
         a scan cancelled while loading or waiting for a slot does not analyze its
         abandoned text, while an in-flight analysis thread runs to completion."""
         start_time = time.perf_counter()
-        abandoned = threading.Event()
+        turn = _Turn(self._long_slots if len(text) > _LONG_TEXT else self._short_slots)
         try:
             await asyncio.to_thread(self._ensure_loaded)
             effective = self._effective_entities(extra_entities)
-            findings = await asyncio.to_thread(self._scan_in_slot, text, effective, abandoned)
+            findings = await asyncio.to_thread(self._scan_in_turn, turn, text, effective)
             elapsed = (time.perf_counter() - start_time) * 1000
             return ScanResult(
                 scanner_name=self.name,
@@ -451,18 +488,10 @@ class PresidioScanner:
                 error=msg,
             )
         finally:
-            abandoned.set()
+            turn.end()
 
-    def _scan_in_slot(
-        self, text: str, entities: list[str], abandoned: threading.Event
-    ) -> list[ScanFinding]:
-        while not _ANALYZE_SLOTS.acquire(timeout=_SLOT_POLL_SECONDS):
-            if abandoned.is_set():
-                return []
-        try:
-            return [] if abandoned.is_set() else self._scan_sync(text, entities)
-        finally:
-            _ANALYZE_SLOTS.release()
+    def _scan_in_turn(self, turn: _Turn, text: str, entities: list[str]) -> list[ScanFinding]:
+        return self._scan_sync(text, entities) if turn.wait() else []
 
     def _effective_entities(self, extra_entities: Sequence[str] | None) -> list[str]:
         """Return the base entities plus per-call additions without mutating the base."""

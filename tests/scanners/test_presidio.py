@@ -116,41 +116,72 @@ async def test_cold_load_does_not_block_timeout_or_analyze_cancelled_text(
     assert seen == ["next caller"]
 
 
-async def test_a_scan_abandoned_in_the_queue_is_never_analyzed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Scans beyond the slots wait; one that gives up does not run later for nobody."""
-    monkeypatch.setattr(presidio, "_ANALYZE_SLOTS", threading.BoundedSemaphore(2))
-    release = threading.Event()
-    seen: list[str] = []
+class _Held:
+    """Analyses that wait until let go, so a test decides what is running."""
 
-    def scanner() -> PresidioScanner:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._monkeypatch = monkeypatch
+        self.release = threading.Event()
+        self.seen: list[str] = []
+
+    def scanner(self) -> PresidioScanner:
         made = PresidioScanner()
         made._loaded = True
 
         def analyze(text: str, entities: list[str] | None = None) -> list[ScanFinding]:
-            seen.append(text)
-            assert release.wait(10)
+            self.seen.append(text)
+            assert text.startswith("quick") or self.release.wait(10)
             return []
 
-        monkeypatch.setattr(made, "_scan_sync", analyze)
+        self._monkeypatch.setattr(made, "_scan_sync", analyze)
         return made
 
-    try:
-        # Different scanners, because the slots belong to the process.
-        running = [asyncio.create_task(scanner().scan(f"running {i}")) for i in range(2)]
-        while len(seen) < 2:
+    async def started(self, count: int) -> None:
+        while len(self.seen) < count:
             await asyncio.sleep(0.01)
-        waiting = asyncio.create_task(scanner().scan("waiting"))
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(scanner().scan("abandoned"), timeout=0.1)
-        assert sorted(seen) == ["running 0", "running 1"]
+
+
+async def test_a_busy_scanner_holds_up_neither_another_nor_its_own_short_texts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _Held(monkeypatch)
+    busy, other = held.scanner(), held.scanner()
+    long = "x" * (presidio._LONG_TEXT + 1)
+    try:
+        running = [asyncio.create_task(busy.scan(f"{long}{i}")) for i in range(3)]
+        await held.started(presidio._SLOTS)
+        # Each would time out here if it waited for the long texts to finish.
+        for scanner in (other, busy):
+            quick = await asyncio.wait_for(scanner.scan("quick"), timeout=5)
+            assert quick.error is None
+        other_long = asyncio.create_task(other.scan(long))
+        await asyncio.wait_for(held.started(presidio._SLOTS + 3), timeout=5)
+        assert held.seen[-1] == long
     finally:
-        release.set()
-    assert [r.error for r in await asyncio.gather(*running, waiting)] == [None] * 3
-    # A slot freed after the abandoned scan would have had its turn.
-    assert (await scanner().scan("last")).error is None
-    assert sorted(seen) == ["last", "running 0", "running 1", "waiting"]
+        held.release.set()
+    results = await asyncio.gather(*running, other_long)
+    assert [r.error for r in results] == [None] * 4
+
+
+async def test_a_scan_that_gave_up_frees_its_slot_and_is_not_analyzed_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _Held(monkeypatch)
+    scanner = held.scanner()
+    try:
+        running = [asyncio.create_task(scanner.scan(f"running {i}")) for i in range(2)]
+        await held.started(2)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(scanner.scan("gave up waiting"), timeout=0.1)
+        # Nothing can stop the analysis itself, but nobody waits behind it.
+        running[0].cancel()
+        after = await asyncio.wait_for(scanner.scan("quick"), timeout=5)
+        assert after.error is None
+    finally:
+        held.release.set()
+    assert (await running[1]).error is None
+    assert (await scanner.scan("quick last")).error is None
+    assert sorted(held.seen) == ["quick", "quick last", "running 0", "running 1"]
 
 
 class TestSeverityMapping:
@@ -900,6 +931,31 @@ def test_a_load_that_outlives_its_caller_serves_the_next_scanner() -> None:
 
 
 @requires_presidio
+def test_a_failed_scanner_recovers_once_another_has_loaded_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import spacy
+
+    presidio._reset_for_tests()
+    text = "mail jane.doe@example.com"
+    first = PresidioScanner(allow_model_download=False)
+
+    def unreadable(*_args: object, **_kwargs: object) -> Any:
+        raise OSError("read failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(spacy, "load", unreadable)
+        assert _scan(first, text).error is not None
+    # On its own a failed load is final, so a broken install is not retried per scan.
+    assert _scan(first, text).error is not None
+    assert first.availability()[0] is False
+
+    assert _seen(PresidioScanner(allow_model_download=False), text)
+    assert first.availability() == (True, None, None)
+    assert _seen(first, text)
+
+
+@requires_presidio
 def test_a_loaded_engine_does_not_hide_an_altered_or_removed_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -934,12 +990,16 @@ def test_a_loaded_engine_does_not_hide_an_altered_or_removed_model(
 
 @requires_presidio
 @pytest.mark.skipif(not _POSIX_USER, reason="POSIX permissions as an ordinary user")
+@pytest.mark.parametrize("warm", [False, True])
 def test_an_unreadable_model_file_is_refused_until_access_returns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: bool
 ) -> None:
     model = _copied_model(tmp_path, monkeypatch)
     target = model / "meta.json"
     before = target.stat()
+    if warm:
+        # An engine already in memory must not vouch for files nobody can read.
+        assert _scan(PresidioScanner(allow_model_download=False)).error is None
     scanner = PresidioScanner(allow_model_download=False)
     target.chmod(0)
     try:
