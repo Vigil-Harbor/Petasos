@@ -42,6 +42,9 @@ class SessionState:
     last_score: float
     last_update: float
     rolling_findings: deque[float] = field(default_factory=deque)
+    # When each noticed text was counted, and when the limit was last reported.
+    noticed: dict[str, float] = field(default_factory=dict)
+    noticed_told: float | None = None
     terminated: bool = False
 
 
@@ -360,6 +363,31 @@ class FrequencyTracker:
                 tier=tier,
                 terminated=state.terminated,
             )
+
+    def count_notice(self, session: str | SessionToken, text_id: str) -> int:
+        """Count one notice toward the slow-drip limit, and never toward the score.
+
+        ``text_id`` names the text, so reading it again within the window does not
+        count twice. Returns how many texts the window holds when that reaches the
+        limit, once per window, and 0 otherwise.
+        """
+        with self._lock:
+            state = self._sessions.get(self._resolve_session_id(session))
+            if state is None or state.terminated:
+                return 0
+            now = self.monotonic()
+            start = now - self._rolling_window
+            state.noticed = {seen: at for seen, at in state.noticed.items() if at >= start}
+            if text_id in state.noticed:
+                return 0
+            state.noticed[text_id] = now
+            state.rolling_findings.append(now)
+            count = len(state.noticed)
+            told = state.noticed_told is not None and state.noticed_told >= start
+            if count < self._rolling_threshold or told:
+                return 0
+            state.noticed_told = now
+            return count
 
     def tier_for_state(self, state: SessionState | None) -> str:
         """The tier of a retained snapshot, including its rolling-count promotion.

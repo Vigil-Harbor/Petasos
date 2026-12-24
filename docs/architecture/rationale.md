@@ -183,7 +183,8 @@ ingestion and parameter scans instead contribute exactly one configured step whe
 raw weight reaches it, or zero below it. A 3.0 command finding contributes zero
 under the shipped 3.75 cap. This bounds both poisoning and benign reread trajectories.
 
-A zero-contribution capped scan must not append a rolling-window entry: that
+A zero-contribution capped scan must not append a rolling-window entry (a notice
+is counted on purpose, see below): that
 independent count-based promotion path could otherwise promote a session at score
 zero. A cap of zero means no contribution of any kind; a tiny positive cap can
 still count. Uncapped callers retain raw scoring and count findings scans.
@@ -202,6 +203,14 @@ Other families keep their weights at every severity, and a high finding in the
 same scan still contributes its step. The inbound floor lets an override raise an
 injection rule and never lower it, so settings cannot turn a blocking rule into
 a notice for text coming in.
+
+Notices about tool results do add up in the slow-drip window, which counts and
+does not score. Each different text counts once. At the limit the agent and the
+record are told so, once per window, and commands Petasos would have left to the
+host's own judge are decided here. No ordinary call stops. A fraction of a step
+would only have moved the wrong stop further out. Notices spaced so that fewer
+than the limit fall inside one window never reach it. Text the agent wrote itself
+does not count: a day of writing tests that quote attacks is not a drip.
 
 The coding role does not block hidden-instruction text the agent writes, because
 code, tests and documents quote it. It is noticed all the same. The match is made

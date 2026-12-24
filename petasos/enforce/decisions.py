@@ -17,6 +17,7 @@ from petasos.enforce.messages import (
     format_block_message,
     format_content_block,
     format_result_notice,
+    many_notices_sentence,
 )
 from petasos.enforce.types import CommandJudge
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
@@ -466,6 +467,8 @@ def annotate_ingestion(
     emit: _Emit,
     faults: Sequence[ModelFault] = (),
     retry_command: RetryCommand | None = None,
+    count_notice: Callable[[], int] = lambda: 0,
+    window_s: float = 0.0,
 ) -> str | None:
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
@@ -473,7 +476,9 @@ def annotate_ingestion(
     and its own event. A ``cause`` yields the unavailable banner and does not emit: the caller
     owns the cadence of that event. That banner, and the one for findings,
     names each model fault and its repair command. PII findings produce no
-    banner. A clean scan that hit the length ceiling yields the ceiling banner.
+    banner. ``count_notice`` is called for a notice and answers how many there have
+    been within ``window_s`` when that is worth saying. A clean scan that hit the
+    length ceiling yields the ceiling banner.
     """
     if cause is not None:
         notice = format_result_notice(
@@ -537,6 +542,19 @@ def annotate_ingestion(
             total_chars,
             coverage=regime,
         )
+        many = count_notice()
+        if many:
+            emit(
+                session_id=session_id,
+                tool=tool_name,
+                event_type="notices_added_up",
+                rule_id=possible[0].rule_id,
+                reason=(
+                    f"{many} different tool results within {window_s:g} seconds carried "
+                    "wording that may be a hidden instruction"
+                ),
+            )
+            notice += "\n" + many_notices_sentence(many, window_s)
         return notice + "\n\n" + result_text
 
     if regime == "ceiling":

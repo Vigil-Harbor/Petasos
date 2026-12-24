@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import json
 import logging
 import re
@@ -30,6 +31,7 @@ from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
 
 if TYPE_CHECKING:
+    from petasos.enforce.engine import Engine
     from petasos.enforce.types import ToolCall
     from petasos.scanners.model_check import ModelFault
 
@@ -283,7 +285,19 @@ def transform(
         # A finding supplies the banner, but the scanner still needs repair.
         faults=faults,
         retry_command=core.host.retry_command,
+        count_notice=lambda: _count_notice(engine, session_id, result) if armed else 0,
+        window_s=engine.config.frequency.rolling_window_seconds,
     )
+
+
+def _count_notice(engine: Engine, session_id: str, text: str) -> int:
+    tracker = engine.tracker
+    session = (
+        tracker.mint_token(session_id, engine.pipeline.host_id)
+        if tracker.requires_token
+        else session_id
+    )
+    return tracker.count_notice(session, hashlib.sha256(text.encode(errors="replace")).hexdigest())
 
 
 def finished(core: Core, call: ToolCall, result: str, duration_ms: int) -> None:

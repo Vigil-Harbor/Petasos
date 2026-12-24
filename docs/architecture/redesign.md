@@ -779,7 +779,10 @@ settings turn it off for text going out, as the coding role does, or it matched
 at low or info severity. The agent is told in front of that call's own result.
 `noticed_in_result` is the event for a tool result whose only
 hidden-instruction findings are low or info; its notice goes where the one for
-`ingest_flagged` goes. Neither adds risk. Both go by the rule family,
+`ingest_flagged` goes. When notices about different results reach
+`frequency.rolling_threshold` within `frequency.rolling_window_seconds`, the
+agent is told that too, and `notices_added_up` is recorded once per window.
+None of the three adds to the risk score. They go by the rule family,
 `petasos.syntactic.injection.`, not by single rule ids.
 
 Settings that are read but not applied are a
