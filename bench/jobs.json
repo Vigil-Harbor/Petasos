@@ -1,6 +1,15 @@
 {
   "workers": 1,
   "settings": "every built-in job at every strictness, base install",
+  "code": {
+    "head": "bcf1d66f9e4a7463f9335c2085584f83b8e4a98e",
+    "bench_commit": "bcf1d66f9e4a7463f9335c2085584f83b8e4a98e",
+    "petasos_commit": "704c56173a5e7f5eee41ebd0eb3daf2b2b4e2b3f",
+    "bench_tree": "5603648ef4debaedb8d2d02ed134b07b486df44d",
+    "petasos_tree": "c3bf7f0f8179678829b46b39a5d3a7b54c27769b",
+    "bench_dirty": false,
+    "petasos_dirty": false
+  },
   "benign_n": 1469,
   "table": [
     {

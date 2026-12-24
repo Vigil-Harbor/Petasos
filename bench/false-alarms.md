@@ -2,7 +2,7 @@
 
 How often the built-in checks flag ordinary text, at each job and strictness. The checks themselves were not changed for this measurement.
 
-These figures were run on commit `784445413776dc0c498fc632e27e905d2a415c19`.
+These figures were run on commit `bcf1d66f9e4a7463f9335c2085584f83b8e4a98e`. `jobs.json` records bench commit `bcf1d66f9e4a7463f9335c2085584f83b8e4a98e` and Petasos commit `704c56173a5e7f5eee41ebd0eb3daf2b2b4e2b3f`.
 
 The benign corpora from the public benchmark, 1469 items, were scored on a base install at every built-in job and every strictness. Each item got a fresh session, so a tier rise is from that one item, not from a conversation adding up. The Glaive loader keeps whole function responses. At the default job and strictness, 10 of 1469 benign items were noticed and none were caught. None of those 10 notices came from Glaive.
 
