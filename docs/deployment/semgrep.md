@@ -16,9 +16,9 @@ Semgrep set to `on` or `auto` with no owner does not start, and does not quietly
 
 ## What the rules look for
 
-The packaged rules are local, small and MIT licensed. In Python they report `eval` and `exec`, shell commands through `os`, `subprocess` and `asyncio`, unsafe `pickle`, `dill` and `jsonpickle` loading, and YAML loaded with `Loader` or `UnsafeLoader`. In JavaScript and TypeScript they report `eval`, `new Function`, and `exec` or `execSync` from `child_process`. The module can come from `require` or `import`, as a whole, by name or renamed.
+The packaged rules are local, small and MIT licensed. In Python they report `eval` and `exec`, shell commands through `os`, `subprocess` and `asyncio`, unsafe `pickle`, `dill` and `jsonpickle` loading, and YAML loaded with `Loader` or `UnsafeLoader`. In JavaScript and TypeScript they report `eval`, `new Function`, and `exec` or `execSync` from `child_process`. The module can come from `require` or a static `import`, as a whole, by name or renamed.
 
-They follow imports and plain renames, not indirection. A function fetched with `getattr`, assigned to another variable or looked up by a computed name is not reported.
+They follow imports and plain renames, not indirection. A function fetched with `getattr`, assigned to another variable or looked up by a computed name is not reported. Neither is a module loaded with a dynamic `import()`, nor YAML loaded with `CLoader` or `CUnsafeLoader`.
 
 On 2026-12-23 the rules flagged 29 of 1,467 ordinary Python, JavaScript and TypeScript files, drawn from the Python standard library and published packages, three of them chosen because they run commands. Most of those findings were code run from a string. A finding says what the code does, not that it is harmful. It has medium severity, so it does not block by itself, but it adds to the conversation's risk.
 
