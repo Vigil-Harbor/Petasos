@@ -16,6 +16,7 @@ from petasos.guard.guardrail import recognize
 from petasos.guard.surface import SWITCHES, CommandRule, library_rules, path_kind
 from petasos.hermes.guardrail import hermes_surface
 from petasos.hermes.plugin import protected_paths
+from petasos.scanners.registry import REGISTRY
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -120,7 +121,31 @@ def test_a_protection_switch_is_a_kind_of_its_own(command: str, name: str) -> No
     assert hit is not None and hit.kind == "switch"
 
 
-@pytest.mark.parametrize("name", ["level", "startup.wait_seconds", "scanners.semgrep.enabled"])
+def test_turning_any_scanner_off_is_a_switch() -> None:
+    assert {f"scanners.{spec.section}.enabled" for spec in REGISTRY} <= set(SWITCHES)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "hermes petasos config set scanners.presidio.enabled off",
+        "petasos config set scanners.prompt_guard.enabled off",
+        "petasos config set scanners.semgrep.enabled off",
+        "petasos config set scanners.presidio.score_threshold 1.0",
+        "petasos config set scanners.prompt_guard.threshold 1.0",
+        "petasos config unset scanners.presidio.enabled",
+        "petasos config set scanners.$NAME.enabled off",
+        "petasos config set 'scanners.*.enabled' off",
+    ],
+)
+def test_silencing_a_scanner_is_not_an_ordinary_setting(command: str) -> None:
+    hit = recognize(
+        "terminal", {"command": command}, protected=(), surface=hermes_surface(()), environ={}
+    )
+    assert hit is not None and hit.kind == "switch"
+
+
+@pytest.mark.parametrize("name", ["level", "startup.wait_seconds", "scanners.semgrep.engine_path"])
 def test_another_setting_is_an_ordinary_one(name: str) -> None:
     hit = recognize(
         "terminal",
@@ -145,3 +170,7 @@ def test_no_job_or_strictness_ends_a_protection(role: str, level: str) -> None:
     assert config.escalation.tier1 > 0 and config.escalation.tier3 <= 100
     assert config.tools.fanout.max_per_window <= 10
     assert config.rules.confidence_floor < 1.0
+    for scanner in (config.scanners.prompt_guard, config.scanners.presidio):
+        assert scanner.enabled != "off"
+    assert config.scanners.prompt_guard.threshold < 1.0
+    assert config.scanners.presidio.score_threshold < 1.0
