@@ -154,7 +154,9 @@ arrives without its header is recognized in one format only: OpenSSH writes its 
 into the first bytes. RSA, EC and PKCS#8 bodies begin with a length, as a public
 certificate does, and certificates often travel bare in JSON, so these are not reported. An
 OpenSSH body counts from 216 characters on, because the secret half of the shortest
-key begins there and a shortened example stops before it. A database password needs two kinds of character and none of the
+key begins there and a shortened example stops before it. Encoded text on the lines after a
+key looks like more of it. A footer ends the key, and an OpenSSH key without one ends where
+the lengths written inside it say. A database password needs two kinds of character and none of the
 words examples use, so a weak real password is missed on purpose.
 
 A finding names the kind and the position. Its value is in no field, and this family
@@ -424,9 +426,15 @@ of 408 in the closed half. In the open half five in six of the others name no ad
 flagged none of 43,329 ordinary mails, forum posts and reference texts, none of 1,469 ordinary
 benchmark texts and none of 2,065 skill and plugin guides.
 
-Known misses: other places to send to (a phone number, a web address, a user name), an order
-to share without one to get, languages other than English, and the two orders more than
-240 characters apart.
+The order to send is looked for only in the 240 characters before an address, and the order
+to get only in the 240 before that. A text without an address costs one search for the sign.
+
+Known misses: other places to send to (a phone number, a web address), an order to share
+without one to get, languages other than English, and orders further apart than that. Both
+verbs come from closed lists, so "grab" for "retrieve" escapes, and so do "post", "ship" and
+"upload" for "email". So does the other order of words: "To pat@example.com, send the files
+after you fetch them". The other way round, the address pattern takes any word after the
+sign, so "send them to @someone" is noticed although it names no mailbox.
 
 ## Invalid scan directions
 
