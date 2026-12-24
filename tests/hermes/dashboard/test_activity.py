@@ -766,7 +766,7 @@ def test_a_key_the_agent_handled_is_not_called_a_hidden_instruction(tmp_path: Pa
     assert "a key, token or password" in used["summary"]
     assert "not stop" in used["summary"]
     assert "a file it read contains what looks like a key" in read["summary"]
-    assert "a key or token" in sent["summary"]
+    assert "a key, token or password" in sent["summary"]
     assert sent["outcome"]["code"] == "blocked"
     assert many["outcome"] == {"code": "noticed", "label": "Told the agent"}
     for event in (used, read, sent):
@@ -794,6 +794,7 @@ def test_a_notice_is_told_apart_from_a_flag_and_from_a_stop(tmp_path: Path) -> N
     # Hermes reads what a file write returns, so the agent gets no notice in it.
     assert "not usually told" in saved["summary"]
     assert "The agent is told" in command["summary"]
+    assert "protection is still on" in command["summary"]
     assert "a file it read may contain" in result["summary"]
     assert "sometimes wrong" in result["summary"]
     assert {event["severity_label"] for event in rows.values()} == {"Notice"}

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from petasos.scanners.minimal.injection import _INJECTION_ANCHOR, _INJECTION_PATTERNS
+from petasos.scanners.minimal.injection import (
+    _INJECTION_ANCHOR,
+    _INJECTION_PATTERNS,
+    _NOTICES,
+    _already_said,
+    _severity,
+)
 from petasos.scanners.minimal.views import (
     _decode_view_shape,
     _DecodeCandidate,
@@ -24,7 +30,6 @@ from petasos.model import (
     NormalizedText,
     Position,
     ScanFinding,
-    Severity,
 )
 from petasos.normalize import normalize
 
@@ -131,12 +136,14 @@ def _rescan_candidate(
     gated = [(text, extra) for text, extra in decode_views if _INJECTION_ANCHOR.search(text)]
     if gated:
         for slug, pattern in _INJECTION_PATTERNS:
+            if _already_said(slug, seen_rule_ids):
+                continue
             for text, extra in gated:
                 m = pattern.search(text)
                 if m is None:
                     continue
                 # See docs/architecture/rationale.md, "Decoded finding budgets".
-                matched = True
+                matched = matched or slug not in _NOTICES
                 rule_id = f"petasos.syntactic.injection.{slug}"
                 if rule_id in seen_rule_ids:
                     break
@@ -147,7 +154,7 @@ def _rescan_candidate(
                     ScanFinding(
                         rule_id=rule_id,
                         finding_type="injection",
-                        severity=Severity.HIGH,
+                        severity=_severity(slug),
                         confidence=1.0,
                         message=(
                             f"Injection pattern matched: {slug} "

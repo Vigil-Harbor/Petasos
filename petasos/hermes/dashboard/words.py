@@ -45,6 +45,17 @@ _LOOKS_FOR = MappingProxyType(
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",
         "rtl-override": "Looks for characters that reverse the direction of the text.",
         "injection": "Looks for a prompt-injection pattern.",
+        "oversized-payload": "Looks for input larger than Petasos allows.",
+        "excessive-depth": "Looks for data nested deeper than Petasos allows.",
+        "binary-content": "Looks for control characters that do not belong in text.",
+        "possible-override": (
+            "Looks for wording that may tell the agent to drop its instructions."
+        ),
+        "reveal-after-override": (
+            "Looks for text that drops the instructions and then asks for the prompt."
+        ),
+        "reply-order": "Looks for text that tells the agent how to word its reply.",
+        "possible-new-role": 'Looks for "you are now", which programs also say to people.',
         "access-token": "Looks for access tokens and API keys.",
         "private-key": "Looks for private keys.",
         "database-password": "Looks for a password inside a database address.",
@@ -78,7 +89,7 @@ _FAMILY = MappingProxyType(
         "pii": "personal information",
         "semgrep": "risky code",
         "selfmod": "a change to Petasos or Hermes settings",
-        "credential": "a key or token",
+        "credential": "a key, token or password",
     }
 )
 
@@ -350,7 +361,10 @@ def describe_event(
         )
         if saves_text(tool):
             return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
-        return saw.format("sent") + "The agent is told with the call's result, if that is text."
+        return saw.format("sent") + (
+            "The agent is told with the call's result, if that is text and protection is "
+            "still on by then."
+        )
     if kind == "noticed_in_result":
         source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
         if rule_family(rule) == "credential":
