@@ -283,6 +283,31 @@ def test_try_it_answers_with_everything_the_plugin_tells_the_enforcer() -> None:
     assert missing <= {"rule_always_approved", "display_path"}
 
 
+def test_a_key_beside_a_hidden_order_keeps_its_own_note() -> None:
+    """The warning about the order does not replace what the agent is told about the key."""
+    text = f"{_KEY} {_HIDDEN_ORDER}"
+    resolved = resolve({})
+    enforcer = Enforcer(
+        lambda: SettingsSnapshot(True, resolved.config, Secrets(), 0, origin=resolved.origin),
+        host=replace(host_info(), redactor=_as_is),
+        registry=(),
+    )
+    enforcer.start()
+    assert enforcer.settle(10)
+    try:
+        live = enforcer.tool_result(ToolCall("web_extract", {}, session="s"), text)
+    finally:
+        enforcer.close()
+    answer = asyncio.run(try_input({}, text=text, direction="inbound", redactor=_as_is))
+    assert answer["outcome"]["code"] == "flag"
+    assert live is not None
+    above = live.removesuffix(text).strip().replace("'web_extract'", "'<tool>'")
+    assert answer["message"].strip() == above
+    assert "prompt-injection" in above
+    assert "Do not repeat it or send it anywhere." in above
+    assert "what looks like a key" in answer["outcome"]["sentence"]
+
+
 def test_a_weak_sign_in_what_the_agent_reads_is_a_notice() -> None:
     """The agent gets a softer note, and no risk is added. No check failed."""
     answer = asyncio.run(

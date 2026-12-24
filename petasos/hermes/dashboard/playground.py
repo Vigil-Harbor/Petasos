@@ -593,6 +593,8 @@ def _answer(
             _name_the_notice(body, call.tool, noticed)
     elif decision == "noticed" and "credential" in noticed:
         body["outcome"]["sentence"] = _READ_A_KEY + (_AND_WORDING if len(noticed) > 1 else "")
+    elif decision == "flag" and "credential" in noticed:
+        body["outcome"]["sentence"] += _AND_A_KEY
     if seen.timed_out and output is None:
         spent = Limits().eval_timeout_s if deadline is None else deadline
         body["outcome"]["sentence"] = (
@@ -636,6 +638,10 @@ _READ_A_KEY = (
     "The agent would get this text with a note above it: it contains what looks like a key, "
     "token or password, not to be repeated or sent anywhere. This adds nothing to the "
     "conversation's risk score."
+)
+_AND_A_KEY = (
+    " A note under the warning says that it contains what looks like a key, token or password, "
+    "not to be repeated or sent anywhere."
 )
 _AND_WORDING = " A second note says that some of the wording may be a hidden instruction."
 
