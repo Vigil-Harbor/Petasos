@@ -76,6 +76,8 @@ _KNOWN_PROGRAMS = (
     | {"python", "eval", "git", "npm", "npx", "pnpm", "yarn", "dd", "mv", "rm", "chmod"}
 )
 _BLANKS = (" ", "\t", "\n")
+# These print or read what they are given, and start no program.
+_PASSIVE = _READERS | _TEXT_ONLY
 _FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 
@@ -645,12 +647,18 @@ def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
     """The parts of ``argv`` whose later words may start another command.
 
     A program that only prints or reads starts none, except ``find``: each
-    ``-exec`` begins one. The words after its end stay, since nothing here
-    drops a word; they cannot loosen a match (see ``_received``).
+    ``-exec`` begins one, unless the program it names only prints or reads
+    too (``-exec grep -e hermes``). The words after its end stay, since
+    nothing here drops a word; they cannot loosen a match (see
+    ``_received``).
     """
     if program == "find":
-        return [argv[index:] for index, word in enumerate(argv) if word in _FIND_LAUNCHES]
-    return [] if program in _TEXT_ONLY or program in _READERS else [argv]
+        return [
+            argv[index:]
+            for index, word in enumerate(argv[:-1])
+            if word in _FIND_LAUNCHES and _program(argv[index + 1]) not in _PASSIVE
+        ]
+    return [] if program in _PASSIVE else [argv]
 
 
 def _git_directories(argv: tuple[str, ...]) -> list[str]:
