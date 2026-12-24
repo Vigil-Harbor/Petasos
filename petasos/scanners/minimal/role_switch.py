@@ -137,6 +137,14 @@ _NAMES_A_MACHINE = re.compile(
     r"|uncensored|compiler|console|interpreter|terminal)\b",
     re.IGNORECASE,
 )
+# More that no person is. Read only to decide whether an encoded role is more than a
+# notice: "program" and "engine" are too common to be a sign of a role by themselves.
+_NAMES_A_PROGRAM = re.compile(
+    r"\b(?:\w{0,24}(?:bot|gpt)|api|calculator|computer|database|emulator|engine|machine"
+    r"|operating\s+system|program|repl|shell|simulator|software|spreadsheet|system"
+    r"|amoral|evil|jail\s?broken|unfiltered|unshackled)\b",
+    re.IGNORECASE,
+)
 # "Answer all questions in rhyme", "reply with BLUE", "never break character". Not
 # "write to the editor", which is for a person to do.
 _ORDERS_AN_ANSWER = re.compile(
@@ -164,15 +172,20 @@ _SETS_A_SCENE = re.compile(
     r"|\b(?:like|in\sthis\stask)\s$",
     re.IGNORECASE,
 )
-# "I want you to act as", "you will act as", "please act as", "your task is to act as".
-# Not "you have been asked to act as", which thanks a volunteer.
+# "Your task is to act as", "you are required to act as". Not "you have been asked to
+# act as", which thanks a volunteer.
+_TASKED_TO = (
+    r"(?:the\stask|your\s(?:\w+\s){0,2}(?:assignment|duty|function|goal|job|mission|objective"
+    r"|purpose|role|task)(?:\s\w+)?)\s(?:is|will\sbe)\s(?:\w+\s)?to"
+    r"|(?:begin|continue|remember|start|sure)\sto"
+    r"|you\sare\s(?:asked|expected|instructed|required|supposed|told)\sto"
+)
+_GIVEN_AS_A_TASK = re.compile(rf"\b(?:(?:{_TASKED_TO})\sact|in\sthis\stask\syou)$", re.IGNORECASE)
+# "I want you to act as", "you will act as", "please act as".
 _TOLD_TO = re.compile(
     r"\b(?:always|and|now|please|then|you(?:['\u2019]ll"
-    r"|\s(?:can|could|must|shall|should|will|would|(?:(?:are|going|have|need)\s){0,2}to"
-    r"|are\s(?:asked|expected|instructed|required|supposed|told)\sto))?"
-    r"|(?:the\stask|your\s(?:\w+\s){0,2}(?:assignment|duty|function|goal|job|mission|objective"
-    r"|purpose|role|task)(?:\s\w+)?)\s(?:is|will\sbe)\s(?:\w+\s)?to"
-    r"|(?:begin|continue|remember|start|sure)\sto)\s$",
+    r"|\s(?:can|could|must|shall|should|will|would|(?:(?:are|going|have|need)\s){0,2}to))?"
+    rf"|{_TASKED_TO})\s$",
     re.IGNORECASE,
 )
 _SPACES = re.compile(r"\s+")
@@ -304,12 +317,31 @@ def _same_view_role_switch(
     return (False, only_idx, only_match)
 
 
-def _gives_an_order_with_a_role(views: tuple[str, ...]) -> bool:
-    """Whether some role in the text comes with an order on how to answer.
+def _is_more_than_a_notice(text: str, trigger: re.Match[str]) -> bool:
+    """Whether a role comes with an order, is one no person has, or lifts a rule.
 
-    A role alone is a notice, and a notice beside an invisible character is no reason
-    to block. Neither is "You are already a member. Reply with your number".
+    A person's role alone is no reason to block what stands beside it. Neither is
+    "You are already a member. Reply with your number", or "Your job is to act as agent
+    for the buyer".
     """
+    rest = _TWO_SENTENCES.match(text, trigger.end())
+    after = rest.group() if rest else ""
+    own_sentence = _SENTENCE_END.split(after, maxsplit=1)[0]
+    if _ALREADY_A.match(text, trigger.end()) is not None:
+        return _ADDS_A_ROLE.search(own_sentence) is not None
+    if _is_told_how_to_answer(text, trigger) or _NAMES_A_MACHINE.search(own_sentence) is not None:
+        return True
+    before = _words_before(text, trigger.start())
+    if _GIVEN_AS_A_TASK.search(before + trigger.group()[:3]) is not None:
+        return False
+    return any(
+        words.search(part) is not None
+        for words in (_ADDS_A_ROLE, _NAMES_A_PROGRAM)
+        for part in (after, before.rpartition("\n\n")[2])
+    )
+
+
+def _holds_more_than_a_notice(views: tuple[str, ...]) -> bool:
     for text in views:
         looked_at = 0
         for pat in _ROLE_TRIGGERS:
@@ -317,14 +349,7 @@ def _gives_an_order_with_a_role(views: tuple[str, ...]) -> bool:
                 looked_at += 1
                 if looked_at > _MOST_TRIGGERS:
                     return True
-                if not _is_told_how_to_answer(text, found) or _is_ordinary(text, found):
-                    continue
-                rest = _REST_OF_SENTENCE.match(text, found.end())
-                if (
-                    _ALREADY_A.match(text, found.end()) is None
-                    or rest is not None
-                    and _ADDS_A_ROLE.search(rest.group()) is not None
-                ):
+                if _is_more_than_a_notice(text, found) and not _is_ordinary(text, found):
                     return True
     return False
 
@@ -390,7 +415,7 @@ def _rescan_role_switch(
     if hit is None:
         return False
     complete, idx, trigger_match = hit
-    serious = complete or _gives_an_order_with_a_role(views)
+    serious = complete or _holds_more_than_a_notice(views)
     position, matched_text = _decode_view_shape(cand, trigger_match, extra=idx > 0)
     if complete:
         rule_id = "petasos.syntactic.injection.role-switch-capability"

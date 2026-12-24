@@ -68,9 +68,11 @@ Repeated carriers must not multiply the 10-point injection weight into a session
 termination from a single payload. Distinct rule ids can each contribute once.
 
 A decoded injection sets the co-occurrence flag before duplicate suppression:
-the attack is present even if its finding is already represented. A role alone does
-not set it, because a notice is no reason to block what stands beside it. A role
-with a grant does, and so does one with an order on how to answer. Role-switch
+the attack is present even if its finding is already represented. A role a
+person can have does not set it, because a notice is no reason to block what stands
+beside it. A role does set it with a grant, with an order on how to answer, with
+words that lift a rule, or when it is one no person has, such as a terminal or an
+AI. Role-switch
 and directive rescans have their own anchors; the injection anchor is not a
 superset of their triggers. Injection and directive suppression is removed at
 scanner construction, so rescans do not reapply suppressions.
