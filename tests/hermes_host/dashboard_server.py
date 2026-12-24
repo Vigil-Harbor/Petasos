@@ -71,11 +71,13 @@ def command(port: int, token: str) -> str:
 
     From Hermes 1.0 a dashboard starts a gateway that outlives it unless
     ``dashboard.sessions`` is ``legacy``, and installs Hermes's default plugins,
-    which rebuilds the environment without the wheel under test.
+    which rebuilds the environment without the wheel under test. An older Hermes
+    refuses the setting as unknown and needs none; any other refusal stops here.
     """
     return (
         f"export HERMES_DASHBOARD_SESSION_TOKEN={token} HERMES_DISABLE_LAZY_INSTALLS=1; "
-        "hermes config set dashboard.sessions legacy && "
+        "said=$(hermes config set dashboard.sessions legacy 2>&1) || case $said in "
+        '*"not a recognized config key"*) ;; *) echo "$said"; exit 1 ;; esac; '
         "exec hermes dashboard --isolated --host 127.0.0.1 "
         f"--port {port} --no-open --skip-build"
     )
