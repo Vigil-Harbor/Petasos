@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from bench.env import drop_hermes_variables
+from bench.env import isolate_bench_home
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".bench-cache" / "corpora"
@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         help="fill empty sha256 fields after the first download",
     )
     args = parser.parse_args(argv)
-    dropped = drop_hermes_variables()
+    dropped, _home = isolate_bench_home()
     if dropped:
         print("dropped HERMES_* variables: " + ", ".join(dropped), flush=True)
     try:
