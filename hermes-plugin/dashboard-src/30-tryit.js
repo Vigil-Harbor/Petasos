@@ -1170,7 +1170,7 @@ function TryIt(props) {
             h(FindingList, { findings: result.findings, onQuiet: quiet, canQuiet: Boolean(catalog) && !trialInvalid }),
             result.findings_omitted ? h("p", { className: "petasos-secondary" }, plural(result.findings_omitted, "more match", "more matches") + " not shown.") : null
           )
-        : ignoredIn(result).length && !incomplete
+        : (ignoredIn(result).length || result.guardrail) && !incomplete
           ? null
           : h(
             "p",
