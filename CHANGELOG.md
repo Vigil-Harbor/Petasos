@@ -272,6 +272,18 @@ Found by an outside review of the redesign before release.
   `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
   conversation, and the oldest goes first. `/new` and `/branch` start clean,
   and so does a conversation resumed after Hermes restarts.
+- The built-in check finds access tokens, private keys and database passwords in
+  text. The agent gets a notice when it reads one, and a call to a tool that
+  sends data out is stopped when it carries one. In any other call, such as a
+  command or a file write, the key is recorded in Activity and the call runs. A
+  key adds no risk for being a key, but the body of a private key still counts
+  as long encoded text, which does. Findings, messages and records give the kind
+  of key and never its value. A token from an issuer Petasos does not know, with
+  no word such as `token` before it, is missed, and so is a key that is encoded.
+- A finding from the built-in check no longer quotes a key the check recognises.
+  In 0.5.0 the rule for long encoded text kept the first 50 characters of a
+  private key's body in its finding, where code that uses the library could
+  store them.
 - Personal details rated high or critical are stopped in a call to any tool
   whose name says that it sends, such as `slack_post_message`, and to Hermes's
   own messaging tools. 0.5.0 looked only for the exact names in its list. The
@@ -283,10 +295,9 @@ Found by an outside review of the redesign before release.
   use the list alone. The [egress guide](docs/deployment/banking-egress.md) has
   the details.
 - A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
-  is stopped too when the call carries such personal details.
-- For scanner authors: a finding of type `credential` is a notice when the agent
-  reads it, and stops a call to a tool that sends, at any severity. It adds no
-  risk. No scanner that comes with Petasos reports one yet.
+  is stopped too when the call carries such personal details or a key.
+- For scanner authors: a finding of type `credential` is treated as a key,
+  whatever its severity.
 
 ### Fixed
 
