@@ -455,6 +455,16 @@ approved at line 1110. Permanent allowlist short-circuit is lines
 1112–1114, and the key is `plugin_rule:<rule_key>` (lines 1262–1264).
 Yolo is frozen from `HERMES_YOLO_MODE` at import (`approval.py` line 48).
 
+**What marks a turn, run** on v1.1.0, v1.0.7 and v0.23.1
+(`tests/hermes_host/test_unattended.py`). Hermes keeps "this is a cron job" and
+"this came from a webhook" with the turn, in `gateway/session_context.py`, and
+falls back to the environment variable only when the turn has no value. A gateway
+serves chats and cron jobs in one process, so the environment does not tell them
+apart. From v1.0.7 a turn that Hermes starts itself, such as when a background
+process ends, is unattended too. `_unattended_contexts()` lists what applies to the
+current turn, and `_presence()` says whether anyone can answer. Petasos asks both,
+through `tools.approval`, and refuses instead of asking when nobody can.
+
 **For section 7.** Replace the sentence that an approval mode of
 `approve` grants the directive, including for the researcher. Upstream
 has no such mode and no built-in researcher profile. `HostInfo` should

@@ -533,7 +533,8 @@ def _cannot_ask(core: Core) -> bool:
         return True
     # Only an explicit False is a person attached. Any other answer is not.
     try:
-        return core.host.approval_grant().unattended is not False
+        grant = core.host.approval_grant()
+        return grant.unattended is not False or grant.nobody
     except Exception:
         return True
 

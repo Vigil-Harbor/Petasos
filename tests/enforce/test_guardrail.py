@@ -212,7 +212,12 @@ def test_the_tool_guard_switch_does_not_turn_off_self_protection(
 
 @pytest.mark.parametrize(
     "grant",
-    [ApprovalGrant(mode_off=True), ApprovalGrant(yolo=True), ApprovalGrant(context=True)],
+    [
+        ApprovalGrant(mode_off=True),
+        ApprovalGrant(yolo=True),
+        ApprovalGrant(context=True),
+        ApprovalGrant(nobody=True),
+    ],
 )
 def test_an_auto_grant_blocks(tmp_path: Path, grant: ApprovalGrant) -> None:
     sink = _Sink()

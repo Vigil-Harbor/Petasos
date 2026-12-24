@@ -122,7 +122,8 @@ must be fresh and must come from a person:
   unattended run whose mode is set to approve), the call is blocked. A
   scheduled job cannot lower its own guardrails.
 - **Nobody there, no change.** If there is no one to ask, the call is
-  blocked.
+  blocked. A cron job, a webhook or a turn Hermes started itself has no one,
+  also when the same process serves a chat, and the record says `unattended`.
 
 ### One fresh Hermes prompt for approval-policy commands
 
