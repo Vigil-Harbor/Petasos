@@ -348,11 +348,11 @@ def _note_link(
                     return False
                 for target in (_leads(item, owned.places), *through):
                     reaching = _reaching(target, owned)
-                    if not reaching and not _GLOB.search(written):
-                        # A link that led there already changes no earlier answer.
-                        if owned.others.get(stands) != target:
-                            owned.others[stands] = target
-                            owned.relinked()
+                    # A link that led there already changes no earlier answer.
+                    changed = not reaching and owned.others.get(stands) != target
+                    if changed and not _GLOB.search(written):
+                        owned.others[stands] = target
+                        owned.relinked()
                     for reached in reaching:
                         # A link made from a wildcard is named for what it matched.
                         matched = target != reached and _GLOB.search(name) is not None
