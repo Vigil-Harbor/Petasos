@@ -1,12 +1,13 @@
-"""Read every string in one checkout's tests as a command, with two checkouts' guards.
+"""Read every string in two checkouts' tests as a command, with each checkout's guard.
 
 Run ``python tests/guard/compare_trees.py <base checkout> <your checkout> [commands.txt ...]``
 before pushing a change to the guard. It takes about a minute. Nothing is run
 and no Hermes home is read. ``QUIET`` lists what the base asks about and yours
 does not, ``VAGUE`` where the base names a change and yours only says it could
-not read the call, and ``RAISED`` what your reader failed on: all three must be
+not read the call, and ``CRASHED`` what your reader failed on: all three must be
 empty.
-``NEW`` lists what only yours asks about, to be read one by one.
+``NEW`` lists what only yours asks about, to be read one by one and named in the
+pull request.
 
 An extra file holds one command per line, plain or as a JSON string.
 The exit code is 1 when one of the three is not empty.
@@ -31,9 +32,9 @@ _NOT_READ = (
 )
 
 
-def strings(checkout: Path, extra: list[str]) -> list[str]:
+def strings(checkouts: tuple[Path, ...], extra: list[str]) -> list[str]:
     found: dict[str, None] = {}
-    for file in sorted((checkout / "tests").rglob("*.py")):
+    for file in (f for each in checkouts for f in sorted((each / "tests").rglob("*.py"))):
         for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             text = node.value if isinstance(node, ast.Constant) else None
             if isinstance(text, str) and " " in text and len(text) < 4000:
@@ -57,11 +58,21 @@ def read(checkout: str, home: str) -> None:
     base = Path(home)
     config = str(base / "hermes" / "config.yaml")
     here = (base / "hermes").as_posix()
-    surface = hermes_surface((config,), roots=(str(base / "hermes"),))
+    env = (base / "env").as_posix()
+    surface = hermes_surface(
+        (config, str(base / "hermes" / "plugins" / "petasos")),
+        roots=(str(base / "hermes"), str(base / "env")),
+        packages=(str(base / "env"),),
+    )
+    # The tests fill these in themselves. Left as they are, a string says nothing.
+    places = dict.fromkeys(("{config}", "{path}", "{bash}"), here + "/config.yaml")
+    places |= {"{home}": here, "{plugin}": here + "/plugins/petasos", "{native}": config}
+    places |= {"{env}": env, "@H": here, "@/": here + "/"}
     answers = []
     for command in json.loads(sys.stdin.buffer.read()):
-        # Many tests write the Hermes home as ``@`` or ``{config}``.
-        given = command.replace("@/", here + "/").replace("{config}", here + "/config.yaml")
+        given = command
+        for name, value in places.items():
+            given = given.replace(name, value)
         try:
             hit = recognize(
                 "terminal",
@@ -74,16 +85,22 @@ def read(checkout: str, home: str) -> None:
             )
             answers.append(hit and f"{hit.kind}: {hit.target}")
         except Exception as error:
-            answers.append(f"RAISED {type(error).__name__}")
+            answers.append(f"CRASHED {type(error).__name__}")
     print(json.dumps(answers))
 
 
 def main(before: str, yours: str, extra: list[str]) -> int:
-    commands = strings(Path(before), extra)
+    commands = strings((Path(before), Path(yours)), extra)
     env = {name: value for name, value in os.environ.items() if name != "HERMES_HOME"}
     with tempfile.TemporaryDirectory(prefix="petasos-gate-") as raw:
         home = Path(raw).resolve()
-        for name in ("hermes/plugins", "hermes/logs", "work", "pkg/petasos"):
+        for name in (
+            "hermes/plugins/petasos",
+            "hermes/logs",
+            "work/notes",
+            "pkg/petasos",
+            "env/bin",
+        ):
             (home / name).mkdir(parents=True)
         (home / "hermes" / "config.yaml").touch()
         env |= {"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": ""}
@@ -114,14 +131,14 @@ def main(before: str, yours: str, extra: list[str]) -> int:
         for c, a, b in rows
         if a and b and b.endswith(_NOT_READ) and not a.endswith(_NOT_READ)
     ]
-    raised = [(c, b) for c, _, b in rows if b and b.startswith("RAISED")]
+    raised = [(c, b) for c, _, b in rows if b and b.startswith("CRASHED")]
     new = [(c, b) for c, a, b in rows if b and not a]
-    for title, found in (("QUIET", quiet), ("VAGUE", vague), ("RAISED", raised), ("NEW", new)):
+    for title, found in (("QUIET", quiet), ("VAGUE", vague), ("CRASHED", raised), ("NEW", new)):
         for command, answer in found:
-            print(f"{title:7}{answer} | {command[:200]!a}")
+            print(f"{title:8}{answer} | {command[:200]!a}")
     asks = [sum(bool(answer) for answer in tree) for tree in answers]
     print(f"{len(rows)} commands. The base asks {asks[0]}, yours {asks[1]}.", end=" ")
-    print(f"QUIET {len(quiet)}, VAGUE {len(vague)}, RAISED {len(raised)}, NEW {len(new)}")
+    print(f"QUIET {len(quiet)}, VAGUE {len(vague)}, CRASHED {len(raised)}, NEW {len(new)}")
     return 1 if quiet or vague or raised else 0
 
 

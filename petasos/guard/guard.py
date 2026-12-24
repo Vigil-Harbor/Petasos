@@ -56,6 +56,10 @@ class GuardResult:
     selfmod_target: str | None = None
     selfmod_finding: ScanFinding | None = None
     guardrail_kind: str | None = None
+    # The kind and the target of each change of another kind in the same call, and
+    # of a part that could not be read. An answer about ``guardrail_kind`` does not
+    # cover them. Not serialised by ``to_dict``.
+    guardrail_also: tuple[tuple[str, str], ...] = ()
     guardrail_check_failed: bool = False
     # Scanners whose prepared model was missing or failed its hash check in
     # the parameter scan. Not serialised by ``to_dict``.
@@ -64,6 +68,8 @@ class GuardResult:
     # it. ``param_scan_degraded`` stays false when the policy is ``open``. Not
     # serialised by ``to_dict``.
     param_scan_incomplete: bool = False
+    # The names of the scanners that failed in it. Not serialised by ``to_dict``.
+    failed_scanners: tuple[str, ...] = ()
     # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
     suppressed: tuple[SuppressedMatch, ...] = ()
 
@@ -375,6 +381,7 @@ class ToolCallGuard:
                     result,
                     scanner_faults=scan.faults,
                     param_scan_incomplete=scan.incomplete,
+                    failed_scanners=scan.failed,
                     suppressed=scan.suppressed,
                 )
             if check_failed:
@@ -388,6 +395,7 @@ class ToolCallGuard:
                 selfmod_target=selfmod.target,
                 selfmod_finding=selfmod_finding,
                 guardrail_kind=selfmod.kind,
+                guardrail_also=selfmod.also,
             )
             if selfmod.rule_id == UNREAD_RULE:
                 # A question for a person. It is no attempt to record or to weigh.
