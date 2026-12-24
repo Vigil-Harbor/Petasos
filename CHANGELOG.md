@@ -450,8 +450,11 @@ Found by an outside review of the redesign before release.
 - The guard follows a link that a command copies or moves along with its folder,
   and a `..` after a link the command made. A loop that copies such a folder and
   writes under the copy can ask when nothing protected is touched.
-- On Windows, the guard judges a path on another machine as it is written and
-  does not look it up on the disk.
+- On Windows, the guard judges a path that names another machine as it is
+  written and does not look it up on the disk, unless that machine holds your
+  home folder, the working folder or the Hermes home. A command that changes a
+  device path asks when the path names no drive or volume, such as a pipe or a
+  serial port.
 - The guard reads a command that contains carriage returns both as written and
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,

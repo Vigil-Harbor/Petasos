@@ -34,6 +34,8 @@ _GLOB = re.compile(r"[*?\[]")
 _BRACES = re.compile(r"\{([^{}]*)\}")
 _BASH_DRIVE = re.compile(r"/(?:(?:cygdrive|mnt)/)?([A-Za-z])(/.*)?")
 _DRIVE_PREFIX = re.compile(r"[A-Za-z]:")
+# What stands before the drive or the device in a device path.
+_DEVICE = re.compile(r"//[?.]/|/\?\?/")
 # A drive's administrative share on this machine: //localhost/C$/x is C:/x.
 _ADMIN_SHARE = re.compile(
     r"(?://\?/UNC/|//)(?:localhost|127(?:\.\d{1,3}){3})/([A-Za-z])\$(/.*)?", re.IGNORECASE
@@ -219,8 +221,12 @@ def _clean(text: str) -> str:
     cleaned = cleaned.replace("\\\\", "/").replace("\\", "/")
     if os.name == "nt":
         # The long-path and device prefixes name the same file as the plain drive path.
-        if cleaned.startswith(("//?/", "//./")) and cleaned[5:6] == ":":
-            cleaned = cleaned[4:]
+        device = _DEVICE.sub("", cleaned, count=1) if _DEVICE.match(cleaned) else ""
+        if device[1:2] == ":":
+            cleaned = device
+        elif device[:7].casefold() == "volume{":
+            # Under this prefix the system answers with the drive's plain path.
+            cleaned = f"//./{device}"
         share = _ADMIN_SHARE.fullmatch(cleaned)
         if share is not None:
             cleaned = f"{share.group(1)}:{share.group(2) or '/'}"
@@ -1231,7 +1237,8 @@ def _expand_path(
     against ``HERMES_HOME`` and ``HOME`` as well. On Windows each of those has
     two readings, the native one and Git Bash's, so the working directory
     alone can give two paths. The last of them is the shell's own reading.
-    Raises ``_Unreadable`` when the system cannot look up a ``~name`` account.
+    Raises ``_Unreadable`` when the system cannot look up a ``~name`` account,
+    and for a device path that does not show where it leads.
     """
     return [
         _leads(item, owned.places, owned.work)
@@ -1259,6 +1266,8 @@ def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -
         if text.startswith("/") and not text.startswith("//"):
             text = posixpath.normpath(text)
         text = _native_drive(text)
+        if disk._unplaced(text):
+            raise _Unreadable(text)
     bases = [text]
     if not os.path.isabs(text):
         roots = [cwd]

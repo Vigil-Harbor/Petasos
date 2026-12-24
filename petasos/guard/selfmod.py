@@ -8,9 +8,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from petasos.guard import disk
 from petasos.guard.bounds import (
     _QUESTIONS,
     _TOO_LONG,
+    _UNREADABLE,
     UNREAD_KIND,
     OutOfTime,
     _Work,
@@ -235,6 +237,8 @@ def _classify_selfmod(
 
         if work.spent:
             return _SelfmodMatch(rule_id=UNREAD_RULE, target=_TOO_LONG, kind=UNREAD_KIND)
+        if any(map(disk._unplaced, all_parts)):
+            return _SelfmodMatch(rule_id=UNREAD_RULE, target=_UNREADABLE, kind=UNREAD_KIND)
         return None
     except OutOfTime:
         raise

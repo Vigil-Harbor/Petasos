@@ -3,6 +3,8 @@
 On Windows a path may name another machine (``//host/share/x``). Such a path is
 judged as it is written and not looked up. A machine this process works on is
 looked at: one that holds the working folder, the user's home or the Hermes home.
+A device path (``//?/...``) is looked at when it names a drive or a volume. Any
+other may lead anywhere, so it is not looked up and a person is asked about it.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import re
 from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
@@ -21,6 +24,7 @@ _Place = TypeVar("_Place")
 _Found = TypeVar("_Found")
 _Unasked = TypeVar("_Unasked")
 _LOCAL = frozenset({"localhost", "wsl$", "wsl.localhost"})
+_VOLUME = re.compile(r"volume\{[0-9a-f-]{36}\}", re.IGNORECASE)
 
 
 def look(
@@ -40,12 +44,19 @@ def _elsewhere(path: str) -> bool:
     host = _host(path) if os.name == "nt" else None
     if host is None or host in _LOCAL:
         return False
+    if not host:
+        return True
     try:
         working = os.getcwd()
     except OSError:
         working = ""
     home = os.environ.get("HERMES_HOME", "")
     return host not in _own_hosts(working, os.path.expanduser("~"), home)
+
+
+def _unplaced(path: str) -> bool:
+    """Whether ``path`` is a device path that does not show which machine it is on."""
+    return os.name == "nt" and _host(path) == ""
 
 
 @functools.lru_cache(maxsize=8)
@@ -59,18 +70,21 @@ def _own_hosts(*folders: str) -> frozenset[str]:
 
 
 def _host(path: str) -> str | None:
-    """The machine a Windows path names, ``""`` for a device, or ``None`` for this one."""
+    """The machine a Windows path names, ``None`` for this one, or ``""`` when it does not show."""
     text = path.replace("/", "\\")
     if not text.startswith(("\\\\", "\\??\\")):
         return None
     text = text.lstrip("\\")
     if text.startswith(("?\\", ".\\", "??\\")):
-        text = text.partition("\\")[2]
-        if text[1:2] == ":":
-            return None
-        if text[:4].casefold() != "unc\\":
+        device, _, text = text.partition("\\")[2].partition("\\")
+        # Windows lets ``..`` climb out of the drive to another device.
+        if ".." in text.split("\\"):
             return ""
-        text = text[4:].lstrip("\\")
+        if device[1:] == ":" or _VOLUME.fullmatch(device):
+            return None
+        if device.casefold() != "unc":
+            return ""
+        text = text.lstrip("\\")
     return text.partition("\\")[0].partition("@")[0].casefold()
 
 

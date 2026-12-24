@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 
+from petasos.guard import disk
 from petasos.guard.bounds import _Work
 from petasos.guard.credentials import (
     _GLOB,
@@ -779,7 +780,9 @@ class _Reader:
             here = _file_kind(place)
             if _GLOB.search(variant):
                 here = max(here, _wild_kind(place))
-            if bundles and _above(place, self.home):
+            # A device path that does not show where it leads may lead to a key.
+            unplaced = disk._unplaced(_expand_vars(variant, self.env))
+            if unplaced or (bundles and _above(place, self.home)):
                 here = _KEY
             if self.disk and max(kind, here) < _VALUES:
                 here = max(here, _disk_kind(place, self.work))

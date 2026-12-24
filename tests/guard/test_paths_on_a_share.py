@@ -9,16 +9,32 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from petasos.config import PetasosConfig
 from petasos.guard.disk import _elsewhere, _host
+from petasos.guard.guard import ToolCallGuard
 from petasos.guard.guardrail import recognize
 from petasos.guard.uploads import upload_finding
 from petasos.hermes.guardrail import hermes_surface
+from petasos.pipeline import Pipeline
+from petasos.session.frequency import FrequencyTracker
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 SHARE = r"\\files.invalid\team\x"
 SLASHES = "//files.invalid/team/x"
+VOLUME = "Volume{3f2504e0-4f89-11d3-9a0c-0305e82c3301}"
+# Ways to write this machine's own drive, and whether the guard can tell that they are it.
+DRIVES = {
+    rf"\\?\{VOLUME}": True,
+    rf"\\.\{VOLUME}": True,
+    rf"\??\{VOLUME}": True,
+    r"\??\C:": True,
+    r"\\?\GLOBALROOT\Device\HarddiskVolume3": False,
+    r"\\.\GLOBALROOT\Device\HarddiskVolume3": False,
+    r"\\?\GLOBALROOT\GLOBAL??\C:": False,
+    r"\\.\C:\..\C:": False,
+}
 
 
 def _params(**params: object) -> dict[str, object]:
@@ -50,6 +66,10 @@ CALLS: list[tuple[str, dict[str, object]]] = [
             r"rm '\\.\UNC\files.invalid\team\x'",
             r"rm '\\files.invalid@SSL\team\x'",
             r"powershell -c Remove-Item \\files.invalid\team\x",
+            r"rm '\\?\GLOBALROOT\Device\Mup\files.invalid\team\x'",
+            r"rm -rf //./GLOBALROOT/Device/Mup/files.invalid/team/*",
+            r"rm '\\.\C:\..\UNC\files.invalid\team\x'",
+            r"scp //./C:/../UNC/files.invalid/team/*.txt me@files.invalid:",
         )
     ),
     *(
@@ -143,6 +163,11 @@ def test_the_watch_sees_a_look(looks: list[str]) -> None:
         ("//files.invalid", "files.invalid"),
         (r"\\.\pipe\x", ""),
         (r"\\?\GLOBALROOT\Device\Mup\files.invalid\team", ""),
+        (r"\\.\C:\..\UNC\files.invalid\team", ""),
+        (rf"\\?\{VOLUME}\..\UNC\files.invalid", ""),
+        (r"\\?\Volume{1}\work", ""),
+        (rf"\\?\{VOLUME}\work", None),
+        (r"\??\C:\work", None),
         (r"\\?\C:\work", None),
         (r"//./C:/work", None),
         (r"C:\work", None),
@@ -164,3 +189,88 @@ def test_a_home_on_a_share_is_still_looked_at(
     monkeypatch.setenv("HERMES_HOME", r"\\files.invalid\homes\u\.hermes")
     assert not _elsewhere(SHARE)
     assert _elsewhere(r"\\other.invalid\team\x")
+
+
+@pytest.fixture
+def drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The system answers for each of ``DRIVES`` as for the plain drive it stands for."""
+    plain = tmp_path.drive
+
+    def watch(module: Any, name: str) -> None:
+        real = getattr(module, name)
+
+        def look(path: Any = ".", *args: Any, **kwargs: Any) -> Any:
+            text = os.fsdecode(path) if isinstance(path, (str, bytes, os.PathLike)) else ""
+            for written in DRIVES:
+                if text.casefold().startswith(written.casefold() + "\\"):
+                    assert DRIVES[written], f"{name} {text}"
+                    path = plain + text[len(written) :]
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(module, name, look)
+
+    for name in ("lstat", "stat", "readlink", "scandir"):
+        watch(os, name)
+    watch(ntpath, "_getfinalpathname")
+    return plain
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has device paths")
+@pytest.mark.parametrize("written", DRIVES)
+def test_a_protected_file_written_as_a_device_path_asks(
+    tmp_path: Path, drive: str, written: str
+) -> None:
+    home = tmp_path / "hermes"
+    (home / "plugins" / "petasos").mkdir(parents=True)
+    (home / "config.yaml").touch()
+    protected = (str(home / "config.yaml"), str(home / "plugins" / "petasos"))
+    file, folder = (written + place.removeprefix(drive) for place in protected)
+    slashes = file.replace("\\", "/")
+    config = PetasosConfig()
+    guard = ToolCallGuard(
+        Pipeline(config=config),
+        FrequencyTracker(config),
+        config,
+        protected_paths=lambda: protected,
+        guardrail_surface=lambda: hermes_surface(protected, roots=(str(home),)),
+    )
+    calls: list[tuple[str, str, dict[str, Any]]] = [
+        *(
+            (kind, "terminal", _params(command=command))
+            for kind, command in (
+                ("files", f"echo x > '{file}'"),
+                ("files", f"echo x > '{slashes}'"),
+                ("plugin", f"rm -rf '{folder}'"),
+                ("files", f"cmd /c 'echo x > {file}'"),
+                ("plugin", f"cmd /c 'rd /s /q {folder}'"),
+                ("files", f"powershell -c 'Set-Content -LiteralPath \"{file}\" x'"),
+                ("plugin", f"powershell -c 'Remove-Item -Recurse -LiteralPath \"{folder}\"'"),
+            )
+        ),
+        ("files", "write_file", _params(path=file, content="x")),
+        ("files", "execute_code", _params(code=f"open(r'{file}', 'w')")),
+        ("files", "mcp_store_put", _params(dest=slashes)),
+    ]
+    for kind, tool, params in calls:
+        found = guard._classify_selfmod(tool, params)
+        assert found is not None, params
+        assert getattr(found, "kind", found) == (kind if DRIVES[written] else "unread"), params
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has device paths")
+def test_a_device_the_guard_cannot_place_asks_when_it_is_changed_or_sent(tmp_path: Path) -> None:
+    def kind(command: str) -> str | None:
+        hit = recognize(
+            "terminal",
+            {"command": command},
+            protected=(str(tmp_path / "config.yaml"),),
+            package=(),
+            environ={},
+            cwd=str(tmp_path),
+        )
+        return hit.kind if hit else None
+
+    assert kind("echo x > //./pipe/team") == "unread"
+    assert kind("cat //./pipe/team") is None
+    assert upload_finding("terminal", {"command": "scp //?/GLOBALROOT/x/notes me@files.invalid:"})
+    assert not upload_finding("terminal", {"command": "curl -o //./nul https://files.invalid/"})
