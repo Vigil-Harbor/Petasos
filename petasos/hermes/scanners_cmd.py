@@ -8,14 +8,13 @@ dependency list, which is how Hermes installs a plugin's Python packages.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 from petasos.config.layers import resolve
 from petasos.config.schema import ConfigError
 from petasos.hermes import semgrep_host
 from petasos.hermes.dashboard.catalog import stored_document
-from petasos.hermes.dependencies import set_extra
+from petasos.hermes.dependencies import ChangeBlocked, change_lock, set_extra
 from petasos.hermes.doctor_support import install_command, use_home
 from petasos.hermes.environment import republish
 from petasos.hermes.file_write import atomic_write
@@ -23,12 +22,10 @@ from petasos.hermes.host import load_module
 from petasos.hermes.invocation import command
 from petasos.hermes.scanner_setup import before_packages, prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID, profile_binding
-from petasos.scanners.model_store import ModelBusyError, model_lock
 from petasos.scanners.prepare import PrepareResult
 from petasos.scanners.registry import REGISTRY, spec_for
 
 if TYPE_CHECKING:
-    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from petasos.scanners.registry import ScannerSpec
@@ -78,34 +75,16 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             f"Next: {install_command(home)}\n",
             2,
         )
-    typed = before_packages(home, spec) if present else None
-    if isinstance(typed, PrepareResult):
-        return typed.sentence + "\n", 2
-    lock = _lock(home)
     try:
-        lock.__enter__()
-    except ModelBusyError:
+        with change_lock(home):
+            # Inside the lock, so nobody types a token for a command that then has to wait.
+            typed = before_packages(home, spec) if present else None
+            if isinstance(typed, PrepareResult):
+                return typed.sentence + "\n", 2
+            return _change(home, spec, spec.extra, project, present=present, typed=typed)
+    except ChangeBlocked as exc:
         action = f"scanner {'add' if present else 'remove'} {spec.id}"
-        return (
-            "Another scanner is being added or removed for this profile. Nothing was changed. "
-            f"Wait for it to finish, then run {command(action, home=home)}\n",
-            2,
-        )
-    except OSError:
-        # No place for the lock file. The change itself does not need one.
-        lock = nullcontext()
-        lock.__enter__()
-    try:
-        return _change(home, spec, spec.extra, project, present=present, typed=typed)
-    finally:
-        lock.__exit__(None, None, None)
-
-
-def _lock(home: Path) -> AbstractContextManager[None]:
-    # Two commands at once would each put back the list as they found it, and
-    # the second one finds the first one's change. The file is not in the plugin's
-    # folder, where a new file makes Hermes build its environment again.
-    return model_lock(home / "petasos-scanners.lock", timeout=0)
+        return f"{exc} {command(action, home=home, always_named=True)}\n", 2
 
 
 def _change(
@@ -171,7 +150,8 @@ def _not_built(
     except OSError as exc:
         detail = " ".join(str(exc).splitlines())
         kept = f"The plugin's dependency list could not be put back ({detail})."
-    again = command(f"scanner {'add' if present else 'remove'} {spec.id}", home=home)
+    action = f"scanner {'add' if present else 'remove'} {spec.id}"
+    again = command(action, home=home, always_named=True)
     done = "added" if present else "removed"
     if not reason:
         return f"Stopped, so {spec.label} was not {done}. {kept}\nTo try again: {again}\n"

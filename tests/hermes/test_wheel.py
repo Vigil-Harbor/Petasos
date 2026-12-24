@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +18,7 @@ from petasos.hermes import wheel
 def test_content_addressed_wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / wheel.wheel_filename()
     source.write_bytes(b"first build")
-    monkeypatch.setattr(wheel, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     directory = tmp_path / "wheels"
     first, problem = wheel.place_wheel(directory)
     assert not problem
@@ -64,9 +65,41 @@ def test_the_wheel_is_built_from_the_code_that_is_running(
     assert built == [Path(petasos.__file__).resolve().parents[1]]
 
 
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_wheel_replaced_after_the_install_is_not_the_installed_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone: bool
+) -> None:
+    """The new one lacks a file, so every file it has is still among the installed ones."""
+    site = tmp_path / "site"
+    names = ("petasos/model.py", "petasos/tab.js", "petasos-0.dist-info/METADATA")
+    for name in names:
+        (site / name).parent.mkdir(parents=True, exist_ok=True)
+        (site / name).write_bytes(name.encode())
+    replaced = tmp_path / wheel.wheel_filename()
+    with zipfile.ZipFile(replaced, "w") as archive:
+        for name in (names[0], names[2]):
+            archive.writestr(name, name)
+    said = json.dumps({"url": replaced.as_uri(), "archive_info": {}})
+    dist = SimpleNamespace(
+        files=[importlib.metadata.PackagePath(name) for name in names],
+        locate_file=lambda entry: site / entry,
+        read_text=lambda _name: said,
+    )
+    monkeypatch.setattr(wheel, "_source_root", lambda: None)
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda _name: dist)
+    if gone:
+        (site / names[1]).unlink()
+    placed, problem = wheel.place_wheel(tmp_path / "wheels")
+    if gone:
+        assert placed is None and "installed files are missing" in problem
+        return
+    assert placed is not None
+    with zipfile.ZipFile(placed) as archive:
+        assert set(names) < set(archive.namelist())
+
+
 def test_repacked_wheel_is_repeatable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The installed-files fallback also produces stable bytes and paths."""
-    monkeypatch.setattr(wheel, "_existing_wheel", lambda: None)
+    """The installed files also produce stable bytes and paths."""
     monkeypatch.setattr(wheel, "_source_root", lambda: None)
     first, problem = wheel.place_wheel(tmp_path)
     assert first is not None and not problem

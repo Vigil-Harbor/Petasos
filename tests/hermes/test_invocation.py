@@ -285,6 +285,27 @@ def test_a_printed_command_starts_hermes_where_petasos_is(
         assert command("scanner add presidio") == "hermes -p work petasos scanner add presidio"
 
 
+def test_a_command_to_run_later_starts_where_petasos_is_from_any_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By then the person can have moved to a profile where Hermes has no ``petasos``."""
+    root = healthy_home(hermes_root(), monkeypatch)
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    seen: list[str] = []
+
+    def record(argv: list[str] | None = None, **_kwargs: object) -> int:
+        seen.append(command("scanner add presidio", home=root, always_named=True))
+        return 0
+
+    monkeypatch.setattr("petasos.hermes.commands._dispatch_registered", record)
+    _as_hermes(monkeypatch, ["petasos", "doctor"])
+    with invocation(registered=True):  # The dashboard, which no profile was typed for.
+        seen.append(command("scanner add presidio", home=root, always_named=True))
+    # Hermes takes -p before it looks for the command, whichever profile was chosen since.
+    start = "hermes -p default petasos scanner add presidio --home "
+    assert seen == [start + quote_path(root)] * 2
+
+
 def test_the_reinstall_doctor_names_puts_back_the_scanners_a_person_added(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

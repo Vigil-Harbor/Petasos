@@ -71,7 +71,7 @@ def test_flush_failure_does_not_publish_partial_file(
     project.write_text('dependencies = ["petasos==0.5.0"]\n')
     source = tmp_path / wheel.wheel_filename()
     source.write_bytes(b"wheel")
-    monkeypatch.setattr(wheel, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel, "_wheel_bytes", lambda: (source.read_bytes(), ""))
 
     def full_disk(fd: int) -> None:
         raise OSError("disk full")

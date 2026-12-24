@@ -9,17 +9,57 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from petasos.hermes.doctor_support import install_command
 from petasos.hermes.file_write import atomic_write
+from petasos.hermes.target import profile_home
+from petasos.scanners.model_store import ModelBusyError, model_lock
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 _DEPENDENCIES = re.compile(r"(?m)^dependencies\s*=\s*\[.*\]\s*$")
 _NAME = "petasos"
+_BUSY = (
+    "Another command is installing Petasos or changing its scanners for this Hermes. "
+    "Nothing was changed. Wait for it to finish, which can take several minutes, then run"
+)
+
+
+class ChangeBlocked(Exception):
+    """Why a change did not start. The sentence ends where the command to run goes."""
+
+
+@contextmanager
+def change_lock(home: Path) -> Iterator[None]:
+    """One change at a time to the packages of this Hermes, or ``ChangeBlocked``.
+
+    All its profiles share one environment and one folder of wheels. Two
+    changes at once would each put back a list as they found it, or remove the
+    wheel the other is about to name. A profile that is a link can be changed
+    from the home it leads to as well, so that home is locked with this one.
+    The file is not in a plugin's folder, where a new file makes Hermes build
+    its environment again.
+    """
+    with ExitStack() as stack:
+        roots = {profile_home(each, "default").resolve() for each in (home, home.resolve())}
+        for root in sorted(roots):
+            path = root / "petasos-scanners.lock"
+            try:
+                stack.enter_context(model_lock(path, timeout=0))
+            except ModelBusyError as exc:
+                raise ChangeBlocked(_BUSY) from exc
+            except OSError as exc:
+                detail = " ".join(str(exc).splitlines())
+                raise ChangeBlocked(
+                    f"Nothing was changed. Petasos uses the file {path} to keep two changes "
+                    f"from running at once, and it could not ({detail}). Put that right, then run"
+                ) from exc
+        yield
 
 
 @dataclass(frozen=True, slots=True)
