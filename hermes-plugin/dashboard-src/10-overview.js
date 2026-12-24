@@ -113,7 +113,8 @@ function verdictOf(status) {
       // The title is what holds for every agent. What follows from it depends on when one started:
       // a check is set up at the start, so a running agent is not waiting for it yet.
       title: (check && check.summary) || (first.name || first.label) + " cannot run",
-      older: "Works as before until it restarts. If you are not sure when an agent started, restart it.",
+      older: "Keeps the settings it started with, so its tool calls do not wait for this check. If you are not sure when an agent started, restart it.",
+      scope: "for agents started since",
       reason: ((consequence.title ? consequence.title + ". " : "") + (consequence.sentence || "")).trim(),
       held: first,
     };
@@ -144,7 +145,7 @@ function verdictOf(status) {
     title: title,
     reason: "",
     // Where only the badge is shown, it says how much is on.
-    scope: coverage.complete ? "" : running <= 1 ? "basic checks only" : plural(coverage.missing.length, "check") + " not running",
+    scope: "for this profile" + (coverage.complete ? "" : running <= 1 ? ", basic checks only" : ", " + plural(coverage.missing.length, "check") + " not running"),
   };
 }
 
@@ -177,7 +178,7 @@ function CoverageRows(props) {
       h(
         "span",
         null,
-        plural(missing.length, (missing.length < coverage.missing.length ? "other " : "") + "optional check") + " · ",
+        joinWords(missing.map(named)) + " · ",
         h(LinkButton, { onClick: props.onShowChecks }, missing.length === 1 ? "What it adds" : "What these add")
       ),
     ]);
@@ -811,7 +812,13 @@ function ChecksPanel(props) {
             : !basic && (info.held || !info.without) && check
               ? h("p", { className: "petasos-secondary" }, check.summary)
               : info.without && (row.operating || {}).code !== "checking"
-                ? h("p", { className: "petasos-secondary" }, info.without)
+                ? h(
+                    "p",
+                    { className: "petasos-secondary" },
+                    info.without,
+                    // The plugin cannot start this engine yet, so there is no switch to point to.
+                    row.id === "semgrep" && (row.operating || {}).code === "off" ? " It cannot be turned on inside Hermes yet." : ""
+                  )
                 : null,
           fixable
             ? h(

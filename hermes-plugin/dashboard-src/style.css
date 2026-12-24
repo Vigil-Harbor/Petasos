@@ -682,6 +682,12 @@
   color: var(--petasos-secondary);
 }
 
+/* When a save takes effect matters as much as that it was saved. */
+.petasos-saved .petasos-notice-body {
+  font-size: 0.9375rem;
+  color: var(--petasos-ink);
+}
+
 .petasos-notice-body p + p {
   margin-top: 0.3rem;
 }
@@ -1414,6 +1420,16 @@
   justify-self: end;
 }
 
+.petasos-event-severity-name {
+  display: none;
+  font-size: 0.8125rem;
+  color: var(--petasos-secondary);
+}
+
+.petasos-split-open .petasos-event-severity-name {
+  display: inline;
+}
+
 .petasos-split-open .petasos-chevron {
   grid-column: 3;
   grid-row: 1 / span 2;
@@ -1909,6 +1925,16 @@
 
 .petasos-toolbar-staged ~ * .petasos-sections {
   top: 4.5rem;
+}
+
+/* The section's name stays with its fields, instead of being cut by the toolbar. */
+@media (min-width: 1101px) {
+  .petasos-toolbar-staged ~ * .petasos-settings-main .petasos-panel-head {
+    position: sticky;
+    top: 3.4rem;
+    z-index: 4;
+    background: var(--background-base, var(--background));
+  }
 }
 
 .petasos-settings-toolbar .petasos-search {

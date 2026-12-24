@@ -366,7 +366,7 @@ def describe_event(
     if kind == "ingest_flagged":
         source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
         found = family or "something that matched a rule"
-        return f"Warned the agent that {source} contained {found}."
+        return f"Flagged to the agent: {source} contained {found}."
     if kind == "noticed_in_call" and rule_family(rule) == "credential":
         return (
             "Noticed what looks like a key, token or password in something the agent sent. "

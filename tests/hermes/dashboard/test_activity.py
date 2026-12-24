@@ -777,7 +777,7 @@ def test_a_tool_petasos_cannot_name_keeps_its_id_in_the_sentence() -> None:
             "rule_id": "petasos.syntactic.injection.ignore-previous",
         }
     )
-    assert flagged == "Warned the agent that a web page it read contained hidden instructions."
+    assert flagged == "Flagged to the agent: a web page it read contained hidden instructions."
 
 
 def test_a_key_the_agent_handled_is_not_called_a_hidden_instruction(tmp_path: Path) -> None:

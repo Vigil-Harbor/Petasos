@@ -300,6 +300,10 @@ function matchWords(run) {
   return ignoredIn(run).length ? "recognised by " + plural(ignoredIn(run).length, "rule") + ", and ignored under these settings" : "no rule matched";
 }
 
+function plainCount(run) {
+  return (run.findings || []).length > 0 && !run.timed_out && !run.checks_incomplete && !run.findings_omitted;
+}
+
 // Rules that recognised the input and that the settings of this run ignore.
 function ignoredIn(run) {
   return (run && run.turned_off && run.turned_off.rules) || [];
@@ -420,15 +424,14 @@ function CompareCell(props) {
       : h(
           "p",
           { className: "petasos-compare-note" },
-          sentenceCase(matchWords(run)) +
-            (found.length
-              ? ": " +
-                found
-                  .map(function (item) {
-                    return item.sentence;
-                  })
-                  .join(" ")
-              : ".")
+          // A finished run with matches is told by its rules. A count beside the longer list
+          // under the comparison would read as two answers.
+          (found.length && plainCount(run) ? "" : sentenceCase(matchWords(run)) + (found.length ? ": " : ".")) +
+            found
+              .map(function (item) {
+                return item.sentence;
+              })
+              .join(" ")
         ),
     props.paused ? h("p", { className: "petasos-compare-note" }, props.paused) : null
   );
@@ -1261,7 +1264,7 @@ function TryIt(props) {
         Disclosure,
         {
           id: "petasos-try-risk",
-          label: "Risk score of this input alone" + (result.risk.tier ? ": " + result.risk.tier.toLowerCase() : ""),
+          label: "Conversation risk after this input alone" + (result.risk.tier ? ": " + result.risk.tier.toLowerCase() : ""),
         },
         h("p", null, result.risk.sentence),
         // A block next to "normal" reads as two verdicts.

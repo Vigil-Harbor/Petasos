@@ -854,6 +854,9 @@ function revealInView(element, where) {
   // A toolbar held at the top of the view covers what is scrolled to just under it.
   var bar = node.querySelector(".petasos-toolbar-staged");
   var covered = bar && !bar.contains(element) ? bar.getBoundingClientRect().height : 0;
+  // The section's own heading stays in view under that toolbar.
+  var head = covered && node.querySelector(".petasos-settings-main .petasos-panel-head");
+  if (head && head.contains(element) === false && window.getComputedStyle(head).position === "sticky") covered += head.getBoundingClientRect().height;
   var offset = box.top - frame.top - covered;
   if (where === "center") offset -= (frame.height - covered - box.height) / 2;
   // Only as far as it takes to show the last line, and never when it already shows.

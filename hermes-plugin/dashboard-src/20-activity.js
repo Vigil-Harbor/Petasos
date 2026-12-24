@@ -516,7 +516,15 @@ function EventRow(props) {
         event.integrity && event.integrity.status === "unsigned" ? h(Status, { tone: "neutral" }, "No signature") : null
       )
     ),
-    h("span", { className: "petasos-event-severity" }, h(Severity, { value: event.severity, label: event.severity_label })),
+    h(
+      "span",
+      { className: "petasos-event-severity" },
+      // Beside an open event the list has no column headings, so each row names this itself.
+      event.severity_label !== "No rule" && event.severity_label !== "Conversation risk"
+        ? h("span", { className: "petasos-event-severity-name", "aria-hidden": true }, "Rule severity: ")
+        : null,
+      h(Severity, { value: event.severity, label: event.severity_label })
+    ),
     h("span", { className: "petasos-event-outcome" }, h(Status, { tone: outcomeTone(outcome.code), state: outcome.code }, outcome.label || "Recorded")),
     h(Icon, { name: "chevron", className: "petasos-chevron" })
   );
@@ -565,7 +573,7 @@ function EventGroup(props) {
         "span",
         { className: "petasos-repeat" },
         callsIn(group.events) === 1
-          ? count + " records of one call"
+          ? count + " events from one call"
           : "Repeated " + plural(callsIn(group.events), "time") + ", " + listTime(last.timestamp) + " to " + listTime(first.timestamp)
       ),
       h(
@@ -1022,7 +1030,7 @@ function Activity(props) {
       Empty,
       {
         title: "Nothing recorded yet",
-        action: h(Btn, { outlined: true, onClick: function () { go("tryit", { example: "notes" }); } }, "Try it"),
+        action: h(LinkButton, { onClick: function () { go("tryit", { example: "notes" }); } }, "Open Try it"),
       },
       "Blocks, approval requests and warnings are recorded here. Clean actions are not."
     );
