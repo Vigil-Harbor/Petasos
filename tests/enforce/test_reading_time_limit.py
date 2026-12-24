@@ -424,7 +424,7 @@ os._exit(0)
 def test_a_link_that_leads_through_itself_holds_nobody_up_for_long(
     tmp_path: Path, command: str
 ) -> None:
-    """The guard's own reading stops after five seconds, well inside the limit of a call."""
+    """The real reading of such a link ends, by itself or by its own five-second stop."""
     done = subprocess.run(
         [sys.executable, "-c", _REAL, command],
         cwd=tmp_path,
