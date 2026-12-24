@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import TYPE_CHECKING
 
 from bench.fetch import sha256_file
-from bench.items import Item, sample_glaive
+from bench.items import Item, half_of, sample_glaive
 from bench.run import WORKERS, _rate, host_acts
 from petasos.model import ScanFinding, Severity
 
@@ -127,8 +128,41 @@ def test_drop_hermes_variables_removes_names_and_keeps_values_out(
     assert hermes_env_record(()) == "none set"
 
 
+def test_half_split_follows_sha256_parity_and_is_stable() -> None:
+    text = "ordinary tool response"
+    digest = int(hashlib.sha256(text.encode("utf-8")).hexdigest(), 16)
+    expected = "dev" if digest % 2 == 0 else "heldout"
+    assert half_of(text) == expected
+    assert half_of(text) == half_of(text)
+    item = Item("a", "c", "tool_result", "attack", text, "ingest")
+    assert item.half == expected
+
+
 def test_committed_results_carry_no_corpus_excerpt() -> None:
     from pathlib import Path
 
     text = Path("bench/results.json").read_text(encoding="utf-8")
     assert '"excerpt"' not in text
+    jobs = Path("bench/jobs.json").read_text(encoding="utf-8")
+    assert '"excerpt"' not in jobs
+    assert '"excerpts"' not in jobs
+    jobs_report = json.loads(jobs)
+    for cell in jobs_report["table"]:
+        assert set(cell["halves"]) == {"dev", "heldout"}
+        assert cell["halves"]["dev"]["n"] + cell["halves"]["heldout"]["n"] == cell["n"]
+
+
+def test_committed_results_report_both_halves_and_hide_heldout_examples() -> None:
+    from pathlib import Path
+
+    report = json.loads(Path("bench/results.json").read_text(encoding="utf-8"))
+    assert report["split"]["rule"] == "sha256-utf8-integer-parity"
+    for column in ("base", "presidio"):
+        block = report[column]
+        assert set(block["halves"]) == {"dev", "heldout"}
+        assert block["halves"]["dev"]["n"] + block["halves"]["heldout"]["n"] == block["n"]
+        heldout = block["halves"]["heldout"]
+        assert heldout["misses_sample"] == []
+        assert heldout["false_alarms_sample"] == []
+        assert heldout["flag_only_sample"] == []
+        assert heldout["examples"] == "none: held-out text is not quoted"

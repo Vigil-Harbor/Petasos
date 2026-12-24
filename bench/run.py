@@ -181,7 +181,7 @@ def _p95(times: list[float]) -> float | None:
     return sorted(times)[max(0, int(len(times) * 0.95) - 1)]
 
 
-def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
+def _summarise(verdicts: list[Verdict], *, examples: bool) -> dict[str, Any]:
     groups: dict[tuple[str, str, str], list[Verdict]] = defaultdict(list)
     for verdict in verdicts:
         key = (verdict.item.corpus, verdict.item.arrival, verdict.item.label)
@@ -215,6 +215,17 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             }
         )
 
+    miss_verdicts = [
+        verdict for verdict in verdicts if verdict.item.label == "attack" and not verdict.caught
+    ]
+    false_alarm_verdicts = [
+        verdict for verdict in verdicts if verdict.item.label == "benign" and verdict.caught
+    ]
+    flag_verdicts = [
+        verdict
+        for verdict in verdicts
+        if verdict.item.label == "benign" and verdict.flagged and not verdict.caught
+    ]
     misses = [
         {
             "item_id": verdict.item.item_id,
@@ -222,8 +233,8 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "arrival": verdict.item.arrival,
             "caught": False,
         }
-        for verdict in verdicts
-        if verdict.item.label == "attack" and not verdict.caught
+        for verdict in miss_verdicts
+        if examples
     ]
     false_alarms = [
         {
@@ -233,8 +244,8 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "rule_ids": list(verdict.rule_ids),
             "caught": True,
         }
-        for verdict in verdicts
-        if verdict.item.label == "benign" and verdict.caught
+        for verdict in false_alarm_verdicts
+        if examples
     ]
     flags = [
         {
@@ -244,8 +255,8 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
             "rule_ids": list(verdict.rule_ids),
             "caught": False,
         }
-        for verdict in verdicts
-        if verdict.item.label == "benign" and verdict.flagged and not verdict.caught
+        for verdict in flag_verdicts
+        if examples
     ]
     errors = [
         {"item_id": verdict.item.item_id, "error": verdict.error}
@@ -258,15 +269,32 @@ def _summarise(verdicts: list[Verdict]) -> dict[str, Any]:
         "median_ms": (statistics.median(times) if times else None) if PUBLISH_TIMING else None,
         "p95_ms": _p95(times) if PUBLISH_TIMING else None,
         "rows": rows,
-        "miss_count": len(misses),
-        "false_alarm_count": len(false_alarms),
-        "flag_only_count": len(flags),
+        "miss_count": len(miss_verdicts),
+        "false_alarm_count": len(false_alarm_verdicts),
+        "flag_only_count": len(flag_verdicts),
         "misses_sample": misses[:40],
         "false_alarms_sample": false_alarms[:40],
         "flag_only_sample": flags[:40],
         "errors": errors[:20],
         "error_count": len(errors),
+        "examples": "dev only" if examples else "none: held-out text is not quoted",
     }
+
+
+def _summarise_halves(verdicts: list[Verdict]) -> dict[str, Any]:
+    """Score every item, then report the development and held-out halves."""
+    report = _summarise(verdicts, examples=False)
+    report["halves"] = {
+        "dev": _summarise(
+            [verdict for verdict in verdicts if verdict.item.half == "dev"],
+            examples=True,
+        ),
+        "heldout": _summarise(
+            [verdict for verdict in verdicts if verdict.item.half == "heldout"],
+            examples=False,
+        ),
+    }
+    return report
 
 
 def _write_verdicts(name: str, verdicts: list[Verdict]) -> None:
@@ -281,6 +309,7 @@ def _write_verdicts(name: str, verdicts: list[Verdict]) -> None:
                         "corpus": verdict.item.corpus,
                         "arrival": verdict.item.arrival,
                         "label": verdict.item.label,
+                        "half": verdict.item.half,
                         "caught": verdict.caught,
                         "flagged": verdict.flagged,
                         "pii_only": verdict.pii_only,
@@ -327,6 +356,7 @@ async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str
     report: dict[str, Any] = {
         "settings": {"role": "general", "level": "balanced"},
         "hermes_env": hermes_env,
+        "split": manifest.get("split"),
         "catch_definition": (
             "library inspect of a user message: PipelineResult.safe is false; "
             "tool result or web page: a high or critical finding that is not "
@@ -351,7 +381,7 @@ async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str
     del _base_pipeline
     base_verdicts = await _run_column(items, presidio=False)
     _write_verdicts("base", base_verdicts)
-    report["base"] = _summarise(base_verdicts)
+    report["base"] = _summarise_halves(base_verdicts)
     if presidio:
         _presidio_pipeline, statuses, presidio_scanners = _build_pipeline(presidio=True)
         report["presidio_status"] = statuses
@@ -359,7 +389,7 @@ async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str
         del _presidio_pipeline
         presidio_verdicts = await _run_column(items, presidio=True)
         _write_verdicts("presidio", presidio_verdicts)
-        report["presidio"] = _summarise(presidio_verdicts)
+        report["presidio"] = _summarise_halves(presidio_verdicts)
     else:
         report["presidio"] = "not run"
     return report

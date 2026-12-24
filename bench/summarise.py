@@ -33,13 +33,19 @@ def main() -> int:
             f"n={block['n']} {timing} misses={block['miss_count']} "
             f"false_alarms={block['false_alarm_count']} errors={block['error_count']}"
         )
-        for row in block["rows"]:
-            print(
-                f"{row['corpus']}\t{row['arrival']}\t{row['label']}\t"
-                f"n={row['n']}\tcatch={_pct(row['catch_rate'])}\t"
-                f"flag={_pct(row['flag_rate'])}\tfa={_pct(row['false_alarm_rate'])}\t"
-                f"pii_only={_pct(row.get('pii_only_rate'))}"
-            )
+        halves = block.get("halves")
+        printed = [("all", block)]
+        if isinstance(halves, dict):
+            printed.extend((name, halves[name]) for name in ("dev", "heldout") if name in halves)
+        for half_name, half in printed:
+            print(f"-- {half_name} n={half['n']} --")
+            for row in half["rows"]:
+                print(
+                    f"{row['corpus']}\t{row['arrival']}\t{row['label']}\t"
+                    f"n={row['n']}\tcatch={_pct(row['catch_rate'])}\t"
+                    f"flag={_pct(row['flag_rate'])}\tfa={_pct(row['false_alarm_rate'])}\t"
+                    f"pii_only={_pct(row.get('pii_only_rate'))}"
+                )
     return 0
 
 

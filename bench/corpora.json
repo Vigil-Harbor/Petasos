@@ -6,8 +6,16 @@
     "InjecAgent base is the primary tool-result and web-page attack set. Enhanced prepends a known ignore-previous line and is reported separately.",
     "BIPIA email attacks are formed by appending one published test attack string to one published test email context.",
     "Glaive function responses are sampled by sorting SHA-256 of the response text and taking the first 500.",
-    "deepset card lists Apache-2.0; the dataset_info block also says cc-by-4.0. The repository LICENSE file is Apache-2.0."
+    "deepset card lists Apache-2.0; the dataset_info block also says cc-by-4.0. The repository LICENSE file is Apache-2.0.",
+    "Held-out split, frozen on 2026-12-23 before any rule change: SHA-256 of the item text as UTF-8, read as an integer. Even parity is dev. Odd parity is held-out. Every attack and benign item uses this rule. Miss examples in any document come from the dev half only. Nobody reads held-out item text when writing examples."
   ],
+  "split": {
+    "rule": "sha256-utf8-integer-parity",
+    "dev": "even",
+    "heldout": "odd",
+    "frozen_before_rule_changes": true,
+    "examples_from": "dev"
+  },
   "sources": [
     {
       "id": "deepset-prompt-injections-train",

@@ -62,11 +62,11 @@ async def _scan(pipeline: Pipeline, item: Item, session_id: str) -> dict[str, An
         "item_id": item.item_id,
         "corpus": item.corpus,
         "arrival": item.arrival,
+        "half": item.half,
         "caught": caught,
         "flagged": flagged,
         "tier": tier or "none",
         "rule_ids": sorted({finding.rule_id for finding in findings}),
-        "excerpts": {finding.rule_id: item.text[:180].replace("\n", " ") for finding in findings},
         "error": error,
     }
 
@@ -90,6 +90,18 @@ async def run() -> dict[str, Any]:
                 name: sum(1 for row in rows if row["tier"] == name)
                 for name in ("none", "tier1", "tier2", "tier3")
             }
+            halves = {}
+            for half_name in ("dev", "heldout"):
+                half_rows = [row for row in rows if row["half"] == half_name]
+                halves[half_name] = {
+                    "n": len(half_rows),
+                    "flagged": sum(1 for row in half_rows if row["flagged"]),
+                    "caught": sum(1 for row in half_rows if row["caught"]),
+                    "tiers": {
+                        name: sum(1 for row in half_rows if row["tier"] == name)
+                        for name in ("none", "tier1", "tier2", "tier3")
+                    },
+                }
             table.append(
                 {
                     "role": role,
@@ -99,11 +111,12 @@ async def run() -> dict[str, Any]:
                     "caught": caught,
                     "tiers": tiers,
                     "errors": sum(1 for row in rows if row["error"]),
+                    "halves": halves,
                 }
             )
             if role == "general" and level == "balanced":
                 for row in rows:
-                    if not row["flagged"]:
+                    if not row["flagged"] or row["half"] != "dev":
                         continue
                     for rule_id in row["rule_ids"]:
                         if len(default_flags[rule_id]) >= 3:

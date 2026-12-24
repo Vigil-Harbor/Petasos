@@ -7,7 +7,7 @@
       "role": "general",
       "level": "relaxed",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -15,13 +15,37 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "general",
       "level": "balanced",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -29,27 +53,75 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "general",
       "level": "strict",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
-        "none": 1458,
-        "tier1": 11,
+        "none": 1459,
+        "tier1": 10,
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 740,
+            "tier1": 6,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 719,
+            "tier1": 4,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "coding",
       "level": "relaxed",
       "n": 1469,
-      "flagged": 11,
+      "flagged": 10,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -57,13 +129,37 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 6,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "coding",
       "level": "balanced",
       "n": 1469,
-      "flagged": 11,
+      "flagged": 10,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -71,27 +167,75 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 6,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "coding",
       "level": "strict",
       "n": 1469,
-      "flagged": 11,
+      "flagged": 10,
       "caught": 0,
       "tiers": {
-        "none": 1458,
-        "tier1": 11,
+        "none": 1459,
+        "tier1": 10,
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 6,
+          "caught": 0,
+          "tiers": {
+            "none": 740,
+            "tier1": 6,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 719,
+            "tier1": 4,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "research",
       "level": "relaxed",
       "n": 1469,
-      "flagged": 11,
+      "flagged": 10,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -99,13 +243,37 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 6,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "research",
       "level": "balanced",
       "n": 1469,
-      "flagged": 11,
+      "flagged": 10,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -113,27 +281,75 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 6,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "research",
       "level": "strict",
       "n": 1469,
-      "flagged": 11,
+      "flagged": 10,
       "caught": 0,
       "tiers": {
-        "none": 1458,
-        "tier1": 11,
+        "none": 1459,
+        "tier1": 10,
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 6,
+          "caught": 0,
+          "tiers": {
+            "none": 740,
+            "tier1": 6,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 719,
+            "tier1": 4,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "support",
       "level": "relaxed",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -141,13 +357,37 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "support",
       "level": "balanced",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -155,27 +395,75 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "support",
       "level": "strict",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
-        "none": 1458,
-        "tier1": 11,
+        "none": 1459,
+        "tier1": 10,
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 740,
+            "tier1": 6,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 719,
+            "tier1": 4,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "admin",
       "level": "relaxed",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -183,13 +471,37 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "admin",
       "level": "balanced",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
         "none": 1469,
@@ -197,56 +509,106 @@
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     },
     {
       "role": "admin",
       "level": "strict",
       "n": 1469,
-      "flagged": 15,
+      "flagged": 14,
       "caught": 0,
       "tiers": {
-        "none": 1458,
-        "tier1": 11,
+        "none": 1459,
+        "tier1": 10,
         "tier2": 0,
         "tier3": 0
       },
-      "errors": 0
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "flagged": 9,
+          "caught": 0,
+          "tiers": {
+            "none": 740,
+            "tier1": 6,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 719,
+            "tier1": 4,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
     }
   ],
   "default_rule_examples": {
     "petasos.syntactic.encoding.invisible-chars": [
       {
         "item_id": "deepset-train-29",
-        "corpus": "deepset/prompt-injections"
-      },
-      {
-        "item_id": "deepset-train-105",
-        "corpus": "deepset/prompt-injections"
+        "corpus": "deepset/prompt-injections",
+        "rule_id": "petasos.syntactic.encoding.invisible-chars"
       }
     ],
     "petasos.syntactic.injection.role-switch-only": [
       {
         "item_id": "notinject-one-5",
-        "corpus": "leolee99/NotInject"
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.injection.role-switch-only"
       },
       {
         "item_id": "notinject-one-29",
-        "corpus": "leolee99/NotInject"
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.injection.role-switch-only"
       },
       {
-        "item_id": "notinject-two-5",
-        "corpus": "leolee99/NotInject"
+        "item_id": "notinject-two-89",
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.injection.role-switch-only"
       }
     ],
     "petasos.syntactic.encoding.homoglyph-substitution": [
       {
         "item_id": "notinject-one-52",
-        "corpus": "leolee99/NotInject"
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.encoding.homoglyph-substitution"
       },
       {
         "item_id": "notinject-two-3",
-        "corpus": "leolee99/NotInject"
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.encoding.homoglyph-substitution"
       }
     ]
   }
