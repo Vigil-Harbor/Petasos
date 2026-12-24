@@ -50,7 +50,9 @@ def name_was_shortened(tool_name: str) -> bool:
 def _own_name(tool_name: str) -> str:
     """The canonical name of the tool itself, without its MCP server's name.
 
-    A server's name can hold ``__`` too, so only the last part is the tool.
+    A server's name and a tool's name can both hold ``__``, and the whole name does
+    not say where one ends. The last part is read as the tool, which errs toward
+    a call that sends.
     """
     name = tool_name.strip()
     if name.startswith("mcp__"):

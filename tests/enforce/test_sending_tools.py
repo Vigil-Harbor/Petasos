@@ -108,6 +108,11 @@ def test_the_operator_and_the_host_add_names() -> None:
         ("http_request", "mcp__office__http_request__read_page", False),
         ("http_request", "office__http_request", False),
         ("http_request", "mcp__office__", False),
+        # Nothing in the name says where the server's part ends, so this one counts too.
+        ("http_request", "mcp__office__preview__http_request", True),
+        # A shortened name is found as Hermes shows it, never by the tool's own name.
+        ("http_request", _CUT, False),
+        (_CUT, _CUT, True),
     ],
 )
 def test_the_list_names_the_tool_and_not_its_server(listed: str, tool: str, covered: bool) -> None:
