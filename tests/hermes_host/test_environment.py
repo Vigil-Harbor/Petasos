@@ -491,11 +491,22 @@ def test_scanner_add_and_remove_change_the_next_process(
         fix = row["fix"]
         # This home is not the one a plain command would reach, so the fix names it.
         assert str(home) in fix and fix.endswith("hermes petasos scanner add prompt_guard")
-        added = _run(petasos_wheel, home, ["bash", "-c", fix])
-        # The packages are in, and the model still needs a token.
+        # Petasos asks for a token before it installs anything. With one, and no
+        # network for the model, the packages go in and the model is still missing.
+        with (home / ".env").open("a", encoding="utf-8") as secrets:
+            secrets.write("\nHF_TOKEN=synthetic-never-sent\n")
+        offline = {
+            "HF_HOME": str(home / "hf"),
+            "HF_TOKEN_PATH": str(home / "hf" / "token"),
+            "HF_TOKEN": "",
+            "HUGGING_FACE_HUB_TOKEN": "",
+            "HF_HUB_CACHE": "",
+            "HF_HUB_OFFLINE": "1",
+        }
+        added = _run(petasos_wheel, home, ["bash", "-c", fix], extra_env=offline)
         assert added.returncode == 2, added.stdout[-2000:] + added.stderr[-2000:]
-        assert "PromptGuard was added" in added.stdout
-        assert "needs a Hugging Face read token" in added.stdout
+        assert "PromptGuard was added" in added.stdout, added.stdout[-2000:]
+        assert "scanner remove prompt_guard" in added.stdout
         seen = _process(
             petasos_wheel,
             home,
