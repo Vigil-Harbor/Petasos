@@ -6,7 +6,11 @@ and no Hermes home is read. ``QUIET`` lists what the base asks about and yours
 does not, and ``RAISED`` what your reader failed on: both must be empty.
 ``NEW`` lists what only yours asks about, to be read one by one.
 
-An extra file holds one command per line, plain or as a JSON string. Exit code 1 when QUIET or RAISED is not empty."""
+An extra file holds one command per line, plain or as a JSON string.
+The exit code is 1 when ``QUIET`` or ``RAISED`` is not empty.
+"""
+
+from __future__ import annotations
 
 import ast
 import json
@@ -21,9 +25,9 @@ def strings(checkout: Path, extra: list[str]) -> list[str]:
     found: dict[str, None] = {}
     for file in sorted((checkout / "tests").rglob("*.py")):
         for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if " " in node.value and len(node.value) < 4000:
-                    found[node.value] = None
+            text = node.value if isinstance(node, ast.Constant) else None
+            if isinstance(text, str) and " " in text and len(text) < 4000:
+                found[text] = None
     for name in extra:
         for line in Path(name).read_text(encoding="utf-8").splitlines():
             if line.strip():
@@ -99,7 +103,7 @@ def main(before: str, yours: str, extra: list[str]) -> int:
     new = [(c, b) for c, a, b in rows if b and not a]
     for title, found in (("QUIET", quiet), ("RAISED", raised), ("NEW", new)):
         for command, answer in found:
-            print(f"{title:7}{answer} | {command[:200]!r}")
+            print(f"{title:7}{answer} | {command[:200]!a}")
     asks = [sum(bool(answer) for answer in tree) for tree in answers]
     print(f"{len(rows)} commands. The base asks {asks[0]}, yours {asks[1]}.", end=" ")
     print(f"QUIET {len(quiet)}, RAISED {len(raised)}, NEW {len(new)}")
@@ -114,5 +118,4 @@ if __name__ == "__main__":
             "usage: compare_trees.py <base checkout> <your checkout> [commands.txt ...]"
         )
     else:
-        sys.stdout.reconfigure(encoding="utf-8")
         raise SystemExit(main(sys.argv[1], sys.argv[2], sys.argv[3:]))
