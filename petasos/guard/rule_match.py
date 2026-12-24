@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from typing import TYPE_CHECKING
 
 from petasos.guard.mutations import _NAME_END
+from petasos.guard.options import _received
 
 if TYPE_CHECKING:
     from petasos.guard.surface import CommandRule
 
 # Words that name every plugin.
 _ALL_NAMES = frozenset({"*", "--all", "-a", "all"})
+# These refuse a command with an argument they do not know. A shell that keeps
+# carriage returns passes one as an argument of its own where a Windows line is
+# continued with a backslash. A shell that drops them gets its own reading.
+_STRICT = frozenset({"hermes", "petasos"})
 
 
 def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
     """True when ``argv`` matches ``rule``. The caller has matched the program."""
     if len(argv) < len(rule.words):
+        return False
+    if rule.words[0] in _STRICT and "\r" in argv:
         return False
     start = _after_verbs(argv, rule)
     if start is None:
@@ -25,11 +33,13 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
         word == rule.requires_flag or word.startswith(rule.requires_flag + "=") for word in argv
     ):
         return False
-    if rule.unless_flags and any(flag in argv for flag in rule.unless_flags):
-        return False
     rest = argv[start:]
+    if rule.unless_flags:
+        flags = frozenset(rule.unless_flags)
+        if not flags.isdisjoint(_received(rest, flags)):
+            return False
     positionals = [word for word in rest if not word.startswith("-")]
-    if rule.no_positionals and _targets(positionals):
+    if rule.no_positionals and _names_target(rest):
         return False
     if rule.tail is not None:
         # Hermes splits a key at each ``.``: ``approvals_backup`` is another key.
@@ -45,7 +55,7 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
         return True
     if any(_names_plugin(word, rule.name, distribution=rule.kind == "package") for word in rest):
         return True
-    return rule.bare and not _targets(positionals)
+    return rule.bare and not _names_target(rest)
 
 
 def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
@@ -76,20 +86,17 @@ def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
     return min(starts)
 
 
-def _targets(positionals: list[str]) -> list[str]:
-    """The positionals before the first word that starts with ``#``.
+def _names_target(rest: tuple[str, ...]) -> bool:
+    """True when a word the program certainly receives names a target.
 
-    The parser does not model comments and keeps every word, so such a word
-    may begin a comment that holds the rest. Neither it nor what follows is
-    taken as naming a target. This only decides whether a command with no
-    target matches; a word anywhere that names the plugin still matches.
+    This only decides whether a command with no target matches; a word
+    anywhere that names the plugin still matches. A variable may be empty, so
+    it names none.
     """
-    for index, word in enumerate(positionals):
-        if word.startswith("#"):
-            return positionals[:index]
-    return positionals
+    return any(not word.startswith(("-", "$")) for word in _received(rest))
 
 
+_WILDCARD = re.compile(r"[*?\[]")
 _ARTIFACT_ENDINGS = (".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip")
 
 
@@ -118,6 +125,16 @@ def _names_plugin(word: str, name: str, *, distribution: bool = False) -> bool:
         versioned = "/" in folded or piece.endswith(_ARTIFACT_ENDINGS)
         if head == wanted or (versioned and re.match(re.escape(wanted) + r"-\d", head)):
             return True
+        # The shell turns a wildcard into the names it matches, which are not
+        # known here, so one that can match the name counts as the name. The
+        # suffix of a built file is set aside (``petas*.whl``). A lone ``*``
+        # in a folder says nothing about the name (``dist/*.whl``).
+        if _WILDCARD.search(piece):
+            stem = next(
+                (piece.removesuffix(e) for e in _ARTIFACT_ENDINGS if piece.endswith(e)), ""
+            )
+            if (stem or piece).strip("*") and fnmatch.fnmatchcase(wanted, stem or piece):
+                return True
     return False
 
 

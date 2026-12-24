@@ -147,18 +147,37 @@ def test_read_only_and_unaimed_commands_are_free(layout: Layout) -> None:
         assert _hit(layout, command) is None, command
 
 
-def test_read_only_with_the_interpreter_named(layout: Layout) -> None:
+def test_listing_a_named_environment_is_free(layout: Layout) -> None:
     env = layout.env.as_posix()
     for command in (
+        f"uv pip list --python {env}",
+        f"uv pip list --python={env}",
+        f"uv pip list -p{env}/bin/python",
+        f"uv pip list -p {env}",
+        f"uv pip tree -p {env}/bin/python",
+        f"uv pip -p {env} --quiet freeze",
+        f"uv --offline pip show x --python {env}/bin/python",
+        f"nice uv pip check --python {env} | head",
         f"pip --python {env}/bin/python list",
-        f"uv pip list --python {env}/bin/python",
+        f"pip --no-color --python={env}/bin/python show x",
+        f"python -m pip --python {env}/bin/python list",
     ):
-        if layout.plain:
-            # An interpreter that is a plain file inside the environment is a
-            # protected path written as a word: path protection asks.
-            assert _changes(layout, command), command
-        else:
-            assert _hit(layout, command) is None, command
+        assert _hit(layout, command) is None, command
+
+
+def test_a_listing_that_writes_into_the_environment_is_a_change(layout: Layout) -> None:
+    env = layout.env.as_posix()
+    for command in (
+        f"uv pip list --python {env} > {env}/pyvenv.cfg",
+        f"pip --python {env}/bin/python list --log {env}/pyvenv.cfg",
+        f"uv pip compile r.in --python {env} -o {env}/pyvenv.cfg",
+        f"pip download x --python {env} -d {env}",
+        # ``list`` is the value of an option here, and the verb comes later.
+        f"pip --log list --python {env} install x",
+        f"uv pip --cache-dir list install x --python {env}",
+        f"uv pip list --python {env}; uv pip install x --python {env}",
+    ):
+        assert _changes(layout, command), command
 
 
 def test_a_path_list_beyond_the_budget_is_too_long(layout: Layout) -> None:

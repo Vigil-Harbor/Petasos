@@ -8,6 +8,7 @@ route writes ``config.yaml`` itself.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -25,15 +26,22 @@ from petasos.hermes.doctor_support import (
 )
 from petasos.hermes.environment import probe_petasos, republish, runtime_python
 from petasos.hermes.file_write import atomic_write
+from petasos.hermes.home import profile_directories
 from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
-from petasos.hermes.manifest import render_manifest
+from petasos.hermes.manifest import entry_source, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
-from petasos.hermes.wheel import place_wheel, prune_wheels, wheel_filename, wheel_source
+from petasos.hermes.target import profile_home
+from petasos.hermes.wheel import (
+    place_wheel,
+    prune_wheels,
+    shared_wheels,
+    wheel_filename,
+    wheel_source,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-_INIT_SOURCE = "from petasos.hermes.plugin import register\n"
 _NAME_LINE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
 
 
@@ -82,13 +90,13 @@ def install_plugin(
         )
 
 
-def render_project(wheel_name: str, *, extras: tuple[str, ...] = ()) -> str:
+def render_project(wheel: str, *, extras: tuple[str, ...] = ()) -> str:
     """The plugin ``pyproject.toml`` for a copy this Petasos wrote.
 
-    The dependency is this version, taken from the wheel file next to the
-    plugin. Hermes installs that file into the environment it runs. A bare
-    name would let a package index supply a different build of the same
-    version.
+    The dependency is this version, taken from the file ``wheel`` names, which
+    is a full path or one relative to the plugin directory. Hermes installs
+    that file into the environment it runs. A bare name would let a package
+    index supply a different build of the same version.
     """
     version = petasos.__version__
     bracket = "[" + ",".join(extras) + "]" if extras else ""
@@ -104,13 +112,42 @@ def render_project(wheel_name: str, *, extras: tuple[str, ...] = ()) -> str:
         "package = false\n"
         "\n"
         "[tool.uv.sources]\n"
-        f'petasos = {{ path = "wheels/{wheel_name}" }}\n'
+        f"petasos = {{ path = {json.dumps(wheel, ensure_ascii=False)} }}\n"
     )
 
 
 def plugin_dir(home: Path) -> Path:
     """The directory Hermes loads for this profile."""
     return home / "plugins" / PLUGIN_ID
+
+
+def _sharing_plugins(home: Path) -> list[Path]:
+    """The plugin directories of the other profiles that run a local Petasos wheel."""
+    base = profile_home(home, "default")
+    found = []
+    for other in (base, *profile_directories(base)):
+        target = plugin_dir(other)
+        if (
+            other.resolve() != home.resolve()
+            and target.resolve().is_relative_to(other.resolve())
+            and _owned(target)[0]
+            and wheel_source(target / "pyproject.toml") is not None
+        ):
+            found.append(target)
+    return found
+
+
+def _prune(home: Path, wheel: Path) -> None:
+    others = _sharing_plugins(home)
+    sources = [wheel_source(other / "pyproject.toml") for other in others]
+    prune_wheels(
+        wheel,
+        directories=[
+            shared_wheels(home),
+            *(target / "wheels" for target in (plugin_dir(home), *others)),
+        ],
+        keep=[source for source in sources if source is not None],
+    )
 
 
 def _development(
@@ -128,16 +165,30 @@ def _development(
             "or resolves outside the selected home. Remove the link before installing.\n",
             2,
         )
-    if tab_source() is None:
+    wheels = shared_wheels(home)
+    if wheels.is_symlink():
+        return InstallResult(
+            f"Nothing was written. The wheel directory {wheels} is a symlink. "
+            "Remove the link before installing.\n",
+            2,
+        )
+    entry = entry_source()
+    if entry is None or tab_source() is None:
         text = (
-            "Nothing was written. This copy of Petasos does not carry the files for "
-            "the Petasos tab, so it cannot set up a profile.\n"
+            "Nothing was written. This copy of Petasos does not carry the plugin's "
+            "files, so it cannot set up a profile.\n"
             f"Next: reinstall Petasos, then run {command('hermes install', home=home)} again.\n\n"
         )
         report = examine(home, home_reason=home_reason)
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=2, report=report)
     owned, why = _owned(target)
+    others = _sharing_plugins(home)
+    sharing = [
+        "Hermes gives every profile here one environment, so these profiles move to "
+        "this build as well:",
+        *(f"  {other}" for other in others),
+    ]
     lines = [
         f"Petasos will set up protection for {home} ({home_reason}).",
         "",
@@ -150,8 +201,9 @@ def _development(
         f"  {target / 'plugin.yaml'}",
         f"  {target / '__init__.py'}",
         f"  {target / 'pyproject.toml'}",
-        f"  {target / 'wheels' / '<digest>' / wheel_filename()}",
         *[f"  {target / 'dashboard' / name}" for name in dashboard_texts()],
+        f"  {wheels / '<digest>' / wheel_filename()}",
+        *(sharing if others else []),
         "It will turn the plugin on through Hermes.",
         "Running this again refreshes those files to this version of Petasos.",
         "A Hermes process that is already running keeps its old environment "
@@ -178,7 +230,7 @@ def _development(
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=0, report=report)
     try:
-        wheel, problem = place_wheel(target / "wheels")
+        wheel, problem = place_wheel(wheels)
     except OSError as exc:
         return _save_failure(home, exc)
     if wheel is None:
@@ -189,7 +241,9 @@ def _development(
         return InstallResult(text=text, exit_code=2, report=report)
     try:
         previous = wheel_source(target / "pyproject.toml")
-        written = _write_tree(target, wheel_name=wheel.relative_to(target / "wheels").as_posix())
+        text = entry.read_text(encoding="utf-8")
+        written = _write_tree(target, entry=text, wheel=wheel)
+        moved = [other for other in others if _write_tree(other, entry=text, wheel=wheel)]
     except OSError as exc:
         return _save_failure(home, exc)
     if written:
@@ -202,7 +256,7 @@ def _development(
     with use_home(home):
         enabled, enable_message = enable_plugin()
         lines.append(enable_message)
-        changed = written or previous != wheel
+        changed = written or bool(moved) or previous != wheel
         if enabled:
             # Turning the plugin on admitted the files just written. Only a
             # plugin that was already on has an environment that predates them.
@@ -277,7 +331,7 @@ def _refresh_build(
         and probe.ok
         and probe.matches_wheel(wheel) is True
     ):
-        prune_wheels(wheel, plugin_dir=plugin_dir(home))
+        _prune(home, wheel)
         return True, ["Hermes already runs the build declared by the plugin directory."]
     broken = probe is None or not probe.ok
     ok, message = republish()
@@ -292,7 +346,7 @@ def _refresh_build(
                 runtime = runtime_python(home)
                 probe = probe_petasos(runtime.python) if runtime is not None else None
         if ok and probe is not None and probe.ok and probe.matches_wheel(wheel) is True:
-            prune_wheels(wheel, plugin_dir=plugin_dir(home))
+            _prune(home, wheel)
             messages.append("Hermes loads the new build the next time it starts.")
             return True, messages
         if ok and not (probe is not None and probe.ok and probe.matches_wheel(wheel) is False):
@@ -397,6 +451,16 @@ def _released(
         return InstallResult(text=text, exit_code=0, report=None)
     with use_home(home):
         ok, message = run_released_install(home=home)
+    if ok:
+        document, problem = _effective_selection(home)
+        on, off = plugin_lists(document)
+        if problem is None and (PLUGIN_ID not in on or PLUGIN_ID in off):
+            # Hermes's installer succeeds even when its enable step refuses.
+            ok = False
+            message = (
+                "Hermes saved the plugin files but did not turn the plugin on. "
+                "The reason is in Hermes's own message above."
+            )
     lines.extend(["", message])
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
@@ -475,15 +539,17 @@ def dashboard_texts() -> dict[str, str]:
     return texts
 
 
-def _write_tree(target: Path, *, wheel_name: str) -> bool:
+def _write_tree(target: Path, *, entry: str, wheel: Path) -> bool:
     """Write the plugin files and the dashboard tab. Return True when a byte changed."""
     target.mkdir(parents=True, exist_ok=True)
     changed = _write_if_changed(target / "plugin.yaml", render_manifest())
-    changed = _write_if_changed(target / "__init__.py", _INIT_SOURCE) or changed
+    changed = _write_if_changed(target / "__init__.py", entry) or changed
     project = target / "pyproject.toml"
     requirement = petasos_requirement(project)
     extras = requirement[0] if requirement is not None else ()
-    changed = _write_if_changed(project, render_project(wheel_name, extras=extras)) or changed
+    changed = (
+        _write_if_changed(project, render_project(wheel.as_posix(), extras=extras)) or changed
+    )
     changed = _copy_dashboard(target / "dashboard") or changed
     return changed
 

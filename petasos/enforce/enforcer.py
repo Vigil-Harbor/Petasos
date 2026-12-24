@@ -6,7 +6,7 @@ and pass each host hook to the matching method.
 
 Threading. ``start`` returns before initialisation finishes. ``tool_call``,
 ``tool_result``, ``tool_finished``, ``session_started``, ``subagent_started``,
-``subagent_stopped``, ``approval_requested``, ``approval_answered``,
+``subagent_stopped``, ``session_branched``, ``approval_requested``, ``approval_answered``,
 ``refresh``, ``status``, and ``session_tier`` may run at the same time, on
 the threads the host uses for hooks. They serialise pipeline access on the
 enforcer's loops. ``close`` is idempotent and may run alongside them; after
@@ -22,7 +22,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
-from petasos.enforce.calls import _terminated, decide
+from petasos.enforce.calls import _terminated, add_call_notice, decide
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
 from petasos.enforce.fallback import tier3_unavailable_block
@@ -30,6 +30,7 @@ from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.enforce.observe import (
     approval_answered,
     approval_requested,
+    session_branched,
     session_started,
     subagent_started,
     subagent_stopped,
@@ -155,6 +156,9 @@ class Enforcer:
     ) -> str | None:
         """Annotate a tool result, or return ``None`` to leave it unchanged.
 
+        A call that carried hidden-instruction text and was not stopped has its
+        notice put in front of its result here, whatever the tool.
+
         ``timeout`` optionally caps the entire scan wait, including queueing.
         Omit it to use the configured scanner timeout plus the result margin.
         Never raises. An unexpected scan failure adds an unavailable notice
@@ -162,6 +166,14 @@ class Enforcer:
         """
         if self._core._closed:
             return None
+        annotated = self._scan_result(call, result, timeout)
+        try:
+            return add_call_notice(self._core, call, result, annotated)
+        except Exception:
+            logger.exception("Petasos could not add its notice about tool=%s", call.tool)
+            return annotated
+
+    def _scan_result(self, call: ToolCall, result: object, timeout: float | None) -> str | None:
         try:
             return transform(self._core, call, result, timeout=timeout)
         except Exception as exc:
@@ -203,6 +215,17 @@ class Enforcer:
             subagent_stopped(self._core, child)
         except Exception:
             logger.debug("Petasos subagent_stopped failed")
+
+    def session_branched(self, child: str, parent: str) -> None:
+        """Stop ``child`` at once if ``parent``, which it was copied from, is stopped.
+
+        Otherwise nothing happens: a branch is its own conversation, so a later
+        stop of either one leaves the other alone. Safe to repeat. Never raises.
+        """
+        try:
+            session_branched(self._core, child, parent)
+        except Exception:
+            logger.debug("Petasos session_branched failed")
 
     def approval_requested(self, notice: ApprovalNotice) -> None:
         """Record an approval request. Never raises."""

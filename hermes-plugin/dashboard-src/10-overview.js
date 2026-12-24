@@ -6,6 +6,7 @@ var OPERATING_TONE = {
   failed: "destructive",
   stopped: "destructive",
   not_installed: "neutral",
+  restart: "warning",
   off: "neutral",
   skipped: "neutral",
 };
@@ -75,7 +76,7 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Each one is recorded in Activity.",
+      reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {
@@ -725,7 +726,8 @@ function ChecksPanel(props) {
         var basic = row.id === "syntactic";
         var name = basic ? row.label : row.purpose || sentenceCase(info.covers || row.label);
         var product = basic ? info.covers : row.label;
-        var fixable = info.command || ((info.recommended || info.held) && row.fix);
+        var added = (row.operating || {}).code === "restart";
+        var fixable = !added && (info.command || ((info.recommended || info.held) && row.fix));
         return h(
           "li",
           { key: row.id, className: "petasos-scanner" },
@@ -741,7 +743,11 @@ function ChecksPanel(props) {
             info.recommended ? h(Tag, { tone: "outline" }, "recommended") : null,
             h(CheckState, { operating: row.operating })
           ),
-          !basic && check ? h("p", { className: "petasos-secondary" }, check.summary) : null,
+          added
+            ? h("p", { className: "petasos-secondary" }, "Added. Restart Hermes with Restart Gateway in the sidebar, and restart this dashboard, to use it.")
+            : !basic && check
+              ? h("p", { className: "petasos-secondary" }, check.summary)
+              : null,
           fixable
             ? h(
                 Disclosure,

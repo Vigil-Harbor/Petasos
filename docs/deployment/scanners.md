@@ -52,7 +52,9 @@ also matched against a model unpacked by the setup step.
 | 3.8.0 | `ca5789fd9b024448bbb91d70e7e18b88146ceb5d646f8c0a1c5978f8cfe21bfb` |
 
 The standard-library downloader permits HTTPS only, including redirects, honours
-proxy environment variables and uses a 30-second socket timeout. It retains a
+proxy environment variables and uses a 30-second socket timeout. Before it writes
+anything it checks that the disk can hold the archive and the unpacked model side
+by side, and it reports how far a slow download is every ten seconds. It retains a
 partial file and resumes with a Range request. A complete archive is renamed only
 after SHA-256 verification. Extraction rejects links and escaping paths, limits
 the archive to 4,096 entries and 2 GiB unpacked, and copies only model data.

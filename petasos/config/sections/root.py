@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+from petasos.config.moves import Removed, old_setting_advice, old_setting_read
 from petasos.config.schema import section, setting
 from petasos.config.sections.rules import RulesConfig
 from petasos.config.sections.scanners import ScannersConfig
@@ -91,6 +92,24 @@ class PetasosConfig:
 
     Constructing a value, or reading one from a mapping, applies every bound
     and every floor. ``enabled``, the role, and the level are not fields here."""
+
+    _old_setting_advice = staticmethod(old_setting_advice)
+    if not TYPE_CHECKING:
+        copy = Removed("A config cannot change, so use it as it is.")
+        from_dict = Removed(
+            "Use petasos.config.from_mapping(petasos.PetasosConfig, data) for the 0.6 form. "
+            "For a stored 0.5 one, use petasos.resolve(migrate(data).settings).config, "
+            "after from petasos.config.migrate import migrate."
+        )
+        to_dict = Removed("Use petasos.config.to_mapping(config). A config holds no secret.")
+
+        def __getattr__(self, name: str) -> object:
+            old = type(self).__dict__.get(name)
+            if isinstance(old, Removed):
+                old.__get__(self, type(self))
+            advice = old_setting_read(name)
+            text = f"PetasosConfig has no setting {name!r}"
+            raise AttributeError(f"{text}. {advice}" if advice else text, name=name, obj=self)
 
     fail_mode: Literal["open", "degraded", "closed"] = setting(
         default="degraded",
