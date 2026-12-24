@@ -173,6 +173,7 @@ def test_expert_fields_are_the_internals() -> None:
         "sessions.ttl_seconds",
         "sessions.max_new_per_minute",
         "sessions.max_tombstones",
+        "sessions.max_stopped_helpers",
     }
 
 
