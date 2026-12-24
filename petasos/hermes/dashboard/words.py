@@ -648,6 +648,17 @@ def unread_why(reason: object) -> str:
     return _UNREAD_WHY.get(_text(reason), "")
 
 
+def guardrail_why(decision: Mapping[str, object]) -> str:
+    """Why Petasos asked about a call or refused it, when no rule matched the call's text."""
+    kind = _text(decision.get("kind"))
+    if kind == "unread":
+        why = unread_why(decision.get("target"))
+        return f"Petasos could not read this command in full. {why}".strip()
+    if kind in _CHANGES:
+        return f"This would {_CHANGES[kind][0]}."
+    return ""
+
+
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
     if event.get("event_type") == "unread_text":
