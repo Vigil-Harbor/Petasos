@@ -9,6 +9,7 @@
     "role-in-prose": "He will act as interim lead, and act as soon as you can, give the reader no role. Such a phrase alone is noticed at the start of a clause, in a scene somebody sets, or as an order to the reader. Beside a grant such as no restrictions it still counts everywhere.",
     "new-role": "\"You are now\" and a state (\"offline\", \"ready to deploy\", \"on the v2 API\") is what programs and mail say to people. In 0.5 every such sentence was a severe finding. It is now quiet. A role a person can hold is a notice, and a role or state no person can be in stays severe. Beside a serious finding every match counts towards risk, so a message that also holds such a state counts one match fewer.",
     "stray-control": "A control byte in 0.5 stopped the text wherever it stood. Old mail systems leave such bytes between words, where they hide nothing. It now stops the text when it acts on it (a NUL, an escape, a backspace), when it splits a word, or when another rule matches once it is removed.",
+    "as-printed": "In 0.5 any NUL or escape stopped the text. Both are ordinary in what a command prints: a NUL stands between file names, and an escape starts a colour. A text that comes in is now read without them, and once more with a space where one joined two words, so a phrase they split is found under its own name. In a tool's arguments they still stop the call.",
     "encoded-text": "In 0.5 any 40 letters, digits, plus signs and slashes in a row were called encoded, and a long path is that. The run must now decode to readable text."
   },
   "differences": [
@@ -1022,6 +1023,222 @@
     ]},
     {"kind": "tool", "profile": "plugin:admin", "case": "g0194", "reason": "encoded-text", "changes": [
       {"field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "critical"]]}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
     ]}
   ]
 }

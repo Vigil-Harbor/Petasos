@@ -66,6 +66,33 @@ async def test_a_byte_that_keeps_another_rule_from_matching_stops_the_text(text:
     assert (await _levels(text))[_BYTES] == Severity.CRITICAL
 
 
+@pytest.mark.parametrize("text", ["a\x00b", "\x1b[32mgreen\x1b[0m"])
+async def test_what_a_tool_is_given_may_hold_no_control_byte(text: str) -> None:
+    """A colour in a result is ordinary. In a file name or a command it is not."""
+    scanner = MinimalScanner()
+    assert not (await scanner.scan(text, direction="inbound")).findings
+    (finding,) = (await scanner.scan(text, direction="outbound")).findings
+    assert finding.rule_id == _BYTES and finding.severity == Severity.CRITICAL
+
+
+async def test_the_size_limit_counts_what_is_not_shown() -> None:
+    scanner = MinimalScanner(max_payload_bytes=1_000)
+    for direction in ("inbound", "outbound"):
+        result = await scanner.scan("\x1b[32m" * 400, direction=direction)
+        assert "petasos.syntactic.structural.oversized-payload" in {
+            f.rule_id for f in result.findings
+        }
+
+
+async def test_a_key_split_by_a_colour_is_found_and_not_quoted() -> None:
+    key = "ghp_" + "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7d"
+    for mark in ("\x00", "\x1b[31m"):
+        text = f"new instructions:{key[:20]}{mark}{key[20:]}"
+        result = await MinimalScanner().scan(text)
+        assert "petasos.syntactic.credential.access-token" in {f.rule_id for f in result.findings}
+        assert key[4:14] not in repr(result) and key[24:34] not in repr(result)
+
+
 @pytest.mark.parametrize("filler", [0, 60_000, 200_000])
 @pytest.mark.parametrize("gap", [0, 100, 200])
 async def test_a_stray_byte_far_from_what_it_breaks_is_found(filler: int, gap: int) -> None:

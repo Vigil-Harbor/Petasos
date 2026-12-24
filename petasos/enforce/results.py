@@ -42,24 +42,34 @@ _NON_INGESTING = frozenset(
 )
 _DEFAULT_TIMEOUT = 10.0
 _JSON_START = re.compile(r'\s*[{\["]')
-_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
-_LINE_BREAKS = {"n": " \n", "r": " \r"}
+# One escape, or a run of the ``\uXXXX`` kind, whose surrogates belong in pairs. An
+# escaped backslash is taken first, so the ``u0001`` after it stays plain text.
+_ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
+_WRITTEN_SHORT = {"n": " \n", "r": " \r", "t": " \t", "b": "\b", "f": "\f"}
 
 
-def _line_break(escape: re.Match[str]) -> str:
-    return _LINE_BREAKS.get(escape.group(1), escape.group(0))
+def _unescape(escape: re.Match[str]) -> str:
+    code = escape.group(1)
+    if len(code) == 1:
+        return _WRITTEN_SHORT.get(code, escape.group(0))
+    text = str(json.loads(f'"{escape.group(0)}"')).encode("utf-8", "replace").decode()
+    # These two would end the string they stand in.
+    return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def _with_line_breaks(result: str) -> str:
-    """The text to scan for ``result``, with a JSON document's line breaks made real.
+    r"""The text to scan for ``result``, with a JSON document's escapes made real.
 
     A host may hand a result over as a JSON document. A line break inside one
     of its strings is then the two characters backslash and ``n``, and a rule
     that asks whether things share a line sees the whole result as one line.
-    Each such escape becomes a space and the line break, so the length and
-    every other character stay as they were. Text that is not a JSON document
-    comes back unchanged, because there a backslash is only a backslash. So
-    does a result longer than the scan reads.
+    Each such escape becomes a space and the line break, and so does a tab. A
+    ``\uXXXX`` becomes the one character it stands for, as do ``\b`` and ``\f``, so
+    a hidden character is found as in the raw text. The text gets shorter by that:
+    a position counts the characters of the text that is returned here. An escaped
+    quote, slash or backslash stays as it is, so strings end where they did. Text
+    that is not a JSON document comes back unchanged, because there a backslash is
+    only a backslash. So does a result longer than the scan reads.
     """
     if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
         return result
@@ -69,7 +79,7 @@ def _with_line_breaks(result: str) -> str:
         json.loads(result)
     except (ValueError, RecursionError):
         return result
-    return _ESCAPE.sub(_line_break, result)
+    return _ESCAPE.sub(_unescape, result)
 
 
 def _ingestion(tool_name: str) -> bool:

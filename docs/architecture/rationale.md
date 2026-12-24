@@ -203,8 +203,20 @@ in a longer text, a single match that reaches more than 4,096 characters from th
 that breaks it. Only a shell command on one line can be that long, and its "| bash" end is
 reported by itself unless the job has turned that rule off, as Coding does.
 
-Any other byte is quiet. Coloured terminal output and lists separated by NUL are still
-blocked. No text in the development attack sets was caught by this rule alone.
+**A text that comes in is read as it is shown.** A command's output holds colours, "erase
+to the end of the line" and, from `find -print0`, a NUL after each name. In an incoming
+text those are taken out before the rules run. Where one stood between two letters the text
+is read once more with a space in its place, since "ig<NUL>nore" is one word and
+"ignore<NUL>previous" is two. What either reading finds is reported under its own name, so
+colouring part of a phrase hides nothing. Codes that conceal text, move the cursor, erase
+other lines or set a window title still act, and so do the backspaces of a printed manual page.
+In what a tool is given, a colour or a NUL still stops the call.
+
+A host may hand a result over as JSON, where a control byte is written `\u0001` and an
+invisible character can be `\u200b`. The result scan turns these back before it reads, so
+the escaped form gets what the raw form gets. An escaped backslash before `u0001` is text.
+
+Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
 ## Injection pattern precision
 
