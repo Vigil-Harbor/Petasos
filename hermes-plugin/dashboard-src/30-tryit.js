@@ -1261,7 +1261,7 @@ function TryIt(props) {
         Disclosure,
         {
           id: "petasos-try-risk",
-          label: "Conversation risk, a separate score" + (result.risk.tier ? ": " + result.risk.tier.toLowerCase() : ""),
+          label: "Risk score of this input alone" + (result.risk.tier ? ": " + result.risk.tier.toLowerCase() : ""),
         },
         h("p", null, result.risk.sentence),
         // A block next to "normal" reads as two verdicts.

@@ -597,7 +597,7 @@ function PetasosTab() {
         { className: "petasos-topbar-side" },
         failureState[0] && status ? h(Status, { tone: "warning", title: failureState[0].message }, "Last check failed") : null,
         status && status.petasos_version ? h("span", { className: "petasos-help petasos-version" }, "Petasos " + status.petasos_version) : null,
-        checkedState[0] ? h("span", { className: "petasos-help" }, "Checked " + whenText(checkedState[0] / 1000)) : null,
+        checkedState[0] ? h("span", { className: "petasos-help" }, "Status read " + whenText(checkedState[0] / 1000)) : null,
         h(Btn, { ghost: true, onClick: reconcile, "aria-label": "Refresh now" }, "Refresh")
       )
     ),

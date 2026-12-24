@@ -202,7 +202,7 @@ def test_a_check_turned_on_that_cannot_run_is_held_with_its_command() -> None:
 def test_status_says_who_can_change_settings_and_how_to_sign_records(tmp_path: Path) -> None:
     """The agent's attempts are recorded, not stopped; unsigned records come with steps."""
     body = status(load_home(_home(tmp_path, _RESEARCH)), home_label="~/hermes")
-    assert "Open." in body["who_can_change"]["agent"]
+    assert "The agent can change guardrails" in body["who_can_change"]["agent"]
     assert "fresh approval" in body["who_can_change"]["agent"]
 
 

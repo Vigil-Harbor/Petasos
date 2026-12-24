@@ -362,7 +362,7 @@ function FieldRow(props) {
       action = h(
         Btn,
         { ghost: true, compact: true, onClick: props.onReset, "aria-label": "Reset " + rowLabel(row) + " to " + showValue(target.value, row) },
-        sameValue(target.value, saved.value) ? "Reset (same value)" : "Reset to " + stateWords(row, target.value)
+        sameValue(target.value, saved.value) ? "Clear your setting (same value)" : "Reset to " + stateWords(row, target.value)
       );
     }
   }

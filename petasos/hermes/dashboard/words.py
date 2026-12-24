@@ -610,7 +610,8 @@ def _settings_sentence(event: Mapping[str, object]) -> str:
         what = f"Changed {listed}{f' and {more} more' if more else ''}{to}."
     if event.get("approval_live") is True:
         return f"{what} {_UNNAMED} The agent had approval for guardrail changes at the time."
-    return f"{what} {_UNNAMED} The agent did not have approval for it."
+    # That no approval was live says nothing about who did it, and reads as if the agent had.
+    return f"{what} {_UNNAMED}"
 
 
 def _stop_reason(follower: Mapping[str, object] | None) -> str:
@@ -685,6 +686,9 @@ BASIC_CHECKS_COVER = "Hidden instructions, dangerous commands and disguised text
 
 # What the checks list is, without a claim about whether they run now.
 CHECKS_NOTE = "Basic checks are built in. Extra checks add a model or a code checker."
+CHECKS_WHEN_PAUSED = (
+    "None of these runs while protection is paused. This is what each does when it is on."
+)
 
 # See docs/architecture/rationale.md, "Hermes protection coverage".
 PROTECTION_SCOPE = (
@@ -728,7 +732,7 @@ WHO_CAN_CHANGE = MappingProxyType(
             "An attempt is recorded and raises the conversation's risk score. Recording "
             "alone does not stop it."
         ),
-        "you": "Here, in Hermes Desktop's plugin settings, or with hermes config.",
+        "you": "Here, or with the hermes config command.",
         "switches": (
             "Hermes's plugin switch, on Plugins, decides whether Petasos runs at all. "
             "Pause, here, keeps it running and recording."
@@ -843,8 +847,7 @@ def choices_note(*, usable: bool, running: bool, paused: bool) -> str | None:
 SIGNATURE_MEANING = MappingProxyType(
     {
         "verified": (
-            "The signature matches what this entry says now, so it was not edited after it "
-            "was signed. "
+            "The signature matches, so this entry says what it said when it was signed. "
             "A signature cannot show whether other entries were deleted."
         ),
         "failed": (

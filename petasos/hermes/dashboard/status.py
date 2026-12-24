@@ -18,6 +18,7 @@ from petasos.hermes.dashboard.words import (
     BASIC_CHECKS_COVER,
     CAPABILITY_WORDS,
     CHECKS_NOTE,
+    CHECKS_WHEN_PAUSED,
     OPEN_WHILE_PAUSED,
     OPERATING_WORDS,
     PIN_SCOPE,
@@ -139,7 +140,7 @@ def status(
         },
         paused=loaded and paused,
         scope=PROTECTION_SCOPE,
-        checks_note=CHECKS_NOTE,
+        checks_note=CHECKS_WHEN_PAUSED if loaded and paused else CHECKS_NOTE,
         choices_note=choices_note(
             usable=valid,
             running=hermes_flag is True and not environment_off,
@@ -190,6 +191,8 @@ def _who(report: object, *, paused: bool) -> dict[str, str]:
             parts = _state_sentences(meaning)
             # Blocked keeps the caveat that a shell can still get round recognition.
             take = 2 if summary.startswith("Blocked.") else 1
+            # Doctor's word for the state. The sentence after it says what it means.
+            summary = summary.removeprefix("Open. ")
             extra = ". ".join(parts[:take])
             who["agent"] = f"{summary} {extra}." if extra else summary
         break

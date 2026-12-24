@@ -97,7 +97,7 @@ _OUTCOMES: dict[str, dict[str, str]] = {
         ),
     },
     "flag": {
-        "label": "Flagged",
+        "label": "Flagged to the agent",
         "sentence": (
             "The agent would get this text with a warning above it, and it counts toward "
             "the conversation's risk score. The text itself is not withheld."

@@ -23,7 +23,7 @@ from tests.hermes_host.capture_browser import (
 
 _ALIASES = '[aria-labelledby="petasos-field-tools-aliases-label"]'
 _LISTS = {
-    "activity": ("Outcome", "Kind", "Tool", "Conversation", "Severity"),
+    "activity": ("Outcome", "Kind", "Tool", "Conversation", "Rule severity"),
     "settings": ("Job", "Strictness"),
 }
 

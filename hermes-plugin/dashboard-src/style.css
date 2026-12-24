@@ -1458,7 +1458,7 @@
 .petasos-event-header,
 .petasos-event {
   display: grid;
-  grid-template-columns: 8.5rem minmax(0, 1fr) 8.5rem 10rem 1rem;
+  grid-template-columns: 8rem minmax(0, 1fr) 8.5rem 12rem 1rem;
   align-items: center;
   gap: 1rem;
 }
@@ -1467,7 +1467,7 @@
   padding: 0.6rem 0.75rem;
   border-bottom: 1px solid var(--color-border);
   font-family: var(--font-mondwest);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;

@@ -109,11 +109,11 @@ function verdictOf(status) {
     return {
       code: "held",
       tone: "destructive",
-      word: "Check failed",
+      word: "Check missing",
       // The title is what holds for every agent. What follows from it depends on when one started:
       // a check is set up at the start, so a running agent is not waiting for it yet.
       title: (check && check.summary) || (first.name || first.label) + " cannot run",
-      timing: "An agent that was already running when this was saved works as before until it restarts. For one started since:",
+      older: "Works as before until it restarts. If you are not sure when an agent started, restart it.",
       reason: ((consequence.title ? consequence.title + ". " : "") + (consequence.sentence || "")).trim(),
       held: first,
     };
@@ -294,8 +294,16 @@ function VerdictPanel(props) {
           )
         )
       : null,
-    verdict.timing ? h("p", { className: "petasos-verdict-reason" }, verdict.timing) : null,
-    verdict.reason ? h("p", { className: "petasos-verdict-reason" }, verdict.reason) : null,
+    verdict.older
+      ? h(KeyValues, {
+          className: "petasos-coverage",
+          rows: [
+            ["Agent started after this was saved", verdict.reason],
+            ["Agent already running then", verdict.older],
+          ],
+        })
+      : null,
+    verdict.reason && !verdict.older ? h("p", { className: "petasos-verdict-reason" }, verdict.reason) : null,
     verdict.stepText ? h("p", { className: "petasos-verdict-reason" }, h("strong", null, "Next step: "), verdict.stepText) : null,
     verdict.held ? h(HeldFix, { row: verdict.held, status: status }) : null,
     showCoverage ? h(CoverageRows, { status: status, paused: paused, onShowChecks: props.onShowChecks }) : null,

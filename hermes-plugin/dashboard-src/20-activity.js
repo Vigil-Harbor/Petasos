@@ -453,7 +453,7 @@ function ActivityFilters(props) {
       }),
       h(Choice, {
         id: "petasos-filter-severity",
-        label: "Severity",
+        label: "Rule severity",
         value: filters.severity || "any",
         options: listed(options.by_severity, filters.severity, capital),
         onChange: function (value) {
@@ -1049,7 +1049,7 @@ function Activity(props) {
         { className: "petasos-event-header", "aria-hidden": true },
         h("span", null, "When"),
         h("span", null, "What happened"),
-        h("span", null, "Severity"),
+        h("span", null, "Rule severity"),
         h("span", null, "Outcome"),
         h("span", null, "")
       ),

@@ -29,7 +29,7 @@ def test_text_coming_in_is_flagged_not_blocked() -> None:
     flagged = _run(text=_INJECTION, direction="inbound")
     assert flagged["decision"] == "flag"
     assert flagged["outcome"]["code"] == "flag"
-    assert flagged["outcome"]["label"] == "Flagged"
+    assert flagged["outcome"]["label"] == "Flagged to the agent"
     assert "not withheld" in flagged["outcome"]["sentence"]
     assert flagged["message"].startswith("[Petasos] Output from tool '<tool>'.")
     assert "NOT executed" not in flagged["message"]
