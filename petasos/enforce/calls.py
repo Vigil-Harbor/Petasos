@@ -110,12 +110,14 @@ _MAX_INIT_ERROR = 60
 class Checked:
     """What the check for keys, tokens and passwords made of one call.
 
-    ``done`` is true once it read the whole call and found none. ``late`` says why it
-    ran out of time. ``off`` is the main switch. ``uploads`` is true for a command that
-    sends a file which a person is asked about, whatever its tool.
+    ``done`` is true once it read the whole call and found none, ``found`` when it did
+    find one. ``late`` says why it ran out of time. ``off`` is the main switch.
+    ``uploads`` is true for a command that sends a file which a person is asked about,
+    whatever its tool.
     """
 
     done: bool = False
+    found: bool = False
     late: TimedOut | None = None
     off: bool = False
     uploads: bool = False
@@ -147,9 +149,14 @@ def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decisio
         tool=call.tool,
         event_type="quarantine",
         param_scan_degraded=True,
-        reason="a tool that sends; the check for keys in the call did not complete",
+        reason=(
+            "a tool that sends; what looks like a key, token or password is in the call"
+            if checked.found
+            else "a tool that sends; the check for keys in the call did not complete"
+        ),
     )
-    return Block(format_content_block(checked.late or "unchecked_send", call.tool, ()))
+    path = checked.late or ("credential_egress" if checked.found else "unchecked_send")
+    return Block(format_content_block(path, call.tool, ()))
 
 
 def _dangerous(tool_name: str) -> bool:
@@ -374,7 +381,8 @@ def _scan(core: Core, call: ToolCall, until: float, checked: Checked) -> Fallbac
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
         return FallbackScan("errored", None)
     checked.uploads = scanned.uploads
-    checked.done = scanned.outcome == "clean" and scanned.whole and not scanned.credentials
+    checked.found = bool(scanned.credentials)
+    checked.done = scanned.outcome == "clean" and scanned.whole and not checked.found
     if scanned.outcome == "late":
         checked.late = how_late(began)
         return replace(scanned, outcome=checked.late)
@@ -501,12 +509,14 @@ def _posture(core: Core) -> str:
     return raw if raw == "approve" else "block"
 
 
-def _grant_unattended(core: Core) -> bool:
+def _grant(core: Core) -> tuple[bool, bool]:
+    """Whether the host would grant an approval by itself, and whether nobody is there."""
     # Only an explicit False is a person attached. Any other answer is not.
     try:
-        return core.host.approval_grant().unattended is not False
+        grant = core.host.approval_grant()
+        return grant.unattended is not False, grant.nobody is not False
     except Exception:
-        return True
+        return True, True
 
 
 def _always(core: Core, rule_key: str) -> bool:
@@ -630,7 +640,8 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
     checked.done = False
     try:
         result = core.runtime.run(lambda: _evaluate(core, call, session_id, began), until, began)
-        checked.done = result.params_checked and not any(map(is_credential, result.findings))
+        checked.found = any(map(is_credential, result.findings))
+        checked.done = result.params_checked and not checked.found
         checked.uploads = _uploads(result.guardrail_kind, result.guardrail_also) or any(
             f.rule_id == UPLOAD_RULE for f in result.findings
         )
@@ -683,7 +694,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
         return decision
 
     try:
-        decision = _decide_evaluated(core, call, session_id, result)
+        decision = _decide_evaluated(core, call, checked, session_id, result)
         decision = only_checked(core, call, checked, decision)
         # Last, so a call that something else stopped is not recorded as let through.
         # A person who is asked about one call has a record of that.
@@ -752,7 +763,9 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
     return None
 
 
-def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) -> Decision:
+def _decide_evaluated(
+    core: Core, call: ToolCall, checked: Checked, session_id: str, result: Any
+) -> Decision:
     target = getattr(result, "selfmod_target", None)
     if target is not None:
         finding = getattr(result, "selfmod_finding", None)
@@ -765,8 +778,17 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             target=str(target),
         )
 
-    denied = guard_denial(call.tool, session_id, result, logger=logger, emit=core.emit)
-    decision = denied or _dangerous_or_allow(core, call, session_id, result)
+    decision: Decision | None = guard_denial(
+        call.tool, session_id, result, logger=logger, emit=core.emit
+    )
+    # The rule for a tool that sends comes before any question, so nobody is told that
+    # a person could approve this call, and no question is recorded that nobody saw.
+    # A key that a sending tool carries is refused below, with its rule in the words.
+    if decision is None and (checked.uploads or not checked.found):
+        refused = only_checked(core, call, checked, Allow())
+        decision = refused if isinstance(refused, Block) else None
+    if decision is None:
+        decision = _dangerous_or_allow(core, call, session_id, result)
     kind = getattr(result, "guardrail_kind", None)
     if isinstance(kind, str) and kind:
         target = str(getattr(result, "selfmod_target", "") or "")
@@ -819,6 +841,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
                 tier = engine.guard.session_tier(session_id, include_rolling=True)
         except Exception:
             logger.exception("Could not read conversation risk for command judgment")
+    unattended, nobody = _grant(core)
     decision = dangerous_tool_decision(
         call.tool,
         dict(call.args),
@@ -827,7 +850,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         sink,
         _posture(core),
         core.host.approve_directive,
-        _grant_unattended(core),
+        unattended,
         namespaces=namespaces,
         taint_store=taint,
         always_approved=lambda rule: _always(core, rule),
@@ -846,6 +869,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         retry_command=core.host.retry_command,
         own_file=getattr(result, "guardrail_sent", False),
         dangerous=dangerous,
+        nobody=nobody,
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(
@@ -922,6 +946,10 @@ def _guardrail_or_fallback(
         return fallback
     also = tuple((other.kind, other.target) for other in others)
     checked.uploads = checked.uploads or _uploads(kind, also)
+    refused = only_checked(core, call, checked, Allow())
+    if isinstance(refused, Block):
+        note_blocked(core, call, session_id, kind=kind, target=target)
+        return refused
     ruling = ruling_for(
         core,
         call,

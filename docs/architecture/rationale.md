@@ -254,7 +254,14 @@ may be left in it, and the agent is told that the result could not be checked; i
 is nothing to turn back and nothing is said. Of 567 public ordinary results none is more than
 one deep. Inside three more, as a host, a gateway and a web service may add, 18 would have
 been told as unchecked with a limit of three, and none is with four. These are not turned
-back: JSON Lines, JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+back: JSON on a line with other text, and longer results. An escaped backslash before `u0001` is text.
+
+JSON Lines in a result is read the same way, also in a string of JSON. The JSON the text
+starts with is turned back, one document or several, and after it every line that is JSON as
+a whole. Each line is judged by itself, so a record after a line that is not JSON is turned
+back too, and the line that is not JSON is read as it is written. So is a document spread over
+several lines when a line that is not JSON comes before it, and JSON Lines over 1,000,000
+characters. A phrase split over two records is not put together, as it is not in plain text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
@@ -1020,7 +1027,9 @@ is refused, in every state and under every `fail_mode`: the check ran out of tim
 raised, returned an error, was skipped or could not start. A question to a person is
 refused as well, because a yes would send what nobody checked. That includes the
 question about a command that sends a key or credential file: such a call counts as
-sending, whatever its tool, also when Hermes would ask instead of Petasos.
+sending, whatever its tool, also when Hermes would ask instead of Petasos. The rule
+is asked before the question is made. So Activity shows no question that nobody saw,
+and with nobody there the agent is not told that a person could approve the call.
 
 The rule is one function, `only_checked` in `petasos/enforce/calls.py`, and every
 answer passes through it on its way out of `Enforcer.tool_call`. These are the ways
@@ -1170,7 +1179,7 @@ or plugin, whatever `tools.enabled` says. With the switch off the guard still
 derives tier 3 and still recognises a guardrail change, so the enforcer's
 `tools.self_change` floor runs as it does with the switch on: `never` refuses,
 `approve` asks, an unattended host or an auto-approved key refuses, and a live
-session grant covers. A recognition failure follows the same failure policy.
+session grant covers a turn a person is present in. A recognition failure follows the same failure policy.
 The switch still turns off what it was for: the parameter scan, tiers 1 and 2,
 and the fan-out limit. A call that is not a guardrail change gets the
 feature-off result unchanged.
