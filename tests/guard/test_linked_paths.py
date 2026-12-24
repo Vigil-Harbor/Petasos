@@ -620,6 +620,8 @@ def test_removing_a_link_on_the_disk_leaves_its_target(layout: Path, command: st
         "mv staging backup; rm backup/view/plugins/petasos/x.py",
         # A step back out of a link inside the folder.
         "mv staging backup; echo x > backup/subview/../config.yaml",
+        "mv staging backup; mv backup/subview archive/; echo x > archive/subview/../config.yaml",
+        "mv staging backup; mv backup/subview renamed; rm renamed/../config.yaml",
         "powershell -c 'Move-Item staging backup; Set-Content backup/view/config.yaml x'",
         "powershell -c 'Move-Item staging kept; Set-Content kept/staging/view/config.yaml x'",
     ],

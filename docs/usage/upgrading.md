@@ -82,6 +82,7 @@ Some things have no replacement: LLM Guard's toxicity and topic detectors, Llama
 
 - **The general job asks.** It used to block a risky tool call. It now asks a person when one is there, and blocks when nobody is. Settings converted from the old `general` profile keep blocking until you change `tools.dangerous_posture`.
 - **Petasos watches for an agent changing its own protection.** A recognised change to Petasos's or Hermes's guardrails needs your approval, or is refused in the customer support job. See [guardrail integrity](guardrail-integrity.md).
+- **Petasos asks before commands it recognises as running text it cannot see**, such as `bash -c "$BUILD"`. When nobody can be asked, it blocks them. Look for such commands in the skills and prompts of jobs that run without you. It does not recognise every one: `sh job.sh` goes through when an earlier call wrote `job.sh`.
 - **Under Hermes, scans never download a model.** `scanner add` downloads it once and checks it. A library program still downloads on first use unless you pass `BuildContext(allow_model_download=False)` to [`compose`](#building-the-scanners).
 - **Semgrep does not run inside Hermes.** It is still available to library applications.
 

@@ -527,7 +527,7 @@ def _rebased(new: str, old: str, rest: tuple[str, ...], *, unlinks: bool) -> lis
     found: list[str] = []
     whole = os.path.join(old, *rest)
     itself = _link_target(old)
-    if itself is not None and not os.path.isabs(itself) and (rest or not unlinks):
+    if itself is not None and (rest or not unlinks):
         found.append(os.path.join(os.path.dirname(new), itself, *rest))
     for index, part in enumerate(rest):
         old, new = os.path.join(old, part), os.path.join(new, part)
