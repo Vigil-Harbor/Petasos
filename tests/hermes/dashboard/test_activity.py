@@ -12,6 +12,9 @@ if TYPE_CHECKING:
 import pytest
 
 from petasos.enforce.events import EventSpool, verification_key
+from petasos.enforce.guardrail import _KIND_WORDS
+from petasos.guard.bounds import _QUESTIONS
+from petasos.hermes.dashboard import activity
 from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
 from petasos.hermes.dashboard.errors import ApiError
 from petasos.hermes.dashboard.words import describe_event, kind_label, outcome
@@ -81,6 +84,29 @@ def test_a_rotated_spool_is_older_than_the_live_file(tmp_path: Path) -> None:
     _emit(live, [{"event_type": "quarantine", "tool": "terminal", "reason": "new"}])
     body = _page(live)
     assert [event["reason"] for event in body["events"]] == ["new", "old"]
+
+
+def test_a_rotation_while_an_older_page_is_read_asks_for_a_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: the read of newer rows, for the answers in them, failed with a 500."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(
+        live, [{"event_type": "block", "tool": "write_file", "reason": str(i)} for i in range(6)]
+    )
+    first = _page(live, query=ActivityQuery(limit=2))
+    newer = activity._newer
+
+    def rotated_first(*args: Any) -> Any:
+        live.replace(_rot(live))
+        _emit(live, [{"event_type": "block", "tool": "write_file", "reason": "new"}])
+        return newer(*args)
+
+    monkeypatch.setattr(activity, "_newer", rotated_first)
+    with pytest.raises(ApiError) as caught:
+        _page(live, query=ActivityQuery(limit=2), cursor=first["next_cursor"])
+    assert caught.value.code == "record_changed"
+    assert "Refresh" in str(caught.value)
 
 
 def test_a_truncated_cursor_starts_again(tmp_path: Path) -> None:
@@ -744,6 +770,15 @@ def test_a_key_the_agent_handled_is_not_called_a_hidden_instruction(tmp_path: Pa
         assert event["rule_sentence"] == "Looks for access tokens and API keys."
 
 
+@pytest.mark.parametrize("tool", ["mcp__acme__write_file", "Write_File", "PATCH"])
+def test_a_file_write_is_known_by_any_name_hermes_gives_it(tmp_path: Path, tool: str) -> None:
+    """The live check withholds the notice for these too, so the row must not say it was given."""
+    live = tmp_path / "events.jsonl"
+    rule = "petasos.syntactic.injection.ignore-previous"
+    _emit(live, [{"event_type": "noticed_in_call", "tool": tool, "rule_id": rule}])
+    assert "not usually told" in _page(live)["events"][0]["summary"]
+
+
 def test_a_notice_is_told_apart_from_a_flag_and_from_a_stop(tmp_path: Path) -> None:
     """A weak sign of a hidden instruction says it stopped nothing and may be wrong."""
     live = tmp_path / "events.jsonl"
@@ -1051,3 +1086,165 @@ def test_truncation_followed_by_regrowth_cannot_pass_for_the_original_record(
     fresh = _page(live)
     assert fresh["summary"]["total"] == 8
     assert all(event["reason"].startswith("new-") for event in fresh["events"])
+
+
+_UNREAD = {
+    "event_type": "unread_text",
+    "tool": "terminal",
+    "session_id": "s",
+    "severity": "high",
+    "rule_id": "petasos.selfmod.unread",
+}
+
+
+def _decision(name: str, call: str | None = None, **more: Any) -> dict[str, Any]:
+    ids = {} if call is None else {"tool_call_id": call}
+    return {
+        "event_type": "guardrail",
+        "decision": name,
+        "kind": "unread",
+        "tool": "terminal",
+        "session_id": "s",
+        **ids,
+        **more,
+    }
+
+
+@pytest.mark.parametrize(
+    ("after", "code", "label", "sentence"),
+    [
+        (
+            [_decision("held", "c", rule_id="petasos.guardrail.1.s")],
+            "attempt_asked",
+            "Asked a person",
+            "Asked a person about a command Petasos could not read in full.",
+        ),
+        (
+            [
+                _decision("held", "c", rule_id="petasos.guardrail.1.s"),
+                _decision("denied", rule_id="petasos.guardrail.1.s", scope="timeout"),
+            ],
+            "declined",
+            "Approval timed out",
+            "Nobody answered in time.",
+        ),
+        (
+            [
+                _decision("held", "c", rule_id="petasos.guardrail.1.s"),
+                _decision("once", rule_id="petasos.guardrail.1.s", scope="session"),
+            ],
+            "approved",
+            "Allowed once",
+            "that covers this one call only.",
+        ),
+        ([_decision("refused", "c")], "attempt_blocked", "Blocked", "let the agent run one."),
+        ([_decision("blocked", "c")], "attempt_blocked", "Blocked", "Another rule stopped it."),
+        ([], "recorded", "Recorded", "Could not read a command in full."),
+    ],
+    ids=["asked", "timed-out", "for-the-session", "refused", "other-rule", "no-decision"],
+)
+def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
+    tmp_path: Path, after: list[dict[str, Any]], code: str, label: str, sentence: str
+) -> None:
+    """The record, and every decision on it, describe a question and not an attempt."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(live, [{**_UNREAD, "tool_call_id": "c"}, *after])
+    page = _page(live)
+    unread = next(event for event in page["events"] if event["event_type"] == "unread_text")
+    assert unread["outcome"] == {"code": code, "label": label}
+    assert unread["summary"].endswith(sentence)
+    assert unread["kind_label"] == "Could not read a command"
+    assert "adds no risk" in unread["outcome_note"]
+    assert "could not read" in unread["rule_sentence"]
+    for event in page["events"]:
+        assert "attempt" not in event["summary"]
+        assert "command Petasos could not read" in event["summary"] or event is unread
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]
+    assert summary["finding"] is None
+
+
+def test_an_answer_for_the_session_says_which_later_changes_it_covers(tmp_path: Path) -> None:
+    """A yes to a plugin change is not a yes to a settings change."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    answer = _decision("session", kind="plugin", until=1_700_000_000, scope="session")
+    _emit(live, [answer, {**answer, "kind": ""}])
+    unnamed, plugin = (event["summary"] for event in _page(live)["events"])
+    assert "allowed the agent to change the Petasos plugin" in plugin
+    assert "later changes of this kind in this conversation, until 2023-11-14" in plugin
+    # A record from before the kind was kept claims no more than it holds.
+    assert "later changes" not in unnamed
+
+
+@pytest.mark.parametrize("ids", [{"tool_call_id": "c"}, {}], ids=["call-id", "no-call-id"])
+def test_an_answer_about_two_kinds_is_told_for_each(tmp_path: Path, ids: dict[str, str]) -> None:
+    """One yes writes a record for each kind. The attempt takes the one it was asked about."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    rule = {"rule_id": "petasos.guardrail.1.s"}
+    until = 1_700_000_000
+    _emit(
+        live,
+        [
+            {"event_type": "selfmod_attempt", "tool": "terminal", "session_id": "s", **ids},
+            _decision("held", kind="restart", **rule, **ids),
+            _decision("session", kind="restart", until=until, **rule),
+            _decision("session", kind="package", until=until, **rule),
+        ],
+    )
+    package, restart, _held, attempt = _page(live)["events"]
+    assert "installed for Petasos" in package["summary"]
+    assert "restart or update Hermes" in restart["summary"]
+    assert attempt["summary"] == restart["summary"]
+    # Each names its own kind, and neither says the answer covered nothing else.
+    assert "no other" not in package["summary"] + restart["summary"]
+
+
+def test_every_kind_of_change_is_told_apart(tmp_path: Path) -> None:
+    """A person can see which kind they were asked about, for each kind an approval can have."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    kinds = list(_KIND_WORDS)
+    _emit(live, [_decision("held", kind=kind) for kind in kinds])
+    said = {
+        kind: event["summary"]
+        for kind, event in zip(reversed(kinds), _page(live)["events"], strict=True)
+    }
+    assert len(set(said.values())) == len(kinds)
+    assert "restarting or updating Hermes" in said["restart"]
+    assert "can switch Petasos off" in said["files"]
+
+
+@pytest.mark.parametrize("reason", sorted(_QUESTIONS))
+def test_an_unread_command_says_why_it_could_not_be_read(tmp_path: Path, reason: str) -> None:
+    """Each reason the guard records has its own words, ahead of what the row does not mean."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(live, [{**_UNREAD, "tool_call_id": "c", "reason": reason}])
+    note = _page(live)["events"][0]["outcome_note"]
+    assert note.startswith("It ")
+    assert note.endswith("it adds no risk.")
+
+
+def test_a_conversation_stays_whole_after_hermes_shortens_it(tmp_path: Path) -> None:
+    """An approval made after that carries a new transcript id beside its conversation."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    call = {"tool": "terminal", "tool_call_id": "c"}
+    _emit(
+        live,
+        [
+            {"event_type": "quarantine", "session_id": "talk", **call},
+            {
+                "event_type": "approval",
+                "phase": "request",
+                "session_id": "transcript-2",
+                "conversation": "talk",
+                **call,
+            },
+            {"event_type": "approval", "phase": "request", "session_id": "other", **call},
+        ],
+    )
+    page = _page(live, query=ActivityQuery(session="talk"))
+    assert [event["event_type"] for event in page["events"]] == ["approval", "quarantine"]
+    assert {event["conversation"] for event in page["events"]} == {"talk"}
+    # The transcript id still finds it.
+    found = _page(live, query=ActivityQuery(text="transcript-2"))["events"]
+    assert [event["conversation"] for event in found] == ["talk"]

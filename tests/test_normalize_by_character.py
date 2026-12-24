@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import itertools
 import random
-import time
 import unicodedata
 
 import pytest
@@ -20,6 +19,7 @@ from petasos.normalize import (
     _LEET_TABLE_L,
     RTL_OVERRIDES,
     _is_strippable,
+    _Kinds,
     normalize,
 )
 
@@ -192,28 +192,46 @@ def test_mixtures_and_every_choice_of_steps_give_what_they_did() -> None:
             assert normalize(text, **choice) == _by_place(text, **choice)
 
 
-def _cost_and_check(text: str) -> tuple[float, float]:
-    new = old = float("inf")
-    for _ in range(3):
-        start = time.perf_counter()
-        after = normalize(text)
-        middle = time.perf_counter()
-        before = _by_place(text)
-        old = min(old, time.perf_counter() - middle)
-        new = min(new, middle - start)
-        assert after == before
-    return new, old
+def _asked(monkeypatch: pytest.MonkeyPatch, text: str) -> tuple[int, int]:
+    """How often Python is asked about a character, now and before. The answers agree."""
+    asked = 0
+    category = unicodedata.category
+
+    def count(character: str) -> str:
+        nonlocal asked
+        asked += 1
+        return category(character)
+
+    monkeypatch.setattr(unicodedata, "category", count)
+    after = normalize(text)
+    now = asked
+    assert _by_place(text) == after
+    return now, asked - now
 
 
-def test_prose_costs_a_fraction_of_what_it_did() -> None:
-    new, old = _cost_and_check(
-        "The caf\u00e9 opens at 9, \u200b\u201cor so\u201d they say. " * 4_000
-    )
-    assert new < old / 2
+# Counted and not timed, so a busy machine changes nothing.
+def test_prose_asks_about_each_different_character_and_not_each_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    line = "The caf\u00e9 opens at 9, \u200b\u201cor so\u201d they say. "
+    now, before = _asked(monkeypatch, line * 400)
+    # Taking an accent off gives a letter and a mark that the line did not hold.
+    assert now <= 2 * len({*line, *unicodedata.normalize("NFD", line)})
+    assert before > 5 * len(line * 400)
 
 
-def test_text_where_every_character_differs_costs_no_more() -> None:
-    codes = [code for code in range(0x40000) if not 0xD800 <= code < 0xE000]
+def test_text_where_every_character_differs_asks_no_more_than_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    codes = [code for code in range(0x20000) if not 0xD800 <= code < 0xE000]
     random.Random(1).shuffle(codes)
-    new, old = _cost_and_check("".join(map(chr, codes)))
-    assert new < old * 1.4  # Measured at 0.8. The rest is for a busy machine.
+    text = "".join(map(chr, codes))
+    now, before = _asked(monkeypatch, text)
+    assert now <= before
+
+    # Remembering ever more characters costs more than asking about them.
+    kinds = _Kinds()
+    kinds.meet(text[:60_000])
+    remembered = len(kinds._met)
+    kinds.meet(text[60_000:])
+    assert len(kinds._met) == remembered

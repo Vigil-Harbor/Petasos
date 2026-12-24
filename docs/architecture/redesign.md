@@ -1383,7 +1383,9 @@ it, so "on" never reads as complete coverage, and names a missing check by
 what it adds before the product. `who_can_change` holds three sentences (`agent`, `you`,
 `switches`); the agent's says that an attempt is recorded and is not
 stopped by being recorded. `record_signing` is `signed`, the profile's
-`env_file`, and, when unsigned, the `steps` to start signing.
+`env_file`, when unsigned the `steps` to start signing, and
+`doctor_command`, the doctor for this profile as a command to paste. It names
+the home when a plain command would look at another one.
 
 `doctor.verdict` also requires the plugin files. `protection` does not: it
 is only the two switches and whether the settings resolve. A profile whose
@@ -1503,11 +1505,16 @@ tool result, which Petasos never withholds: it is `flag` when a finding
 that is not personal information would block, the same test the result
 hook uses, and `message` is the warning the agent would see above it.
 Text going out is what the agent writes into a tool call, and a call
-carrying it is `block`. The tool is not known for text, so messages name
-it `<tool>`. `outcome` is the decision in words (`code`, `label`,
-`sentence`), and `confidence_help` says what a finding's `confidence`
-measures. `message` is what the model would see, after redaction, or
-empty on allow. `span` is null when the
+carrying it is `block`. Text coming in is judged as what `read_file`
+returned and text going out as what `write_file` was given, so messages name
+those tools. `outcome` is the decision in words (`code`, `label`,
+`sentence`). `guardrail` is the kind of guardrail change the call would make,
+`unread` for a command Petasos could not read, or null, and the sentence then
+gives that reason, and `confidence_help` says what a finding's `confidence`
+measures. `message` is all of what the model would see, after redaction, or
+empty on allow. The page cannot know where the agent will be, so it answers
+as in a chat with nobody there to ask, and `sentence` says when the terminal
+or a person in the conversation changes the answer. `span` is null when the
 finding has no position. `normalized` is the normalised input when it
 differs, otherwise null. `scanners` lists the syntactic scanner and each
 registry entry that was considered. `participated` is false for `off`,
@@ -1615,7 +1622,9 @@ nothing. The outcome is the decision's own (`attempt_blocked`,
 decision can be tied to the attempt, with `outcome_note` and the `target`.
 A command that runs text the guard could not read is a question and not an attempt,
 so it is recorded as `unread_text`, with the rule `petasos.selfmod.unread`, and takes
-its outcome the same way. Its guardrail decision has the kind `unread`.
+its outcome the same way, except that with no decision tied to it the outcome is
+`recorded`: nothing was attempted. Its `outcome_note` says why the text could not be
+read. Its guardrail decision has the kind `unread`.
 Recording an attempt does not stop the call. (Changed 2026-12-02: pairing
 was by time, and an unpaired attempt read `not_stopped`.) `risk_block` is true when the call was stopped by the
 conversation's risk score (a `block` or `tier3` event, or an attempt the
