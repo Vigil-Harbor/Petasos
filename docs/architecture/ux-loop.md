@@ -508,3 +508,31 @@ the value it returns to (usability; minor to two others).
 Every one was a fault of the tab and none was a matter of taste, which is the
 difference from round 4. All of them, and most of the minor ones, were fixed
 for round 6.
+
+## Round 6, 2026-12-23
+
+The same briefs, five new judges, the same set of pictures.
+
+### Round 6 scores
+
+Honesty 7, visual design 7, usability 7, conventions 7, fit 7. No score moved.
+The faults behind round 5's scores were not named again; these were:
+
+- **The list of unsaved changes opened out of sight.** The Settings toolbar was
+  made to stay in view while changes wait, for this round. Pressing "Review
+  changes" from further down then opened the list above the visible part of
+  the page. A fix made for one round caused the next round's fault.
+- **A pause contradicted by the panel below it.** "Actions run unchecked" stood
+  above "The agent can change guardrails with a fresh approval". Paused,
+  Petasos looks at nothing, so changes to its own settings go unchecked too.
+- **A check that is missing, told as a present failure.** The headline now gives
+  the fact, and the text says when it takes effect before it says what follows.
+- **"Blocked" beside a conversation risk of "normal".** The result now says
+  when the decision did not come from the score.
+- **A past event read as a standing rule**, and one kind of event under two
+  names on two pages.
+
+All of these are fixed for round 7. The scores registering nothing while the
+lists change is what the first loop found after its round 2. The owner's
+side-by-side judge is the better gauge of whether a round improved the tab, so
+round 7 adds one.
