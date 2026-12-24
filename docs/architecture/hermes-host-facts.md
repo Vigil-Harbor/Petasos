@@ -318,12 +318,41 @@ payloads, and `_fire_approval_hook`.
 | `{"action": "modify", "args": {"path": "rewritten.txt"}}` | proceed, `modified` is `{"path": "rewritten.txt"}` |
 | raise `RuntimeError("boom")` | block `pre_tool_call plugin callback on_pre_tool_call raised RuntimeError: boom` |
 
-`plugins.hook_callback_timeout` was set to `0.25` (the default in code is
-30). A callback that slept 2 seconds produced, after 0.309 seconds, the
-block `pre_tool_call plugin callback timed out or is still running`. The
-log line was `timed out after 0.25s — skipping`. The next call, with a
-different `tool_call_id`, returned the same block in 0.001 seconds and
-logged `skipped after previous timeout or while still running`.
+**A hook that is too slow, run** on v1.1.0, v1.0.7 and v0.23.1 with
+`plugins.hook_callback_timeout` at 0.5 seconds (the default is 30) and real
+`write_file` calls (`tests/hermes_host/test_slow_hook.py`). The call is refused
+and the tool does not run. The agent gets `pre_tool_call plugin '<name>' timed
+out or is still running (disable or fix plugin '<name>' if tools remain
+blocked)` as the tool's result. v0.23.1 does not name the plugin. For the next 60
+seconds that Hermes process refuses every tool call without asking the hook, in
+other conversations too, even when the hook would be quick again. Then it asks
+the hook again. A hook that never returns is given up on after three calls, and
+every call is refused until one of the three ends. Hermes keeps all of this in the
+process's memory, so another process on the same profile, such as a command-line
+session beside the gateway, still runs a call whose hook answers in time.
+
+**A result hook that is too slow, run** in the same test. The tool has already
+run. Hermes skips the `transform_tool_result` hook, and the agent gets the tool's
+result as it was, with nothing said about the skip. For the next 60 seconds that
+process skips the hook for every result. `post_tool_call` has the same time limit
+and is skipped the same way (read).
+
+So a Petasos that is too slow for Hermes fails in two directions:
+
+| Petasos part | `register(ctx)` hook | Plugin SDK event (v1.1.0) | When it runs out of Hermes's time |
+|---|---|---|---|
+| Check before a call | `pre_tool_call` | `tool.before_call` | the call is refused |
+| Scan of a result | `transform_tool_result` | `tool.transform_result` | the agent reads the result unscanned, with no notice |
+| Record of a finished call | `post_tool_call` | `tool.finished` | the record is missing |
+
+The first two rows ran with both kinds of plugin. The SDK also has
+`tool.observe_call`, which only watches: when that is slow, Hermes skips it and the
+tool runs. Petasos does not use it. The second row is a real limit. Petasos stops
+waiting for its scan at four fifths of Hermes's limit and adds a "could not scan
+the content below" notice itself, so a slow scanner does not get there. A process
+too busy to run Petasos's own code in the last fifth does. Nothing refuses the call
+that follows such a result: Petasos does not yet notice that a finished call's scan
+never came back.
 
 `transform_tool_result` kwargs add `result`, `duration_ms`, `status`,
 `error_type`, `error_message` and omit `middleware_trace`. A string return
@@ -375,9 +404,16 @@ Two limits of the link from a helper to its parent. Both are **read**, not run:
 
 A kanban worker's turns share a `session_id` and a `conversation_id`, and each
 has a new `task_id`. Ran on the same three versions for a goal card
-(`tests/hermes_host/test_turns.py`). **Read** in `agent/prompt_cache_scope.py`:
-`conversation_id` also outlasts a compaction that rotates the session id, `/new`
-and `/branch` start a new one, and a helper reports its parent's. No hook names
+(`tests/hermes_host/test_turns.py`). `conversation_id` also outlasts a
+compaction that rotates the session id, and a restart: **ran** on v1.1.0 and
+v0.23.4 with a conversation resumed by id and a gateway chat found again
+(`tests/hermes_host/test_restart.py`). **Read** in `agent/prompt_cache_scope.py`:
+`/new` and `/branch` start a new one, and a helper reports its parent's. It is the
+first session's id, looked up in the session store and remembered by the running
+agent for each session. When that first session has been deleted, a lookup gives a
+later session's id. When the store cannot be read, an agent that has looked it up
+before still gives the right id, and any other gives its current session's id. That
+is still the first id unless a compaction has rotated it. No hook names
 the conversation a branch came from: `pre_llm_call` has a `parent_session_id`,
 which the command line's `/branch` leaves empty. On v0.23.1 a
 tool called from inside `execute_code` sends its `task_id` and no session or
@@ -992,9 +1028,13 @@ by default, defaults negatives/invalid input, caps at 600, and preserves zero.
 Zero disables the worker timeout and runs callbacks inline, rather than
 switching callbacks off. Petasos pins the effective value returned by this
 helper. Real tests covered zero, negative, and above-cap input, a later hand
-edit, and a refused `hermes config set`. The pre-tool hook timeout is fail-open,
-so this setting belongs in the pin; pinning it does not repair Hermes's timeout
-behavior or silently choose a different time limit.
+edit, and a refused `hermes config set`. Section 4 has what happens when a hook
+runs out of time. A call whose check does not finish within the limit is refused,
+and one whose check does finish still runs, so a low value makes refusals more
+likely and does not stop every call. It also makes it more likely that a result
+reaches the agent unscanned. Zero lets a hung hook hold a call forever. The setting
+belongs in the pin for these reasons. Pinning it does not choose a different time
+limit.
 
 ## 14. Commands that change a guardrail
 
@@ -1055,7 +1095,16 @@ running instance). `hermes update` (subcommands/update.py) replaces the
 install and restarts gateways unless `--no-gateway-restart` (111–114); a
 restart is the normal end of the command, so the command is a change.
 `--check` (19), `--plan` (22), `--list-venv-holders` (28), and
-`--install-id` (91) are read-only and are not. `gateway stop` (159) stops
+`--install-id` (91) are read-only and are not. Hermes 1.1.0 has a fifth,
+`--check-state-compat` (34 there; 1.0.7 and earlier refuse the flag). It
+prints whether each profile's `state.db` fits the running build and exits
+0, or 4 when it does not. It is answered before every other `update` flag
+(`main.py` 1955), opens the database read-only, and, unlike the others,
+does not first finish an earlier update that was left half done
+(`venv_sync.py` 167). Run in a throwaway home it left `config.yaml` and
+`state.db` as they were; the only new files were SQLite's own `-shm` and
+empty `-wal`. In a new home any `hermes` command, this one too, first
+makes the usual folders. `gateway stop` (159) stops
 the service and does not reload it. `gateway status` and `gateway run`
 without `--replace` do not either.
 
@@ -1698,7 +1747,7 @@ had to do or expect.
 | `hermes dashboard` makes sure a gateway is running. See "The dashboard and the gateway" below. | v1.0.0 | `dashboard.sessions: legacy` in the home's `config.yaml` prevents it. |
 | The dashboard calls itself deprecated, in favour of `hermes webapp` and Hermes Desktop. | v1.0.0 | The Petasos tab still loads in the dashboard. It was not looked for in the other two. |
 | Dashboard pages no longer carry the session token. A one-use link from `POST /api/webapp/window-ticket` signs in one browser tab, and the token is kept in that tab's session storage. | after v1.0.0 | Clearing session storage signs the tab out. |
-| A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. Without one of them, even a bare `hermes config set` starts that process. |
+| A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. Each is turned on before any is recorded: the record is written once, after the last one (v1.1.0, about a minute). Read in `hermes_cli/default_plugins.py`, `install_defaults`, lines 359 and 386: v1.0.7 and v0.23.4 write it the same way, and v0.23.1 has no such install. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. Without one of them, even a bare `hermes config set` starts that process. |
 | In one run, `torch` kept PyPI as its source in the lock file when an extra index offering it was set only for a later `scanner add`. | seen on v1.0.7 | `torch` is already in the lock Hermes ships. The scanner test now sets the index for every step and passes; that does not show what decides the source. The same test passed on v0.23.1 with the index set only for the later step. |
 
 The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
