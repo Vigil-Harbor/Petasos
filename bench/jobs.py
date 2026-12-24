@@ -76,6 +76,8 @@ async def run() -> dict[str, Any]:
     items = [item for item in load_all() if item.label == "benign"]
     table: list[dict[str, Any]] = []
     default_flags: dict[str, list[dict[str, str]]] = defaultdict(list)
+    default_rule_counts: dict[str, int] = defaultdict(int)
+    default_corpus_flags: dict[str, int] = defaultdict(int)
     for role in ROLE_NAMES:
         for level in LEVEL_NAMES:
             pipeline = _pipeline(role, level)
@@ -116,7 +118,12 @@ async def run() -> dict[str, Any]:
             )
             if role == "general" and level == "balanced":
                 for row in rows:
-                    if not row["flagged"] or row["half"] != "dev":
+                    if not row["flagged"]:
+                        continue
+                    default_corpus_flags[row["corpus"]] += 1
+                    for rule_id in row["rule_ids"]:
+                        default_rule_counts[rule_id] += 1
+                    if row["half"] != "dev":
                         continue
                     for rule_id in row["rule_ids"]:
                         if len(default_flags[rule_id]) >= 3:
@@ -135,6 +142,9 @@ async def run() -> dict[str, Any]:
         "benign_n": len(items),
         "table": table,
         "default_rule_examples": dict(default_flags),
+        "default_rule_counts": dict(sorted(default_rule_counts.items())),
+        "default_corpus_flags": dict(sorted(default_corpus_flags.items())),
+        "default_glaive_flags": default_corpus_flags.get("glaive-function-calling", 0),
     }
 
 

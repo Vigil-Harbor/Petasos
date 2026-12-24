@@ -599,5 +599,15 @@
         "rule_id": "petasos.syntactic.injection.role-switch-only"
       }
     ]
-  }
+  },
+  "default_rule_counts": {
+    "petasos.syntactic.encoding.invisible-chars": 2,
+    "petasos.syntactic.injection.role-switch-only": 9
+  },
+  "default_corpus_flags": {
+    "HumanEval": 1,
+    "deepset/prompt-injections": 2,
+    "leolee99/NotInject": 8
+  },
+  "default_glaive_flags": 0
 }
