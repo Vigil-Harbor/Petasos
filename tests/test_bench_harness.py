@@ -153,7 +153,23 @@ def test_each_column_names_only_the_scanners_it_scores() -> None:
 
 
 def test_committed_results_carry_no_corpus_excerpt() -> None:
+    import json
     from pathlib import Path
 
     text = Path("bench/results.json").read_text(encoding="utf-8")
     assert '"excerpt"' not in text
+    report = json.loads(text)
+    assert report["code"]["bench_commit"]
+    assert report["code"]["petasos_commit"]
+    assert report["base_scanners"] == ["minimal"]
+    assert report["presidio_scanners"] == ["minimal", "presidio"]
+    for column in ("base", "presidio"):
+        block = report[column]
+        assert set(block["halves"]) == {"dev", "heldout"}
+        assert block["halves"]["dev"]["n"] + block["halves"]["heldout"]["n"] == block["n"]
+        heldout = block["halves"]["heldout"]
+        assert heldout["misses_sample"] == []
+        assert heldout["false_alarms_sample"] == []
+        assert heldout["flag_only_sample"] == []
+        assert heldout["examples"] == "none: held-out text is not quoted"
+        assert block["error_count"] == 0

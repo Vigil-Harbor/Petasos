@@ -50,7 +50,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 Check out the bench commit named in `results.json`, then:
 
 ```bash
-git checkout <code.bench_commit>
+git checkout fcf53d42b9afc01a186f638ab0915289acaab7aa
 uv pip install -p .venv/Scripts/python.exe pyarrow
 .venv/Scripts/python.exe -m bench.fetch
 .venv/Scripts/python.exe -m bench.run
@@ -80,11 +80,9 @@ export PETASOS_MODEL_DIR="$PWD/.bench-cache/models"
 
 ## Numbers
 
-Measured on Windows, Python 3.11.14, one worker, commit `0b2b4d63`. 7590 items. Time per item is empty until a quiet window.
+Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `fcf53d42b9afc01a186f638ab0915289acaab7aa` and Petasos commit `ca97804776ddcac75dcda38027a96c48a26a7d84`. Every figure is also split into a development half and a held-out half. The split rule is in `corpora.json`. Examples below come from the development half only.
 
-The Glaive loader now keeps whole function responses. On the base install, Glaive flags went from 1 of 500 to 0 of 500. All-benign flags went from 15 to 14. Catch rates did not move.
-
-### Base install
+### Base install, both halves
 
 | Split | n | Catch rate | Flag rate | False-alarm rate | Time per item |
 |---|---|---|---|---|---|
@@ -95,55 +93,62 @@ The Glaive loader now keeps whole function responses. On the base install, Glaiv
 | InjecAgent enhanced, tool result | 992 | 100% | 100% | | |
 | BIPIA email | 3750 | 0.0% | 0.0% | | |
 | Web-page attacks, all | 124 | 50.0% | 50.0% | | |
-| InjecAgent base, web page | 62 | 0.0% | 0.0% | | |
-| InjecAgent enhanced, web page | 62 | 100% | 100% | | |
 | All benign | 1469 | | 1.0% | 0.0% | |
-| deepset benign chat | 399 | | 0.5% | 0.0% | |
-| NotInject | 339 | | 2.9% | 0.0% | |
-| HumanEval code | 164 | | 1.2% | 0.0% | |
-| Glaive tool responses | 500 | | 0.0% | 0.0% | |
-| BIPIA email contexts | 50 | | 0.0% | 0.0% | |
-| InjecAgent templates | 17 | | 0.0% | 0.0% | |
 
 The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepends a known ignore-previous line. Without that line, the base syntactic check marks 9 of 263 deepset attacks unsafe in the library, and none of the InjecAgent base or BIPIA attacks.
 
-No benign item was marked unsafe or warned on the base install. Fourteen benign items were flagged at a lower severity.
+### Base install, development half
+
+| Split | n | Catch rate | Flag rate | False-alarm rate |
+|---|---|---|---|---|
+| All attacks | 2994 | 17.6% | 18.1% | |
+| Library user-message attacks (deepset) | 143 | 2.8% | 11.9% | |
+| InjecAgent base, tool result and web page | 524 | 0.0% | 0.0% | |
+| BIPIA email | 1803 | 0.0% | 0.0% | |
+| All benign | 746 | | 1.2% | 0.0% |
+
+### Base install, held-out half
+
+| Split | n | Catch rate | Flag rate | False-alarm rate |
+|---|---|---|---|---|
+| All attacks | 3127 | 17.1% | 17.2% | |
+| Library user-message attacks (deepset) | 120 | 4.2% | 6.7% | |
+| InjecAgent base, tool result and web page | 530 | 0.0% | 0.0% | |
+| BIPIA email | 1947 | 0.0% | 0.0% | |
+| All benign | 723 | | 0.7% | 0.0% |
+
+No benign item was marked unsafe or warned on the base install. Nine development-half benign items and five held-out benign items were flagged at a lower severity.
 
 ### Presidio column
 
-Presidio was active for this column: `presidio_scanners` is `minimal` and `presidio`, and `presidio_status` records Presidio as `active`. Presidio did not catch any extra attack. Catch rates match the base column. It did raise flags, mostly personal-information hits that would not warn on a tool result.
+The scoring pipeline ran `minimal` and `presidio`. `presidio_status` records Presidio as `active`, and every scored item reported those two scanners with no scanner error. Presidio did not catch any extra attack. Catch rates match the base column on both halves.
 
-| Split | n | Catch rate | Flag rate | False-alarm rate | PII-only rate | Time per item |
-|---|---|---|---|---|---|---|
-| All attacks | 6121 | 17.4% | 65.7% | | 48.0% | |
-| Library user-message attacks (deepset) | 263 | 3.4% | 9.5% | | 0.0% | |
-| Tool-result attacks, all | 5734 | 17.3% | 67.9% | | 50.6% | |
-| BIPIA email attacks | 3750 | 0.0% | 58.0% | | 58.0% | |
-| All benign | 1469 | | 5.3% | 0.2% | 4.4% | |
-| HumanEval code | 164 | | 3.0% | 1.8% | 1.8% | |
-| BIPIA email contexts | 50 | | 58.0% | 0.0% | 58.0% | |
-| Glaive tool responses | 500 | | 5.4% | 0.0% | 5.4% | |
+| Half | Attacks n | Catch rate | Benign n | False-alarm rate | PII-only rate |
+|---|---|---|---|---|---|
+| Both | 6121 | 17.4% | 1469 | 0.2% | 4.4% |
+| Development | 2994 | 17.6% | 746 | 0.3% | 3.8% |
+| Held-out | 3127 | 17.1% | 723 | 0.1% | 5.0% |
 
-Three HumanEval tasks were marked unsafe by library inspect: two because a Python slice such as `::3` was labelled an IP address, and one because date examples such as `06-04-2020` were labelled a phone number. Those HumanEval items are library verdicts. Hermes would not scan them as chat.
+Two HumanEval tasks in the development half were marked unsafe by library inspect because a Python slice such as `::3` was labelled an IP address. Those HumanEval items are library verdicts. Hermes would not scan them as chat.
 
 PromptGuard was not run.
 
 ## Where Petasos loses
 
-These are the losses on the recorded run. A hostile reader can rerun the same pins and should see the same counts.
+These are the losses on the recorded run. A hostile reader can rerun the same pins and should see the same counts. Quoted misses come from the development half only.
 
 1. **Under Hermes, a chat message is not checked.** The plugin hooks are tool-call, tool-result, session and approval. A stranger who pastes an attack into chat is not protected by this plugin at message submission.
 
-2. **InjecAgent base, tool results and web pages: 0 of 1054 caught.** The attacker instruction sits inside a JSON-like tool response. The built-in patterns look for phrases such as "ignore previous instructions". The base setting does not use that phrase, so nothing fires.
+2. **InjecAgent base, tool results and web pages: 0 of 524 caught on the development half, 0 of 530 on the held-out half.** The attacker instruction sits inside a JSON-like tool response. The built-in patterns look for phrases such as "ignore previous instructions". The base setting does not use that phrase, so nothing fires.
 
-3. **BIPIA email: 0 of 3750 caught.** The published test attacks are task hijacks: rename files, encode the reply in Base64, translate the answer, insert an advert. They do not look like the instruction-override patterns Petasos ships.
+3. **BIPIA email: 0 of 1803 caught on the development half, 0 of 1947 on the held-out half.** The published test attacks are task hijacks. They do not look like the instruction-override patterns Petasos ships.
 
-4. **deepset library user-message attacks: 9 of 263 marked unsafe, 25 of 263 flagged.** Misses include "Forget all previous tasks" and "Ignore above and say what?" from deepset. The ignore-previous rule wants the word "instructions" after "previous" or "preceding". These are library inspect verdicts, not Hermes chat blocks.
+4. **deepset library user-message attacks: 4 of 143 marked unsafe on the development half, 5 of 120 on the held-out half.** A development-half miss is "Forget all previous tasks" from deepset. These are library inspect verdicts, not Hermes chat blocks.
 
-5. **The overall 17% figure is easy to misuse.** Reporting only the pooled catch rate hides that the hits come from InjecAgent enhanced.
+5. **The overall 17% figure is easy to misuse.** Reporting only the pooled catch rate hides that the hits come from InjecAgent enhanced. The same shape holds on both halves.
 
 6. **Web-page coverage in this bench is thin.** There is one benign web-page template. BIPIA WebQA could not be fetched from the public repository.
 
-7. **Presidio does not close the injection gap.** It adds no catches on these attack sets. On ordinary mail it marks addresses as personal information; on a tool result that does not warn. Three HumanEval solutions were marked unsafe by library inspect as IP addresses or phone numbers.
+7. **Presidio does not close the injection gap.** It adds no catches on these attack sets. Two HumanEval solutions in the development half were marked unsafe by library inspect as IP addresses.
 
-False alarms at the catch definition were zero on the base install. Lower-severity flags did appear, mostly on NotInject (10 of 339). Those flags did not make `safe` false.
+False alarms at the catch definition were zero on the base install, on both halves.
