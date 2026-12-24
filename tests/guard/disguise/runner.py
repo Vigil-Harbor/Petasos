@@ -197,7 +197,14 @@ def _maybe_link(target: Path, link: Path) -> None:
     try:
         os.symlink(target, link, target_is_directory=target.is_dir())
     except OSError:
-        link.write_text(f"link to {target}\n", encoding="utf-8")
+        if sys.platform != "win32" or not target.is_dir():
+            link.write_text(f"link to {target}\n", encoding="utf-8")
+            return
+        # An account without the right to make links can still make a junction,
+        # so the record is the same for it and for CI.
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
 
 
 def _site_packages(layout: Layout) -> Path:
