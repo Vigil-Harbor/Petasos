@@ -28,7 +28,7 @@ from petasos.guard.params import PARAM_SCAN_DIRECTION
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, rehearse
-from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for
+from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for, saves_text
 from petasos.hermes.host import (
     GUARDIAN_NAME,
     approval_grant,
@@ -97,6 +97,14 @@ _OUTCOMES: dict[str, dict[str, str]] = {
     "allow": {
         "label": "Allowed",
         "sentence": "Petasos would let this through unchanged.",
+    },
+    "noticed": {
+        "label": "Noticed, not stopped",
+        "sentence": (
+            "The agent would get this text with a short note above it, because some of the "
+            "wording may be a hidden instruction. This check is sometimes wrong, so it adds "
+            "nothing to the conversation's risk score."
+        ),
     },
     "unchecked": {
         "label": "Not fully checked",
@@ -526,7 +534,13 @@ def _answer(
         if seen.returned is None:
             decision = "allow"
         else:
-            decision = "flag" if "ingest_flagged" in kinds else "unchecked"
+            decision = (
+                "flag"
+                if "ingest_flagged" in kinds
+                else "noticed"
+                if "noticed_in_result" in kinds and "ingest_unscanned" not in kinds
+                else "unchecked"
+            )
             message = seen.returned.removesuffix(output).rstrip()
         rendered = output
     else:
@@ -552,6 +566,7 @@ def _answer(
         seen.timed_out,
         redactor,
         subject="sentence" if output is None else "text_in",
+        direction=PARAM_SCAN_DIRECTION if output is None else "inbound",
     )
     body["checks_incomplete"] = (
         seen.timed_out or _errored(seen.result) or bool(_failed(seen.result))
@@ -561,6 +576,8 @@ def _answer(
     )
     if decision == "allow" and output is None:
         _name_the_next_check(body, kinds)
+        if "noticed_in_call" in kinds:
+            _name_the_notice(body, call.tool)
     if seen.timed_out and output is None:
         spent = Limits().eval_timeout_s if deadline is None else deadline
         body["outcome"]["sentence"] = (
@@ -600,6 +617,18 @@ def _name_the_next_check(body: dict[str, Any], kinds: Mapping[str, Mapping[str, 
         }
 
 
+def _name_the_notice(body: dict[str, Any], tool: str) -> None:
+    """Say what became of wording that reads like a hidden instruction and stopped nothing."""
+    told = "." if saves_text(tool) else " and tell the agent."
+    words = f"Petasos would not stop this. It would note the wording in Activity{told}"
+    if body["outcome"]["label"] == _OUTCOMES["allow"]["label"]:
+        body["outcome"] = {"code": "noticed", "label": _OUTCOMES["noticed"]["label"]}
+        body["outcome"]["sentence"] = words
+    else:
+        # Hermes still has a check of its own, which stays the headline.
+        body["outcome"]["sentence"] += " " + words
+
+
 def _turned_off(
     resolved: Any, result: PipelineResult | None, direction: Direction
 ) -> dict[str, Any] | None:
@@ -627,18 +656,17 @@ def _turned_off(
         if unsure:
             rule = _listed(off)
         chosen_by = _chosen_by(resolved, "rules.suppress")
-        if chosen_by is None:
-            sentence = f"These settings turn {rule} off, so Petasos does not act on {them}"
-        else:
-            sentence = f"{chosen_by} turns {rule} off"
-            if direction == "outbound" and all(
-                _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in off
-            ):
-                sentence += (
-                    " for text the agent writes, so that code and notes quoting such lines do "
-                    f"not raise false alarms. {'It' if one else 'They'} {are} still used on text "
-                    "the agent reads"
-                )
+        sentence = f"{chosen_by} turns" if chosen_by else "These settings turn"
+        sentence += f" {rule} off"
+        if direction == "outbound" and all(
+            _is_floor_rule(name, "inbound", rules.injection_floor_scope) for name in off
+        ):
+            sentence += " for text the agent writes"
+            if chosen_by:
+                sentence += ", so that code and notes quoting such lines do not raise false alarms"
+            sentence += f". {'It' if one else 'They'} {are} still used on text the agent reads"
+        elif chosen_by is None:
+            sentence += f", so Petasos does not act on {them}"
         sentences.append(sentence + ".")
     if unsure:
         chosen_by = _chosen_by(resolved, "rules.confidence_floor")
@@ -788,6 +816,7 @@ def _body(
     timed_out: bool,
     redactor: _Redactor | None,
     subject: str = "sentence",
+    direction: Direction = "outbound",
 ) -> dict[str, Any]:
     flags = resolved.config.normalization
     normalised = normalize(
@@ -808,7 +837,7 @@ def _body(
         },
         confidence_help=CONFIDENCE_HELP,
         message=shown,
-        findings=[_finding(item, resolved.config.rules) for item in findings[:50]],
+        findings=[_finding(item, resolved.config.rules, direction) for item in findings[:50]],
         findings_omitted=max(0, len(findings) - 50),
         normalized=_show(normalised, redactor) if changed else None,
         normalized_changed=changed,
@@ -819,8 +848,10 @@ def _body(
     )
 
 
-def _can_turn_off(rules: Any, rule_id: str) -> bool:
-    """Whether these settings would accept this rule in the list of rules turned off."""
+def _can_turn_off(rules: Any, rule_id: str, direction: Direction) -> bool:
+    """Whether turning this rule off is accepted, and changes anything, for this direction."""
+    if _is_floor_rule(rule_id, direction, rules.injection_floor_scope):
+        return False
     if rule_id in rules.suppress:
         return True
     try:
@@ -830,7 +861,7 @@ def _can_turn_off(rules: Any, rule_id: str) -> bool:
     return True
 
 
-def _finding(finding: ScanFinding, rules: Any) -> dict[str, Any]:
+def _finding(finding: ScanFinding, rules: Any, direction: Direction) -> dict[str, Any]:
     span = None
     if finding.position is not None:
         span = {"start": finding.position.start, "end": finding.position.end}
@@ -844,7 +875,7 @@ def _finding(finding: ScanFinding, rules: Any) -> dict[str, Any]:
         "confidence": finding.confidence,
         "span": span,
         "sentence": looks_for(finding.rule_id, finding.message),
-        "can_turn_off": _can_turn_off(rules, finding.rule_id),
+        "can_turn_off": _can_turn_off(rules, finding.rule_id, direction),
     }
 
 

@@ -86,9 +86,11 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
 
     with _playwright().sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
-        page = browser.new_context(viewport={"width": width, "height": height}).new_page()
+        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
         watch = Watch(page)
         _theme(page, base, dict(THEMES)[prefix])
+        # Hermes's own theme button is off a short page, so the page is made small after it.
+        page.set_viewport_size({"width": width, "height": height})
         _open(page, base, "tryit")
         page.locator("#petasos-try-result .petasos-decision").wait_for(timeout=30000)
         page.locator("#petasos-try-example").click()

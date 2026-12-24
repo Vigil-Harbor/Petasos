@@ -276,6 +276,13 @@ def test_playground_uses_the_host_guardian_for_a_clean_conversation(monkeypatch:
     assert body["risk"]["score"] == 0.0
 
 
+def test_a_rule_that_stays_on_for_what_the_agent_reads_is_not_offered_as_removable() -> None:
+    """The coding job accepts the rule in its list, but reading still uses it."""
+    trial = {"role": "coding"}
+    read = asyncio.run(try_input(trial, text=_INJECTION, direction="inbound", redactor=_identity))
+    assert read["findings"][0]["can_turn_off"] is False
+
+
 def test_a_finding_says_whether_these_settings_let_its_rule_be_turned_off() -> None:
     """The trial offers to turn a rule off only where saving that would be accepted."""
     injection = _run(text=_INJECTION, direction="outbound")["findings"][0]

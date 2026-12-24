@@ -249,6 +249,10 @@ function ignoredIn(run) {
   return (run && run.turned_off && run.turned_off.rules) || [];
 }
 
+function letThrough(answer) {
+  return ["allow", "noticed"].indexOf(answer.outcome.code) >= 0;
+}
+
 function IgnoredMatch(props) {
   return h(
     Notice,
@@ -1050,8 +1054,8 @@ function TryIt(props) {
           )
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
-      ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: result.outcome.code === "allow" }) : null,
-      ignoredIn(baseline).length ? h(IgnoredMatch, { ignored: baseline.turned_off, allowed: baseline.outcome.code === "allow", live: true }) : null,
+      ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: letThrough(result) }) : null,
+      ignoredIn(baseline).length ? h(IgnoredMatch, { ignored: baseline.turned_off, allowed: letThrough(baseline), live: true }) : null,
       (result.findings || []).length
         ? h(
             Fragment,
