@@ -833,3 +833,21 @@ def test_literal_quoted_values_are_still_one_simple_policy_command(command: str)
         command_judge=lambda _command: CommandJudge.PERSON,
     )
     assert host_asks_person(host, ToolCall("terminal", {"command": command}))
+
+
+def test_a_fresh_ask_outlives_older_ones_when_the_table_is_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("petasos.enforce.guardrail._MAX_ASKING_SESSIONS", 2)
+    grants = Grants()
+
+    def ask(session: str) -> int:
+        parsed = parse_rule_key(grants.issue(session, lambda _key: False) or "")
+        assert parsed is not None
+        return parsed[0]
+
+    ask("first")
+    ask("second")
+    fresh = ask("first")
+    ask("third")
+    assert grants.claim("first", fresh)
