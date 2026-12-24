@@ -716,6 +716,36 @@ def test_a_tool_petasos_cannot_name_keeps_its_id_in_the_sentence() -> None:
     assert flagged == "Warned the agent that a web page it read contained hidden instructions."
 
 
+def test_a_notice_is_told_apart_from_a_flag_and_from_a_stop(tmp_path: Path) -> None:
+    """A weak sign of a hidden instruction says it stopped nothing and may be wrong."""
+    live = tmp_path / "events.jsonl"
+    rule = "petasos.syntactic.injection.ignore-previous"
+    _emit(
+        live,
+        [
+            {"event_type": "noticed_in_call", "tool": "write_file", "rule_id": rule},
+            {"event_type": "noticed_in_result", "tool": "read_file", "rule_id": rule},
+            {"event_type": "noticed_in_call", "tool": "terminal", "rule_id": rule},
+        ],
+    )
+    page = _page(live)
+    rows = {event["tool"]: event for event in page["events"]}
+    saved, result, command = (rows[tool] for tool in ("write_file", "read_file", "terminal"))
+    for call in (saved, command):
+        assert "did not stop" in call["summary"]
+    # Hermes reads what a file write returns, so the agent gets no notice in it.
+    assert "not usually told" in saved["summary"]
+    assert "The agent is told" in command["summary"]
+    assert "a file it read may contain" in result["summary"]
+    assert "sometimes wrong" in result["summary"]
+    assert {event["severity_label"] for event in rows.values()} == {"Notice"}
+    assert {event["outcome"]["code"] for event in rows.values()} == {"noticed"}
+    assert not any("event_type" in event["kind_label"] for event in rows.values())
+    figure = next(row for row in page["summary"]["figures"] if row["code"] == "noticed")
+    assert figure["count"] == 3
+    _assert_figures_sum(page["summary"])
+
+
 def test_deferred_activity_names_the_checker(tmp_path: Path) -> None:
     live = tmp_path / "events.jsonl"
     _emit(live, [{"event_type": "deferred", "tool": "terminal", "deferred_to": "Tirith"}])
