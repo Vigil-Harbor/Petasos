@@ -44,9 +44,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   model that is already present and fetches a new copy when it no longer loads.
 
 - The event record says when settings were refused, at start-up or later
-  (`settings_rejected`, with the reason, once for each distinct failure), and
-  when a call ran without being checked (`passed_unchecked`): a read-only call
-  that had no scan, or one that `fail_mode: open` let through after an internal
+  (`settings_rejected`, with the reason, and not again while the reason stays
+  the same), and when a call went through without a finished check
+  (`passed_unchecked`): a read-only call whose check did not run or did not
+  finish, or a call that `fail_mode: open` let through after an internal
   failure.
 
 - The README says what the built-in check finds, what it misses, who decides
