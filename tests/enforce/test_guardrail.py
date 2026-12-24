@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+import petasos
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
 from petasos.enforce import (
@@ -278,7 +279,7 @@ def test_a_failing_auto_approval_check_hands_out_no_key(tmp_path: Path) -> None:
     def broken(_rule: str) -> bool:
         raise RuntimeError("allow-list unreadable")
 
-    assert Grants().issue("s1", "settings", broken) is None
+    assert Grants().issue("s1", ("settings",), broken) is None
 
     sink = _Sink()
     path = _path(tmp_path)
@@ -387,7 +388,7 @@ def test_another_session_is_not_covered(tmp_path: Path) -> None:
 def test_what_grants_remember_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("petasos.enforce.guardrail._MAX_ASKING_SESSIONS", 5)
     grants = Grants()
-    keys = [grants.issue(f"s{index}", "settings", lambda _rule: False) for index in range(50)]
+    keys = [grants.issue(f"s{index}", ("settings",), lambda _rule: False) for index in range(50)]
     generations = [parse_rule_key(key)[0] for key in keys if key is not None]  # type: ignore[index]
     assert len(set(generations)) == 50
     # The oldest unanswered ask is gone, so its answer starts nothing.
@@ -880,7 +881,7 @@ def test_a_fresh_ask_outlives_older_ones_when_the_table_is_full(
     grants = Grants()
 
     def ask(session: str) -> int:
-        parsed = parse_rule_key(grants.issue(session, "settings", lambda _key: False) or "")
+        parsed = parse_rule_key(grants.issue(session, ("settings",), lambda _key: False) or "")
         assert parsed is not None
         return parsed[0]
 
@@ -1014,10 +1015,72 @@ def test_a_change_beside_an_unread_part_is_asked_about_as_that_change(
     _answer(enforcer, calls["unread"], "session")
     message = _answer(enforcer, both, "session")
     assert "changing guardrails" in message and "how it is loaded" in message
-    assert "could not read" not in message
+    assert "could not read the rest of this command" in message
     assert isinstance(enforcer.tool_call(calls["plugin"]), Allow)
+    # The part nothing can read is asked about each time.
+    assert isinstance(enforcer.tool_call(both), Approve)
     assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
     assert isinstance(enforcer.tool_call(calls["unread"]), Approve)
+
+
+@pytest.mark.parametrize("engine", [True, False], ids=["guard", "fallback"])
+def test_a_call_that_changes_two_kinds_needs_an_answer_about_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine: bool
+) -> None:
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    if not engine:
+        monkeypatch.setattr(enforcer._core, "ensure", lambda: False)
+    both = ToolCall(
+        "terminal", {"command": "hermes gateway restart; hermes plugins disable petasos"}, "s1"
+    )
+    _answer(enforcer, calls["restart"], "session")
+    assert isinstance(enforcer.tool_call(calls["restart"]), Allow)
+    # The kind already allowed is not asked about again. The other one is.
+    message = _answer(enforcer, both, "once")
+    assert "how it is loaded" in message and "this kind" in message
+    assert "restarting" not in message
+    assert isinstance(enforcer.tool_call(both), Approve)
+    _answer(enforcer, both, "session")
+    assert isinstance(enforcer.tool_call(both), Allow)
+    assert isinstance(enforcer.tool_call(calls["plugin"]), Allow)
+    assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
+
+
+def test_a_package_approval_does_not_cover_a_plugin_change_inside_a_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There the word ``petasos`` is the package's folder as well as the plugin's name."""
+    monkeypatch.chdir(Path(petasos.__file__).parents[1])
+    surface, _named = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, _Sink(), surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    package = ToolCall("terminal", {"command": "rm -r petasos/guard"}, "s1")
+    plugin = ToolCall("terminal", {"command": "alias h=hermes; h plugins disable petasos"}, "s1")
+    _answer(enforcer, package, "session")
+    assert isinstance(enforcer.tool_call(package), Allow)
+    assert "how it is loaded" in _answer(enforcer, plugin, "once")
+    assert isinstance(enforcer.tool_call(plugin), Approve)
+
+
+def test_one_question_shows_and_grants_every_kind_the_call_changes(tmp_path: Path) -> None:
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    command = "hermes gateway restart; petasos config set enabled false; pip uninstall petasos"
+    message = _answer(enforcer, ToolCall("terminal", {"command": command}, "s1"), "session")
+    for words in ("these kinds", "updating Hermes", "can switch off Petasos", "is installed"):
+        assert words in message
+    allowed = {name for name in _KINDS if isinstance(enforcer.tool_call(calls[name]), Allow)}
+    assert allowed == {"restart", "switch", "package"}
+    granted = [row["kind"] for row in sink.events if row.get("decision") == "session"]
+    assert set(granted) == {"package", "restart", "switch"}
 
 
 @pytest.mark.parametrize("grant", [ApprovalGrant(yolo=True), None])

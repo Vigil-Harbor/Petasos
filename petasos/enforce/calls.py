@@ -45,7 +45,7 @@ from petasos.enforce.messages import (
 )
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
-from petasos.guard.selfmod import UNREAD_RULE, kind_of, rule_of
+from petasos.guard.selfmod import UNREAD_RULE, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.normalize import canonicalize_tool_name
@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
+    from petasos.guard.surface import GuardrailHit
 
 logger = logging.getLogger("petasos.enforce")
 # What a held finding becomes when it cannot be read to say why.
@@ -644,6 +645,7 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             kind=kind,
             target=target,
             sent=result.guardrail_sent,
+            also=tuple(getattr(result, "guardrail_also", ())),
         )
         if isinstance(ruling.decision, Approve) and isinstance(decision, Approve):
             texts = [ruling.decision.message, decision.message]
@@ -749,7 +751,8 @@ def _guardrail_or_fallback(
     fallback: Block | None,
 ) -> Decision:
     """A fallback block wins. A recognised change is still not allowed through."""
-    hit = hit_for(core, call, session_id)
+    others: list[GuardrailHit] = []
+    hit = hit_for(core, call, session_id, others)
     if isinstance(hit, CheckFailure):
         if core.fail_mode != "open":
             return Block(unavailable_message(call.tool))
@@ -765,11 +768,19 @@ def _guardrail_or_fallback(
         severity="high" if rule == UNREAD_RULE else "critical",
         target=hit.target,
     )
-    kind = kind_of(hit)
+    kind = hit.kind
     if fallback is not None:
         note_blocked(core, call, session_id, kind=kind, target=hit.target)
         return fallback
-    ruling = ruling_for(core, call, session_id, kind=kind, target=hit.target, sent=hit.sent)
+    ruling = ruling_for(
+        core,
+        call,
+        session_id,
+        kind=kind,
+        target=hit.target,
+        sent=hit.sent,
+        also=tuple((other.kind, other.target) for other in others),
+    )
     if ruling.decision is not None:
         return ruling.decision
     note_covered(core, call, session_id, ruling)
