@@ -33,7 +33,6 @@ from petasos.hermes.dashboard.words import (
     headline_of,
     kind_label,
     outcome,
-    risk_unread,
     rule_sentence,
     selfmod_note,
     selfmod_target,
@@ -796,8 +795,8 @@ def _event(
     shown["matched_note"] = MATCHED_TEXT_NOTE if isinstance(rule, str) and rule else ""
     # True when the call was stopped by the conversation's risk score, which
     # earlier warnings in the same conversation built up, not by one rule.
-    by = follower if kind in RECOGNISED_KINDS and follower is not None else record
-    shown["risk_block"] = by.get("event_type") in _RISK_KINDS and not risk_unread(by)
+    then = follower.get("event_type") if follower is not None else None
+    shown["risk_block"] = kind in _RISK_KINDS or (kind in RECOGNISED_KINDS and then in _RISK_KINDS)
     if kind == "selfmod_attempt":
         target = selfmod_target(record)
         shown["target"] = _redact(target, redactor) if target else ""

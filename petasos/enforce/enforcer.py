@@ -294,13 +294,9 @@ class Enforcer:
             try:
                 if self._core.phase is Phase.READY and self._core.engine is not None:
                     session_id = self._core.book.session_id(call.session, call.agent)
-                    if stopped := _terminated(self._core, session_id):
+                    if _terminated(self._core, session_id):
                         return tier3_unavailable_block(
-                            call.tool,
-                            session_id,
-                            logger=logger,
-                            emit=self._core.emit,
-                            unread=stopped == "unread",
+                            call.tool, session_id, logger=logger, emit=self._core.emit
                         )
                 decision = only_checked(self._core, call, checked, Allow())
                 if isinstance(decision, Block):

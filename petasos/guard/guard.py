@@ -78,9 +78,6 @@ class GuardResult:
     params_checked: bool = False
     # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
     guardrail_sent: bool = False
-    # Tier 3 stands for a risk state that could not be read, not for one that is that
-    # high. The next call may be read again. Not serialised by ``to_dict``.
-    risk_unread: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -117,9 +114,6 @@ _TERMINATED = GuardResult(
     findings=(),
     tier="tier3",
     param_scan_unsafe=False,
-)
-RISK_UNREAD = replace(
-    _TERMINATED, reason="the conversation's risk state could not be read", risk_unread=True
 )
 
 
@@ -443,10 +437,10 @@ class ToolCallGuard:
             return result
 
         start_step()
-        tier = self._read_tier(session_id)
+        tier = self._derive_tier(session_id)
 
-        if tier is None or tier == "tier3":
-            return _finish(RISK_UNREAD if tier is None else _TERMINATED)
+        if tier == "tier3":
+            return _finish(_TERMINATED)
 
         if not enabled:
             return _finish(_FEATURE_DISABLED)
@@ -478,11 +472,10 @@ class ToolCallGuard:
                     )
                 )
             scan = await self._scan_call(canon_pre_alias, tool_params, session_id)
-            after = self._read_tier(session_id)
-            if after is None or after == "tier3":
+            if self._derive_tier(session_id) == "tier3":
                 return _finish(
                     replace(
-                        RISK_UNREAD if after is None else _TERMINATED,
+                        _TERMINATED,
                         findings=scan.findings,
                         param_scan_unsafe=scan.unsafe,
                         param_scan_degraded=scan.degraded,
@@ -501,11 +494,10 @@ class ToolCallGuard:
 
         scan = await self._scan_call(canon_pre_alias, tool_params, session_id)
         # Calls already blocked at tier two retain their recorded decision.
-        after = tier if tier == "tier2" else self._read_tier(session_id)
-        if after is None or after == "tier3":
+        if tier != "tier2" and self._derive_tier(session_id) == "tier3":
             return _finish(
                 replace(
-                    RISK_UNREAD if after is None else _TERMINATED,
+                    _TERMINATED,
                     findings=scan.findings,
                     param_scan_unsafe=scan.unsafe,
                     param_scan_degraded=scan.degraded,
@@ -611,15 +603,11 @@ class ToolCallGuard:
         return self._state_to_tier(self._read_state(session_id), include_rolling=include_rolling)
 
     def _derive_tier(self, session_id: str, *, include_rolling: bool = False) -> str:
-        return self._read_tier(session_id, include_rolling=include_rolling) or "tier3"
-
-    def _read_tier(self, session_id: str, *, include_rolling: bool = False) -> str | None:
-        """The tier in force, or ``None`` when it could not be read. That blocks as well."""
         # See docs/architecture/rationale.md, "Inherited guard tiers".
         try:
             own = self._derive_own_tier(session_id, include_rolling=include_rolling)
             # No registry means own-tier enforcement only.
-            if self._lineage is None or own == "tier3":
+            if self._lineage is None:
                 return own
             # See docs/architecture/rationale.md, "Inherited guard tiers".
             inherit_full = self._config.tools.lineage.enabled
@@ -627,7 +615,7 @@ class ToolCallGuard:
             for aid in self._lineage.ancestors(session_id):
                 if self._frequency_tracker.is_terminated(aid):
                     # Ancestor termination survives eviction and cannot be disabled.
-                    return "tier3"
+                    anc_tiers.append("tier3")
                 elif inherit_full:
                     anc_tiers.append(
                         self._state_to_tier(self._read_state(aid), include_rolling=include_rolling)
@@ -638,6 +626,6 @@ class ToolCallGuard:
                 "lineage tier derivation failed for session=%s — returning tier3 fail-secure",
                 session_id,
             )
-            return None
+            return "tier3"
 
     _scan_params = _scan_params

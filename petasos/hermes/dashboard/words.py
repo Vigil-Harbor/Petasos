@@ -12,7 +12,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from petasos.enforce.messages import KEY_IN_CALL, KEYS_NOT_CHECKED
-from petasos.guard.guard import RISK_UNREAD
 from petasos.hermes.host import GUARDIAN_NAME
 from petasos.normalize import canonicalize_tool_name
 
@@ -318,8 +317,6 @@ def describe_event(
     subject = _attempt(tool)
     if rule.endswith("destructive-recursive") and kind in {"quarantine", "block"}:
         return "Blocked a shell command that would delete files recursively."
-    if risk_unread(event):
-        return f"Blocked {subject}: Petasos could not verify the conversation's risk state."
     if kind == "block" and _text(event.get("tier")) == "tier2":
         return f"Blocked {subject}: warning signs in this conversation had added up."
     named = kind == "quarantine" or (kind == "deferred" and event.get("host_refuses") is not True)
@@ -620,17 +617,10 @@ def _settings_sentence(event: Mapping[str, object]) -> str:
     return f"Changed {listed}. {tail}"
 
 
-def risk_unread(event: Mapping[str, object]) -> bool:
-    """Whether a call was blocked because the risk state could not be read."""
-    return event.get("event_type") == "block" and event.get("reason") == RISK_UNREAD.reason
-
-
 def _stop_reason(follower: Mapping[str, object] | None) -> str:
     then = _text(follower.get("event_type")) if follower is not None else ""
     if then == "tier3":
         return "because the conversation had already been stopped"
-    if follower is not None and risk_unread(follower):
-        return "because Petasos could not verify the conversation's risk state"
     if then == "block":
         return "because warning signs in this conversation had added up"
     reason = _text(follower.get("reason")) if follower is not None else ""

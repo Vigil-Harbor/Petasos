@@ -148,12 +148,6 @@ def _top_finding_clause(findings: tuple[ScanFinding, ...]) -> str:
 
 def format_block_message(result: GuardResult, tool_name: str) -> str:
     """Return the guard decision message, or empty text for an allowed result."""
-    if result.risk_unread:
-        return (
-            f"{_PREFIX} Tool '{tool_name}' was NOT executed. Petasos could not verify "
-            "this conversation's risk state, so it blocked the tool call."
-        )
-
     if result.tier == "tier3":
         return (
             f"{_PREFIX} Tool '{tool_name}' was NOT executed. "
