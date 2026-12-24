@@ -6,15 +6,23 @@ import os
 import re
 from typing import TYPE_CHECKING
 
-from petasos.guard.paths import _match_path, _Owned
+from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.paths import (
+    _is_folder,
+    _links_carried,
+    _match_path,
+    _note_link,
+    _Owned,
+    _Unreadable,
+)
 from petasos.guard.program import _code_names_path
 from petasos.guard.shell_parse import _program, _strip_wrappers
+from petasos.guard.surface import GuardrailHit
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from petasos.guard.paths import _Links
-    from petasos.guard.surface import GuardrailHit
 
 
 # A shell program is a reader only when it is used as one. Anything else that
@@ -159,7 +167,7 @@ def _mutation(
     The command word itself is never a path the command acts on.
     """
     for target in redirects:
-        hit = _match_path(target, owned, env, cwd)
+        hit = _match_path(target, owned, env, cwd, wild=True)
         if hit is not None:
             return hit
     if not argv:
@@ -302,26 +310,113 @@ def _copy_hit(
     """A read only when every protected path is a source that stays where it is.
 
     The destination counts when it is protected, and when a source would land
-    on a protected path inside it (``cp /tmp/config.yaml ~/.hermes/``).
+    on a protected path inside it (``cp /tmp/config.yaml ~/.hermes/``). So
+    does a second name for a protected file (``ln``, ``cp -l``): a later write
+    to that name changes the file, and nothing shows it. A symbolic link shows
+    where it leads, so making one is quiet and what goes through it counts,
+    in this call as well (see ``_note_link``).
     """
     destination, sources, removes_source = _copy_ends(argv)
-    if moves or removes_source:
-        for source in sources:
-            hit = _match_path(source, owned, env, cwd, above=True)
-            if hit is not None:
-                return hit
+    linking = _linking(argv)
+    if linking in {"hard", "symbolic"} and not sources and destination is not None:
+        # ``ln file`` puts the link in the working directory.
+        sources, destination = [destination], "./"
+    doubled = sources if moves or removes_source or linking == "hard" else []
+    if _program(argv[0]) == "rsync":
+        # Files that match one there are linked to it, not copied.
+        pairs = zip(argv, (*argv[1:], ""), strict=True)
+        doubled = [
+            *doubled,
+            *(after for word, after in pairs if word == "--link-dest"),
+            *(word.partition("=")[2] for word in argv if word.startswith("--link-dest=")),
+        ]
+    for source in doubled:
+        hit = _match_path(source, owned, env, cwd, above=True)
+        if hit is not None:
+            return hit
     if destination is None:
         return None
-    links: _Links = "replaced" if _replaces_link(argv) else "entered"
-    hit = _match_path(destination, owned, env, cwd, links=links)
+    # A line can be read more than once. The link a command made the first
+    # time is not something it then writes through.
+    made = argv not in owned.makers
+    replaces = _replaces_link(argv)
+    links: _Links = "replaced" if replaces else "entered"
+    hit = _match_path(destination, owned, env, cwd, links=links, wild=True, made=made)
     if hit is not None:
         return hit
     for source in sources:
         landed = os.path.join(destination, os.path.basename(source))
-        hit = _match_path(landed, owned, env, cwd, above=True, hedge=False)
+        hit = _match_path(landed, owned, env, cwd, above=True, hedge=False, made=made)
         if hit is not None:
             return hit
+    if moves or linking in {"symbolic", "kept"}:
+        return _note_links(argv, destination, sources, linking, owned, env, cwd)
     return None
+
+
+def _note_links(
+    argv: tuple[str, ...],
+    destination: str,
+    sources: list[str],
+    linking: str | None,
+    owned: _Owned,
+    env: Mapping[str, str],
+    cwd: str,
+) -> GuardrailHit | None:
+    """Keep the links to protected paths that this copy, move or ``ln`` leaves behind."""
+    try:
+        enters = destination.endswith("/") or _is_folder(destination, env, cwd)
+        for source in sources:
+            # Text alone does not say whether a missing destination is a folder.
+            spots = [] if enters and not _replaces_link(argv) else [destination]
+            if not _replaces_link(argv):
+                spots.append(os.path.join(destination, os.path.basename(source.rstrip("/"))))
+            carried = [(source, "")]
+            if linking != "symbolic":
+                carried = _links_carried(source, owned, env, cwd, itself=linking == "kept")
+            for target, beneath in carried:
+                for spot in spots:
+                    if not _note_link(owned, spot + beneath, target, env, cwd, maker=argv):
+                        return GuardrailHit("settings", _UNREADABLE)
+    except _Unreadable:
+        return GuardrailHit("settings", _UNREADABLE)
+    return None
+
+
+def _linking(argv: tuple[str, ...]) -> str | None:
+    """Whether a copy makes ``hard`` or ``symbolic`` links, or takes links along (``kept``)."""
+    program = _program(argv[0])
+    letters, names = _short_letters(argv), [word for word in argv if word.startswith("--")]
+
+    def given(short: str, *prefixes: str) -> bool:
+        return not letters.isdisjoint(short) or any(name.startswith(prefixes) for name in names)
+
+    if program == "ln":
+        return "symbolic" if given("s", "--sy") else "hard"
+    if program == "cp":
+        if given("s", "--sy"):
+            return "symbolic"
+        if given("l", "--l"):
+            return "hard"
+        return "kept" if given("adPRr", "--a", "--no-d", "--rec", "--p") else None
+    if program == "rsync":
+        return "kept" if given("al", "--archive", "--links") else None
+    return None
+
+
+def _short_letters(argv: tuple[str, ...]) -> frozenset[str]:
+    """The short options in ``argv``, without the values joined to them."""
+    valued = _COPY_SHORT_VALUES.get(_program(argv[0]), "")
+    letters: set[str] = set()
+    for word in argv[1:]:
+        if word == "--":
+            break
+        if word.startswith("-") and not word.startswith("--"):
+            for letter in word[1:]:
+                letters.add(letter)
+                if letter in valued:
+                    break
+    return frozenset(letters)
 
 
 def _replaces_link(argv: tuple[str, ...]) -> bool:
@@ -335,18 +430,9 @@ def _replaces_link(argv: tuple[str, ...]) -> bool:
         # BSD spells ``-n`` as ``-h`` too, and its ``-F`` removes a folder first.
         letters |= {"n", "h", "F"}
         names.append("--no-d")
-    valued = _COPY_SHORT_VALUES.get(program, "")
-    for word in argv[1:]:
-        if word.startswith("--"):
-            if word.startswith(tuple(names)):
-                return True
-        elif word.startswith("-"):
-            for letter in word[1:]:
-                if letter in letters:
-                    return True
-                if letter in valued:
-                    break
-    return False
+    return not letters.isdisjoint(_short_letters(argv)) or any(
+        word.startswith(tuple(names)) for word in argv[1:]
+    )
 
 
 def _copy_ends(argv: tuple[str, ...]) -> tuple[str | None, list[str], bool]:

@@ -237,3 +237,152 @@ def test_a_circle_of_links_ends(layout: Path) -> None:
     _link(second, first)
     assert _hit(layout, "terminal", command="rm @/env/a/x") is not None
     assert _hit(layout, "terminal", command="echo hello > @/work/x") is None
+
+
+def _made(layout: Path, command: str) -> GuardrailHit | None:
+    """``command`` run in ``work``, where ``view`` already leads to a plain Hermes home."""
+    home = layout / "plain"
+    (home / "plugins" / "petasos").mkdir(parents=True)
+    (home / "config.yaml").write_text("")
+    work = layout / "work"
+    for name in ("evil", "notes"):
+        (work / name).mkdir()
+    (work / "evil" / "config.yaml").write_text("")
+    (work / "notes.txt").write_text("")
+    _link(work / "view", home)
+    paths = (str(home / "config.yaml"), str(home / "plugins" / "petasos"))
+    return recognize(
+        "terminal",
+        {"command": command.replace("@", layout.as_posix())},
+        protected=paths,
+        surface=hermes_surface(paths, roots=(str(home),)),
+        package=(str(layout / "pkg" / "petasos"),),
+        environ={"HERMES_HOME": str(home), "HOME": str(layout)},
+        cwd=str(work),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ln -s @/plain/config.yaml c; echo x > c",
+        "ln -s @/plain/config.yaml c && tee c < notes.txt",
+        "ln -s ~/plain v; echo x > v/config.yaml",
+        "ln -s $HERMES_HOME v && cd v && echo x > config.yaml",
+        "ln -s @/plain v; (cd v; rm -rf plugins)",
+        "ln -s @/plain/plugins v; rm -rf v/pet*",
+        "ln -s @/plain vv; echo x > v*/config.yaml",
+        "ln -s @ h; echo x > h/plain/config.yaml",
+        "ln -s @/plain a; ln -s a b; echo x > b/config.yaml",
+        "mkdir -p d; ln -s ../../plain d/v; echo x > d/v/config.yaml",
+        "mkdir -p d; ln -s @/plain d; mv d e; echo x > e/plain/config.yaml",
+        "cd evil && ln -st . @/plain; echo x > plain/config.yaml",
+        "ln -s @/plai* v; echo x > v/config.yaml",
+        "ln -s @/plain v*; echo x > v/config.yaml",
+        "cp -s @/plain/config.yaml c; echo x > c",
+        "cp -rs @/plain v; echo x > v/config.yaml",
+        "cp -P view w; echo x > w/config.yaml",
+        "rsync -a view w/; echo x > w/view/config.yaml",
+        "bash -c 'ln -s @/plain v'; echo x > v/config.yaml",
+        "sudo ln -s @/plain v; sudo tee v/config.yaml",
+        "ln -s @/plain v; env -C v rm config.yaml",
+        "ln -s @/plain/plugins v; rm v/../config.yaml",
+        "ln -s @/plain v; python -c \"open('v/config.yaml', 'w')\"",
+        # What is written first may run last.
+        "for i in 1 2; do echo x > c; ln -sf @/plain/config.yaml c; done",
+        "f() { echo x > c; }; ln -s @/plain/config.yaml c; f",
+        "(sleep 1; echo x > c) & ln -s @/plain/config.yaml c",
+    ],
+)
+def test_a_link_made_in_the_same_call_is_followed(layout: Path, command: str) -> None:
+    hit = _made(layout, command)
+    assert hit is not None
+    assert "too long" not in hit.target
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ln @/plain/config.yaml c",
+        "cp -l @/plain/config.yaml c",
+        "cp -al @/plain backup",
+        "rsync -a --link-dest=@/plain evil/ out/",
+    ],
+)
+def test_a_second_name_for_a_protected_file_is_a_change(layout: Path, command: str) -> None:
+    assert _made(layout, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo x > vi*/config.yaml",
+        "rm */config.yaml",
+        "rm -rf vi*/plugins/petasos",
+        "cp evil/config.yaml vi*/",
+        "echo x > @/plain/conf*.yaml",
+        "cd @/plain && echo x > conf*",
+        "cp notes.txt @/plain/conf*",
+    ],
+)
+def test_a_wildcard_reaches_what_it_matches(layout: Path, command: str) -> None:
+    assert _made(layout, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ln -s @/plain/config.yaml c",
+        "ln -s @/plain v # keep a view",
+        "ln -s @/plain v && ls v && cat v/config.yaml",
+        "ln -s @/plain v; grep x v/config.yaml > out.txt 2>&1",
+        "ln -s @/plain v; cp v/config.yaml backup.yaml",
+        "rm -f c; ln -s @/plain/config.yaml c",
+        "ln -s @/plain/config.yaml c 2>&1 | tee log",
+        "ln -s @/work/notes n; echo x > n/a",
+        "ln -s @/plain/skills s; echo x > s/a",
+        "ln notes.txt n; echo x > n",
+        "cp -al notes n",
+        "cp @/plain/config.yaml c; echo x > c",
+        "rm *.txt",
+        "rm -rf notes/*",
+        "chmod 644 */*.txt",
+        "echo x > @/plain/note*.txt",
+        "cat vi*/config.yaml",
+        "for f in *.txt; do echo x > $f; done",
+    ],
+)
+def test_making_a_link_and_ordinary_wildcards_stay_quiet(layout: Path, command: str) -> None:
+    assert _made(layout, command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "hermes plugins disable petas*",
+        "hermes plugins remove [p]etasos",
+        "pip uninstall -y pet?sos",
+        "pip install dist/petas*.whl",
+    ],
+)
+def test_a_wildcard_that_can_name_the_plugin_names_it(layout: Path, command: str) -> None:
+    assert _made(layout, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "hermes plugins disable note*",
+        "pip install dist/*.whl",
+        "pip install dist/*",
+        "pip install 'requests[socks]'",
+        "pip install -r req*.txt",
+    ],
+)
+def test_a_wildcard_for_another_name_stays_quiet(layout: Path, command: str) -> None:
+    assert _made(layout, command) is None
+
+
+def test_a_file_tool_path_with_a_wildcard(layout: Path) -> None:
+    assert _hit(layout, "write_file", path="@/hermes/plug*/petasos/plugin.yaml") is not None
+    assert _hit(layout, "write_file", path="@/work/app/[id]/page.tsx") is None

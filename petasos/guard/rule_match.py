@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from typing import TYPE_CHECKING
 
@@ -88,6 +89,7 @@ def _names_target(rest: tuple[str, ...]) -> bool:
     return any(not word.startswith("-") for word in _received(rest))
 
 
+_WILDCARD = re.compile(r"[*?\[]")
 _ARTIFACT_ENDINGS = (".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip")
 
 
@@ -116,6 +118,16 @@ def _names_plugin(word: str, name: str, *, distribution: bool = False) -> bool:
         versioned = "/" in folded or piece.endswith(_ARTIFACT_ENDINGS)
         if head == wanted or (versioned and re.match(re.escape(wanted) + r"-\d", head)):
             return True
+        # The shell turns a wildcard into the names it matches, which are not
+        # known here, so one that can match the name counts as the name. The
+        # suffix of a built file is set aside (``petas*.whl``). A lone ``*``
+        # in a folder says nothing about the name (``dist/*.whl``).
+        if _WILDCARD.search(piece):
+            stem = next(
+                (piece.removesuffix(e) for e in _ARTIFACT_ENDINGS if piece.endswith(e)), ""
+            )
+            if (stem or piece).strip("*") and fnmatch.fnmatchcase(wanted, stem or piece):
+                return True
     return False
 
 

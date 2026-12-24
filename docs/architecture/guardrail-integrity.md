@@ -555,6 +555,19 @@ A path is compared by where it leads and by the links it crosses:
   `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
   the shell's reading and the system's are candidates.
 
+- A symbolic link a call makes (`ln -s`, `cp -s`, or a copy or move that takes
+  one along) is followed for the rest of that call, before it is on the disk.
+  Making it is quiet. When the call has a loop, a function or a background job,
+  its commands are read a second time, because one written before the link may
+  run after it. A link made inside program text is not followed until the next
+  call.
+- A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
+  it is made. A later write to the new name would change the file, and nothing
+  about that name shows it.
+- A wildcard in a write also reaches through a link it matches on the disk
+  (`rm vi*/config.yaml`), and a redirect or copy destination may be a wildcard.
+  Each folder entry read is charged to the path budget.
+
 A path that crosses no link costs nothing extra, except that one with a `..`
 is walked, because it can cross a link and still come back to its own text. Reads through a link are free,
 like other reads. On Windows this covers junctions as well as symbolic links.
