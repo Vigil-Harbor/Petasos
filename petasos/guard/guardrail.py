@@ -49,6 +49,7 @@ from petasos.guard.paths import (
     _match_path,
     _Owned,
     _owned,
+    _unknown_folder,
     _Unreadable,
     _written_paths,
     folders_near,
@@ -208,9 +209,7 @@ def recognize(
     except _Unreadable:
         return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())
-    owned = replace(owned, straight=_runs_straight(params))
-    if work.startswith(UNSEEN):
-        owned = replace(owned, near=folders_near(owned))
+    owned = replace(owned, straight=_runs_straight(params), near=folders_near(owned))
     hit = _read(tool, params, owned, host, env, work)
     if typed is not None and (hit is None or hit.target in _QUESTIONS):
         hit = _typed_question(typed, hit, owned, host, env, work)
@@ -248,7 +247,8 @@ def _named_folder(params: Mapping[str, object], env: Mapping[str, str], cwd: str
         folder = params.get(name)
         if isinstance(folder, str) and folder.strip():
             # The last reading is the shell's own.
-            return _written_paths(folder, env, cwd, hedge=False)[-1]
+            unknown = _unknown_folder(folder, env)
+            return unknown[-1] if unknown else _written_paths(folder, env, cwd, hedge=False)[-1]
     return cwd
 
 

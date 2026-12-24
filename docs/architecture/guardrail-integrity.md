@@ -612,9 +612,11 @@ last name, however the path to it is spelled.
     `rm -rf plugins` in the next asks. A folder the call itself names
     (`workdir`) comes first, and a `cd` earlier in the same command is followed.
     When Hermes cannot say where the session is (a managed Modal terminal, or a
-    version that keeps the folder in another way), a relative path that starts
-    with the name of a protected folder asks (`mkdir plugins`), and one inside
-    such a folder (`rm plugin.yaml`) is quiet. A relative name is also tried
+    version that keeps the folder in another way), or when only the shell can
+    work the folder out (`cd "$X"`, `cd $(pwd)`, `cd -` with no `cd` before it),
+    the folder counts as unknown. A relative path that starts with the name of a
+    protected folder then asks (`mkdir plugins`), and one inside such a folder
+    (`rm plugin.yaml`) is quiet. A relative name is also tried
     against `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or
     `.env` asks wherever it is. A program that uses `ToolCallGuard` or `Enforcer`
     without Hermes gives the folder itself, or its own folder is used.

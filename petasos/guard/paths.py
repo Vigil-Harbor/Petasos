@@ -174,6 +174,23 @@ class _Owned:
 UNSEEN = os.path.join(os.path.abspath(os.sep), "petasos-unseen", *["-"] * 16)
 
 
+# A part of a folder's name that only the shell can work out, ``%X%`` in cmd.
+_WORKED_OUT = re.compile(r"[$`]|%[^%/\\]+%")
+
+
+def _unknown_folder(raw: str, env: Mapping[str, str]) -> tuple[str, ...]:
+    """Where ``raw`` may lead when the shell works a part of it out, else nothing.
+
+    What stands after that part is kept, so ``$X/.hermes`` is still a ``.hermes``.
+    """
+    text = _expand_vars(raw, env)
+    if not _WORKED_OUT.search(text):
+        return ()
+    rest = re.split(r"[$`)}%]", text.replace("\\", "/"))[-1].partition("/")[2]
+    below = [part for part in posixpath.normpath(rest).split("/") if part not in {".", ".."}]
+    return tuple(dict.fromkeys((os.path.join(UNSEEN, *below), UNSEEN)))
+
+
 def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
     """Each protected path, and each folder above it in the host's home, by its last name."""
     found: dict[str, dict[str, None]] = {}
@@ -196,7 +213,7 @@ def _from_unseen(written: str, owned: _Owned, *, removed: bool) -> list[str]:
     """
     start = os.path.normcase(os.path.join(os.path.abspath(os.sep), "petasos-unseen"))
     parts = _parts(os.path.normpath(written))
-    if not owned.near or parts[: len(_parts(start))] != _parts(start):
+    if parts[: len(_parts(start))] != _parts(start):
         return []
     rest = [part for part in parts[len(_parts(start)) :] if part != "-"]
     if not rest or (rest == ["hermes"] and not removed):
@@ -362,8 +379,11 @@ def _entered(
     ``cd`` (``shell``) also takes ``..`` back out of the link as written,
     where the system goes above the link's target: both are returned when
     they differ. Raises ``_Unreadable`` as ``_expand_path`` does. What a look
-    at the disk found is kept in ``owned``.
+    at the disk found is kept in ``owned``. A folder only the shell can work out
+    is not known (see ``UNSEEN``).
     """
+    if unknown := _unknown_folder(raw, env):
+        return unknown
     places, targets, work = owned.places, owned.targets, owned.work
     written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
     resolved = _leads(written, places, work)
