@@ -336,7 +336,7 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             candidate = {"overrides": {"tools": {"exempt": request["after"]}}}
             _open(page, base, "tryit", "?settings=" + quote(json.dumps(candidate)))
             page.get_by_role("button", name=_named("Copy to Settings")).click()
-            changes = page.get_by_role("button", name=re.compile(r"^\d+ unsaved change"))
+            changes = page.get_by_role("button", name=re.compile(r"^Review \d+ unsaved change"))
             changes.wait_for()
             if changes.get_attribute("aria-expanded") != "true":
                 changes.click()
@@ -513,7 +513,7 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             notices = " ".join(page.locator(".petasos-view .petasos-notice").all_text_contents())
             report["correct"] = (
                 "not known" in notices.lower()
-                and "Records are not signed yet" not in notices
+                and "Records are not being signed" not in notices
                 and "A session secret is set" not in notices
             )
         elif case == "api_refusal":

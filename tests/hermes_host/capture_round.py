@@ -65,7 +65,7 @@ DESCRIPTIONS = {
         "Activity over all time: range, search and filters; the count of events and blocked "
         "events with the time zone named once; one sentence per event saying what the "
         "agent tried to do, with the tool and conversation on one line beneath, a 24-hour "
-        "time, severity as a word (Conversation risk, or No rule, where a rank does not "
+        "time, severity as a word (No rule where a rank does not "
         "apply) and an outcome badge; a badge of how many signatures were verified, with "
         "what that does not prove one click away; nine repeats grouped into one row."
     ),

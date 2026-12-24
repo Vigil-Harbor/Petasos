@@ -695,7 +695,7 @@ function Segmented(props) {
           "aria-checked": active,
           tabIndex: active || (!anyActive && option === props.options[0]) ? 0 : -1,
           disabled: props.disabled,
-          className: cn("petasos-segment", active && "petasos-segment-on"),
+          className: cn("petasos-segment", active && "petasos-segment-on", option.saved && "petasos-segment-saved"),
           onClick: function () {
             props.onChange(option.value);
           },

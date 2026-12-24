@@ -202,7 +202,7 @@ function IntegrityNotice(props) {
       Notice,
       {
         tone: "warning",
-        title: "Records are not signed yet",
+        title: "Records are not being signed",
         action: (signing.steps || []).length
           ? h(
               Btn,
@@ -574,7 +574,7 @@ function EventGroup(props) {
         { className: "petasos-repeat" },
         callsIn(group.events) === 1
           ? count + " events from one call"
-          : "Repeated " + plural(callsIn(group.events), "time") + ", " + listTime(last.timestamp) + " to " + listTime(first.timestamp)
+          : plural(callsIn(group.events), "time") + ", " + listTime(last.timestamp) + " to " + listTime(first.timestamp)
       ),
       h(
         "button",
@@ -1032,7 +1032,7 @@ function Activity(props) {
         title: "Nothing recorded yet",
         action: h(LinkButton, { onClick: function () { go("tryit", { example: "notes" }); } }, "Open Try it"),
       },
-      "Blocks, approval requests and warnings are recorded here. Clean actions are not."
+      "What an agent does is recorded here when it is blocked, flagged or needs a person. Clean actions are not listed. Try it shows a block now, and leaves no record."
     );
   } else if (!events.length && page.complete === false) {
     list = h(

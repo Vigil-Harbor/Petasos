@@ -611,3 +611,43 @@ Three sentences belong to the settings and not to the tab: the reason given for
 the lowest stop score, "blocks a clear attack at once", and the help of "Check
 tool calls". Four of the five judges named at least one of them. Who changed a
 setting is not in the record, so the page cannot say it.
+
+## Round 9, 2026-12-24
+
+The same briefs, five new judges and the same set of pictures, taken on Hermes
+1.1.0.
+
+### Round 9 scores
+
+Honesty 7, visual design 7, usability 7, conventions 7, fit 7.
+
+Found by more than one judge:
+
+- **"Agent already running then"** gave no way to tell which case an agent is in.
+  The two rows are now the next agent you start and an agent running now, and the
+  second says what to do to be sure. The badge beside the other views says "for
+  the next agent you start".
+- **The choice in use lost its fill** while another was previewed. It keeps it,
+  and the previewed one is outlined.
+- **"Conversation risk" under "Rule severity"** is a reason and not a severity.
+  Such a row says "No rule", and its sentence gives the reason.
+- **"High" beside a match in Try it** now says "Rule severity".
+
+Found by one judge:
+
+- The Check button was louder than the two answers. Once an answer is current the
+  button is outlined, and a line above the two results says how the trial changes
+  the answer.
+- The rules that the settings ignore were a box inside a box.
+- "After a Hermes restart" beside "an agent started from now on" were two times
+  for one change. The field says "Applies when an agent starts", in full ink.
+- The badge beside the other views did not mention an agent started with
+  `--safe-mode`. It now ends in a link to what it covers.
+- "Records are not signed yet" above an empty record, "Repeated 9 times" for nine
+  events in all, and "Clear your setting (same value)" were each reworded.
+- Try it said twice that nothing is run.
+
+Not changed: "Let through while paused" counts records, and one record can stand
+for more than one action. The Petasos tabs scroll away in a long Settings
+section. Three of the five judges again named a sentence that belongs to the
+settings.

@@ -127,7 +127,6 @@ def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> No
     assert "The record does not say who made this change" in activity
     assert "signatures verified" in activity
     assert "Signed ·" not in activity
-    assert "Conversation risk" in activity
     assert "No rule" in activity
     assert tab_report["activity_search"] == {
         "label": "Search activity",

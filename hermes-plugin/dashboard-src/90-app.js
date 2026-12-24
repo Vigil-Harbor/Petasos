@@ -581,7 +581,8 @@ function PetasosTab() {
               },
               h("span", { className: "petasos-statechip-label", "aria-hidden": true }, "Protection"),
               h(Status, { tone: verdict.tone, state: verdict.code }, verdict.word),
-              verdict.scope ? h("span", { className: "petasos-statechip-label", "aria-hidden": true }, verdict.scope) : null
+              verdict.scope ? h("span", { className: "petasos-statechip-label", "aria-hidden": true }, verdict.scope) : null,
+              h("span", { className: "petasos-statechip-more", "aria-hidden": true }, "What this covers")
             )
           : null,
         dirty && view !== "settings"

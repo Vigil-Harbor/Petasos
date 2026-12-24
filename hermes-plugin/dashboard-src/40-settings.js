@@ -362,12 +362,12 @@ function FieldRow(props) {
       action = h(
         Btn,
         { ghost: true, compact: true, onClick: props.onReset, "aria-label": "Reset " + rowLabel(row) + " to " + showValue(target.value, row) },
-        sameValue(target.value, saved.value) ? "Clear your setting (same value)" : "Reset to " + stateWords(row, target.value)
+        sameValue(target.value, saved.value) ? "Remove your setting (the value stays the same)" : "Reset to " + stateWords(row, target.value)
       );
     }
   }
   if (bounds && !props.error) parts.push("Allowed: " + bounds);
-  if (row.restart) parts.push("After a Hermes restart");
+  if (row.restart) parts.push(h("strong", { key: "r", className: "petasos-staged-word" }, "Applies when an agent starts"));
   var line = [];
   parts.forEach(function (part, index) {
     if (index) line.push(h("span", { key: "d" + index, "aria-hidden": true, className: "petasos-dot" }, " · "));
@@ -1232,11 +1232,11 @@ function Settings(props) {
           ? h(
               "span",
               { className: "petasos-secondary petasos-strong", role: "status" },
-              "A setting needs fixing before you can save. ",
+              "One setting to fix first. ",
               h(
                 Btn,
                 {
-                  ghost: true,
+                  outlined: true,
                   compact: true,
                   onClick: function () {
                     var path = Object.keys(problems)[0];
@@ -1266,7 +1266,7 @@ function Settings(props) {
                       }, 0);
                   },
                 },
-                plural(staged, "unsaved change"),
+                "Review " + plural(staged, "unsaved change"),
                 h(Icon, { name: "chevron", size: 14, className: "petasos-changecount-chevron" })
               )
             : h("span", { className: "petasos-secondary", role: "status" }, "Checking changes…"),

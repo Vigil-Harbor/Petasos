@@ -113,8 +113,8 @@ function verdictOf(status) {
       // The title is what holds for every agent. What follows from it depends on when one started:
       // a check is set up at the start, so a running agent is not waiting for it yet.
       title: (check && check.summary) || (first.name || first.label) + " cannot run",
-      older: "Keeps the settings it started with, so its tool calls do not wait for this check. If you are not sure when an agent started, restart it.",
-      scope: "for agents started since",
+      older: "If it started before this was saved, it keeps its old settings and its tool calls do not wait for this check. To be sure of an agent, restart it.",
+      scope: "for the next agent you start",
       reason: ((consequence.title ? consequence.title + ". " : "") + (consequence.sentence || "")).trim(),
       held: first,
     };
@@ -330,8 +330,8 @@ function VerdictPanel(props) {
       ? h(KeyValues, {
           className: "petasos-coverage",
           rows: [
-            ["Agent started after this was saved", verdict.reason],
-            ["Agent already running then", verdict.older],
+            ["The next agent you start", verdict.reason],
+            ["An agent running now", verdict.older],
           ],
         })
       : null,
@@ -381,7 +381,7 @@ function ChoiceControl(props) {
       disabled: props.locked,
       onChange: props.onChoose,
       options: props.options.map(function (option) {
-        return { value: option.name, label: option.label };
+        return { value: option.name, label: option.label, saved: option.name === props.current };
       }),
     }),
     h(
@@ -817,7 +817,7 @@ function ChecksPanel(props) {
                     { className: "petasos-secondary" },
                     info.without,
                     // The plugin cannot start this engine yet, so there is no switch to point to.
-                    row.id === "semgrep" && (row.operating || {}).code === "off" ? " It cannot be turned on inside Hermes yet." : ""
+                    row.id === "semgrep" && (row.operating || {}).code === "off" ? " It cannot be turned on inside Hermes yet, so there is nothing to add." : ""
                   )
                 : null,
           fixable

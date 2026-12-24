@@ -741,6 +741,7 @@
 }
 
 .petasos-empty-body {
+  text-wrap: balance;
   max-width: 30rem;
   font-size: 0.875rem;
   color: var(--petasos-secondary);
@@ -859,7 +860,12 @@
   font-weight: 600;
 }
 
-/* A choice being previewed is outlined. Filled means in use. */
+/* A choice being previewed is outlined. Filled means in use, and stays on what is in use. */
+.petasos-choose-pending .petasos-segment-saved {
+  background: var(--midground);
+  color: var(--background);
+}
+
 .petasos-choose-pending .petasos-segment-on {
   background: transparent;
   color: var(--petasos-ink);
@@ -1030,6 +1036,12 @@
 .petasos-figure-zero .petasos-figure-label {
   font-weight: 400;
   color: var(--petasos-tertiary);
+}
+
+.petasos-statechip-more {
+  color: var(--petasos-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .petasos-statechip {
@@ -1727,6 +1739,20 @@
 
 .petasos-decision-text {
   font-size: 0.9375rem;
+}
+
+.petasos-compare-lead {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* Rules the settings ignore: part of the result, not a second box in it. */
+.petasos .petasos-notice-plain {
+  padding: 0.9rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  background: none;
 }
 
 .petasos-compare {

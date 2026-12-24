@@ -368,7 +368,7 @@ def test_outcome_figures_add_up_for_a_mix_and_name_a_missing_severity(tmp_path: 
     assert other["outcomes"] == ["outcome_unknown"]
     page = _page(live)
     labels = {event["event_type"]: event["severity_label"] for event in page["events"]}
-    assert labels["block"] == "Conversation risk"
+    assert labels["block"] == "No rule"
     assert labels["approval"] == "Not recorded"
     assert labels["bypassed_disarmed"] == "No rule"
     quarantine = next(event for event in page["events"] if event.get("severity") == "HIGH")

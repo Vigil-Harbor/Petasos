@@ -6,7 +6,7 @@ var COMMAND_TOOL = "terminal";
 var USES = {
   read: { label: "Reads it", other: "If the agent only read this text", unseen: "reads it", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
   write: { label: "Writes it", other: "If the agent wrote this text instead", unseen: "writes it", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file. To check a message it sends, use Calls a tool." },
-  command: { label: "Runs it", other: "If the agent ran this as a command instead", unseen: "runs it as a command", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run. A relative path counts from the folder this dashboard runs in. The page cannot see an agent that was started with --yolo, which can get another answer." },
+  command: { label: "Runs it", other: "If the agent ran this as a command instead", unseen: "runs it as a command", mode: "command", help: "As a shell command. A path like ./notes counts from the folder this dashboard runs in. An agent started with --yolo, which skips Hermes's questions, can get another answer." },
   tool: { label: "Calls a tool", mode: "tool", help: "You name the tool and write its arguments as JSON." },
 };
 
@@ -103,7 +103,7 @@ function FindingList(props) {
             "div",
             { className: "petasos-finding-head" },
             h("span", { className: "petasos-finding-sentence" }, finding.sentence),
-            h(Severity, { value: finding.severity })
+            h(Severity, { value: finding.severity, label: "Rule severity: " + finding.severity })
           ),
           syntactic
             ? h(
@@ -318,6 +318,7 @@ function IgnoredMatch(props) {
     Notice,
     {
       tone: "warning",
+      className: "petasos-notice-plain",
       title: (props.live ? "With your live settings, " : "") + (props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it"),
     },
     props.ignored.rules.map(function (item) {
@@ -830,7 +831,8 @@ function TryIt(props) {
     h(
       "div",
       { className: "petasos-row-actions" },
-      h(Btn, { onClick: check, disabled: busy || trialInvalid }, checkLabel),
+      // Once there is an answer to look at, the answer is the loudest thing on the page.
+      h(Btn, { onClick: check, disabled: busy || trialInvalid, outlined: Boolean(result && !stale && !busy) }, checkLabel),
       checkNote ? h("p", { className: "petasos-secondary petasos-check-note" }, checkNote) : null
     ),
     trialInvalid ? h("p", { className: "petasos-secondary" }, "Fix the trial settings below to check with them.") : null
@@ -1118,6 +1120,9 @@ function TryIt(props) {
         : null,
       stale
         ? h(Notice, { tone: "info", title: "Out of date" }, "The text, the trial settings or the saved settings changed since this check. Press Check to run it again.")
+        : null,
+      baseline && result.outcome.label !== baseline.outcome.label
+        ? h("p", { className: "petasos-compare-lead" }, "The trial settings change the answer from “" + baseline.outcome.label + "” to “" + result.outcome.label + "”.")
         : null,
       baseline
         ? h(

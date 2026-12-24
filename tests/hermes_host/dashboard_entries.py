@@ -84,7 +84,7 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
         picture("saved")
         group.get_by_role("button", name=f"Remove {FIRST}").click()
         page.wait_for_timeout(600)
-        page.get_by_role("button", name="1 unsaved change", exact=True).click()
+        page.get_by_role("button", name="Review 1 unsaved change", exact=True).click()
         report["review"] = page.locator("#petasos-change-sheet").inner_text()
         picture("removing")
         report["removed"] = save()

@@ -832,7 +832,7 @@ def severity_label(event: Mapping[str, object]) -> str:
     if raw:
         return _SEVERITY_WORDS.get(raw, raw[:1].upper() + raw[1:])
     if _text(event.get("event_type")) in _RISK_EVENT:
-        return "Conversation risk"
+        return "No rule"
     if _text(event.get("event_type")) in _NOTICE_KINDS:
         return "Notice"
     if _text(event.get("rule_id")).strip():
