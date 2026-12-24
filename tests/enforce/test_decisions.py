@@ -18,13 +18,13 @@ from petasos.enforce.decisions import (
     dangerous_tool_decision,
     guard_denial,
     is_dangerous,
-    is_egress_sink,
     is_ingestion,
     match_source_namespace,
     normalize_posture,
     worst,
 )
 from petasos.enforce.messages import format_block_message, format_content_block
+from petasos.enforce.sending import is_egress_sink
 from petasos.guard.guard import GuardResult
 from petasos.model import ScanFinding, Severity
 

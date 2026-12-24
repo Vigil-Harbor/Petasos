@@ -47,16 +47,28 @@ def name_was_shortened(tool_name: str) -> bool:
     return _SHORTENED.fullmatch(tool_name.strip()) is not None
 
 
-def _named_as_sender(tool_name: str) -> bool:
-    """True when the tool's own name says that it sends.
+def _own_name(tool_name: str) -> str:
+    """The canonical name of the tool itself, without its MCP server's name.
 
-    The first verb decides. A name with no word but the thing sent counts too.
-    An MCP server's name can hold ``__`` too, so only the last part is read.
+    A server's name can hold ``__`` too, so only the last part is the tool.
     """
     name = tool_name.strip()
     if name.startswith("mcp__"):
         name = name.rstrip("_").rpartition("__")[2]
-    words = [word for word in _WORD_BREAK.split(canonicalize_tool_name(name)) if word]
+    return canonicalize_tool_name(name)
+
+
+def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
+    """True when ``sinks`` holds the tool, by its whole name or by its own name."""
+    return canonicalize_tool_name(tool_name) in sinks or _own_name(tool_name) in sinks
+
+
+def _named_as_sender(tool_name: str) -> bool:
+    """True when the tool's own name says that it sends.
+
+    The first verb decides. A name with no word but the thing sent counts too.
+    """
+    words = [word for word in _WORD_BREAK.split(_own_name(tool_name)) if word]
     for word in words:
         if word in _OTHER_VERBS:
             return False
@@ -73,7 +85,7 @@ def _no_host_tool(_tool_name: str, _args: Mapping[str, object]) -> bool:
 class SendingTools:
     """The calls the outgoing rule covers.
 
-    ``names`` are canonical and exact. With ``recognise``, a tool whose name says
+    ``names`` are canonical (see ``is_egress_sink``). With ``recognise``, a tool whose name says
     that it sends is covered too, as is a call ``host_sends`` answers yes for.
     """
 
@@ -82,7 +94,7 @@ class SendingTools:
     host_sends: HostSends = _no_host_tool
 
     def covers(self, tool_name: str, args: Mapping[str, object]) -> bool:
-        if canonicalize_tool_name(tool_name) in self.names:
+        if is_egress_sink(tool_name, self.names):
             return True
         return self.recognise and (
             name_was_shortened(tool_name)
