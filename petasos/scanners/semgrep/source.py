@@ -120,8 +120,9 @@ def _is_search_header(text: str) -> bool:
     )
 
 
-def _scan_string(text: str, start: int, strict: bool) -> tuple[str, int]:
-    return cast("tuple[str, int]", json.decoder.scanstring(text, start, strict))  # type: ignore[attr-defined]
+def _scan_string(text: str, start: int) -> tuple[str, int]:
+    # Not strict: a tool's structured argument comes with its line breaks already real.
+    return cast("tuple[str, int]", json.decoder.scanstring(text, start, False))  # type: ignore[attr-defined]
 
 
 class ProjectionError(ValueError):
@@ -393,7 +394,7 @@ async def _json_strings(
         if state in ("key", "key_end"):
             if char != '"':
                 raise ValueError("JSON key")
-            value, end = _scan_string(text, i + 1, True)
+            value, end = _scan_string(text, i + 1)
             if await preflight(value):
                 if len(leaves) >= 4096:
                     raise ProjectionError("projection_limit_code")
@@ -419,7 +420,7 @@ async def _json_strings(
             i += 1
             continue
         if char == '"':
-            value, end = _scan_string(text, i + 1, True)
+            value, end = _scan_string(text, i + 1)
             if len(leaves) < 4096:
                 leaves.append((i, end, len(frames) - 1))
             elif await preflight(value):
@@ -449,7 +450,7 @@ async def _json_strings(
 
 
 def _decode_string(region: Region, a: int, b: int, limit: int, budget: MapBudget) -> Region:
-    decoded = _scan_string(region.text, a + 1, True)[0]
+    decoded = _scan_string(region.text, a + 1)[0]
     clipped = len(decoded) > limit
     decoded = decoded[:limit]
     budget.charge(len(decoded))
@@ -661,13 +662,13 @@ async def select_sources(
                         selection.error = "semgrep.projection_limit_code"
                 for a, b, depth in leaves:
                     if depth > 8:
-                        raw = _scan_string(region.text, a + 1, True)[0]
+                        raw = _scan_string(region.text, a + 1)[0]
                         if await preflight(raw):
                             raise ProjectionError("projection_limit_code")
                         selection.unsupported = True
                         selection.reasons.add("projection_depth_limit")
                         continue
-                    full = _scan_string(region.text, a + 1, True)[0]
+                    full = _scan_string(region.text, a + 1)[0]
                     if not await preflight(full):
                         continue  # Proven non-candidate leaves need no source maps.
                     decoded = _decode_string(region, a, b, max_bytes, budget)
