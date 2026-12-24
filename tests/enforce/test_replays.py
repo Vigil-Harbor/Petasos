@@ -258,21 +258,22 @@ def test_slow_call_does_not_hold_up_an_unrelated_hook(
 def test_a_repeat_after_a_stop_is_refused_and_one_before_it_is_not_checked_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from petasos.enforce.calls import Checked
     from petasos.enforce.calls import decide as original
     from petasos.enforce.decisions import Decision
 
-    checked: list[str] = []
+    decided: list[str] = []
 
-    def decide(core: Core, call: ToolCall) -> Decision:
-        checked.append(call.tool)
-        return original(core, call)
+    def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
+        decided.append(call.tool)
+        return original(core, call, checked)
 
     monkeypatch.setattr("petasos.enforce.enforcer.decide", decide)
     enforcer, _source, _path = _enforcer(tmp_path, _Sink())
     try:
         assert isinstance(enforcer.tool_call(_call()), Allow)
         assert isinstance(enforcer.tool_call(_call()), Allow)
-        assert checked == ["terminal"]
+        assert decided == ["terminal"]
         engine = enforcer._core.engine
         assert engine is not None and engine.tracker is not None
         engine.tracker.update("task", ["petasos.syntactic.structural.binary-content"] * 100)

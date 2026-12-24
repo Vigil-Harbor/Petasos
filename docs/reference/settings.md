@@ -18,7 +18,7 @@ Defaults below belong to the tree before jobs, strictness and overrides are appl
 
 ### `fail_mode` — If a check breaks
 
-What happens when an optional check crashes or times out. The basic checks always run either way. When Petasos itself fails, the first choice lets the call go and records it; a stopped conversation stays stopped.
+What happens when an optional check crashes or times out. The basic checks always run either way. Whatever you choose, a call that sends data out is refused, and nobody is asked, when its check for keys did not finish. When Petasos itself fails, the first choice lets any other call go and records it; a stopped conversation stays stopped.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

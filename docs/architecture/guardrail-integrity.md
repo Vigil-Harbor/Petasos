@@ -786,8 +786,15 @@ A path is compared by where it leads and by the links it crosses:
 - A link that a protected path itself goes through (a `plugins` folder linked
   to another disk) is protected as a link: removing or replacing it asks.
   Passing through it to a file that is not protected does not, and neither
-  does copying another plugin into the folder it leads to. `ln -n`, and `-T`
+  does copying another plugin into the folder it leads to. A slash after the
+  source (`cp -r notes/ ~/.hermes/plugins/`) is read the same way for a plain
+  `cp` or `mv` on Linux and Windows. The `cp` of macOS puts the contents there
+  and still asks. `ln -n`, and `-T`
   on `ln`, `cp`, `mv` and `install`, replace the link and ask.
+- `rm` and `unlink` take away the link a path ends at, not what it leads to, so
+  for one plain name only where the link stands counts. With a slash after it, a
+  wildcard, a path beyond it or an option that is not a common one, the target
+  counts.
 - The folder such a link leads to counts like the folder it stands in: a
   command that names it, or a wildcard in it, asks when that covers a
   protected path (`rm -rf ~/.hermes/plugins/petas*`). A wildcard written before
@@ -797,9 +804,12 @@ A path is compared by where it leads and by the links it crosses:
   named for Python (`--python`, `--python-executable`, `-p` for `pip`, `uv` and
   the like) or as the program `xargs`, `watch`, `strace` and similar start. As
   the operand of any other program it asks (`./run.sh <env>/bin/python`).
-- `find` reads the folders it starts in when every command it runs is a plain
-  reader. Links are then compared only by where they lead, so
-  `find <linked package> -exec grep x {} +` is quiet.
+- `find` reads the folders it starts in when every option is a known one and
+  every command it runs is a plain reader such as `grep` or `head`, so
+  `find <package> -exec grep x {} +` is quiet. `sed` counts as one when its only
+  script picks lines to print (`sed -n 1,20p`).
+- These quiet forms are for a command read whole. In a loop, or beside a command
+  substitution, `eval` or `xargs`, the paths are judged as they were before.
 - A directory entered through a link keeps the way it was entered, for `cd`,
   `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
   the shell's reading and the system's are candidates.
@@ -829,8 +839,9 @@ A path is compared by where it leads and by the links it crosses:
   Bash path on Windows (`/c/work/v/../config.yaml`) is read with the `..` taken
   out first, and is not followed this way.
 - A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
-  it is made. A later write to the new name would change the file, and nothing
-  about that name shows it.
+  it is made. `--link-dest` is read from the destination, as `rsync` does, and
+  from the working directory. A later write to the new name would change the
+  file, and nothing about that name shows it.
 - A wildcard in a write also reaches through a link it matches on the disk
   (`rm vi*/config.yaml`), and a redirect or copy destination may be a wildcard.
   Each folder entry read is charged to the path budget.

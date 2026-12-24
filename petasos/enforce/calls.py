@@ -87,7 +87,8 @@ _COLD_REASON_NO_INIT = (
     " syntactic only, tools that act or send only, params only (first 1,000,000 characters)"
 )
 _FAILED_PREFIX = (
-    "scanner init failed; syntactic fallback only (tools that act or send, params up to 1,000,000 characters);"
+    "scanner init failed; syntactic fallback only (tools that act or send,"
+    " params up to 1,000,000 characters);"
     " tool results unscanned; no ML scanners: "
 )
 _COLD_BLOCK = "cold-window block: scanners not up, no finding; blocked by fail-mode policy"
@@ -110,12 +111,14 @@ class Checked:
     """What the check for keys, tokens and passwords made of one call.
 
     ``done`` is true once it read the whole call and found none. ``late`` says why it
-    ran out of time. ``off`` is the main switch.
+    ran out of time. ``off`` is the main switch. ``uploads`` is true for a command that
+    sends a file which a person is asked about, whatever its tool.
     """
 
     done: bool = False
     late: TimedOut | None = None
     off: bool = False
+    uploads: bool = False
 
 
 def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decision) -> Decision:
@@ -131,7 +134,7 @@ def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decisio
     engine = core.engine
     if engine is not None and not engine.config.tools.enabled:
         return decision
-    if not _sends(core, call):
+    if not checked.uploads and not _sends(core, call):
         return decision
     session_id = core.book.session_id(call.session, call.agent)
     logger.warning(
@@ -370,11 +373,17 @@ def _scan(core: Core, call: ToolCall, until: float, checked: Checked) -> Fallbac
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
         return FallbackScan("errored", None)
+    checked.uploads = scanned.uploads
     checked.done = scanned.outcome == "clean" and scanned.whole and not scanned.credentials
     if scanned.outcome == "late":
         checked.late = how_late(began)
         return replace(scanned, outcome=checked.late)
     return scanned
+
+
+def _uploads(kind: str | None, also: Sequence[tuple[str, str]]) -> bool:
+    """True when one of the things a call does is to send a file of the host's."""
+    return "upload" in (kind, *(other for other, _target in also))
 
 
 def _sends(core: Core, call: ToolCall) -> bool:
@@ -557,6 +566,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
             decision = _guardrail_or_fallback(
                 core,
                 call,
+                checked,
                 session_id,
                 scan.block
                 or _fallback(
@@ -591,6 +601,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
             decision = _guardrail_or_fallback(
                 core,
                 call,
+                checked,
                 session_id,
                 scan.block
                 or _fallback(
@@ -620,6 +631,9 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
     try:
         result = core.runtime.run(lambda: _evaluate(core, call, session_id, began), until, began)
         checked.done = result.params_checked and not any(map(is_credential, result.findings))
+        checked.uploads = _uploads(result.guardrail_kind, result.guardrail_also) or any(
+            f.rule_id == UPLOAD_RULE for f in result.findings
+        )
     except Exception as exc:
         found, outcome = None, "errored"
         broke = not isinstance(exc, TimeoutError)
@@ -652,7 +666,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
         # ``fallback`` refuses every tool that acts, whatever the failure policy.
         decision = (
             _guardrail_or_fallback(
-                core, call, session_id, fallback, found=found is not None, until=until
+                core, call, checked, session_id, fallback, found=found is not None, until=until
             )
             if broke
             else fallback or Allow()
@@ -868,6 +882,7 @@ def _note_recognised(
 def _guardrail_or_fallback(
     core: Core,
     call: ToolCall,
+    checked: Checked,
     session_id: str,
     fallback: Block | None,
     *,
@@ -905,6 +920,8 @@ def _guardrail_or_fallback(
     if fallback is not None:
         note_blocked(core, call, session_id, kind=kind, target=target)
         return fallback
+    also = tuple((other.kind, other.target) for other in others)
+    checked.uploads = checked.uploads or _uploads(kind, also)
     ruling = ruling_for(
         core,
         call,
@@ -912,7 +929,7 @@ def _guardrail_or_fallback(
         kind=kind,
         target=target,
         sent=sent,
-        also=tuple((other.kind, other.target) for other in others),
+        also=also,
     )
     if ruling.decision is not None:
         return ruling.decision

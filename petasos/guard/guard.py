@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.secrets import Secrets
-from petasos.guard.bounds import start_step
+from petasos.guard.bounds import OutOfTime, start_step
 from petasos.guard.fanout import SpawnBudget, _fanout_cap
 from petasos.guard.guardrail import CheckFailure, CheckFailures
 from petasos.guard.params import PARAM_SCAN_DIRECTION, ParamScan, _scan_params
@@ -74,10 +74,10 @@ class GuardResult:
     failed_scanners: tuple[str, ...] = ()
     # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
     suppressed: tuple[SuppressedMatch, ...] = ()
-    # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
-    guardrail_sent: bool = False
     # The built-in check read all of the parameters. Not serialised by ``to_dict``.
     params_checked: bool = False
+    # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
+    guardrail_sent: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -326,10 +326,13 @@ class ToolCallGuard:
         """
         scan = await self._scan_params(tool_params, session_id)
         try:
+            start_step()
             upload = upload_finding(tool, tool_params)
             if upload is None:
                 return scan
             kept = self._pipeline._apply_finding_rules((upload,), direction=PARAM_SCAN_DIRECTION)
+        except OutOfTime:
+            raise
         except Exception:
             _logger.exception("credential upload check failed, marking unsafe")
             return scan._replace(unsafe=True, degraded=True, incomplete=True)

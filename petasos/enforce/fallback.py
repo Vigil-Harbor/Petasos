@@ -7,7 +7,6 @@ when that scan came back clean.
 
 from __future__ import annotations
 
-import concurrent.futures
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -41,9 +40,9 @@ class FallbackScan:
     ``late`` is a scan that ``run`` gave up on.
     ``block`` is set only for ``blocked``. ``credentials`` are the rules that
     matched a credential in a call this scan did not block, and ``notices`` those that
-    matched hidden-instruction wording which the rule settings let pass.
-    ``whole`` says that all of the call was read, and not only the part up to the cap
-    on its length.
+    matched hidden-instruction wording which the rule settings let pass. ``whole`` says
+    that all of the call was read, and not only the part up to the cap on its length.
+    ``uploads`` says that a command in it sends a key or credential file.
     """
 
     outcome: str
@@ -51,6 +50,14 @@ class FallbackScan:
     credentials: tuple[str, ...] = ()
     notices: tuple[str, ...] = ()
     whole: bool = False
+    uploads: bool = False
+
+
+async def _read_upload(tool_name: str, args: Mapping[str, Any]) -> tuple[ScanFinding, ...]:
+    """The finding for a command that sends a credential file. Read before the text, so
+    a scan that breaks does not hide it."""
+    found = upload_finding(canonicalize_tool_name(tool_name), args)
+    return () if found is None else (found,)
 
 
 def let_pass(
@@ -97,6 +104,7 @@ def scan_fallback(
     dangerous = is_dangerous(tool_name)
     credentials: tuple[ScanFinding, ...] = ()
     notices: tuple[str, ...] = ()
+    sent: tuple[ScanFinding, ...] = ()
     try:
         sending = is_sending(tool_name)
         if not dangerous and not sending:
@@ -114,15 +122,17 @@ def scan_fallback(
             )
         if not rendered.text:
             return FallbackScan("clean", None, whole=True)
+        if dangerous:
+            sent = run(lambda: _read_upload(tool_name, args))
+            if sent and rules is not None:
+                sent = apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
         result = run(lambda: scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
         findings = result.findings
-        upload = upload_finding(canonicalize_tool_name(tool_name), args)
-        if upload is not None:
-            findings += (upload,)
         suppressed: tuple[SuppressedMatch, ...] = ()
         if rules is not None:
             suppressed = suppressed_matches((result,), rules, PARAM_SCAN_DIRECTION)
             findings = apply_rules(rules, findings, PARAM_SCAN_DIRECTION)
+        findings += sent
         credentials = tuple(f for f in findings if is_credential(f))
         # What a tool that only reads was given is a query, not the agent's own text.
         notices = let_pass(suppressed, findings) if dangerous else ()
@@ -154,7 +164,8 @@ def scan_fallback(
                 tool_name,
                 result.error,
             )
-            return FallbackScan("errored", None, tuple(f.rule_id for f in credentials), notices)
+            named = tuple(f.rule_id for f in credentials)
+            return FallbackScan("errored", None, named, notices, uploads=bool(sent))
     except TimeoutError:
         logger.warning("PETASOS_FALLBACK_SCAN_ERROR tool=%s error='out of time'", tool_name)
         return FallbackScan("late", None)
@@ -164,10 +175,10 @@ def scan_fallback(
             tool_name,
             str(exc),
         )
-        late = isinstance(exc, concurrent.futures.TimeoutError)
-        return FallbackScan("out_of_time" if late else "errored", None)
-    rules_found = tuple(f.rule_id for f in credentials)
-    return FallbackScan("clean", None, rules_found, notices, whole=not rendered.truncated)
+        return FallbackScan("errored", None, uploads=bool(sent))
+    named = tuple(f.rule_id for f in credentials)
+    whole = not rendered.truncated
+    return FallbackScan("clean", None, named, notices, whole=whole, uploads=bool(sent))
 
 
 def fallback_decision(

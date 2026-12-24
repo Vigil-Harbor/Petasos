@@ -19,6 +19,7 @@ from petasos.enforce.fallback import (
 from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION
+from tests.enforce.helpers import run_now
 
 
 class _Result:
@@ -32,7 +33,7 @@ class _Scanner:
         self.result = result
         self.direction: str | None = None
 
-    def scan(self, text: str, direction: str | None = None) -> _Result:
+    async def scan(self, text: str, direction: str | None = None) -> _Result:
         self.direction = direction
         return self.result
 
@@ -69,7 +70,7 @@ def _scan(
         is_dangerous=is_dangerous,
         session_id_for=lambda: "sess",
         scanner_for=lambda: scanner,
-        run=lambda work: work(),
+        run=run_now,
         logger=logging.getLogger("petasos.enforce.test.fallback"),
         emit=lambda **fields: events.append(fields),
     )
@@ -112,7 +113,7 @@ def test_scan_error_and_exception_are_errored_without_a_block() -> None:
             is_dangerous=explode,
             session_id_for=lambda: "sess",
             scanner_for=lambda: _Scanner(_Result()),
-            run=lambda work: work(),
+            run=run_now,
             logger=logging.getLogger("petasos.enforce.test.fallback"),
             emit=lambda **_fields: None,
         )
@@ -219,7 +220,7 @@ def test_a_truncated_parameter_is_logged_and_a_raising_scan_is_errored(
     assert any("PETASOS_PARAM_TRUNCATED" in record.getMessage() for record in caplog.records)
 
     class _Raising:
-        def scan(self, text: str, direction: str | None = None) -> _Result:
+        async def scan(self, text: str, direction: str | None = None) -> _Result:
             raise RuntimeError("scan failed")
 
     failed, _events = _scan("terminal", {"command": "echo"}, _Raising())  # type: ignore[arg-type]
