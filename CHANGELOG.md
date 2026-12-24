@@ -896,9 +896,13 @@ Found by an outside review of the redesign before release.
   share one Petasos package, so upgrade each of them before you start Hermes
   again.
 - `petasos config migrate --write` stores nothing when the new settings refuse
-  an old value, and names the value and the file to correct. It keeps what you
-  have changed since the upgrade. Hermes saves one setting at a time, so a save
-  can still stop half way. The command then says what was stored.
+  an old value, and names the value and the file to correct. It also stores
+  nothing when the old section holds a setting this version does not know, or a
+  `session_secret` or `hash_key` that is saved nowhere else. For a secret it
+  says where to save it, and never shows it. `--proceed` stores everything
+  else. The command keeps what you have changed since the upgrade. Hermes saves
+  one setting at a time, so a save can still stop half way. The command then
+  says what was stored.
 - `petasos config set` with a setting's name from 0.5 gives the new name and
   the command to run.
 - A command given a Hermes home with `--home` does not read or write a profile
