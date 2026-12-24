@@ -8,15 +8,17 @@ failed; this module owns the deletion. It deletes only a direct child of
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
 KEEP_ENV = "PETASOS_HERMES_KEEP_HOMES"
 # Homes from earlier runs (failures, interruptions, demo_home.py) a new run leaves in place.
@@ -151,8 +153,44 @@ def _in_use(sandbox: Path, home: Path) -> bool:
     return any(os.fsencode(home) in process for process in processes(sandbox))
 
 
+def unreleased() -> list[Path]:
+    """The homes this run made and has not removed."""
+    return [home for _made_by, _sandbox, home in [*_busy, *_created]]
+
+
+def stop_gateways(sandbox: Path, homes: Iterable[Path], *, wait: float = 10) -> list[int]:
+    """Stop, by process id, each gateway serving one of ``homes``. Returns the ids found.
+
+    No test may start one. From Hermes 1.0 a dashboard does unless told not to, in
+    a session of its own, so stopping the dashboard leaves it running.
+    """
+    names = [os.fsencode(home) for home in homes]
+
+    def running() -> list[int]:
+        return [
+            pid
+            for pid, text in scan(sandbox)
+            if b" gateway run" in text.replace(b"\0", b" ") and any(name in text for name in names)
+        ]
+
+    found = running()
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        for pid in running():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sent)
+        deadline = time.monotonic() + wait
+        while running() and time.monotonic() < deadline:
+            time.sleep(0.2)
+    return found
+
+
 def processes(sandbox: Path) -> Iterator[bytes]:
-    """The arguments and environment of each process whose program is in ``sandbox``.
+    """The arguments and environment of each process whose program is in ``sandbox``."""
+    return (text for _pid, text in scan(sandbox))
+
+
+def scan(sandbox: Path) -> Iterator[tuple[int, bytes]]:
+    """The id, and the arguments and environment, of each process of ``sandbox``.
 
     Of any other process, a live Hermes included, only enough of the program's
     path is read to tell that it is somewhere else.
@@ -164,13 +202,14 @@ def processes(sandbox: Path) -> Iterator[bytes]:
             pid, _, program = line.strip().partition(b" ")
             if program.strip().startswith(inside):
                 shown = ["ps", "eww", "-o", "command=", "-p", pid.decode()]
-                yield subprocess.run(shown, capture_output=True, check=False).stdout
+                yield int(pid), subprocess.run(shown, capture_output=True, check=False).stdout
         return
     for entry in _PROC.glob("[0-9]*"):
         try:
             with (entry / "cmdline").open("rb", buffering=0) as command:
                 if command.read(len(inside)) != inside:
                     continue
-            yield (entry / "cmdline").read_bytes() + (entry / "environ").read_bytes()
+            text = (entry / "cmdline").read_bytes() + (entry / "environ").read_bytes()
+            yield int(entry.name), text
         except OSError:  # it ended, or it is another user's
             continue

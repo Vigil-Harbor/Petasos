@@ -199,6 +199,39 @@ def test_the_scan_reports_only_processes_of_the_sandbox(
     assert seen[0].endswith(b"\0PROCESS=1")
 
 
+def test_only_a_gateway_on_the_named_home_is_stopped(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = os.fsencode(sandbox / "homes" / "dashboard-1")
+    listed = {
+        "gateway": b"hermes\0gateway\0run\0--quiet\0HERMES_HOME=" + home,
+        "elsewhere": b"hermes\0gateway\0run\0HERMES_HOME=" + home[:-1] + b"2",
+        "dashboard": b"hermes\0dashboard\0HERMES_HOME=" + home,
+    }
+    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+    started = {name: subprocess.Popen(sleeper) for name in listed}
+    monkeypatch.setattr(
+        homes,
+        "scan",
+        lambda _sandbox: [
+            (process.pid, listed[name])
+            for name, process in started.items()
+            if process.poll() is None
+        ],
+    )
+    try:
+        found = homes.stop_gateways(sandbox, [Path(os.fsdecode(home))])
+        assert found == [started["gateway"].pid]
+        assert [name for name, process in started.items() if process.poll() is None] == [
+            "elsewhere",
+            "dashboard",
+        ]
+    finally:
+        for process in started.values():
+            process.kill()
+            process.wait()
+
+
 def test_homes_behind_a_link_are_refused(sandbox: Path) -> None:
     (sandbox / "homes").rmdir()
     (sandbox / "elsewhere").mkdir()
