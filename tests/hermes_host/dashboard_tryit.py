@@ -200,7 +200,7 @@ def first_look(request: dict[str, Any]) -> dict[str, Any]:
         page.locator("#petasos-try-example").click()
         page.get_by_role("option", name="File carrying a hidden instruction").click()
         page.get_by_role("button", name=_named("Check"), exact=True).click()
-        result.get_by_text("Allowed", exact=True).wait_for(timeout=30000)
+        result.get_by_text("Noticed, not stopped", exact=True).wait_for(timeout=30000)
         report["file"] = result.inner_text()
         if out is not None:
             _settle(page)
