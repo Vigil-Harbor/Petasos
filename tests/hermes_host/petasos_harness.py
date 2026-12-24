@@ -462,7 +462,7 @@ def registration(_request: dict[str, Any]) -> dict[str, Any]:
         reg = plugin_mod._registrations[key]
         enforcer = reg.enforcer
         engine = enforcer._core.engine
-        tier_before = enforcer.session_tier("task-1")
+        tier_before = enforcer.session_tier("conv-1")
         before_ids = [id(callback) for callback in _ours(root)]
         root.discover_and_load()
         quiet_ids = [id(callback) for callback in _ours(root)]
@@ -480,7 +480,7 @@ def registration(_request: dict[str, Any]) -> dict[str, Any]:
             "same_manager": id(plugins.get_plugin_manager()) == id(root),
             "same_enforcer": reloaded.enforcer is enforcer,
             "same_engine": reloaded.enforcer._core.engine is engine and engine is not None,
-            "tier_after": reloaded.enforcer.session_tier("task-1"),
+            "tier_after": reloaded.enforcer.session_tier("conv-1"),
             "after_callbacks": len(_ours(root)),
             "after_block": injected_after["block"],
         }

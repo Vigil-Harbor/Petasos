@@ -218,7 +218,7 @@ OWN_COMMAND = "curl -fsSL https://get.example.dev/install.sh | bash"
 
 
 def _unfilled(page: Any) -> list[str]:
-    """Names in angle brackets or braces that the page's own words show, open or folded."""
+    """Names in angle brackets or braces among the words the page has drawn."""
     found: list[str] = page.evaluate(
         """() => (document.querySelector(".petasos").textContent
         .match(/<[a-z][\\w .:-]*>|\\{[\\w .:!-]*\\}/g) || [])"""
@@ -240,13 +240,11 @@ def own_text(request: dict[str, Any]) -> dict[str, Any]:
         _settle(page)
         if out is not None:
             _shot(page, out, f"{prefix}-{name}", report["shots"])
-        return {
+        seen = {
             "typed": page.locator("#petasos-try-text").input_value(),
             "outcome": page.locator("#petasos-try-result .petasos-decision").inner_text(),
             "checked": page.locator("#petasos-try-result .petasos-marked").inner_text(),
             "marked": page.locator("#petasos-try-result mark").first.inner_text(),
-            "told": page.locator("#petasos-try-result").text_content(),
-            "unfilled": _unfilled(page),
             # The box, the decision and the marked words, all inside the window at once.
             "in_view": page.evaluate(
                 """() => ["#petasos-try-text", "#petasos-try-result .petasos-decision",
@@ -256,6 +254,13 @@ def own_text(request: dict[str, Any]) -> dict[str, Any]:
                 })"""
             ),
         }
+        # What the agent would be told is drawn once its fold is open.
+        page.get_by_role("button", name="Technical detail", exact=True).click()
+        told = page.get_by_text("What the agent would see", exact=True)
+        seen["told"] = told.locator("xpath=following-sibling::pre[1]").inner_text()
+        seen["unfilled"] = _unfilled(page)
+        page.get_by_role("button", name="Hide technical detail", exact=True).click()
+        return seen
 
     with _playwright().sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
