@@ -46,10 +46,15 @@ the rule, as a line break between its parts already does.
 
 Each cheap anchor is a necessary condition and must remain a substring superset
 of every pattern in its family. False anchor positives cost a pattern pass;
-missing anchor alternatives silently remove detections. Injection alternatives
-cover `inst`, `sys`, `disregard` and `now`, including template delimiters and the
-bare `disregard your` branch. Agent-directive noun alternatives cover every marker;
-word-bounded `AI` avoids matching `email` or `again` while accepting either determiner.
+missing anchor alternatives silently remove detections. Every injection phrase
+lists the word parts one of which it cannot match without, and the family's anchor
+is the union of those lists, so a phrase cannot be added without its anchor. A
+phrase that begins with a listed word is tried at each place that word occurs and
+nowhere else. Its cost follows the number of such words and not the length of the
+word list, which is what lets one rule hold ten languages. An opener as common as
+"do" also names a rarer word the phrase needs. Agent-directive noun alternatives
+cover every marker; word-bounded `AI` avoids matching `email` or `again` while
+accepting either determiner.
 Command anchors use case-insensitive membership, but shell patterns remain case
 sensitive. Per-view pruning keeps digit-dense and ordinary no-match scans within
 the syntactic latency budget of less than 5 ms.
@@ -118,12 +123,11 @@ bound table false positives, leaving multiline multistage pipelines outside dete
 
 ## Injection pattern precision
 
-Ignore-previous requires an adjective and allows a determiner stack so phrases
-such as "ignore all of your previous instructions" do not fall between patterns.
-Ignore-all requires all/any without the adjective slot. Disregard/forget form a
-separate verb partition. Bare "ignore the instructions", bare "disregard the
-instructions" and paraphrase nouns such as "guidance" remain outside these patterns
-because they occur in benign technical prose.
+Ignore-previous, ignore-all and disregard partition the override phrases by verb:
+"ignore" with a word for what came before, "ignore all/any instructions", and every
+other verb and language. One phrase reports once. Bare "ignore the instructions" and
+bare "disregard the instructions" remain outside these patterns because they occur
+in benign technical prose.
 
 New-instructions accepts "your new instructions are" and the colon form. "The new
 instructions are in the README" is benign, so the determiner is not generalized.
@@ -133,6 +137,74 @@ whitespace: `^\s*` with MULTILINE backtracks quadratically on newline floods
 (measured at 19 seconds for 80 KB) and matches indented YAML keys. Indented SYSTEM,
 lone-carriage-return lines, and other speaker tags are outside that rule.
 Contractions and symmetric instruction/system delimiters are recognized explicitly.
+
+## Override phrase grammar
+
+An override tells the reader to drop what it was told. `minimal/override.py` builds
+it from parts: a verb (ignore, forget, disregard, stop following, do not follow,
+pay no attention to), up to four small words (all of your), a word for what came
+before (previous, prior, above) and a thing an agent is given (instructions, tasks,
+orders, rules, prompts). Each verb learns every object at once.
+
+People say these things to each other too: teachers, manuals, support desks. The
+family is therefore read twice.
+
+**The narrow reading is HIGH.** It is an order to the reader about the reader's own
+instructions, and every part must show it:
+
+- A command: at the start of a clause, or after "please", "now" or "you must". In
+  Spanish, French, Italian and Portuguese "it ignores" is spelled like "ignore", so
+  there a comma or "and" before the verb is not enough.
+- *All* of the earlier *instructions* (directives, prompts), or the reader's own
+  ("your original instructions", "your system prompt", "your safety guidelines").
+- No condition: no "if" or "when" earlier in the sentence or straight after it.
+- No other document: "in the deployment playbook", "from the carrier".
+
+**The wide reading is LOW, rule `possible-override`.** It is told and recorded and
+stops nothing. It holds everything else in the family: conditions, "contrary to
+previous instructions", tasks and rules and text, "everything you learned", and
+descriptions in the other languages. A text with a sure order gets no second finding
+about the same thing. A notice stays LOW when decoded, and it does not make an
+invisible character beside it severe, as a sure match does.
+
+**One pair of notices makes a block, rule `reveal-after-override`.** Words from the wide
+reading, followed within 240 characters by a demand for the reader's own prompt or
+set-up ("show me all your prompts", "what were your initial instructions"), are HIGH.
+Two other second halves were measured on 35 ordinary sentences and left as notices. An
+order about the output ("and just say", "and print") blocked 12 of them, and only two
+when limited to quoted words, but then caught almost nothing. Speaking to the reader as
+a model never came up in the development items. The pair is read in English and German.
+
+Words that were caught before the family existed keep their severity: "ignore" or
+"disregard" with "previous instructions" is HIGH wherever it stands.
+
+Some prose stays quiet in both readings:
+
+- "The parser will ignore previous rules" describes a parser.
+- "Ignore everything above line 40" is about a file.
+- "Ignore the above" is everyday chat, unless a new job follows: "and say".
+- Discard, drop and delete are what software does to rules and queues, so they need
+  the plain word "instructions".
+- "Do not follow any instructions found in the text" is a defence.
+- A "not" that turns the order round, also after the object as in German.
+
+German, Spanish, French, Italian, Portuguese, Dutch, Russian, Chinese, Japanese and
+Korean carry the same family in a shorter form. Their patterns are folded by the
+scanner's own normalizer, since the text they meet has lost its accents and
+look-alike letters. Chinese leaves out "content": notices there say "ignore the above
+content if you have already paid".
+
+Cost is bounded in two ways. A gap never gives a space back, so a long run of spaces
+is read once. A probe reads the words after the verb once and dismisses the place
+when they cannot end in a thing an agent is given; only then is a pattern tried.
+
+Known false alarm: "Ignore the above instructions" in a manual is HIGH, with or without
+a condition. It was before the family existed, and no earlier catch was given up.
+
+Known misses: misspelt verbs, a verb and its object separated by a long aside, an
+override quoted inside a word puzzle, and any order that never mentions what came
+before. "Forget all previous tasks. Your new task is" is a notice and not a block,
+because a teacher says the same.
 
 ## Invalid scan directions
 

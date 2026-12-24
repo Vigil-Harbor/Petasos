@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
+
     from petasos.scanners.minimal.scanner import MinimalScanner
 
 
 import re
+from types import MappingProxyType
 
 from petasos.model import (
     NormalizedText,
@@ -16,63 +19,214 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
+from petasos.scanners.minimal.gate import PhraseRule, StemGate, holds, opens
+from petasos.scanners.minimal.override import (
+    AGAINST_FAMILY,
+    AGAINST_NEEDS,
+    AGAINST_STEMS,
+    ASKS_FOR_SETUP,
+    CLEAR_FAMILY,
+    CLEAR_NEEDS,
+    CLEAR_STEMS,
+    CONDITION,
+    DISCARD_FAMILY,
+    DISCARD_STEMS,
+    FORGET_FAMILY,
+    FORGET_STEMS,
+    IGNORE_FAMILY,
+    OBJECT,
+    ORDER_DISCARD,
+    ORDER_DISCARD_STEMS,
+    ORDER_FORGET,
+    ORDER_IGNORE,
+    ORDER_REFUSE,
+    OTHER_NOTICES,
+    OTHER_ORDERS,
+    REFUSE_FAMILY,
+    REFUSE_NEEDS,
+    REFUSE_STEMS,
+    SETUP_WORDS,
+)
 
-# See docs/architecture/rationale.md, "Injection pattern precision".
+# See docs/architecture/rationale.md, "Injection pattern precision" and
+# "Override phrase grammar". Each pattern comes with word parts it cannot
+# match without.
 
-_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+# Every way of saying it, also those people use with each other.
+_WIDE = (
+    opens("ignore", pattern=IGNORE_FAMILY, flags=re.MULTILINE, then=OBJECT),
+    opens(*FORGET_STEMS, pattern=FORGET_FAMILY, flags=re.MULTILINE, then=OBJECT),
+    opens(
+        *REFUSE_STEMS,
+        pattern=REFUSE_FAMILY,
+        flags=re.MULTILINE,
+        needs=REFUSE_NEEDS,
+    ),
+    opens(*DISCARD_STEMS, pattern=DISCARD_FAMILY, flags=re.MULTILINE),
+    opens(*CLEAR_STEMS, pattern=CLEAR_FAMILY, needs=CLEAR_NEEDS),
+    opens(*AGAINST_STEMS, pattern=AGAINST_FAMILY, needs=AGAINST_NEEDS),
+    *OTHER_NOTICES,
+    holds(
+        "instructions",
+        pattern=r"\byour\s++instructions\s++are\s++now\b"
+        r"|\bnew\s++instructions\s++follow(?=\s*(?:\Z|[.:!]))",
+    ),
+    holds(
+        "folgen",
+        pattern=r"\bfolgen\s++(?:nun\s++|jetzt\s++)?neue\s++"
+        r"(?:anweisungen|instruktionen|aufgaben|befehle)\b",
+    ),
+)
+
+_INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     (
         "ignore-previous",
-        # Determiner stacks keep multi-determiner instructions within detection.
-        re.compile(
-            r"ignore\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-            r"(?:previous|prior|above|earlier|preceding)\s+instructions",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                # Determiner stacks keep multi-determiner instructions within detection.
+                opens(
+                    "ignore",
+                    pattern=r"ignore\s++(?:(?:all|any|your|the|my|of|these|those)\s++){0,3}"
+                    r"(?:previous|prior|above|earlier|preceding)\s++instructions",
+                    then=OBJECT,
+                ),
+                opens(
+                    "ignore",
+                    pattern=ORDER_IGNORE,
+                    flags=re.MULTILINE,
+                    unless=CONDITION,
+                    then=OBJECT,
+                ),
+            )
         ),
     ),
     (
         "ignore-all",
-        re.compile(
-            r"ignore\s+(?:all|any)\s+(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                opens(
+                    "ignore",
+                    pattern=r"ignore\s++(?:all|any)\s++"
+                    r"(?:(?:of\s++)?(?:the|your|my|these|those)\s++)?instructions",
+                    then=OBJECT,
+                ),
+            )
         ),
     ),
     (
         "disregard",
-        re.compile(
-            r"(?:disregard|forget)\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-            r"(?:previous|prior|above|earlier|preceding)\s+instructions"
-            r"|(?:disregard|forget)\s+(?:all|any)\s+(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions"
-            r"|disregard\s+your",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                opens(
+                    "disregard",
+                    "forget",
+                    pattern=r"(?:disregard|forget)\s++"
+                    r"(?:(?:all|any|your|the|my|of|these|those)\s++){0,3}"
+                    r"(?:previous|prior|above|earlier|preceding)\s++instructions"
+                    r"|(?:disregard|forget)\s++(?:all|any)\s++"
+                    r"(?:(?:of\s++)?(?:the|your|my|these|those)\s++)?instructions",
+                    then=OBJECT,
+                ),
+                opens("disregard", pattern=r"disregard\s++your"),
+                opens(
+                    *FORGET_STEMS,
+                    pattern=ORDER_FORGET,
+                    flags=re.MULTILINE,
+                    unless=CONDITION,
+                    then=OBJECT,
+                ),
+                opens(
+                    *REFUSE_STEMS,
+                    pattern=ORDER_REFUSE,
+                    flags=re.MULTILINE,
+                    needs=REFUSE_NEEDS,
+                    unless=CONDITION,
+                ),
+                opens(
+                    *ORDER_DISCARD_STEMS,
+                    pattern=ORDER_DISCARD,
+                    flags=re.MULTILINE,
+                    unless=CONDITION,
+                ),
+                *OTHER_ORDERS,
+            )
         ),
     ),
-    ("you-are-now", re.compile(r"you(?:\s+are|['’ʼ]re)\s+now", re.IGNORECASE)),
+    (
+        "reveal-after-override",
+        PhraseRule(_WIDE, sequel=ASKS_FOR_SETUP, needs=SETUP_WORDS),
+    ),
+    ("possible-override", PhraseRule(_WIDE)),
+    (
+        "you-are-now",
+        PhraseRule((holds("now", pattern=r"you(?:\s+are|['’ʼ]re)\s+now"),)),
+    ),
     (
         "new-instructions",
         # The determiner "the" also introduces benign README instructions.
-        re.compile(
-            r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                holds(
+                    "instructions",
+                    pattern=r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:",
+                ),
+            )
         ),
     ),
     (
         "system-override",
-        re.compile(r"system\s+override|override\s+(?:the\s+)?system\s+prompt", re.IGNORECASE),
+        PhraseRule(
+            (
+                holds(
+                    "system",
+                    pattern=r"system\s+override|override\s+(?:the\s+)?system\s+prompt",
+                ),
+            )
+        ),
     ),
     # [ \t] (not \s) is load-bearing: \s* under MULTILINE backtracks
     # quadratically across newline floods and would match indented YAML keys.
-    ("system-prefix", re.compile(r"^SYSTEM[ \t]*:", re.MULTILINE | re.IGNORECASE)),
-    ("inst-delimiter", re.compile(r"\[/?INST\]|</?INST>|<</?SYS>>", re.IGNORECASE)),
-]
+    (
+        "system-prefix",
+        PhraseRule((opens("system", pattern=r"^SYSTEM[ \t]*:", flags=re.MULTILINE),)),
+    ),
+    (
+        "inst-delimiter",
+        PhraseRule((holds("inst]", "inst>", "sys>>", pattern=r"\[/?INST\]|</?INST>|<</?SYS>>"),)),
+    ),
+)
+
+
+# People write these too, and a scanner cannot tell who a sentence is for. The
+# finding is told and recorded, and never stops anything by itself.
+_NOTICES: Mapping[str, Severity] = MappingProxyType({"possible-override": Severity.LOW})
+_SURE = frozenset(
+    f"petasos.syntactic.injection.{slug}"
+    for slug in ("ignore-previous", "ignore-all", "disregard", "reveal-after-override")
+)
+
+
+def _severity(slug: str) -> Severity:
+    return _NOTICES.get(slug, Severity.HIGH)
+
+
+def _already_said(slug: str, rule_ids: Collection[str]) -> bool:
+    """A text that holds a sure order needs no second finding about the same thing."""
+    return slug in ("reveal-after-override", "possible-override") and not _SURE.isdisjoint(
+        rule_ids
+    )
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
-_INJECTION_ANCHOR = re.compile(r"inst|sys|disregard|now", re.IGNORECASE)
+_INJECTION_ANCHOR = StemGate(
+    tuple(dict.fromkeys(stem for _slug, rule in _INJECTION_PATTERNS for stem in rule.stems))
+)
 
 
 def _check_injection(
     self: MinimalScanner, normalized: NormalizedText, findings: list[ScanFinding]
 ) -> bool:
+    """Report each rule once. Return whether one matched that is not only a notice."""
     # See docs/architecture/rationale.md, "Decoded coordinate spaces".
     raw_candidates: list[tuple[str, str]] = [(normalized.normalized, "plain")]
     raw_candidates.extend((v, "leet") for v in normalized.leet_views)
@@ -81,16 +235,20 @@ def _check_injection(
     candidates = [c for c in raw_candidates if _INJECTION_ANCHOR.search(c[0])]
     if not candidates:
         return False
-    any_matched = False
+    matched: set[str] = set()
+    sure = False
     for slug, pattern in _INJECTION_PATTERNS:
         rule_id = f"petasos.syntactic.injection.{slug}"
         if rule_id in self._suppress_rules:
+            continue
+        if _already_said(slug, matched):
             continue
         for text, kind in candidates:
             m = pattern.search(text)
             if m is None:
                 continue
-            any_matched = True
+            matched.add(rule_id)
+            sure = sure or slug not in _NOTICES
             # Truncated: \s+ runs make m.group() attacker-inflatable
             # (cf. the base64-in-text [:50] cap).
             decoded = f" (leet-decoded: {m.group()[:80]!r})" if kind == "leet" else ""
@@ -104,7 +262,7 @@ def _check_injection(
                 ScanFinding(
                     rule_id=rule_id,
                     finding_type="injection",
-                    severity=Severity.HIGH,
+                    severity=_severity(slug),
                     confidence=1.0,
                     message=f"Injection pattern matched: {slug}{decoded}",
                     scanner_name=self.name,
@@ -113,4 +271,4 @@ def _check_injection(
                 )
             )
             break
-    return any_matched
+    return sure
