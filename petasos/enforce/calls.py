@@ -39,6 +39,7 @@ from petasos.enforce.guardrail import (
 )
 from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guardrail import CheckFailure, unavailable_message
+from petasos.guard.params import render_param_text
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.ingest import _acquire_inspect_lock
@@ -95,8 +96,10 @@ def _marker(
     tool: str,
     event_type: str,
     reason: str,
+    cause: str = "",
 ) -> None:
-    if not core.book.claim_cold(latch, event_type):
+    claim = event_type + cause
+    if not core.book.claim_cold(latch, claim):
         return
     wrote = core.emit(
         session_id=session_id,
@@ -107,7 +110,7 @@ def _marker(
     )
     if wrote:
         return
-    core.book.release_cold(latch, event_type)
+    core.book.release_cold(latch, claim)
     if core.book.cold_fail.due():
         logger.warning(
             "PETASOS_COLD_START_UNRECORDED type=%s session=%s: enforcement spool write failed; %s",
@@ -124,26 +127,42 @@ def _read_only(tool_name: str) -> bool:
         return False
 
 
-def _unchecked_reason(why: str) -> str:
-    return f"read-only tool; arguments not scanned: {why}"
+def _basic_checked(call: ToolCall) -> bool:
+    """True when the syntactic gate has something to scan in this call."""
+    if _read_only(call.tool):
+        return False
+    try:
+        return bool(render_param_text(call.args).text)
+    except Exception:
+        return True  # The gate tries, fails and says so.
+
+
+def _partly_checked_reason(why: str) -> str:
+    return f"read-only tool; arguments not fully scanned: {why}"
 
 
 def _noting_unchecked(
     core: Core, call: ToolCall, decision: Decision, *, session_id: str, why: str
 ) -> Decision:
-    """Return ``decision``, recording once a session that a read ran with no check.
+    """Return ``decision``, recording once a session that a call ran with no check.
 
-    The syntactic gate skips read-only tools and no fail mode blocks one, so
-    such a call has not had the basic checks the other markers speak of.
+    The syntactic gate skips read-only tools, and has nothing to scan in a call
+    with no argument text. Such a call has not had the basic checks the other
+    markers speak of.
     """
-    if isinstance(decision, Allow) and _read_only(call.tool):
+    if isinstance(decision, Allow) and not _basic_checked(call):
+        kind = (
+            "read-only tool; arguments not scanned"
+            if _read_only(call.tool)
+            else "no arguments to scan"
+        )
         _marker(
             core,
             latch=_latch_key(call, session_id),
             session_id=session_id,
             tool=call.tool,
             event_type="passed_unchecked",
-            reason=_unchecked_reason(why),
+            reason=f"{kind}: {why}",
         )
     return decision
 
@@ -314,7 +333,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
         if core.phase is Phase.FAILED or core.init_error is not None:
             logger.debug("Petasos init failed — running syntactic fallback")
             detail = (core.init_error or "")[:_MAX_INIT_ERROR]
-            if not _read_only(call.tool):
+            if _basic_checked(call):
                 _marker(
                     core,
                     latch=latch,
@@ -341,7 +360,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
             )
-        if core.phase is not Phase.READY and not _read_only(call.tool):
+        if core.phase is not Phase.READY and _basic_checked(call):
             reason = _COLD_REASON if core._started else _COLD_REASON_NO_INIT
             _marker(
                 core,
@@ -406,7 +425,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 tool=call.tool,
                 event_type="passed_unchecked",
                 param_scan_degraded=True,
-                reason=_unchecked_reason(reason),
+                reason=_partly_checked_reason(reason),
             )
         return decision
 
@@ -514,6 +533,17 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
     if not _dangerous(call.tool):
+        if getattr(result, "param_scan_degraded", False) is True:
+            # A scanner that stays down fails every read, so once a session is enough.
+            _marker(
+                core,
+                latch=_latch_key(call, session_id),
+                session_id=session_id,
+                tool=call.tool,
+                event_type="passed_unchecked",
+                reason=_partly_checked_reason("a scanner failed"),
+                cause=":scanner",
+            )
         return Allow()
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
