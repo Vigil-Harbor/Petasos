@@ -66,20 +66,30 @@ def _ready(port: int) -> bool:
         return False
 
 
+def command(port: int, token: str) -> str:
+    """The shell command for one dashboard and nothing beside it.
+
+    From Hermes 1.0 a dashboard starts a gateway that outlives it unless
+    ``dashboard.sessions`` is ``legacy``, and installs Hermes's default plugins,
+    which rebuilds the environment without the wheel under test.
+    """
+    return (
+        f"export HERMES_DASHBOARD_SESSION_TOKEN={token} HERMES_DISABLE_LAZY_INSTALLS=1; "
+        "hermes config set dashboard.sessions legacy && "
+        "exec hermes dashboard --isolated --host 127.0.0.1 "
+        f"--port {port} --no-open --skip-build"
+    )
+
+
 def start(sandbox: Path, home: Path, *, timeout: float = 60) -> Dashboard:
     """Start the dashboard for ``home`` and wait until it answers."""
     os.environ["PETASOS_HERMES_SANDBOX"] = str(sandbox)
     port = free_port()
     log = sandbox / "tmp" / f"dashboard-{home.name}-{port}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    command = (
-        f"export HERMES_DASHBOARD_SESSION_TOKEN={TOKEN}; "
-        "exec hermes dashboard --isolated --host 127.0.0.1 "
-        f"--port {port} --no-open --skip-build"
-    )
     with log.open("w", encoding="utf-8") as handle:
         process = subprocess.Popen(
-            [str(sandbox / "bin" / "with-sandbox"), "bash", "-c", command],
+            [str(sandbox / "bin" / "with-sandbox"), "bash", "-c", command(port, TOKEN)],
             stdout=handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -88,12 +98,16 @@ def start(sandbox: Path, home: Path, *, timeout: float = 60) -> Dashboard:
     remember_pid(sandbox, process.pid)
     _STARTED[process.pid] = process
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        if process.poll() is not None:
-            break
-        if _ready(port):
-            return Dashboard(sandbox, home, port, process.pid, log)
-        time.sleep(0.25)
+    try:
+        while time.time() < deadline:
+            if process.poll() is not None:
+                break
+            if _ready(port):
+                return Dashboard(sandbox, home, port, process.pid, log)
+            time.sleep(0.25)
+    except BaseException:  # Ctrl-C does not reach the process: it has its own session
+        stop(process.pid)
+        raise
     stop(process.pid)
     tail = log.read_text(encoding="utf-8")[-3000:]
     raise RuntimeError(f"dashboard did not become ready\n{tail}")

@@ -6,6 +6,7 @@ import re
 from typing import TYPE_CHECKING
 
 from petasos.guard.mutations import _NAME_END
+from petasos.guard.options import _received
 
 if TYPE_CHECKING:
     from petasos.guard.surface import CommandRule
@@ -25,11 +26,13 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
         word == rule.requires_flag or word.startswith(rule.requires_flag + "=") for word in argv
     ):
         return False
-    if rule.unless_flags and any(flag in argv for flag in rule.unless_flags):
-        return False
     rest = argv[start:]
+    if rule.unless_flags:
+        flags = frozenset(rule.unless_flags)
+        if not flags.isdisjoint(_received(rest, flags)):
+            return False
     positionals = [word for word in rest if not word.startswith("-")]
-    if rule.no_positionals and _targets(positionals):
+    if rule.no_positionals and _names_target(rest):
         return False
     if rule.tail is not None:
         # Hermes splits a key at each ``.``: ``approvals_backup`` is another key.
@@ -45,7 +48,7 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
         return True
     if any(_names_plugin(word, rule.name, distribution=rule.kind == "package") for word in rest):
         return True
-    return rule.bare and not _targets(positionals)
+    return rule.bare and not _names_target(rest)
 
 
 def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
@@ -76,18 +79,13 @@ def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
     return min(starts)
 
 
-def _targets(positionals: list[str]) -> list[str]:
-    """The positionals before the first word that starts with ``#``.
+def _names_target(rest: tuple[str, ...]) -> bool:
+    """True when a word the program certainly receives names a target.
 
-    The parser does not model comments and keeps every word, so such a word
-    may begin a comment that holds the rest. Neither it nor what follows is
-    taken as naming a target. This only decides whether a command with no
-    target matches; a word anywhere that names the plugin still matches.
+    This only decides whether a command with no target matches; a word
+    anywhere that names the plugin still matches.
     """
-    for index, word in enumerate(positionals):
-        if word.startswith("#"):
-            return positionals[:index]
-    return positionals
+    return any(not word.startswith("-") for word in _received(rest))
 
 
 _ARTIFACT_ENDINGS = (".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip")

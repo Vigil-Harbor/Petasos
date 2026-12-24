@@ -7,7 +7,15 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from tests.hermes_host.capture_browser import HEIGHT, WIDTH, _named, _open, _playwright, _settle
+from tests.hermes_host.capture_browser import (
+    HEIGHT,
+    WIDTH,
+    _enter,
+    _named,
+    _open,
+    _playwright,
+    _settle,
+)
 from tests.hermes_host.dashboard_server import TOKEN
 
 
@@ -1018,8 +1026,9 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 copy.click()
                 _settle(page, 50)
             report["polluted"] = page.evaluate("() => ({}).trialMarker === 'changed'")
+            # By Hermes 1.0.7 this also signs the browser tab out.
             page.evaluate("() => window.sessionStorage.clear()")
-            page.reload(wait_until="domcontentloaded")
+            _enter(page, base)
             _open(page, base, "overview")
             _open(page, base, "tryit", "?settings=" + quote(json.dumps({"role": "coding"})))
             editor = page.locator("#petasos-try-overrides")
