@@ -10,17 +10,23 @@ import pytest
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
 from petasos.enforce import Block, Enforcer, HostInfo, SettingsSnapshot, ToolCall
-from petasos.enforce.decisions import is_egress_sink, sending_tools
+from petasos.enforce.sending import sending_tools
 from petasos.model import Position, ScanFinding, ScanResult, Severity
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
 _DEFAULT = PetasosConfig()
 _LIST_ONLY = replace(_DEFAULT, egress=replace(_DEFAULT.egress, recognise_tools=False))
 _EMPTY = replace(_DEFAULT, egress=replace(_DEFAULT.egress, sink_tools=()))
+# What Hermes makes of slack_post_message on a server with a long name.
+_CUT = "mcp__north_america_customer_support_workspace_productio_05136778"
 _DETAIL = "Jane Example, 12 Made Up Road"
 _SLACK = "mcp__slack__slack_post_message"
+
+
+def _host(tool: str, _args: Mapping[str, object]) -> bool:
+    return tool == "discord"
 
 
 @pytest.mark.parametrize(
@@ -33,10 +39,19 @@ _SLACK = "mcp__slack__slack_post_message"
         _SLACK,
         "mcp__github__push_files",
         "add_issue_comment",
+        # Outlook's name for it.
+        "forward_email",
+        "mcp__outlook__forwardEmail",
+        # No verb from either list, so what it handles decides.
+        "create_tweet",
+        "mcp__phone__sms",
+        # The server is registered as ``office__search``.
+        "mcp__office__search__sendEmail",
+        "mcp__office__delete__create_message_",
     ],
 )
 def test_a_name_that_says_it_sends_is_a_sending_tool(tool: str) -> None:
-    assert is_egress_sink(tool, sending_tools(_DEFAULT.egress))
+    assert sending_tools(_DEFAULT.egress).covers(tool, {})
 
 
 @pytest.mark.parametrize(
@@ -44,7 +59,14 @@ def test_a_name_that_says_it_sends_is_a_sending_tool(tool: str) -> None:
     [
         "gmail_get_message",
         "GmailReadEmail",
-        "mcp__send__read_page",  # the server's name does not count
+        # The server's name does not count, whatever it holds.
+        "mcp__send__read_page",
+        "mcp__mail__open_page",
+        "mcp__office__mail__searchEmails",
+        "mcp__office__send__open_page",
+        # The thing comes first, and the verb still decides.
+        "email_search",
+        "mark_message_read",
         "delete_message",
         "write_file",
         "terminal",
@@ -55,27 +77,35 @@ def test_a_name_that_says_it_sends_is_a_sending_tool(tool: str) -> None:
     ],
 )
 def test_other_names_are_not_sending_tools(tool: str) -> None:
-    assert not is_egress_sink(tool, sending_tools(_DEFAULT.egress))
+    assert not sending_tools(_DEFAULT.egress).covers(tool, {})
 
 
 def test_the_operator_and_the_host_add_names() -> None:
     own = replace(_DEFAULT.egress, sink_tools=("Create_Issue",))
-    tools = sending_tools(own, {"discord"})
-    assert is_egress_sink("mcp__github__create_issue", tools)
-    assert is_egress_sink("discord", tools)
-    assert is_egress_sink("send_email", tools)
+    tools = sending_tools(own, _host)
+    assert tools.covers("mcp__github__create_issue", {})
+    assert tools.covers("discord", {})
+    assert tools.covers("send_email", {})
 
 
 def test_with_recognition_off_only_the_list_counts() -> None:
-    tools = sending_tools(_LIST_ONLY.egress, {"discord"})
-    assert is_egress_sink("send_email", tools)
-    assert not is_egress_sink("slack_post_message", tools)
-    assert not is_egress_sink("discord", tools)
+    tools = sending_tools(_LIST_ONLY.egress, _host)
+    assert tools.covers("send_email", {})
+    assert not tools.covers("slack_post_message", {})
+    assert not tools.covers("discord", {})
 
 
 def test_an_empty_list_turns_the_rule_off() -> None:
-    tools = sending_tools(_EMPTY.egress, {"discord"})
-    assert not any(is_egress_sink(name, tools) for name in ("send_email", "discord", _SLACK))
+    tools = sending_tools(_EMPTY.egress, _host)
+    assert not any(tools.covers(name, {}) for name in ("send_email", "discord", _SLACK))
+
+
+def test_a_name_the_host_cut_short_counts_as_sending() -> None:
+    assert len(_CUT) == 64
+    assert sending_tools(_DEFAULT.egress).covers(_CUT, {})
+    assert not sending_tools(_LIST_ONLY.egress).covers(_CUT, {})
+    # A name that only looks alike is judged as usual.
+    assert not sending_tools(_DEFAULT.egress).covers("mcp__notes__open_05136778", {})
 
 
 class _Details:
@@ -96,14 +126,27 @@ class _Details:
 
 
 @pytest.fixture
-def start() -> Iterator[Callable[[list[SettingsSnapshot]], Enforcer]]:
+def events() -> list[Mapping[str, object]]:
+    return []
+
+
+@pytest.fixture
+def start(
+    events: list[Mapping[str, object]],
+) -> Iterator[Callable[[list[SettingsSnapshot]], Enforcer]]:
+    class Sink:
+        def emit(self, event: Mapping[str, object]) -> bool:
+            events.append(event)
+            return True
+
     built: list[Enforcer] = []
 
     def build(settings: list[SettingsSnapshot]) -> Enforcer:
         enforcer = Enforcer(
             lambda: settings[-1],
-            host=HostInfo(sending_tools=frozenset({"discord"})),
+            host=HostInfo(sends=_host, redactor=lambda text, **_options: text),
             scanners=(_Details(),),
+            events=Sink(),
         )
         built.append(enforcer)
         enforcer.start()
@@ -131,6 +174,18 @@ def test_personal_details_are_stopped_and_other_text_is_not(
         assert _stopped(enforcer, tool)
         assert not _stopped(enforcer, tool, "Lunch is at noon.")
     assert not _stopped(enforcer, "write_file")
+
+
+def test_a_shortened_name_is_said_in_the_message_and_the_record(
+    start: Callable[[list[SettingsSnapshot]], Enforcer], events: list[Mapping[str, object]]
+) -> None:
+    enforcer = start([_snapshot(_DEFAULT, 1)])
+    decision = enforcer.tool_call(ToolCall(_CUT, {"text": _DETAIL}, session="s"))
+    assert isinstance(decision, Block)
+    assert "name was shortened" in decision.message
+    (row,) = [event for event in events if event["event_type"] == "quarantine"]
+    assert str(row["reason"]).endswith("(the host shortened this tool's name)")
+    assert not _stopped(enforcer, _CUT, "Lunch is at noon.")
 
 
 def test_the_setting_changes_a_running_session_both_ways(

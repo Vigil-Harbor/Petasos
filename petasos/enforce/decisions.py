@@ -7,8 +7,7 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -19,15 +18,15 @@ from petasos.enforce.messages import (
     format_content_block,
     format_result_notice,
 )
+from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import CommandJudge
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
 from petasos.normalize import canonicalize_tool_name
-from petasos.pipeline.findings import is_notice
+from petasos.pipeline.findings import is_credential, is_notice
 
 if TYPE_CHECKING:
     import logging
 
-    from petasos.config.sections.tools import EgressConfig
     from petasos.guard.guard import GuardResult
     from petasos.scanners.model_check import ModelFault
 
@@ -35,42 +34,6 @@ COMMAND_RULE_PREFIX = "petasos.syntactic.command."
 CHECKER_COMMAND_RULES = frozenset(
     COMMAND_RULE_PREFIX + slug for slug in ("pipe-to-shell", "decode-exec", "fetch-exec")
 )
-# The first of these words in a tool's name says whether the tool sends.
-_SENDING_WORDS = frozenset(
-    [
-        "send",
-        "post",
-        "publish",
-        "upload",
-        "share",
-        "mail",
-        "message",
-        "reply",
-        "webhook",
-        "notify",
-        "invite",
-        "comment",
-        "push",
-    ]
-)
-_OTHER_WORDS = frozenset(
-    [
-        "get",
-        "read",
-        "list",
-        "search",
-        "fetch",
-        "find",
-        "delete",
-        "remove",
-        "like",
-        "unlike",
-        "sign",
-        "verify",
-        "organize",
-    ]
-)
-_WORD_BREAK = re.compile(r"[^a-z0-9]+")
 RESULT_SCAN_ERROR_REASON = "result scan unavailable"
 
 _Emit = Callable[..., object]
@@ -167,50 +130,7 @@ def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
     return not canon or canon not in non_ingesting
 
 
-def canonical_names(values: Iterable[str]) -> frozenset[str]:
-    """The canonical form of each tool name, without the empty ones."""
-    return frozenset(canon for canon in map(canonicalize_tool_name, values) if canon)
-
-
-def _named_as_sender(canon: str) -> bool:
-    """True when a sending word comes before any reading or removing word."""
-    for word in _WORD_BREAK.split(canon):
-        if word in _OTHER_WORDS:
-            return False
-        if word in _SENDING_WORDS:
-            return True
-    return False
-
-
-@dataclass(frozen=True, slots=True)
-class SendingTools:
-    """The tools the outgoing rule covers, asked by canonical name.
-
-    ``names`` are exact. With ``by_name``, a tool whose name says that it sends
-    is covered as well.
-    """
-
-    names: frozenset[str]
-    by_name: bool = False
-
-    def __contains__(self, canon: object) -> bool:
-        return canon in self.names or (
-            self.by_name and isinstance(canon, str) and _named_as_sender(canon)
-        )
-
-
-def sending_tools(egress: EgressConfig, host_names: Iterable[str] = ()) -> SendingTools:
-    """The sending tools under these settings, with those the host names.
-
-    An empty list turns the outgoing rule off, so nothing is recognised then.
-    """
-    names = canonical_names(egress.sink_tools)
-    if not names or not egress.recognise_tools:
-        return SendingTools(names)
-    return SendingTools(names | canonical_names(host_names), by_name=True)
-
-
-def is_egress_sink(tool_name: str, sinks: Container[str]) -> bool:
+def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
     """True when the canonical tool name is a member of ``sinks``."""
     return canonicalize_tool_name(tool_name) in sinks
 
@@ -275,6 +195,10 @@ def approve_decision(
     return Approve(message, rule_key)
 
 
+def _name_note(tool_name: str) -> str:
+    return " (the host shortened this tool's name)" if name_was_shortened(tool_name) else ""
+
+
 def dangerous_tool_decision(
     tool_name: str,
     args: Any,
@@ -299,11 +223,15 @@ def dangerous_tool_decision(
     score: float | None = None,
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
+    dangerous: bool = True,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
-    ``None`` means the call proceeds. Taint, non-PII findings, PII leaving
-    through an egress sink, a degraded parameter scan, and command-rule
+    With ``dangerous`` false the tool only reads. Then nothing but what would
+    leave through it is considered, and that only when ``egress`` is true.
+
+    ``None`` means the call proceeds. Taint, non-PII findings, a credential or PII
+    leaving through an egress sink, a degraded parameter scan, and command-rule
     findings are considered in that order. ``always_approved`` and
     ``degraded_recorded`` are host facts. ``excerpt_for`` runs only when the
     decision is an approval.
@@ -317,7 +245,9 @@ def dangerous_tool_decision(
     have an owner before standing aside. Anything else is decided as before.
     """
     approve_effective = posture == "approve" and approve_available and not yolo
-    blocking = [f for f in result.findings if blocks(f.severity)]
+    # Severity does not decide for a credential: only the exit does.
+    credentials = tuple(f for f in result.findings if is_credential(f))
+    blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
     non_pii = [f for f in blocking if f.finding_type != "pii"]
     pii = [f for f in blocking if f.finding_type == "pii"]
     command = [f for f in non_pii if str(f.rule_id).startswith(COMMAND_RULE_PREFIX)]
@@ -326,7 +256,7 @@ def dangerous_tool_decision(
     if egress and namespaces and taint_store is not None:
         tainted_ns = taint_store.tainted_source(session_id, args)
         if tainted_ns is not None:
-            reason = f"source-taint egress: {tainted_ns} -> {tool_name}"
+            reason = f"source-taint egress: {tainted_ns} -> {tool_name}" + _name_note(tool_name)
             logger.warning(
                 "PETASOS_QUARANTINE tool=%s session=%s — %s", tool_name, session_id, reason
             )
@@ -338,7 +268,7 @@ def dangerous_tool_decision(
             )
             return Block(format_content_block("taint_egress", tool_name, ()))
 
-    if other:
+    if other and dangerous:
         top = worst(other)
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
@@ -357,6 +287,24 @@ def dangerous_tool_decision(
         )
         return Block(format_content_block("non_pii_param", tool_name, tuple(other)))
 
+    if credentials and egress:
+        top = worst(credentials)
+        logger.warning(
+            "PETASOS_QUARANTINE tool=%s session=%s — credential to egress sink: %s",
+            tool_name,
+            session_id,
+            top.rule_id,
+        )
+        emit(
+            session_id=session_id,
+            tool=tool_name,
+            event_type="quarantine",
+            severity=top.severity.name,
+            rule_id=top.rule_id,
+            reason=top.message + _name_note(tool_name),
+        )
+        return Block(format_content_block("credential_egress", tool_name, credentials))
+
     if pii and egress:
         top = worst(pii)
         logger.warning(
@@ -372,9 +320,12 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
+            reason=top.message + _name_note(tool_name),
         )
         return Block(format_content_block("pii_egress", tool_name, tuple(pii)))
+
+    if not dangerous:
+        return None
 
     if result.param_scan_degraded:
         if always_approved("petasos.degraded"):
@@ -551,16 +502,15 @@ def annotate_ingestion(
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
     A hidden-instruction finding that is only a notice yields a softer banner
-    and its own event. A ``cause`` yields the unavailable banner, followed by
-    the softer one when there is a notice too. The caller owns the event for the
-    cause and its cadence. That banner, and the one for findings,
+    and its own event, and so does a credential. A ``cause`` yields the unavailable
+    banner, followed by the softer ones when there are any. The caller owns the
+    event for the cause and its cadence. That banner, and the one for findings,
     names each model fault and its repair command. PII findings produce no
     banner. A scan that hit the length ceiling and found nothing serious
     yields the ceiling banner.
     """
 
-    def possible_notice() -> str:
-        possible = [finding for finding in findings if is_notice(finding)]
+    def noticed(path: Literal["possible", "credential"], possible: list[ScanFinding]) -> str:
         if not possible:
             return ""
         emit(
@@ -572,7 +522,7 @@ def annotate_ingestion(
             reason=f"{possible[0].message} (tool result len={len(result_text)})",
         )
         notice = format_result_notice(
-            "possible",
+            path,
             tool_name,
             possible[0],
             len(possible),
@@ -580,13 +530,19 @@ def annotate_ingestion(
         )
         return notice + "\n\n"
 
+    keys = noticed("credential", [f for f in findings if is_credential(f)])
+
+    def notices() -> str:
+        low = [f for f in findings if is_notice(f) and not is_credential(f)]
+        return keys + noticed("possible", low)
+
     if cause is not None:
         notice = format_result_notice(
             "scan_unavailable", tool_name, faults=faults, retry_command=retry_command
         )
-        return notice + "\n\n" + possible_notice() + result_text
+        return notice + "\n\n" + notices() + result_text
 
-    blocking = [finding for finding in findings if blocks(finding.severity)]
+    blocking = [f for f in findings if blocks(f.severity) and not is_credential(f)]
     non_pii = [finding for finding in blocking if finding.finding_type != "pii"]
     if non_pii:
         top = worst(non_pii)
@@ -621,9 +577,9 @@ def annotate_ingestion(
             faults=faults,
             retry_command=retry_command,
         )
-        return notice + "\n\n" + result_text
+        return notice + "\n\n" + keys + result_text
 
-    noticed = possible_notice()
+    told = notices()
     if regime == "ceiling":
         logger.info(
             "PETASOS_RESULT_CEILING tool=%s len=%d scanned=%d",
@@ -640,5 +596,5 @@ def annotate_ingestion(
             total_chars,
             coverage="ceiling",
         )
-        return notice + "\n\n" + noticed + result_text
-    return noticed + result_text if noticed else None
+        return notice + "\n\n" + told + result_text
+    return told + result_text if told else None

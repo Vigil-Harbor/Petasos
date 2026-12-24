@@ -1,0 +1,99 @@
+"""Which tool calls send something out of the conversation.
+
+Three things make a tool one that sends: the operator lists it, its name says
+so, or the host knows its own tool does. See ``docs/deployment/banking-egress.md``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from petasos.normalize import canonicalize_tool_name
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
+
+    from petasos.config.sections.tools import EgressConfig
+
+    HostSends = Callable[[str, Mapping[str, object]], bool]
+
+_SENDING_VERBS = frozenset(
+    ["send", "post", "publish", "upload", "share", "reply", "forward", "notify", "invite"]
+    + ["push", "retweet"]
+)
+_OTHER_VERBS = frozenset(
+    ["get", "read", "list", "search", "fetch", "find", "delete", "remove"]
+    + ["like", "unlike", "sign", "verify", "organize"]
+)
+# What is sent. These decide only when the name holds no verb from either list.
+_SENT_THINGS = frozenset(["mail", "email", "message", "sms", "tweet", "comment", "webhook"])
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
+
+# Hermes cuts an MCP tool's name to 64 characters and ends it in a hash. The tool's
+# own name can be gone then. Checked in v0.23.1 and v1.1.0.
+_SHORTENED = re.compile(r"mcp__[A-Za-z0-9_]{50}_[0-9a-f]{8}")
+
+
+def canonical_names(values: Iterable[str]) -> frozenset[str]:
+    """The canonical form of each tool name, without the empty ones."""
+    return frozenset(canon for canon in map(canonicalize_tool_name, values) if canon)
+
+
+def name_was_shortened(tool_name: str) -> bool:
+    """True when the host cut an MCP tool's name, so it may not name the tool."""
+    return _SHORTENED.fullmatch(tool_name.strip()) is not None
+
+
+def _named_as_sender(tool_name: str) -> bool:
+    """True when the tool's own name says that it sends.
+
+    The first verb decides, and a name without one is judged by what it handles.
+    An MCP server's name can hold ``__`` too, so only the last part is read.
+    """
+    name = tool_name.strip()
+    if name.startswith("mcp__"):
+        name = name.rstrip("_").rpartition("__")[2]
+    words = _WORD_BREAK.split(canonicalize_tool_name(name))
+    for word in words:
+        if word in _OTHER_VERBS:
+            return False
+        if word in _SENDING_VERBS:
+            return True
+    return not _SENT_THINGS.isdisjoint(words)
+
+
+def _no_host_tool(_tool_name: str, _args: Mapping[str, object]) -> bool:
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class SendingTools:
+    """The calls the outgoing rule covers.
+
+    ``names`` are canonical and exact. With ``recognise``, a tool whose name says
+    that it sends is covered too, as is a call ``host_sends`` answers yes for.
+    """
+
+    names: frozenset[str]
+    recognise: bool = False
+    host_sends: HostSends = _no_host_tool
+
+    def covers(self, tool_name: str, args: Mapping[str, object]) -> bool:
+        if canonicalize_tool_name(tool_name) in self.names:
+            return True
+        return self.recognise and (
+            name_was_shortened(tool_name)
+            or _named_as_sender(tool_name)
+            or self.host_sends(tool_name, args)
+        )
+
+
+def sending_tools(egress: EgressConfig, host_sends: HostSends = _no_host_tool) -> SendingTools:
+    """The sending tools under these settings.
+
+    An empty list turns the outgoing rule off, so nothing is recognised then.
+    """
+    names = canonical_names(egress.sink_tools)
+    return SendingTools(names, bool(names) and egress.recognise_tools, host_sends)

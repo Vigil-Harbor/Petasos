@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from petasos.config.schema import apply_live
 from petasos.config.secrets import require_hash_key
 from petasos.config.sections import PetasosConfig
-from petasos.enforce.decisions import SendingTools, canonical_names, sending_tools
+from petasos.enforce.sending import SendingTools, canonical_names, sending_tools
 from petasos.guard.guard import ToolCallGuard
 from petasos.pipeline import Pipeline
 from petasos.scanners.registry import REGISTRY, BuildContext, ScannerSpec, compose
@@ -69,7 +69,6 @@ class Engine:
     namespaces: frozenset[str]
     config: PetasosConfig
     secrets: Secrets
-    host_senders: frozenset[str] = frozenset()
     semgrep_warned: bool = False
 
     def fail_mode(self) -> str:
@@ -218,7 +217,7 @@ def build_engine(
         guardrail_surface=host.guardrail_surface,
         check_failures=check_failures,
     )
-    egress = sending_tools(config.egress, host.sending_tools)
+    egress = sending_tools(config.egress, host.sends)
     namespaces = canonical_names(config.egress.taint_namespaces)
     if not egress.names:
         logger.warning(
@@ -249,7 +248,6 @@ def build_engine(
         namespaces=namespaces,
         config=pipeline.config,
         secrets=secrets,
-        host_senders=host.sending_tools,
     )
 
 
@@ -278,7 +276,7 @@ def apply_snapshot(
     """
     validate_snapshot(engine, proposed)
     live, result = apply_live(engine.config, proposed)
-    egress = sending_tools(live.egress, engine.host_senders)
+    egress = sending_tools(live.egress, engine.egress.host_sends)
     namespaces = canonical_names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
