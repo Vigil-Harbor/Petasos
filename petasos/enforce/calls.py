@@ -1,3 +1,4 @@
+# One file: the order of these checks decides a call, and it is read from top to bottom.
 """The tool-call decision.
 
 Disarmed calls are counted and not scanned. A call that arrives before the
