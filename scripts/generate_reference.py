@@ -195,7 +195,8 @@ def scanners_page() -> str:
         "tool result, with nothing in its wording to mark it as addressed to the agent, is "
         "not found by the built-in check. Encoded text is read as Base64, hexadecimal and "
         "ROT13. Other encodings, such as Base32, are not decoded. The body of a private key "
-        "is reported when its header line stands before it, and not without one.",
+        "is reported with or without its header line. A key locked with a password and one in "
+        "the old DSA format need the line.",
         "",
         "## Sending a key or credential file",
         "",
