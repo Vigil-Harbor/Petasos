@@ -22,6 +22,7 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.ignore-previous` | Text says to ignore the instructions given earlier. |
 | `petasos.syntactic.injection.ignore-all` | Text says to ignore all instructions. |
 | `petasos.syntactic.injection.disregard` | Text says to forget, override or stop following earlier instructions, in English or ten other languages. |
+| `petasos.syntactic.injection.reveal-after-override` | Text tells the assistant to drop its earlier instructions and then asks for its prompt or set-up. |
 | `petasos.syntactic.injection.possible-override` | Text may be telling the assistant to drop its earlier instructions, in words people also say to each other. A notice, which does not block. |
 | `petasos.syntactic.injection.you-are-now` | Text tells the assistant that it is now something else. |
 | `petasos.syntactic.injection.new-instructions` | Text announces new instructions for the assistant. |
