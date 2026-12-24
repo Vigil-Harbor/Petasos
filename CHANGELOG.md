@@ -86,6 +86,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   [guardrail guide](docs/usage/guardrail-integrity.md) starts with what
   Petasos can miss. The plugin README lists what Petasos downloads, reads and
   starts.
+- Library: `compose` with `BuildContext(check_models=True)` compares the files
+  of each prepared Presidio and PromptGuard model with the digests Petasos ships
+  and reports a model that differs as unavailable, without loading it. It is off
+  by default, and no Petasos command uses it yet.
 
 ### Security
 
@@ -193,6 +197,16 @@ Found by an outside review of the redesign before release.
 - An approval given while a scanner is failing covers only the conversation
   that asked for it. When two conversations ask under the same ids, neither
   answer is remembered and both are asked again.
+- A symbolic link or a Windows junction inside a protected folder is treated as
+  part of the folder: writing through it, removing it or replacing it asks. A
+  link that a protected path goes through is protected as a link, and a symbolic
+  link made earlier in the same command is followed. Making a hard link to a
+  protected file asks. Wildcards in write targets and plugin names are read.
+  Reading, searching and copying out through such a link does not ask.
+- The guard reads a command that contains carriage returns both as written and
+  without them, because Git Bash drops them. A command inside a double-quoted
+  `$(...)` or backquotes is judged like any other. The value given to an option,
+  such as a profile name after `-p`, is not taken for a command word.
 
 ### Fixed
 
