@@ -245,7 +245,7 @@ def _path_change(
     for key, value in params.items():
         if key not in _PATH_KEYS or not isinstance(value, str):
             continue
-        hit = _match_path(value, owned, env, cwd, above=above, wild=True)
+        hit = _match_path(value, owned, env, cwd, above=above, wild=True, tree=above)
         if hit is not None:
             return hit
     return None

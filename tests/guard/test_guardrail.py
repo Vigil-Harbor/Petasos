@@ -678,6 +678,87 @@ def test_reads_and_directories_above_the_home_are_not_changes(
     assert _at(tmp_path, command) is None, command
 
 
+def _above(tmp_path: Path, tool: str, **params: object) -> GuardrailHit | None:
+    """A call beside a cache folder that holds a protected model folder two levels down."""
+    model = tmp_path / "cache" / "hub" / "model"
+    (model / "blobs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "work" / "notes").mkdir(parents=True, exist_ok=True)
+    return recognize(
+        tool,
+        {
+            key: value.replace("@", tmp_path.as_posix()) if isinstance(value, str) else value
+            for key, value in params.items()
+        },
+        surface=hermes_surface((), roots=(str(model),), packages=(str(model),)),
+        package=(),
+        environ={"HOME": str(tmp_path)},
+        cwd=str(tmp_path / "work"),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv @/cache @/cache.off",
+        "mv ~/cache/hub /tmp/x",
+        "mv @/cache{,.off}",
+        "cd ~ && mv cache cache.off",
+        "mv -t /tmp @/cache",
+        "mv @/cach* /tmp",
+        "mv @/*/hub /tmp",
+        "mv --exchange notes @/cache",
+        "sudo mv @/cache /tmp",
+        "rm -rf @/cache",
+        "rm --recursive @/cache/*",
+        "chmod -R 000 @/cache",
+        "chown nobody @/cache/hub",
+        "trash-put @/cache",
+        "find @/cache -delete",
+        "find @/cache -type f -exec rm {} +",
+        "rsync -a --remove-source-files @/cache/ /tmp/x/",
+        "rsync -a --delete notes/ @/cache/",
+        "cp -al @/cache backup",
+        "ln -s @/cache v; mv v/hub /tmp",
+        'powershell -Command "Move-Item @/cache @/off"',
+    ],
+)
+def test_moving_a_folder_above_a_protected_one_is_a_change(tmp_path: Path, command: str) -> None:
+    hit = _above(tmp_path, "terminal", command=command)
+    assert hit is not None and hit.kind == "package", command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv notes ~/",
+        "mv notes @/cache/",
+        "rm -rf notes",
+        "rm -rf @/cache/hub/other",
+        "rm @/*.txt",
+        "rm -rf ~",
+        "cp -r notes @/cache/",
+        "cp -r @/cache /tmp/backup",
+        "rsync -a notes/ @/cache/",
+        "rsync -a --delete notes @/cache/",
+        "du -sh @/cache",
+        "ruff check @",
+        "git -C @ status",
+        "chmod +x run.sh",
+        "find @ -name '*.pyc' -delete",
+        "find . -type f -delete",
+        "find @/cache -type f -exec grep x {} +",
+        "touch @/cache/x",
+    ],
+)
+def test_ordinary_work_beside_a_protected_folder_stays_quiet(tmp_path: Path, command: str) -> None:
+    assert _above(tmp_path, "terminal", command=command) is None, command
+
+
+def test_a_tool_that_moves_the_folder_above_is_a_change(tmp_path: Path) -> None:
+    assert _above(tmp_path, "move_file", source="@/cache", destination="/tmp/x") is not None
+    assert _above(tmp_path, "write_file", path="@/cache/notes.txt") is None
+
+
 def test_a_tool_that_moves_a_directory_is_a_change(tmp_path: Path) -> None:
     home, _package, _surface, _env = _home(tmp_path)
     moved = _hit(tmp_path, "move_file", {"source": str(home / "plugins"), "destination": "/tmp/x"})

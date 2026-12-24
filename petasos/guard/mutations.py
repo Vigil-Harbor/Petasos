@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
 from petasos.guard.paths import (
+    _BraceLimit,
+    _holds_home,
     _is_folder,
     _links_carried,
     _match_path,
@@ -114,6 +116,39 @@ _LAUNCHERS = frozenset(
     | {"watch", "xargs"}
 )
 _COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St"}
+# Programs that take a directory with everything beneath it. ``rm``, ``find``
+# and the copies are read by their options (see ``_takes_whole``, ``_copy_hit``).
+_WHOLE = frozenset(
+    {
+        "attrib",
+        "chattr",
+        "chgrp",
+        "chmod",
+        "chown",
+        "del",
+        "erase",
+        "gio",
+        "icacls",
+        "mi",
+        "mount",
+        "move",
+        "move-item",
+        "rd",
+        "remove-item",
+        "ren",
+        "rename-item",
+        "ri",
+        "rimraf",
+        "rmdir",
+        "rni",
+        "setfacl",
+        "srm",
+        "takeown",
+        "trash",
+        "trash-put",
+    }
+)
+_FIND_NAMES = frozenset({"name", "iname", "path", "ipath", "wholename", "regex", "iregex"})
 # PowerShell read cmdlets. A write cmdlet in the same command is not a read.
 _PS_READS = frozenset(
     {
@@ -185,9 +220,11 @@ def _mutation(
     if program in _VERB_PROGRAMS:
         words = [word for word in words if _written_as_path(word)]
     untouched = _untouched(program, argv)
+    whole = _takes_whole(program, argv)
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
-        hit = _match_path(word, owned, env, cwd, above=True, links=links)
+        tree = whole and not (program == "rm" and _above_home(word, env, cwd))
+        hit = _match_path(word, owned, env, cwd, above=True, links=links, tree=tree)
         if hit is not None:
             return hit
     if program in _INTERPRETERS:
@@ -196,6 +233,33 @@ def _mutation(
             if hit is not None:
                 return hit
     return None
+
+
+def _takes_whole(program: str, argv: tuple[str, ...]) -> bool:
+    """Whether ``argv`` moves, removes or locks a directory with all it holds.
+
+    A ``find`` that names what it removes (``-name '*.pyc'``) takes only that.
+    """
+    if program == "rm":
+        flags = [word for word in argv[1:] if word.startswith("-")]
+        return any(
+            word.startswith("--r") if word.startswith("--") else not {"r", "R"}.isdisjoint(word)
+            for word in flags
+        )
+    if program != "find":
+        return program in _WHOLE
+    if any(word.lstrip("-") in _FIND_NAMES for word in argv if word.startswith("-")):
+        return False
+    started = {_program(argv[at + 1]) for at, word in enumerate(argv[:-1]) if word in _FIND_STARTS}
+    return "-delete" in argv or not started.isdisjoint(_WHOLE | {"rm", "mv"})
+
+
+def _above_home(word: str, env: Mapping[str, str], cwd: str) -> bool:
+    """A removal of the whole account is left to the destructive-command rules."""
+    try:
+        return _holds_home(word, env, cwd)
+    except (_BraceLimit, _Unreadable):
+        return False
 
 
 def _untouched(program: str, argv: tuple[str, ...]) -> frozenset[str]:
@@ -321,7 +385,10 @@ def _copy_hit(
     if linking in {"hard", "symbolic"} and not sources and destination is not None:
         # ``ln file`` puts the link in the working directory.
         sources, destination = [destination], "./"
+    # What this takes away from where it stands, or gives a second name.
     doubled = sources if moves or removes_source or linking == "hard" else []
+    if moves and destination is not None and (not sources or _swaps(argv, destination)):
+        doubled = [*sources, destination]
     if _program(argv[0]) == "rsync":
         # Files that match one there are linked to it, not copied.
         pairs = zip(argv, (*argv[1:], ""), strict=True)
@@ -331,7 +398,7 @@ def _copy_hit(
             *(word.partition("=")[2] for word in argv if word.startswith("--link-dest=")),
         ]
     for source in doubled:
-        hit = _match_path(source, owned, env, cwd, above=True)
+        hit = _match_path(source, owned, env, cwd, above=True, tree=True)
         if hit is not None:
             return hit
     if destination is None:
@@ -344,14 +411,23 @@ def _copy_hit(
     hit = _match_path(destination, owned, env, cwd, links=links, wild=True, made=made)
     if hit is not None:
         return hit
+    # ``rsync --delete`` removes what the source does not have.
+    mirrors = _program(argv[0]) == "rsync" and any(word.startswith("--del") for word in argv)
     for source in sources:
         landed = os.path.join(destination, os.path.basename(source))
-        hit = _match_path(landed, owned, env, cwd, above=True, hedge=False, made=made)
+        hit = _match_path(
+            landed, owned, env, cwd, above=True, hedge=False, made=made, tree=mirrors
+        )
         if hit is not None:
             return hit
     if moves or linking in {"symbolic", "kept"}:
         return _note_links(argv, destination, sources, linking, owned, env, cwd)
     return None
+
+
+def _swaps(argv: tuple[str, ...], destination: str) -> bool:
+    """Whether ``mv`` also moves its last word: ``--exchange``, or braces (``a{,.off}``)."""
+    return "{" in destination or any(word.startswith("--e") for word in argv)
 
 
 def _note_links(
