@@ -66,11 +66,12 @@ class Enforcer:
     ``source`` returns the current settings snapshot. ``host`` says what that
     host can do. ``events`` receives enforcement events; omit it and pass
     ``spool_path`` to use a signed spool at that path. ``clock`` supplies
-    monotonic time for deadlines and log windows. ``scanners`` are added
-    after the registry's own scanners. ``registry`` defaults to the built-in
-    registry. ``limits`` are this object's deadlines. ``init`` holds or fails
-    background initialisation. ``evaluation`` replaces the guard when a test
-    needs the failure arms.
+    monotonic time for the startup wait, log windows, grants, risk scores,
+    lineage and alerts. ``scanners`` are added after the registry's own
+    scanners. ``registry`` defaults to the built-in registry. ``limits``
+    are this object's deadlines. ``init`` holds or fails background
+    initialisation. ``evaluation`` replaces the guard when a test needs the
+    failure arms.
 
     ``start`` is non-blocking. ``close`` stops the background threads.
     """
@@ -231,7 +232,7 @@ class Enforcer:
                 self._core.observe(announce=False)
                 self._core.apply_pending(announce=False, wait=self._core.limits.eval_timeout_s)
         except Exception as exc:
-            self._core.book.log_reload_failure(f"apply failed: {exc}")
+            self._core.reject_settings(f"apply failed: {exc}")
 
     def status(self) -> Status:
         """The lifecycle. Never raises; a failure is reported as ``failed``."""
@@ -264,6 +265,13 @@ class Enforcer:
                         return tier3_unavailable_block(
                             call.tool, session_id, logger=logger, emit=self._core.emit
                         )
+                self._core.emit(
+                    session_id=call.session,
+                    tool=call.tool,
+                    event_type="passed_unchecked",
+                    param_scan_degraded=True,
+                    reason="enforcer internal error; allowed by fail_mode open",
+                )
                 return Allow()
             except Exception:
                 logger.exception("Petasos could not check the terminated-session floor")

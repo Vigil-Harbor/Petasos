@@ -44,6 +44,7 @@ from petasos.guard.shell_parse import (
     _program,
     _python_module,
     _python_selector,
+    _quoted_substitutions,
     _Simple,
     _spelled,
     _strip_wrappers,
@@ -78,6 +79,8 @@ _KNOWN_PROGRAMS = (
 _BLANKS = (" ", "\t", "\n")
 # These print or read what they are given, and start no program.
 _PASSIVE = _READERS | _TEXT_ONLY
+# ``xargs`` options that take the next word as their value.
+_XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
 _FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 
@@ -191,6 +194,8 @@ def _shell_change(
     ends in one, a backslash before one and a word with one inside all read
     there as if it were not present. A shell that keeps them gets the first
     reading. The second can only add a hit, and shares the work budgets.
+    A substitution inside double quotes is one word to these readings, so
+    what it runs is judged on its own, one level deeper.
     """
     for reading in dict.fromkeys((text, text.replace("\r", ""))):
         hit = _shell_readings(
@@ -198,6 +203,12 @@ def _shell_change(
         )
         if hit is not None:
             return hit
+        for script in dict.fromkeys(_quoted_substitutions(reading)):
+            if depth > _MAX_DEPTH:
+                return GuardrailHit("settings", _TOO_DEEP)
+            hit = _nested(script, owned, surface, rules, env, cwd, depth)
+            if hit is not None:
+                return hit
     return None
 
 
@@ -662,6 +673,9 @@ def _one_command(
             found = _native(script, shell, owned, surface, rules, env, cwd, depth + 1)
     if found is not None:
         return found
+    if command.argv and command.argv[0].startswith("-"):
+        # An option on a line of its own runs nothing.
+        return None
     for launch in _launches(prepared, program):
         if launch is not prepared and not owned.work.spend_words(len(launch)):
             return GuardrailHit("settings", _TOO_LONG)
@@ -674,19 +688,58 @@ def _one_command(
 def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
     """The parts of ``argv`` whose later words may start another command.
 
-    A program that only prints or reads starts none, except ``find``: each
-    ``-exec`` begins one, unless the program it names only prints or reads
-    too (``-exec grep -e hermes``). The words after its end stay, since
-    nothing here drops a word; they cannot loosen a match (see
-    ``_received``).
+    A program that only prints or reads starts none (see ``_only_reads``),
+    and neither does ``xargs`` in front of one. Each ``-exec`` of ``find``
+    begins one, unless the program it names only prints or reads too
+    (``-exec grep -e hermes``). The words after its end stay, since nothing
+    here drops a word; they cannot loosen a match (see ``_received``).
     """
     if program == "find":
         return [
             argv[index:]
             for index, word in enumerate(argv[:-1])
-            if word in _FIND_LAUNCHES and _program(argv[index + 1]) not in _PASSIVE
+            if word in _FIND_LAUNCHES and not _only_reads(argv, index + 1)
         ]
-    return [] if program in _PASSIVE else [argv]
+    if program == "xargs":
+        start = _xargs_command(argv)
+        # ``-I grep grep`` puts what it reads in the program's place.
+        replaced = any(
+            word.removeprefix("-I").removeprefix("-J").removeprefix("--replace=") in argv[start]
+            for word in argv[1:start]
+            if word not in {"-I", "-J"} and start < len(argv)
+        )
+        return [] if _only_reads(argv, start) and not replaced else [argv]
+    return [] if _only_reads(argv, 0) else [argv]
+
+
+def _only_reads(argv: tuple[str, ...], start: int) -> bool:
+    """True when the program at ``start`` prints or searches, and starts nothing.
+
+    ``ack``, ``ag`` and ``git grep`` are searches too, unless one is given a
+    pager to run. Any option before ``grep`` but ``-C`` may set one.
+    """
+    if start >= len(argv):
+        return False
+    program = _program(argv[start])
+    if program in _PASSIVE:
+        return True
+    if program == "git":
+        start += 1
+        while argv[start : start + 1] == ("-C",):
+            start += 2
+        if argv[start : start + 1] != ("grep",):
+            return False
+    elif program not in {"ack", "ag"}:
+        return False
+    return not any(word.startswith(("-O", "--o", "--pager")) for word in argv[start + 1 :])
+
+
+def _xargs_command(argv: tuple[str, ...]) -> int:
+    """Where the command ``xargs`` starts begins in ``argv``."""
+    index = 1
+    while index < len(argv) and argv[index].startswith("-"):
+        index += 2 if argv[index] in _XARGS_VALUES else 1
+    return index
 
 
 def _git_directories(argv: tuple[str, ...]) -> list[str]:

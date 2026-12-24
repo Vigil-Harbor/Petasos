@@ -17,6 +17,7 @@ A bare built-in name is resolved for both. ``none`` resolves neither.
 from __future__ import annotations
 
 import asyncio
+import itertools
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -31,7 +32,7 @@ from petasos.session.frequency import FrequencyTracker
 from tests.parity.load import ALL_PROFILES, expand_args, text_of
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from petasos.config.sections import PetasosConfig
     from petasos.model import Direction, PipelineResult
@@ -52,6 +53,17 @@ def _tree(profile: str | None) -> PetasosConfig:
     if profile is not None:
         section["profile_name"] = profile
     return resolve(migrate(section).settings).config
+
+
+def _moving_clock() -> Callable[[], float]:
+    """A clock that moves a microsecond on every reading.
+
+    Several session cases put a score exactly on a tier threshold. The record
+    was made where some time always passes between two steps, so the score had
+    decayed just below it.
+    """
+    ticks = itertools.count(1)
+    return lambda: next(ticks) * 1e-6
 
 
 class _Engine:
@@ -76,7 +88,7 @@ class _Engine:
         """
         pipeline_config = _tree(profile)
         guard_config = _tree(profile if guard_profile else None)
-        tracker = FrequencyTracker(pipeline_config)
+        tracker = FrequencyTracker(pipeline_config, monotonic=_moving_clock())
         pipeline = Pipeline(config=pipeline_config, frequency_tracker=tracker)
         guard = ToolCallGuard(pipeline, tracker, guard_config, home=PARITY_HOME)
         return cls(pipeline, guard, tracker)

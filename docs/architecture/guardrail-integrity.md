@@ -347,10 +347,9 @@ it got in.
   What a string match still does not catch:
 
   - Encoded commands (`base64 -d | sh`), text piped into a shell
-    (`echo '...' | sh`), aliases and shell functions, and command
-    substitution inside double quotes (`"$(...)"`). Nothing is decoded or
-    executed. `eval` of a plain string, `sh -c`, and a substitution written
-    outside quotes are read.
+    (`echo '...' | sh`), and aliases and shell functions. Nothing is decoded
+    or executed. `eval` of a plain string, `sh -c`, and a command
+    substitution, in double quotes or out of them, are read.
   - A shell variable that holds the program (`cmd=hermes; $cmd ...`), and
     arguments supplied when the command runs (`... | xargs hermes plugins
     disable`).
@@ -441,15 +440,18 @@ it got in.
     and for a name that shows `hermes plugins update` is about another
     plugin. Reading stops at the first word that is not a plain name or a
     long option: `--`, a `#`, an expansion (`${X# --check }`), the `\;` or
-    `{}` of `find -exec`, or a short option other than `-y`, which may belong
-    to the program that starts Hermes
-    (`Start-Process ... -RedirectStandardOutput --check`). So
-    `hermes update --check` and `hermes update -y --check` are quiet, and
-    `hermes update -- --check` asks.
+    `{}` of `find -exec`, or a short option other than `-y` and `-f`, which
+    may belong to the program that starts Hermes
+    (`Start-Process ... -RedirectStandardOutput --check`). The value
+    of a long option or of `-p` is passed over whatever it holds, a variable
+    included. So `hermes update --check`,
+    `hermes update -y --check` and `hermes update --branch "$branch" --check`
+    are quiet, and `hermes update -- --check` asks.
 
-    The command `find` starts with `-exec` or `-ok` is judged like any other
-    started command, by every rule. One that only reads or prints
-    (`-exec grep -l -e hermes {} +`) starts nothing, whatever its words say.
+    A Hermes, Petasos or package command that `find` starts with `-exec` is
+    judged as it is on its own. A search or a print starts nothing, whatever
+    its words say: `grep`, `git grep`, `ag` and `ack`, on their own or after
+    `xargs` or `find -exec`.
 
     Git Bash on Windows drops every carriage return from the text it runs,
     so text that holds one is read twice: as written, and without them. The

@@ -12,12 +12,36 @@ if TYPE_CHECKING:
 
 # A long option, or a name, path, version or address, in characters no shell
 # and no program that starts another gives a meaning of its own. A blank is
-# in a word only where quotes put it. ``-y`` is the one short option here:
-# it answers yes to a question. Other letters may be another program's, since
-# PowerShell accepts any prefix of its own parameters (``-V`` for ``-Verb``).
+# in a word only where quotes put it. ``-y`` and ``-f`` are the only short
+# options here. Another letter may be another program's, since PowerShell
+# accepts any prefix of its own parameters (``-V`` for ``-Verb``). There ``-f``
+# names the file to run, so what follows it is what runs.
 _PLAIN_ARGUMENT = re.compile(
-    r"-y|--[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9._/~:@+-]*)?|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
+    r"-[yf]|--[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9._/~:@+-]*)?"
+    r"|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
 )
+
+# An option that may take a value. ``-p`` is Hermes's ``--profile``.
+_VALUED = re.compile(r"-p|--[A-Za-z][A-Za-z0-9-]*")
+# What it may be given: any text, or one variable. Not text a shell may turn
+# into other words, start a comment with, or end another program's command with.
+_VALUE = re.compile(
+    r"[^-#$`*?\[{}](?:[^$`*?\[{}]*[^;$`*?\[{}])?(?<!;)"
+    r"|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"
+)
+
+
+def _option_value(words: tuple[str, ...], index: int) -> bool:
+    """True when ``words[index]`` is an option's value, or an option with one.
+
+    A value says nothing about the command, so what it holds does not matter.
+    """
+    if words[index] == "-p":
+        return index + 1 < len(words) and _VALUE.fullmatch(words[index + 1]) is not None
+    option, equals, value = words[index].partition("=")
+    if not (equals and _VALUED.fullmatch(option)):
+        option, value = words[index - 1] if index else "", words[index]
+    return bool(_VALUED.fullmatch(option) and _VALUE.fullmatch(value))
 
 
 def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tuple[str, ...]:
@@ -25,17 +49,19 @@ def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tu
 
     Only these may loosen a match: ask for help, make a command read-only,
     or name a target other than the plugin. The first word that is neither
-    plain nor one of ``flags`` ends them. It may be ``--``, start a comment
-    or an expansion (``#``, ``${X#``), end the command another program was
-    given (``\\;``, ``{}``), or be that other program's own option
-    (``-RedirectStandardOutput``), and then what follows is not the
-    program's. Words past it still count toward a match. The last word of a
-    Windows line may end in a carriage return, which is not part of the word.
+    plain, one of ``flags`` nor an option's value ends them. It may
+    be ``--``, start a comment or an expansion (``#``, ``${X#``), end the
+    command another program was given (``\\;``, ``{}``), or be that other
+    program's own option (``-RedirectStandardOutput``), and then what follows
+    is not the program's. Words past it still count toward a match. The last
+    word of a Windows line may end in a carriage return, which is not part of
+    the word.
     """
     words = tuple(word.removesuffix("\r") for word in words)
     for index, word in enumerate(words):
-        if word not in flags and _PLAIN_ARGUMENT.fullmatch(word) is None:
-            return words[:index]
+        if word in flags or _PLAIN_ARGUMENT.fullmatch(word) or _option_value(words, index):
+            continue
+        return words[:index]
     return words
 
 

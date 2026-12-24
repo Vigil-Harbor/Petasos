@@ -40,6 +40,9 @@ def _hit(tmp_path: Path, command: str) -> GuardrailHit | None:
         "rm \\\r\n @/config.yaml",
         "bash -c 'hermes \\\r\n plugins disable petasos'",
         "echo a\r\nhermes \\\r\n config edit\r\necho b",
+        'S="$(printf x >> @/config.yaml)" hermes update --check\r\n',
+        "hermes plugins \\\r\n  update\r\n",
+        "hermes \\\r\n update \\\r\n --yes\r\n",
     ],
 )
 def test_a_carriage_return_does_not_hide_a_change(tmp_path: Path, command: str) -> None:
@@ -52,6 +55,9 @@ def test_a_carriage_return_does_not_hide_a_change(tmp_path: Path, command: str) 
         "echo a\r\nls\r\n",
         "git status\r\ngit diff \\\r\n --stat\r\n",
         "hermes plugins list\r\n",
+        "hermes plugins \\\r\n  list\r\n",
+        "hermes update \\\r\n  --branch main \\\r\n  --check\r\n",
+        "hermes plugins update \\\r\n  notes\r\n",
         "hermes update --check\r\n",
         "hermes update -y --check\r\n",
         "cat @/config.yaml\r\n",
