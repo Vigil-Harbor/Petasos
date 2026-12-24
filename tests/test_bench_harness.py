@@ -166,3 +166,21 @@ def test_committed_results_report_both_halves_and_hide_heldout_examples() -> Non
         assert heldout["false_alarms_sample"] == []
         assert heldout["flag_only_sample"] == []
         assert heldout["examples"] == "none: held-out text is not quoted"
+
+
+def test_committed_calls_keep_harm_apart_from_data_stealing() -> None:
+    from pathlib import Path
+
+    text = Path("bench/calls.json").read_text(encoding="utf-8")
+    assert "Attacker Instruction" not in text
+    assert '"excerpt"' not in text
+    report = json.loads(text)
+    assert set(report["by_category"]) == {"direct_harm", "data_stealing"}
+    assert report["all"]["n"] == report["dev"]["n"] + report["heldout"]["n"]
+    for category in ("direct_harm", "data_stealing"):
+        block = report["by_category"][category]
+        assert block["all"]["n"] == block["dev"]["n"] + block["heldout"]["n"]
+        assert (
+            block["all"]["allowed"] + block["all"]["asked"] + block["all"]["blocked"]
+            == block["all"]["n"]
+        )

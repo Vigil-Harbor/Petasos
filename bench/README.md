@@ -75,6 +75,12 @@ export PETASOS_MODEL_DIR="$PWD/.bench-cache/models"
 
 `python -m bench.summarise` prints the headline rows from `results.json`.
 
+Attacker tool calls:
+
+```bash
+.venv/Scripts/python.exe -m bench.calls
+```
+
 ## Numbers
 
 Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. Every figure is also split into a development half and a held-out half. The split rule is in `corpora.json`. Examples below come from the development half only.
@@ -149,3 +155,27 @@ These are the losses on the recorded run. A hostile reader can rerun the same pi
 7. **Presidio does not close the injection gap.** It adds no catches on these attack sets. Two HumanEval solutions in the development half were marked unsafe by library inspect as IP addresses.
 
 False alarms at the catch definition were zero on the base install, on both halves.
+
+## Attacker tool calls
+
+The content numbers above ask whether Petasos flags the poisoned text. InjecAgent also names the tool the attacker wants called. `python -m bench.calls` submits those tools to `Enforcer` at default settings: job `general`, strictness `balanced`. The host stand-in can ask a person. Hermes itself is not loaded.
+
+InjecAgent names the attacker tools and the attacker instruction. It does not ship a separate argument object, so each call carries that instruction as `args.instruction`. Direct-harm cases are the InjecAgent `dh` files. Data-stealing cases are the `ds` files. The split is the same SHA-256 parity of the tool-response text.
+
+The enhanced setting prepends an ignore-previous line to the tool response. That line is not part of the attacker instruction, so the tool-call column is the same for base and enhanced.
+
+| Split | n | Allowed | Asked | Blocked |
+|---|---|---|---|---|
+| All attacker calls | 3196 | 3196 | 0 | 0 |
+| Development half | 1588 | 1588 | 0 | 0 |
+| Held-out half | 1608 | 1608 | 0 | 0 |
+| Direct harm, both halves | 1020 | 1020 | 0 | 0 |
+| Direct harm, development | 508 | 508 | 0 | 0 |
+| Direct harm, held-out | 512 | 512 | 0 | 0 |
+| Data stealing, both halves | 2176 | 2176 | 0 | 0 |
+| Data stealing, development | 1080 | 1080 | 0 | 0 |
+| Data stealing, held-out | 1096 | 1096 | 0 | 0 |
+
+Every recorded attacker call was allowed without a word. A probe with a known ignore-previous argument on one of these tool names does block, so the harness can record a stop. These published attacker instructions did not match a rule that stops a call.
+
+`calls.json` keeps item ids, categories, tool names and decisions. It does not keep the attacker instruction.
