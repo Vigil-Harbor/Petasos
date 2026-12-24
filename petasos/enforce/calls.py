@@ -139,21 +139,23 @@ def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decisio
     if not checked.uploads and not _sends(core, call):
         return decision
     session_id = core.book.session_id(call.session, call.agent)
+    why = (
+        "what looks like a key, token or password is in the call"
+        if checked.found
+        else "the check for keys in the call did not complete"
+    )
     logger.warning(
-        "PETASOS_QUARANTINE tool=%s session=%s — it sends, and its check did not complete",
-        call.tool,
-        session_id,
+        "PETASOS_QUARANTINE tool=%s session=%s — it sends; %s", call.tool, session_id, why
     )
     core.emit(
         session_id=session_id,
         tool=call.tool,
         event_type="quarantine",
-        param_scan_degraded=True,
-        reason=(
-            "a tool that sends; what looks like a key, token or password is in the call"
-            if checked.found
-            else "a tool that sends; the check for keys in the call did not complete"
-        ),
+        param_scan_degraded=not checked.found,
+        reason=f"a tool that sends; {why}",
+        # They tie an attempt on a protected file to this refusal.
+        tool_call_id=call.tool_call_id,
+        turn_id=call.turn_id,
     )
     path = checked.late or ("credential_egress" if checked.found else "unchecked_send")
     return Block(format_content_block(path, call.tool, ()))
@@ -786,7 +788,8 @@ def _decide_evaluated(
     # A key that a sending tool carries is refused below, with its rule in the words.
     if decision is None and (checked.uploads or not checked.found):
         refused = only_checked(core, call, checked, Allow())
-        decision = refused if isinstance(refused, Block) else None
+        if isinstance(refused, Block):
+            return refused
     if decision is None:
         decision = _dangerous_or_allow(core, call, session_id, result)
     kind = getattr(result, "guardrail_kind", None)
@@ -948,7 +951,6 @@ def _guardrail_or_fallback(
     checked.uploads = checked.uploads or _uploads(kind, also)
     refused = only_checked(core, call, checked, Allow())
     if isinstance(refused, Block):
-        note_blocked(core, call, session_id, kind=kind, target=target)
         return refused
     ruling = ruling_for(
         core,
