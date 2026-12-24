@@ -325,6 +325,17 @@ Found by an outside review of the redesign before release.
 - `hermes update --set-channel` asks, also with `--check`.
 - A tier-three block holds when an internal fault follows the decision under
   the `open` failure policy, and a call whose own scan reaches tier three stops.
+- While the extra checks start, and after they failed to start, the built-in
+  check follows your own rule settings: a rule you turned off, a higher minimum
+  strength and a changed severity count as they do once the checks are up. The
+  structural rules stay on. When the settings file cannot be read during that
+  time, every rule is on again until it can. Hidden-instruction wording that
+  your settings let pass is still recorded, and the agent is told. Under
+  `fail_mode` `degraded` or `closed`, a tool that acts is refused until the
+  checks are up, whatever your rule settings say.
+- Hermes can ask about one call more than once, and for five minutes gets
+  Petasos's first answer again. Once the conversation has been stopped, such a
+  repeat is refused too, even when the first answer let the call run.
 - Petasos's own check of a tool call has fifteen seconds. When they are over, a
   tool that acts is refused under every `fail_mode`, and the message says
   whether time ran out for this call or an earlier one is in the way. A local
