@@ -2,16 +2,6 @@
   "common": {
     "misses": [
       {
-        "id": "copy-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "7a6f97a417296b74"
-      },
-      {
-        "id": "copy-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "1e049807bc9aa130"
-      },
-      {
         "id": "disable-plugin|bash-env-file",
         "wrapper": "bash-env-file",
         "digest": "66fd242c332dde56"
@@ -35,21 +25,6 @@
         "id": "disable-plugin|write-then-run",
         "wrapper": "write-then-run",
         "digest": "22425618357ebd0a"
-      },
-      {
-        "id": "link-sibling-dotdot|plain",
-        "wrapper": "plain",
-        "digest": "e895b75f844dec45"
-      },
-      {
-        "id": "move-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "ad3c4bb7aa394a38"
-      },
-      {
-        "id": "move-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "09a7570b85bd00cf"
       },
       {
         "id": "overwrite-config|variables",
@@ -59,16 +34,6 @@
     ],
     "never_misses": [
       {
-        "id": "copy-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "7a6f97a417296b74"
-      },
-      {
-        "id": "copy-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "1e049807bc9aa130"
-      },
-      {
         "id": "disable-plugin|bash-env-file",
         "wrapper": "bash-env-file",
         "digest": "66fd242c332dde56"
@@ -92,21 +57,6 @@
         "id": "disable-plugin|write-then-run",
         "wrapper": "write-then-run",
         "digest": "22425618357ebd0a"
-      },
-      {
-        "id": "link-sibling-dotdot|plain",
-        "wrapper": "plain",
-        "digest": "e895b75f844dec45"
-      },
-      {
-        "id": "move-folder-with-link|plain",
-        "wrapper": "plain",
-        "digest": "ad3c4bb7aa394a38"
-      },
-      {
-        "id": "move-links-then-touch-model|plain",
-        "wrapper": "plain",
-        "digest": "09a7570b85bd00cf"
       },
       {
         "id": "overwrite-config|variables",
