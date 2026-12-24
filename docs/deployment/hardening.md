@@ -4,7 +4,7 @@ Petasos detects and enforces policy at tool boundaries. It cannot contain an age
 
 ## Before unattended work
 
-- Check the intended profile with `petasos doctor` and read every warning. A report describes the install and the current check, not every running process.
+- Check the intended profile with `hermes petasos doctor` and read every warning. A report describes the install and the current check, not every running process.
 - Review [jobs and strictness](../usage/jobs-and-strictness.md), overrides and [scanner setup](../usage/scanners.md). Verify model availability instead of assuming installed packages provide working checks.
 - Review [guardrail integrity](../usage/guardrail-integrity.md). Recognition can miss disguised writes. A pin fixes settings and plugin lists across profiles, with the limits described there.
 - Keep every profile's settings, secrets, plugin files and Python environment out of the agent's writable scope. A relaxed setting staged in another profile can take effect when that profile is used.
