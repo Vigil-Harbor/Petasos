@@ -103,6 +103,16 @@ def test_the_operator_and_the_host_add_names() -> None:
         # The name as Hermes shows it keeps working.
         ("mcp__office__search__http_request", "mcp__office__search__http_request", True),
         ("mcp__office__http_request", "mcp__office__http_request", True),
+        ("MCP__Office__HttpRequest", "mcp__office__http_request", True),
+        # A whole name means one tool on one server.
+        ("mcp__office__http_request", "mcp__local__http_request", False),
+        ("mcp__office__http_request", "http_request", False),
+        ("mcp__office__http_request", "mcp__office__search__http_request", False),
+        (
+            "mcp__office__preview__http_request",
+            "mcp__local__sandbox__preview__http_request",
+            False,
+        ),
         # A server that has the name of a listed tool does not list its tools.
         ("http_request", "mcp__http_request__read_page", False),
         ("http_request", "mcp__office__http_request__read_page", False),

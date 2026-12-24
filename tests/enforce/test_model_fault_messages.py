@@ -19,7 +19,7 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
-from petasos.enforce.decisions import Approve, approve_message
+from petasos.enforce.decisions import Approve
 from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.model import Direction, ScanResult
 from petasos.scanners import presidio_model
