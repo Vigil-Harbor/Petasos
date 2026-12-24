@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 
 _MAX_BRACES = 64
+# Links followed on the way to one path, the most Linux follows too.
+_MAX_LINKS = 40
 _GLOB = re.compile(r"[*?\[]")
 _BRACES = re.compile(r"\{([^{}]*)\}")
 _BASH_DRIVE = re.compile(r"/(?:(?:cygdrive|mnt)/)?([A-Za-z])(/.*)?")
@@ -44,6 +46,9 @@ class _Owned:
 
     paths: Mapping[str, str]
     roots: tuple[str, ...]
+    # Where the links on the way to those paths and roots stand. Removing or
+    # replacing one changes what the protected path is; passing through does not.
+    links: Mapping[str, str] = field(default_factory=dict)
     # One is made for each recognition, so the fields below are its own: the
     # work it has left, the answers it has already worked out, and the rules it
     # compares with (see ``shell._rules_for``). A long line is judged from
@@ -64,6 +69,11 @@ def normalize_path_text(text: str) -> str:
     A relative path is not resolved. That is the comparison the existing
     self-modification check uses, and this function stays identical to it.
     """
+    return _resolved(_clean(text))
+
+
+def _clean(text: str) -> str:
+    """``text`` as the system spells a path, with its links not yet followed."""
     cleaned = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), text)
     cleaned = cleaned.replace("\\\\", "/").replace("\\", "/")
     if os.name == "nt":
@@ -74,7 +84,10 @@ def normalize_path_text(text: str) -> str:
         if share is not None:
             cleaned = f"{share.group(1)}:{share.group(2) or '/'}"
         cleaned = _native_drive(cleaned)
-    cleaned = os.path.normcase(cleaned.replace("/", os.sep))
+    return os.path.normcase(cleaned.replace("/", os.sep))
+
+
+def _resolved(cleaned: str) -> str:
     try:
         path = Path(cleaned)
         if path.is_absolute():
@@ -82,6 +95,63 @@ def normalize_path_text(text: str) -> str:
     except (OSError, ValueError, RuntimeError):
         pass
     return cleaned
+
+
+def _links_crossed(written: str, resolved: str) -> list[tuple[str, bool]]:
+    """Where each link on the way from ``written`` to ``resolved`` stands.
+
+    The folder a link stands in is resolved; the link itself is not. The
+    second value is true when the path ends at the link, so that a command
+    may act on the link instead of what it leads to. A path that resolves to
+    itself crossed none, which costs no look at the disk.
+    """
+    found: list[tuple[str, bool]] = []
+    if not os.path.isabs(written) or os.path.normpath(written) == resolved:
+        return found
+    path = Path(written)
+    while len(found) < _MAX_LINKS:
+        here = Path(path.anchor)
+        parts = path.parts[1:]
+        for index, part in enumerate(parts):
+            if part == "..":
+                here = here.parent
+                continue
+            try:
+                target = os.readlink(here / part)
+            except (OSError, ValueError):
+                # Not a link, or nothing is there.
+                here = here / part
+                continue
+            place = os.path.join(_resolved(str(here)), part)
+            found.append((place, index == len(parts) - 1))
+            if target.startswith("\\\\?\\") and target[5:6] == ":":
+                target = target[4:]
+            path = Path(here, target, *parts[index + 1 :])
+            break
+        else:
+            break
+    return found
+
+
+def _entered(
+    raw: str, env: Mapping[str, str], cwd: str, *, native: bool, shell: bool = False
+) -> tuple[str, ...]:
+    """The directory a command is in after it enters ``raw``.
+
+    A directory reached through a link keeps the way it was written, so a
+    later relative path still shows that it crosses the link. A shell's
+    ``cd`` (``shell``) also takes ``..`` back out of the link as written,
+    where the system goes above the link's target: both are returned when
+    they differ. Raises ``_Unreadable`` as ``_expand_path`` does.
+    """
+    written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
+    resolved = _resolved(written)
+    plain = os.path.normpath(written)
+    if not os.path.isabs(written) or plain == resolved:
+        return (resolved,)
+    if not shell:
+        return (written,)
+    return (plain,) if _resolved(plain) == resolved else (written, plain)
 
 
 def _native_drive(text: str) -> str:
@@ -108,22 +178,33 @@ def _owned(
     environment is recognised.
     """
     found: dict[str, str] = {}
+    links: dict[str, str] = {}
+
+    def own(raw: str, kind: str | None = None) -> str:
+        written = _clean(raw)
+        key = _resolved(written)
+        for place, _last in _links_crossed(written, key):
+            links.setdefault(place, kind or _infer_kind(key))
+        return key
+
     roots = {normalize_path_text(str(raw)) for raw in surface.roots}
     environment = normalize_path_text(sys.prefix)
     for raw in package:
-        key = normalize_path_text(str(raw))
+        key = own(str(raw), "package")
         found.setdefault(key, "package")
         if _within(key, (environment,)):
             roots.add(environment)
     for raw in protected:
-        key = normalize_path_text(str(raw))
+        key = own(str(raw))
         found.setdefault(key, _infer_kind(key))
     for kind, paths in surface.paths.items():
         if kind not in _KINDS:
             continue
         for raw in paths:
-            found[normalize_path_text(str(raw))] = kind
-    return _Owned(found, tuple(sorted(roots)))
+            found[own(str(raw), kind)] = kind
+    for raw in surface.roots:
+        own(str(raw))
+    return _Owned(found, tuple(sorted(roots)), links)
 
 
 def _within(candidate: str, roots: Iterable[str]) -> bool:
@@ -253,10 +334,20 @@ def _find_variant(
     above: bool,
     hedge: bool,
 ) -> GuardrailHit | None:
-    for candidate in _expand_path(variant, env, cwd, hedge=hedge):
+    for written in _written_paths(variant, env, cwd, hedge=hedge):
+        candidate = _resolved(written)
         located = _kind_of(candidate, owned)
         if located is not None:
             return GuardrailHit(*located)
+        # A link inside a protected folder is part of it, wherever it leads.
+        for place, last in _links_crossed(written, candidate):
+            if not owned.work.spend_path(len(place)):
+                return GuardrailHit("settings", _TOO_LONG)
+            located = _kind_of(place, owned)
+            if located is None and last and place in owned.links:
+                located = owned.links[place], place
+            if located is not None:
+                return GuardrailHit(*located)
     if not above:
         return None
     for candidate in _expand_path(variant, env, cwd, hedge=False):
@@ -301,7 +392,7 @@ def _holds(candidate: str, owned: _Owned) -> str | None:
     if not _within(candidate, owned.roots):
         return None
     prefix = candidate if candidate.endswith(os.sep) else candidate + os.sep
-    for entry, kind in owned.paths.items():
+    for entry, kind in (*owned.paths.items(), *owned.links.items()):
         if entry.startswith(prefix):
             return kind
     return None
@@ -320,6 +411,10 @@ def _glob_kind(pattern: str, owned: _Owned) -> str | None:
         return None
     for entry, kind in owned.paths.items():
         if _covers(wanted, Path(entry).parts, whole=False):
+            return kind
+    for place, kind in owned.links.items():
+        have = Path(place).parts
+        if len(wanted) <= len(have) and _covers(wanted, have, whole=False):
             return kind
     return None
 
@@ -360,6 +455,11 @@ def _expand_path(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool = Tr
     alone can give two paths. The last of them is the shell's own reading.
     Raises ``_Unreadable`` when the system cannot look up a ``~name`` account.
     """
+    return [_resolved(item) for item in _written_paths(raw, env, cwd, hedge=hedge)]
+
+
+def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -> list[str]:
+    """The paths of ``_expand_path`` before any link is followed."""
     text = raw
     if len(text) >= 2 and text[0] == text[-1] and text[0] in {"'", '"'}:
         text = text[1:-1]
@@ -390,7 +490,7 @@ def _expand_path(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool = Tr
             # A native program and the shell read ``..`` differently, so both
             # readings are candidates.
             bases.extend(_bash_join(root, text) for root in roots)
-    return [normalize_path_text(item) for item in bases]
+    return [_clean(item) for item in bases]
 
 
 class _Unreadable(Exception):

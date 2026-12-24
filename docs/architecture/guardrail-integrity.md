@@ -492,11 +492,11 @@ it got in.
     without asking.
   - A hard link from the environment into a package manager's cache, where
     an in-place edit of the cache's copy changes the environment's file.
-  - A symbolic link inside the environment that leads out of it, such as the
-    files `uv` installs in its `symlink` link mode or a package folder linked
-    in by hand. The guard compares a path by where it leads, so a write
-    through that link, or one made at its target, is not recognised. Only
-    the package folder itself, when it is linked out, has its target added.
+  - A write made directly at the target of a link that leads out of a
+    protected folder, such as an edit in `uv`'s cache when its `symlink` link
+    mode installed the environment. A write through the link, or one that
+    removes or replaces it, is recognised (see "Links" below). Only a package
+    folder that is itself linked out has its target added.
   - The environment of the interpreter Hermes started from, whose `.pth`
     files and `sitecustomize` run at interpreter start, before the plugin's
     environment is put on the path.
@@ -526,6 +526,23 @@ it got in.
     (`<HERMES_HOME>/installs/<key>/facts.json`), which is not a protected
     path. A new environment named there changes what the next start imports
     without writing to the protected folder.
+
+## Links
+
+A path is compared by where it leads and by the links it crosses:
+
+- A link that stands inside a protected folder is part of that folder,
+  wherever it leads. Writing through it, removing it and replacing it are
+  changes.
+- A link that a protected path itself goes through (a `plugins` folder linked
+  to another disk) is protected as a link: removing or replacing it asks.
+  Passing through it to a file that is not protected does not.
+- A directory entered through a link keeps the way it was entered, for `cd`,
+  `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
+  the shell's reading and the system's are candidates.
+
+A path that crosses no link costs nothing extra. Reads through a link are free,
+like other reads. On Windows this covers junctions as well as symbolic links.
 
 ## Corrections after outside review, 2026-12-02
 

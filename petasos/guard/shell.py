@@ -33,7 +33,7 @@ from petasos.guard.native_shell import (
     _ps_home,
 )
 from petasos.guard.options import _readings, _received
-from petasos.guard.paths import _expand_path, _Owned, _Unreadable
+from petasos.guard.paths import _entered, _Owned, _Unreadable
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
 from petasos.guard.shell_parse import (
@@ -397,11 +397,10 @@ def _each_command(
             if hit is not None:
                 return hit
             isolated = piped or command.ending in {"|", "&"}
-            moved = directory if isolated else _after_cd(command, owned, env, directory)
+            moved = (directory,) if isolated else _after_cd(command, owned, env, directory)
             if moved is None:
                 return GuardrailHit("settings", _UNREADABLE)
-            moved_directories[directory] = None
-            moved_directories[moved] = None
+            moved_directories.update(dict.fromkeys((directory, *moved)))
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
         directories = (
@@ -417,8 +416,10 @@ def _each_command(
 
 def _after_cd(
     command: _Simple, owned: _Owned, env: Mapping[str, str], cwd: str, *, native: bool = False
-) -> str | None:
+) -> tuple[str, ...] | None:
     """The working directory after ``command``, when it is a ``cd``.
+
+    More than one when ``..`` leaves a link (see ``_entered``).
 
     On Windows a relative directory has two readings. Git Bash's own ``cd``
     takes the shell's, and ``cd`` inside a PowerShell or cmd script
@@ -428,20 +429,19 @@ def _after_cd(
     """
     argv, _assignments = _strip_wrappers(command.argv)
     if not argv or _program(argv[0]) not in {"cd", "pushd"}:
-        return cwd
+        return (cwd,)
     targets = _operands(argv)
     if not targets:
-        return env.get("HOME") or cwd
+        return (env.get("HOME") or cwd,)
     if len(targets) != 1 or targets[0] == "-":
-        return cwd
+        return (cwd,)
     if not owned.work.spend_path(len(targets[0]) + len(cwd)):
-        return cwd
+        return (cwd,)
     try:
-        readings = _expand_path(targets[0], env, cwd, hedge=False)
+        return _entered(targets[0], env, cwd, native=native, shell=True)
     except _Unreadable:
         owned.work.unreadable = True
         return None
-    return readings[0] if native else readings[-1]
 
 
 def _heredoc_hit(
@@ -544,7 +544,7 @@ def _one_command(
         if not owned.work.spend_path(len(directory) + len(cwd)):
             return GuardrailHit("settings", _TOO_LONG)
         try:
-            cwd = _expand_path(directory, env, cwd, hedge=False)[0 if shell else -1]
+            cwd = _entered(directory, env, cwd, native=shell is not None)[0]
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     if written and _program(written[0]) == "python":
@@ -892,13 +892,12 @@ def _native(
                     hit = _native(rest, shell, owned, surface, rules, env, directory, depth + 1)
                 if hit is not None:
                     return hit
-                moved: str | None = directory
+                moved: tuple[str, ...] | None = (directory,)
                 if shell != "cmd" or len(pipeline) == 1:
                     moved = _after_cd(command, owned, env, directory, native=True)
                 if moved is None:
                     return GuardrailHit("settings", _UNREADABLE)
-                moved_directories[directory] = None
-                moved_directories[moved] = None
+                moved_directories.update(dict.fromkeys((directory, *moved)))
                 if owned.work.spent:
                     return GuardrailHit("settings", _TOO_LONG)
             directories = tuple(moved_directories)
