@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Programs and shell keywords that run the command written after them.
 _WRAPPERS = frozenset(
@@ -48,6 +48,17 @@ _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
 _HEREDOC_OPEN = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2""")
 
 
+_SHELLS = frozenset({"ash", "bash", "dash", "ksh", "sh", "zsh"})
+# ``find`` starts the words after one of these as a command.
+_FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+
+
+class _HereString(str):
+    """The word after ``<<<``: what the command reads, not one of its arguments."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class _Simple:
     argv: tuple[str, ...]
@@ -55,6 +66,12 @@ class _Simple:
     assignments: tuple[tuple[str, str], ...]
     ending: str = ""
     scope: str = ""
+    # The files standard input is read from. They are among ``argv`` as well.
+    inputs: tuple[str, ...] = ()
+    # The text of each here-document whose substitutions the shell carries out.
+    documents: tuple[str, ...] = ()
+    # On an opening parenthesis: ``>( )``, which reads what is written to it.
+    feeds: bool = False
 
 
 def _strip_wrappers(
@@ -164,8 +181,12 @@ def _parse(
     quote = ""
     started = False
     redirect = False
+    here = False
+    inputs: list[str] = []
+    reads = False
     document: bool | None = None
-    documents: list[tuple[str, bool, bool]] = []
+    # The word that ends each, the two ways to read it, and the command it is for.
+    documents: list[tuple[str, bool, bool, int]] = []
     # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
     # inside which ``<<`` is a shift and opens no here-document.
     parens: list[bool] = []
@@ -182,7 +203,7 @@ def _parse(
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect, started, document, literal
+        nonlocal redirect, reads, started, document, literal, here
         if not started:
             return
         word = "".join(buf)
@@ -190,28 +211,51 @@ def _parse(
         started = False
         quoted, literal = literal, False
         if document is not None:
-            documents.append((word, document, quoted))
+            documents.append((word, document, quoted, len(commands)))
             document = None
             return
         if redirect:
             redirects.append(word)
             redirect = False
             return
-        words.append(word)
+        if reads:
+            inputs.append(word)
+            reads = False
+        words.append(_HereString(word) if here else word)
+        here = False
 
     def finish_command(ending: str = "") -> None:
-        nonlocal redirect
+        nonlocal redirect, reads
         finish_word()
         if words or redirects:
             assignments, argv = _leading_assignments(words)
-            commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments), ending))
-        elif ending == "&":
-            # A background separator can follow a closing subshell with no
-            # simple command between them. Keep its effect on the parent list.
-            commands.append(_Simple((), (), (), ending))
+            commands.append(
+                _Simple(
+                    tuple(argv),
+                    tuple(redirects),
+                    tuple(assignments),
+                    ending,
+                    inputs=tuple(inputs),
+                )
+            )
+        else:
+            if commands and commands[-1].scope == ")":
+                # ``(cat) <<EOF``: the group reads it.
+                for at, (tag, tabs, quoted, owner) in enumerate(documents):
+                    if owner == len(commands):
+                        documents[at] = (tag, tabs, quoted, owner - 1)
+            if commands and commands[-1].scope == ")" and not commands[-1].ending:
+                # What follows a closing parenthesis: a pipe, or the end of its command.
+                commands[-1] = replace(commands[-1], ending=ending or "\n")
+            if ending in {"&", "|"}:
+                # A background separator or a pipe can follow a closing subshell with
+                # no simple command between them. Keep its effect on the parent list.
+                commands.append(_Simple((), (), (), ending))
         words.clear()
         redirects.clear()
+        inputs.clear()
         redirect = False
+        reads = False
 
     while index < length:
         char = text[index]
@@ -285,11 +329,17 @@ def _parse(
         if char == "\n":
             finish_command()
             index += 1
-            for tag, tabs, quoted in documents:
+            for tag, tabs, quoted, owner in documents:
+                body: list[str] = []
                 while index < length:
                     line, index = _document_line(text, index, joined=not quoted)
                     if (line.lstrip("\t") if tabs else line) == tag:
                         break
+                    body.append(line)
+                if body and not quoted and owner < len(commands):
+                    reader = commands[owner]
+                    held = (*reader.documents, "\n".join(body))
+                    commands[owner] = replace(reader, documents=held)
             documents.clear()
             continue
         if text.startswith("&&", index) or text.startswith("||", index):
@@ -297,9 +347,10 @@ def _parse(
             index += 2
             continue
         if char in {";", "|", "&", "(", ")", "`"}:
+            feeds = char == "(" and redirect and not started
             finish_command(char)
             if char in {"(", ")"}:
-                commands.append(_Simple((), (), (), scope=char))
+                commands.append(_Simple((), (), (), scope=char, feeds=feeds))
                 if comment_aware and index != paired:
                     following = _joined(text, index + 1)
                     double = text[following : following + 1] == char
@@ -333,6 +384,8 @@ def _parse(
             ):
                 document = operator.startswith("<<-")
             redirect = char == ">"
+            here = operator.startswith("<<<")
+            reads = operator in {"<", "<>"}
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.

@@ -39,6 +39,8 @@ class _Approval(Protocol):
 
     def _yolo_active(self) -> bool: ...
 
+    def _presence(self) -> tuple[object, bool, bool, bool]: ...
+
 
 class _Config(Protocol):
     def save_env_value(self, name: str, value: str) -> None: ...
@@ -179,16 +181,44 @@ def _yolo() -> bool:
     return os.environ.get("HERMES_YOLO_MODE", "").strip().lower() in _TRUTHY
 
 
-def _context_grants() -> bool:
-    """True when the active unattended context's mode is ``approve``."""
+def _unattended_modes() -> list[object]:
+    """What Hermes answers a question with when nobody can in this turn.
+
+    Empty when a person can be asked. Hermes keeps "this is a cron job" and the
+    like with the turn, so one process can serve a chat and a cron job at once.
+    """
+    module = _approval()
+    contexts = getattr(module, "_unattended_contexts", None)
+    if callable(contexts):
+        if any(module._presence()[1:]):  # type: ignore[union-attr]
+            return []
+        return [context.mode() for context in contexts()]
     block = _approvals()
-    single = os.environ.get("HERMES_SINGLE_QUERY_SESSION")
-    if single and block.get("single_query_mode") == "approve":
-        return True
-    if os.environ.get("HERMES_CRON_SESSION") and block.get("cron_mode") == "approve":
-        return True
-    platform = os.environ.get("HERMES_SESSION_PLATFORM", "")
-    return platform in _UNATTENDED_PLATFORMS and block.get("unattended_mode") == "approve"
+    modes = []
+    if os.environ.get("HERMES_SINGLE_QUERY_SESSION"):
+        modes.append(block.get("single_query_mode"))
+    if os.environ.get("HERMES_CRON_SESSION"):
+        modes.append(block.get("cron_mode"))
+    if os.environ.get("HERMES_SESSION_PLATFORM", "") in _UNATTENDED_PLATFORMS:
+        modes.append(block.get("unattended_mode"))
+    return modes
+
+
+def _loop_tick() -> bool:
+    """True when a ``/loop`` in a gateway chat started the current turn.
+
+    To Hermes that is an ordinary turn of the chat, whoever is there. Its helper
+    names the tick a turn runs as, but not one whose prompt is a slash command:
+    that carries the same mark with nothing in it. Hermes 0.23 has no helper.
+    """
+    loops = load_module("gateway.run_loop_acceptance")
+    tick_id = getattr(loops, "loop_tick_id", None)
+    turn = getattr(load_module("gateway.session_context"), "_SESSION_TURN_EVENT", None)
+    if not callable(tick_id) or turn is None:
+        return False
+    event = turn.get()
+    marks = getattr(event, "metadata", None) or {}
+    return tick_id(event) is not None or getattr(loops, "LOOP_TICK_METADATA", None) in marks
 
 
 def approval_grant() -> ApprovalGrant:
@@ -201,10 +231,12 @@ def approval_grant() -> ApprovalGrant:
     if _approval() is None and _config() is None:
         return ApprovalGrant()
     try:
+        modes = _unattended_modes()
         return ApprovalGrant(
             mode_off=_approval_mode() == "off",
             yolo=_yolo(),
-            context=_context_grants(),
+            context="approve" in modes,
+            nobody=bool(modes) or _loop_tick(),
         )
     except Exception:
         return ApprovalGrant(yolo=True)

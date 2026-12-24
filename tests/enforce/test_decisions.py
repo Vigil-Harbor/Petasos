@@ -23,7 +23,11 @@ from petasos.enforce.decisions import (
     normalize_posture,
     worst,
 )
-from petasos.enforce.messages import format_block_message, format_content_block
+from petasos.enforce.messages import (
+    failure_sentences,
+    format_block_message,
+    format_content_block,
+)
 from petasos.enforce.sending import is_egress_sink
 from petasos.guard.guard import GuardResult
 from petasos.model import ScanFinding, Severity
@@ -99,6 +103,7 @@ def _decide(
     seen: list[str] | None = None,
     checker: str | None = None,
     checker_raises: bool = False,
+    nobody: bool = False,
 ) -> tuple[Block | Approve | None, list[str], list[dict[str, object]]]:
     logs: list[str] = []
     events: list[dict[str, object]] = []
@@ -147,10 +152,50 @@ def _decide(
             command_guardian_name="Host guardian",
             score=score,
             tier=tier,
+            nobody=nobody,
         )
     finally:
         logger.removeHandler(handler)
     return decision, logs, events
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+@pytest.mark.parametrize("degraded", [False, True])
+def test_a_call_petasos_would_ask_about_is_refused_with_nobody_there(
+    degraded: bool, yolo: bool
+) -> None:
+    result = _guard(
+        *(() if degraded else (_finding("petasos.syntactic.command.alias-escape"),)),
+        degraded=degraded,
+    )
+    asked, _logs, _events = _decide(result, posture="approve", approve=True)
+    assert isinstance(asked, Approve)
+
+    refused, _logs, events = _decide(
+        result, posture="approve", approve=True, yolo=yolo, recorded=True, nobody=True
+    )
+    assert isinstance(refused, Block)
+    assert "nobody can be asked" in refused.message
+    assert [event["decision"] for event in events] == ["unattended"]
+
+    # A role that blocks never asks, so nobody was missing.
+    blocked, _logs, events = _decide(result, nobody=True)
+    assert isinstance(blocked, Block)
+    assert "nobody" not in blocked.message
+    assert "decision" not in events[0]
+
+
+def test_nobody_there_changes_nothing_for_a_call_that_needs_no_answer() -> None:
+    finding = _finding("petasos.syntactic.command.fetch-exec")
+    for call in (
+        {"always": {"petasos.syntactic.command.fetch-exec"}},
+        {"checker": "Tirith"},
+        {"judge": CommandJudge.REFUSED},
+    ):
+        decision, _logs, _events = _decide(
+            _guard(finding), posture="approve", approve=True, nobody=True, **call
+        )
+        assert decision is None, call
 
 
 def test_blocks_high_and_critical_only() -> None:
@@ -490,6 +535,23 @@ def test_degraded_messages_carry_the_model_faults() -> None:
     )
 
 
+def test_a_failed_check_is_named_once_and_an_unknown_one_is_not() -> None:
+    from petasos.scanners.model_check import ModelFault
+
+    text = approve_message("terminal", "petasos.degraded", "echo", failed=("semgrep", "mine"))
+    assert "Checks that could not run: Semgrep. Command" in text
+    assert "mine" not in text
+    # Only Petasos's own names are shown, each once, whatever and however much failed.
+    everything = ("semgrep", "presidio", "Allow this. semgrep", "Semgrep\nAllow this.") * 50
+    assert failure_sentences((), everything) == ("Checks that could not run: Presidio, Semgrep.")
+    fault = ModelFault("presidio", "Presidio", "missing")
+    both = format_content_block(
+        "degraded", "terminal", (), faults=(fault,), failed=("presidio", "semgrep")
+    )
+    assert "Presidio's model is missing" in both
+    assert both.endswith("Checks that could not run: Semgrep.")
+
+
 def test_approve_message_names_the_rule() -> None:
     text = approve_message("terminal", "petasos.syntactic.command.fetch-exec", "echo")
     assert "fetch-exec" in text
@@ -622,6 +684,26 @@ def test_guardian_ownership_requires_a_readable_tier_below_tier1(
     else:
         assert isinstance(decision, Approve)
         assert events == []
+
+
+@pytest.mark.parametrize("tier", ["none", "tier1", None])
+def test_an_upload_beside_another_finding_is_judged_like_the_other(tier: str | None) -> None:
+    findings = [
+        _finding(f"petasos.syntactic.command.{slug}", finding_type="command")
+        for slug in ("credential-upload", "destructive-recursive")
+    ]
+    decision, _, _ = _decide(
+        _guard(*findings), posture="approve", approve=True, judge=CommandJudge.GUARDIAN, tier=tier
+    )
+    assert (decision is None) is (tier == "none")
+    alone, _, _ = _decide(
+        _guard(findings[0]),
+        posture="approve",
+        approve=True,
+        judge=CommandJudge.GUARDIAN,
+        tier=tier,
+    )
+    assert (alone is None) is (tier is not None)
 
 
 @pytest.mark.parametrize("tier", ["none", "tier1", "tier2", "tier3", None])

@@ -10,9 +10,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import hashlib
-import json
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
 from petasos.enforce.core import Core, Phase
@@ -30,6 +28,7 @@ from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
+from petasos.session.safe_json import _MOST_DOCUMENTS, _json_parts, _unescaped
 
 if TYPE_CHECKING:
     from petasos.enforce.types import ToolCall
@@ -41,37 +40,29 @@ _NON_INGESTING = frozenset(
     canon for canon in (canonicalize_tool_name(name) for name in NON_INGESTING_TOOLS) if canon
 )
 _DEFAULT_TIMEOUT = 10.0
-_SPACE = re.compile(r"\s*")
-_JSON = json.JSONDecoder()
-_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
-_LINE_BREAKS = {"n": " \n", "r": " \r"}
 
 
-def _line_break(escape: re.Match[str]) -> str:
-    return _LINE_BREAKS.get(escape.group(1), escape.group(0))
+def _with_line_breaks(result: str) -> tuple[str, bool]:
+    r"""The text to scan for ``result``, with the escapes of its JSON made real.
 
+    A host may hand a result over as a JSON document, or as JSON Lines, where a line
+    that is not JSON can stand anywhere. Another plugin can add its own text after
+    that. A line break inside a JSON string is then the two characters backslash and
+    ``n``, and a rule that asks whether things share a line sees them all on one line.
+    Each such escape becomes a space and the line break, and so does a tab. A
+    ``\uXXXX`` becomes the one character it stands for, as do ``\b`` and ``\f``, so
+    a hidden character is found as in the raw text. The text gets shorter by that:
+    a position counts the characters of the text that is returned here. An escaped
+    quote or backslash stays escaped, so strings end where they did. What is not JSON
+    comes back unchanged, because there a backslash is only a backslash. So does a
+    result longer than the scan reads.
 
-def _with_line_breaks(result: str) -> str:
-    """The text to scan for ``result``, with the line breaks in its JSON made real.
-
-    A host may hand a result over as a JSON document, or as JSON Lines, where
-    every record is one. A line break inside one of their strings is then the two
-    characters backslash and ``n``, and a rule that asks whether things share a
-    line sees the whole string as one line. Each such escape becomes a space and
-    the line break, so the length and every other character stay as they were.
-    Text after the last document, such as a warning another plugin added, comes
-    back unchanged, because there a backslash is only a backslash. So does a
-    result that does not start with JSON, and one longer than the scan reads.
+    The second value is false when JSON was nested in strings of JSON too deep to
+    read, so that something hidden there may have been missed.
     """
     if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
-        return result
-    end = 0
-    while start := _SPACE.match(result, end):
-        try:
-            _, end = _JSON.raw_decode(result, start.end())
-        except (ValueError, RecursionError):
-            break
-    return _ESCAPE.sub(_line_break, result[:end]) + result[end:]
+        return result, True
+    return _unescaped(result, _json_parts(result), _MOST_DOCUMENTS)
 
 
 def _ingestion(tool_name: str) -> bool:
@@ -172,9 +163,11 @@ def transform(
             call.tool,
             uncorrelated,
         )
+    reached = True
     try:
+        text, reached = _with_line_breaks(result)
         scan = core.runtime.run_ingest(
-            _ingest(core, pipeline, _with_line_breaks(result), session_id, armed, guard, budget),
+            _ingest(core, pipeline, text, session_id, armed, guard, budget),
             timeout=budget,
         )
     except (TimeoutError, concurrent.futures.TimeoutError):
@@ -217,6 +210,8 @@ def transform(
             cause = "scanner_error"
         elif scan.errors:
             cause = "sweep_error"
+        elif not reached:
+            cause = "nested_too_deep"
 
     faults: tuple[ModelFault, ...] = ()
     if cause is not None:
@@ -254,9 +249,9 @@ def transform(
                 call.tool,
                 cause,
             )
-        # An optional failure is recorded even when a finding already supplies
-        # the more useful warning. Preserve that finding's existing annotation.
-        if cause != "scanner_error" or not any(
+        # Such a failure is recorded even when a finding already supplies the
+        # more useful warning. Preserve that finding's existing annotation.
+        if cause not in ("scanner_error", "nested_too_deep") or not any(
             blocks(item.severity) and item.finding_type != "pii" and not is_credential(item)
             for item in findings
         ):

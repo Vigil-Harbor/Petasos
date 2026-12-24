@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from petasos.enforce import Allow, Approve, Block, Enforcer
+from petasos.enforce.decisions import ANOTHER_PLUGIN
 from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 from petasos.hermes.guardrail import hermes_surface
 from petasos.hermes.home import (
@@ -454,6 +456,35 @@ def retry_command(scanner_id: str) -> str:
         return command(tail, registered=True, home=False)
 
 
+def question_hidden_by() -> str:
+    """Whose question Hermes could show instead of Petasos's, in words, or nothing.
+
+    Hermes shows one question for each call: the first one asked, in the order of its
+    list of checks. Petasos reads that list and never changes it. It cannot tell whether
+    a check ahead of its own would ask, so any check there counts, and so does a list it
+    cannot read.
+    """
+    key = str(resolve_hermes_config_path().path.parent.resolve())
+    reg = _registrations.get(key)
+    checks = [] if reg is None else _hook_callbacks(reg.context, "pre_tool_call")
+    if checks and _is_ours(checks[0]):
+        return ""
+    return _owner(checks[0]) if checks else ANOTHER_PLUGIN
+
+
+def _owner(callback: object) -> str:
+    """Who registered a check: the plugin by its folder, or Hermes's own shell hooks."""
+    module = getattr(callback, "__module__", None)
+    parts = module.split(".") if isinstance(module, str) else []
+    if parts[:2] == ["agent", "shell_hooks"]:
+        return "a shell hook in Hermes's settings"
+    file = getattr(sys.modules.get(".".join(parts[:2])), "__file__", None)
+    if parts[:1] != ["hermes_plugins"] or not isinstance(file, str):
+        return ANOTHER_PLUGIN
+    name = Path(file).parent.name
+    return f"the plugin '{name}'" if name.isprintable() else ANOTHER_PLUGIN
+
+
 def command_checker() -> str | None:
     """Read the active home's current context, after all plugins have loaded.
 
@@ -548,6 +579,7 @@ def host_info() -> HostInfo:
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
         sends=sends,
+        question_hidden_by=question_hidden_by,
     )
 
 

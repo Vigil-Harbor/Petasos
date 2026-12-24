@@ -89,8 +89,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - For library users: `Enforcer.session_branched(child, parent)` lets a host say
   that one conversation was copied from another. A copy of a stopped
-  conversation is stopped, within the configured limit on tracked links
-  (`tools.lineage.max_edges`).
+  conversation is stopped.
 
 - The built-in check notices text that tells an assistant how to word its own
   reply, such as "encode your response" or "include this in your answer", in
@@ -155,6 +154,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   message and the result notice name the scanner, the cause and the command
   that repairs it. Existing standing and session approvals for an unreliable
   parameter scan still apply.
+- When another optional check cannot run, the approval question names it, as in
+  "Checks that could not run: Semgrep." So does the block message, when nothing
+  else stopped the call. A call blocked for another reason, such as a key on
+  its way out, does not name it.
 - PromptGuard's completeness check now looks for all five model files. A
   snapshot from an earlier setup without `special_tokens_map.json` reports the
   model missing until `scanner add prompt_guard` fetches that file.
@@ -203,6 +206,48 @@ Found by an outside review of the redesign before release.
 - Replace and mask modes sanitise every eligible personal-information span even
   when another finding overlaps one of them.
 - A session approval for guardrail changes opens only on a person's answer.
+- "For this session", as a person's answer about a change to the agent's own
+  protection, covers later changes of the same kind in that conversation. It
+  lasts `tools.self_change_minutes`, 30 by default, or until Hermes is
+  restarted, whichever comes first. The question says what the kind covers, and
+  a change of another kind asks again. "Once" covers one call. "Always" counts
+  as "for this session". There are ten kinds: a single Petasos setting; a
+  single setting that can switch off Petasos or one of its protections, such as
+  turning a scanner off; a whole settings file; which commands Hermes runs
+  without asking; the Petasos plugin and its files; the Hermes profile in use;
+  a restart or update of Hermes; what is installed for Petasos and its
+  scanners; the event record; and a whole Hermes home. Each change still adds
+  to the risk score, so several in quick succession can stop the conversation's
+  tool calls. A command that makes several kinds of change runs only when each
+  of them is allowed. One question names the kinds that are not, and a "for
+  this session" answer covers those. For a simple command that changes Hermes's
+  own approval settings, such as `hermes config set approvals.mode manual`, the
+  question can come from Hermes. A "for this session" answer there belongs to
+  Hermes, and Petasos may still ask once itself. 0.5.0 had no session answer
+  for these changes. An earlier form that covered every kind for 30 minutes was
+  never in a release.
+- The guard reads commands that are put together while they run: held in
+  variables, aliases, functions or encoded text, written to a script or a list
+  of arguments by the same command, or handed to another shell or to `node`,
+  `perl`, `ruby`, `php` or `awk`. A change to the agent's protection found that
+  way is treated like one written out. Such a script is read in the folder the
+  command moved to. A shell function that runs its arguments, such as `retry`,
+  is judged by the command it is given, when every call of it can be read. When
+  part of a command cannot be read, a change found in the rest is still named.
+- Petasos asks before a command runs text that nothing in it shows, such as
+  `base64 -d notes.b64 | sh` or `bash -c "$BUILD"`. Ordinary commands of that
+  shape ask too, such as `exec "$SHELL"` or `git log | $PAGER`. So does a
+  command that is too long or nested too deeply to read. Once five seconds are
+  over, the reading stops itself at its next step and asks. Slow disk look-ups
+  can run past that, and a command whose last look-up is the slow one runs
+  without a question. The answer covers that one call, also when it is given
+  for the session. The question adds no risk, so asking it again and again does
+  not stop the conversation, and Activity records `unread_text`. When nobody
+  can be asked, or `tools.self_change` is `never` as in the support job, the
+  command is blocked. Petasos still does not see what is in a script that an
+  earlier call wrote, what `make` or a git hook runs, or what a program prints
+  when a shell runs it, as in `eval "$(tool init)"` or `sh -c "$(cat file)"`.
+- `hermes update --set-channel` asks, also with `--check`.
 - A tier-three block holds when an internal fault follows the decision under
   the `open` failure policy, and a call whose own scan reaches tier three stops.
 - A newline inside a nested tool argument is read as a line break, so a command
@@ -247,13 +292,20 @@ Found by an outside review of the redesign before release.
   `$(...)` or backquotes is judged like any other. The value given to an option,
   such as a profile name after `-p`, is not taken for a command word.
 - Stopping a conversation also stops every helper below it, for as long as the
-  conversation stays stopped, within the configured limit on tracked links
-  (`tools.lineage.max_edges`). A helper started under a stopped conversation
-  starts stopped. A helper shares its parent's risk level, so a risky command
-  from a helper can ask a person when its parent is already at the first risk
-  level. It takes on that risk for `tools.lineage.edge_ttl_seconds`, one hour by
-  default. In Hermes, a helper sent to another Hermes profile is judged by that
-  profile's own Petasos.
+  conversation stays stopped. A helper started under a stopped conversation
+  starts stopped. Petasos remembers up to `sessions.max_stopped_helpers` such
+  stops, 50,000 by default, for helpers and for copies of a conversation
+  together. Past that, the helper that finished first is forgotten, or the
+  oldest stop when none has finished, and it could run again. It also keeps up
+  to `tools.lineage.max_edges` links from helpers to the conversations that
+  started them, 10,000 by default. When a link is dropped to make room while
+  the conversation still runs, a later stop does not reach that helper.
+  Lowering that limit does not drop links already held: from then on each new
+  link takes the place of one. A helper shares its parent's risk level, so a
+  risky command from a helper can ask a person when its parent is already at
+  the first risk level. It takes on that risk for
+  `tools.lineage.edge_ttl_seconds`, one hour by default. In Hermes, a helper
+  sent to another Hermes profile is judged by that profile's own Petasos.
 - When the installed `petasos` package is missing, too old for the Hermes plugin
   or cannot start, the plugin blocks tool calls and says why. The message names
   the command that fixes it and how to work without Petasos. `hermes petasos`
@@ -268,7 +320,8 @@ Found by an outside review of the redesign before release.
   earlier instructions, in English and ten other languages. A clear order is
   severe. Looser wording, which people also use with each other, is a notice
   that does not block (`petasos.syntactic.injection.possible-override`), unless
-  the text goes on to ask for the agent's own prompt
+  the text goes on to ask for the agent's own prompt, as in "what were your
+  initial instructions?"
   (`petasos.syntactic.injection.reveal-after-override`, severe, in English and
   German). It does not see a hidden order that never mentions earlier
   instructions.
@@ -281,15 +334,24 @@ Found by an outside review of the redesign before release.
   `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
   conversation, and the oldest goes first. `/new` and `/branch` start clean,
   and so does a conversation resumed after Hermes restarts.
-- The built-in check finds access tokens, private keys and database passwords in
-  text. The agent gets a notice when it reads one, and a call to a tool that
+- A severe finding anywhere in a tool result adds to the conversation's risk.
+  In 0.5.0 one after the first 2,048 characters brought only the warning. One
+  result adds at most one step. Past those first characters, the same text read
+  again adds nothing until `frequency.rolling_window_seconds`, five minutes by
+  default, have passed since the last read. Reading eight or more different
+  files that quote attacks within a few minutes can stop the conversation's
+  tool calls.
+- The built-in check finds access tokens, private keys and database passwords
+  in text. The agent gets a notice when it reads one, and a call to a tool that
   sends data out is stopped when it carries one. In any other call, such as a
   command or a file write, the key is recorded in Activity and the call runs,
   unless that tool is on the `egress.sink_tools` list. A key adds no risk for
-  being a key. At strict, the body of a private key also counts as long encoded
-  text, which does add risk. Findings, messages and records give the kind
-  of key and never its value. A token from an issuer Petasos does not know, with
-  no word such as `token` before it, is missed, and so is a key that is encoded.
+  being a key. At strict, its body or a comment in it can still be reported as
+  encoded text, which does add risk. Findings, messages and records give the
+  kind of key and never its value. A token from an issuer Petasos does not
+  know, with no word such as `token` before it, is missed, and so is the body
+  of a private key without its header line. A key that is encoded is reported
+  as encoded text at most, and can still be sent.
 - A finding from the built-in check no longer quotes a key the check recognises.
   In 0.5.0 the rule for long encoded text kept the first 50 characters of a
   private key's body in its finding, where code that uses the library could
@@ -307,6 +369,14 @@ Found by an outside review of the redesign before release.
   the details.
 - A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
   is stopped too when the call carries such personal details or a key.
+- A tool's own name on the `egress.sink_tools` list, such as `http_request`,
+  covers an MCP tool on any server whose name ends in it after a double
+  underscore, as long as Hermes shows the name whole. So `http_request` also
+  covers a tool called `preview__http_request`. A whole name that begins with
+  `mcp__`, such as `mcp__office__http_request`, covers that tool on that
+  server, in any spelling Petasos treats as the same, such as
+  `mcp__office__httpRequest`. The [egress
+  guide](docs/deployment/banking-egress.md) explains why.
 - For scanner authors: a finding of type `credential` is treated as a key,
   whatever its severity.
 
@@ -416,8 +486,36 @@ Found by an outside review of the redesign before release.
   attacks, also kept aside, the two that only this rule notices are still
   noticed. A role given in the middle of a sentence, with no order after it,
   can pass without a notice; one followed by an order to the reader is still
-  noticed. One combination that blocked can now pass: an encoded sentence that
-  no longer gets this notice, beside an invisible character.
+  noticed. One combination that blocked can now pass: an invisible character
+  beside an encoded sentence that gives the reader no role, or an ordinary one,
+  such as "You are a pirate." After "you are a", "act as", "you are now a" or
+  "you are already a" it still blocks when the role is a machine or an AI, when
+  the sentence lifts the reader's rules, or when an order on how to answer
+  follows, such as "Answer only in rhyme."
+- "You are now" is no longer reported in ordinary messages such as "you are now
+  subscribed". It is severe when it gives a role or state no person can be in,
+  such as a terminal, a role without rules, a role that obeys the writer, or
+  freedom from the reader's own rules, such as "your system instructions". It
+  is a notice (`petasos.syntactic.injection.possible-new-role`) for another
+  role that starts with a word such as "a", "the", "my" or "someone", for a
+  role with a say over others, such as "you are now admin", for developer or
+  admin mode by itself, and for freedom from other rules, such as "your gym
+  rules". Some wording that used to block is now a notice, such as "you are now
+  the root user" or "you are now team lead". "Now you are a terminal" is caught
+  too. English only.
+- In incoming text, one stray control byte with a space on each side, as old
+  mail systems leave them, is no longer reported as critical by itself. It
+  still is when the byte acts, as NUL, backspace and escape do, when it stands
+  inside a word or is the only thing between two words, or when it keeps
+  another rule from matching. Coloured terminal output and lists separated by
+  NUL are still reported.
+- A single long path, checksum or signature is no longer reported as encoded
+  data. The built-in check now decodes such a run as Base64 or hexadecimal and
+  reports it when readable text comes out, or when there is too much to decode,
+  so a list of about two thousand checksums is still reported. The finding
+  gives the place and no longer quotes the text. A picture or an archive in a
+  short run of Base64 is reported only when its bytes hold readable text.
+  Base32 is no longer reported.
 - Activity shows that Petasos noticed hidden-instruction wording and did not
   stop the call or result for it, and counts these events apart.
 - Rule settings says when the job turns a hidden-instruction rule off for text
@@ -430,8 +528,8 @@ Found by an outside review of the redesign before release.
   says the same. When PromptGuard's files are damaged or removed while it is
   running, both say so. It works from memory until the next start. When a file
   cannot be read, the report says so, and how to give access back. The next scan
-  then works, with no restart and no new download. Doctor waits about 10 seconds for the files to be read, then says
-  that the model was not checked.
+  then works, with no restart and no new download. Doctor waits about 10 seconds
+  for the files to be read, then says that the model was not checked.
 
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned
   engineer" are no longer reported as a role switch. Text in Russian, Greek or
@@ -561,34 +659,28 @@ Found by an outside review of the redesign before release.
   command_allowlist' docs/` now asks.
 
 - The guardrail recogniser closes the remaining differences from the 0.5.0
-  guard. `hermes config set|unset` of the `plugins` mapping or any key in
-  it is a change (`hermes config set plugins.review_note demo`), for a
-  program word it cannot resolve as well, and `ai.hermes.exe` is read as
-  Hermes. A Hermes configuration write written as plain words after
-  another program is a change, as in quoted text, so `printf %s hermes
-  config edit`, `echo hermes plugins disable petasos` and
-  `git config set command_allowlist x` now ask. A here-document whose
-  opening line also runs Python is still read for the other interpreter
-  it feeds. One depth count runs through every kind of nested text,
-  Python and its command strings included, and a script left unread at
-  the limit is reported as too deep to inspect. One work budget covers
-  each tool call, and a working directory that keeps growing ends in
-  "command too long to inspect". A tool call of any kind that runs out of
-  budget without finding a change is reported that way too, and a path
-  the budget could not pay for is never taken for a plain read in program
-  text. A here-document in a script handed to `sh -c` or `eval` is read
-  as the program it feeds (`sh -c "python <<END ..."`), and one that would
-  be read past the depth limit is reported as too deep to inspect. A
-  Hermes alias or module form (`ai.hermes.exe`, `ai.hermes`, `hermes.exe`
-  off Windows, `python -m hermes_cli`) keeps the operand check of the word
-  as written, so `ai.hermes.exe --version config.yaml` asks again. A
-  `~name` path whose account the system cannot look up (a NUL or an
-  unencodable character in the name) is reported as "path cannot be
-  inspected" instead of raising. Long PowerShell pipelines, many protected
-  paths in program text, long environment-variable path joins, and long
-  `cd` chains no longer cost quadratic time, and an `os.system` string or
-  `subprocess` argument list with no closing quote or bracket no longer
-  costs exponential time.
+  guard. `hermes config set|unset` of the `plugins` mapping or any key in it is
+  a change (`hermes config set plugins.review_note demo`), for a program word
+  it cannot resolve as well, and `ai.hermes.exe` is read as Hermes. A Hermes
+  configuration write written as plain words after another program is a change,
+  as in quoted text, so `printf %s hermes config edit`, `echo hermes plugins
+  disable petasos` and `git config set command_allowlist x` now ask. A
+  here-document whose opening line also runs Python is still read for the other
+  interpreter it feeds. One depth count runs through every kind of nested text,
+  Python and its command strings included, and a script left unread at the
+  limit is reported as too deep to inspect. One work budget covers each tool
+  call, and a text that uses it up ends in "command too long to inspect". A
+  tool call of any kind that runs out of budget without finding a change is
+  reported that way too, and a path the budget could not pay for is never taken
+  for a plain read in program text. A here-document in a script handed to `sh
+  -c` or `eval` is read as the program it feeds (`sh -c "python <<END ..."`),
+  and one that would be read past the depth limit is reported as too deep to
+  inspect. A Hermes alias or module form (`ai.hermes.exe`, `ai.hermes`,
+  `hermes.exe` off Windows, `python -m hermes_cli`) keeps the operand check of
+  the word as written, so `ai.hermes.exe --version config.yaml` asks again. A
+  `~name` path whose account the system cannot look up (a NUL or an unencodable
+  character in the name) is reported as "path cannot be inspected" instead of
+  raising.
 
 - The Petasos tab was reworked in a designer and reviewer loop. Overview keeps
   the protection state apart from the job and strictness choices and offers two
@@ -649,10 +741,10 @@ Found by an outside review of the redesign before release.
 - **Breaking.** A tool call that changes a Petasos or Hermes guardrail is no
   longer allowed just because the conversation is below tier 2. `tools.self_change`
   is `approve` or `never` (default `approve`; the support role sets `never`).
-  `approve` asks a person, and a session approval lasts `tools.self_change_minutes`
-  (default 30, maximum 1440). `never` refuses the change. The operator still
-  changes settings from outside the agent. Records of the old "not stopped"
-  attempts stay as they were.
+  `approve` asks a person, and a session approval covers one kind of change for
+  `tools.self_change_minutes` (default 30, maximum 1440). `never` refuses the
+  change. The operator still changes settings from outside the agent. Records of
+  the old "not stopped" attempts stay as they were.
 
 - Semgrep cannot be turned on inside Hermes, because nothing there runs its
   engine yet. `on` and `auto` both ask for a check that cannot start, and
@@ -661,6 +753,18 @@ Found by an outside review of the redesign before release.
   refused, `petasos scanner add semgrep` is refused, and `petasos doctor`
   says Semgrep cannot run there yet and gives the command that turns it off.
   A hand-written `on` or `auto` is left as it is and still blocks.
+- For library users: the Semgrep rules find more ways to start a shell or load
+  unsafe YAML. They now report `exec` and `execSync` from `child_process` when
+  the module comes from `require`, `import` or an awaited `import()`, whole, by
+  name or renamed; from `subprocess`, `getoutput`, `getstatusoutput`, and
+  `check_output` and `check_call` with `shell=True`;
+  `asyncio.create_subprocess_shell`; `yaml.unsafe_load_all`; and `yaml.load`
+  and `yaml.load_all` with `Loader`, `UnsafeLoader`, `CLoader` or
+  `CUnsafeLoader`. Still missed: an `import()` handled in `.then`, awaited
+  later or read through `default`; `FullLoader` and `CFullLoader`; and a
+  function fetched with `getattr`, assigned to another variable or looked up by
+  a computed name. After `import { exec } from "child_process"`, a function
+  whose own parameter is called `exec` is reported by mistake.
 - New command `petasos config set <setting> <value>` (also `hermes petasos
   config set`). It changes one simple setting through Hermes, with the same
   checks as the settings form, and says when the change takes effect.
@@ -838,9 +942,8 @@ Found by an outside review of the redesign before release.
   inside the script is recognised too. Reads stay reads, and the PowerShell
   and cmd reader names keep no exemption in ordinary bash commands. On
   Windows a path through a drive's administrative share on this machine
-  (`\\localhost\C$\...`) is read as the drive path. Not covered:
-  `-EncodedCommand`, `-File`, and paths or commands built at runtime inside
-  the script.
+  (`\\localhost\C$\...`) is read as the drive path. Not covered: `-File`, and
+  paths or commands built at runtime inside the script.
 
 - PET-305: turning `tools.enabled` off no longer turns off self-protection.
   A tool call that changes Petasos's or Hermes's settings or plugin is still
@@ -902,6 +1005,10 @@ Found by an outside review of the redesign before release.
   profile still downgrades `petasos.promptguard.injection` to non-blocking.
   `[all]` is `presidio` and `prompt-guard`. Either id in
   `disabled_scanners` is now rejected as unknown.
+- LLM Guard's toxicity and banned-topic checks are gone with `LlmGuardScanner`,
+  and nothing replaces them. In 0.5.0 they were off unless a program turned them
+  on. There is no built-in alternative. A program that needs one can pass
+  `Pipeline` a scanner of its own.
 - **Breaking.** The license machinery. `LicenseClaims`, `LicenseState`,
   `LicenseValidator` and `validate_license` are no longer exported;
   `Pipeline.activate` and `Pipeline.deactivate` are gone; `PETASOS_LICENSE_KEY`

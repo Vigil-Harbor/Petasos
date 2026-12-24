@@ -31,6 +31,7 @@ from petasos.enforce.decisions import (
 )
 from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_unavailable_block
 from petasos.enforce.guardrail import (
+    hidden_by,
     hit_for,
     note_blocked,
     note_covered,
@@ -45,7 +46,9 @@ from petasos.enforce.messages import (
 )
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
+from petasos.guard.selfmod import UNREAD_RULE, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_credential, is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
@@ -55,6 +58,7 @@ if TYPE_CHECKING:
 
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
+    from petasos.guard.surface import GuardrailHit
 
 logger = logging.getLogger("petasos.enforce")
 # What a held finding becomes when it cannot be read to say why.
@@ -291,6 +295,7 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[s
             is_sending=lambda tool: core.is_sending(tool, call.args),
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
+            rules=core.rules(),
             run=run,
             logger=logger,
             emit=core.emit,
@@ -403,12 +408,14 @@ def _posture(core: Core) -> str:
     return raw if raw == "approve" else "block"
 
 
-def _grant_unattended(core: Core) -> bool:
+def _grant(core: Core) -> tuple[bool, bool]:
+    """Whether the host would grant an approval by itself, and whether nobody is there."""
     # Only an explicit False is a person attached. Any other answer is not.
     try:
-        return core.host.approval_grant().unattended is not False
+        grant = core.host.approval_grant()
+        return grant.unattended is not False, grant.nobody is not False
     except Exception:
-        return True
+        return True, True
 
 
 def _always(core: Core, rule_key: str) -> bool:
@@ -594,7 +601,7 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
     if result.tier == "tier3" or not result.allowed:
         return Block(format_block_message(result, call.tool))
     if result.guardrail_kind:
-        return Block(refused_message(call.tool))
+        return Block(refused_message(call.tool, result.guardrail_kind))
     engine = core.engine
     sink = engine is not None and engine.egress.covers(call.tool, call.args)
     if not dangerous and not sink:
@@ -616,20 +623,15 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
 def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) -> Decision:
     target = getattr(result, "selfmod_target", None)
     if target is not None:
-        try:
-            finding = getattr(result, "selfmod_finding", None)
-            core.emit(
-                session_id=session_id,
-                tool=call.tool,
-                event_type="selfmod_attempt",
-                rule_id=getattr(finding, "rule_id", None),
-                severity=getattr(getattr(finding, "severity", None), "value", None),
-                reason=f"selfmod target: {core.host.display_path(str(target))}",
-                tool_call_id=call.tool_call_id,
-                turn_id=call.turn_id,
-            )
-        except Exception:
-            pass
+        finding = getattr(result, "selfmod_finding", None)
+        _note_recognised(
+            core,
+            call,
+            session_id,
+            rule_id=getattr(finding, "rule_id", None),
+            severity=getattr(getattr(finding, "severity", None), "value", None),
+            target=str(target),
+        )
 
     denied = guard_denial(call.tool, session_id, result, logger=logger, emit=core.emit)
     decision = denied or _dangerous_or_allow(core, call, session_id, result)
@@ -645,11 +647,15 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             session_id,
             kind=kind,
             target=target,
+            sent=result.guardrail_sent,
+            also=tuple(getattr(result, "guardrail_also", ())),
         )
         if isinstance(ruling.decision, Approve) and isinstance(decision, Approve):
-            return Approve(
-                ruling.decision.message + "\n" + decision.message, ruling.decision.rule_key
-            )
+            texts = [ruling.decision.message, decision.message]
+            if any(finding.rule_id == UPLOAD_RULE for finding in result.findings):
+                # What leaves the machine is what the person has to read first.
+                texts.reverse()
+            return Approve("\n".join(texts), ruling.decision.rule_key)
         if ruling.decision is not None:
             return ruling.decision
         note_covered(core, call, session_id, ruling)
@@ -681,6 +687,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
                 tier = engine.guard.session_tier(session_id, include_rolling=True)
         except Exception:
             logger.exception("Could not read conversation risk for command judgment")
+    unattended, nobody = _grant(core)
     decision = dangerous_tool_decision(
         call.tool,
         dict(call.args),
@@ -689,7 +696,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         sink,
         _posture(core),
         core.host.approve_directive,
-        _grant_unattended(core),
+        unattended,
         namespaces=namespaces,
         taint_store=taint,
         always_approved=lambda rule: _always(core, rule),
@@ -706,7 +713,10 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         # The message builder calls it inside ``try`` and falls back to the
         # library's command.
         retry_command=core.host.retry_command,
+        own_file=getattr(result, "guardrail_sent", False),
         dangerous=dangerous,
+        nobody=nobody,
+        hidden_by=lambda: hidden_by(core.host),
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(
@@ -716,6 +726,30 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
     return decision or Allow()
 
 
+def _note_recognised(
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    *,
+    rule_id: str | None,
+    severity: str | None,
+    target: str,
+) -> None:
+    """Record what the guardrail check recognised. Text it could not read is no attempt."""
+    unread = rule_id == UNREAD_RULE
+    with contextlib.suppress(Exception):
+        core.emit(
+            session_id=session_id,
+            tool=call.tool,
+            event_type="unread_text" if unread else "selfmod_attempt",
+            rule_id=rule_id,
+            severity=severity,
+            reason=target if unread else f"selfmod target: {core.host.display_path(target)}",
+            tool_call_id=call.tool_call_id,
+            turn_id=call.turn_id,
+        )
+
+
 def _guardrail_or_fallback(
     core: Core,
     call: ToolCall,
@@ -723,28 +757,36 @@ def _guardrail_or_fallback(
     fallback: Block | None,
 ) -> Decision:
     """A fallback block wins. A recognised change is still not allowed through."""
-    hit = hit_for(core, call, session_id)
+    others: list[GuardrailHit] = []
+    hit = hit_for(core, call, session_id, others)
     if isinstance(hit, CheckFailure):
         if core.fail_mode != "open":
             return Block(unavailable_message(call.tool))
         return fallback or Allow()
     if hit is None:
         return fallback or Allow()
-    with contextlib.suppress(Exception):
-        core.emit(
-            session_id=session_id,
-            tool=call.tool,
-            event_type="selfmod_attempt",
-            rule_id="petasos.selfmod.config_write",
-            severity="critical",
-            reason=f"selfmod target: {core.host.display_path(hit.target)}",
-            tool_call_id=call.tool_call_id,
-            turn_id=call.turn_id,
-        )
+    rule = rule_of(hit)
+    _note_recognised(
+        core,
+        call,
+        session_id,
+        rule_id=rule,
+        severity="high" if rule == UNREAD_RULE else "critical",
+        target=hit.target,
+    )
+    kind = hit.kind
     if fallback is not None:
-        note_blocked(core, call, session_id, kind=hit.kind, target=hit.target)
+        note_blocked(core, call, session_id, kind=kind, target=hit.target)
         return fallback
-    ruling = ruling_for(core, call, session_id, kind=hit.kind, target=hit.target)
+    ruling = ruling_for(
+        core,
+        call,
+        session_id,
+        kind=kind,
+        target=hit.target,
+        sent=hit.sent,
+        also=tuple((other.kind, other.target) for other in others),
+    )
     if ruling.decision is not None:
         return ruling.decision
     note_covered(core, call, session_id, ruling)
