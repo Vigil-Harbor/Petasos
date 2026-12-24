@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import shutil
+import sys
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
+
+import pytest
 
 from tests.hermes_host.client import fresh_home
 from tests.hermes_host.marks import requires_hermes_sandbox
@@ -22,8 +26,6 @@ from tests.hermes_host.test_environment import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-    import pytest
 
 pytestmark = requires_hermes_sandbox
 
@@ -67,6 +69,10 @@ def test_a_second_profile_is_protected_and_both_move_to_a_new_build(
         state = _enforcing(petasos_wheel, each)
         assert state["error"] is None and state["block"] and state["clean"] is None, state
 
+    # Hermes takes the flag off the command line before Petasos sees it.
+    flagged = ["petasos", "doctor", "--json", "--home", str(home), "--profile", "coder"]
+    assert json.loads(_hermes(petasos_wheel, home, flagged).stdout)["home"] == str(coder)
+
     python = str(petasos_wheel / "venv" / "bin" / "python")
     reinstall = ["uv", "pip", "install", "--python", python, "--reinstall"]
     original = next((petasos_wheel / "dist" / "petasos").glob("petasos-*.whl"))
@@ -85,8 +91,9 @@ def test_a_second_profile_is_protected_and_both_move_to_a_new_build(
         assert restored.returncode == 0, restored.stderr
 
 
+@pytest.mark.parametrize("sees_hermes", [True, False], ids=["hermes-python", "own-python"])
 def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
-    petasos_wheel: Path, request: pytest.FixtureRequest
+    petasos_wheel: Path, request: pytest.FixtureRequest, sees_hermes: bool
 ) -> None:
     """The build stays with the Hermes it was installed in; the archive does not hold it."""
     old = fresh_home(petasos_wheel, request.node.name)
@@ -109,8 +116,21 @@ def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
         doctor = _hermes(petasos_wheel, coder, ["petasos", "doctor"])
     fix = re.search(r"Run petasos (hermes install --home \S+) and restart", doctor.stdout)
     assert doctor.returncode == 2 and fix is not None, doctor.stdout + doctor.stderr
-    fixed = _petasos(petasos_wheel, new, shlex.split(fix.group(1)))
-    assert fixed.returncode == 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
+    if sees_hermes:
+        fixed = _petasos(petasos_wheel, new, shlex.split(fix.group(1)))
+        assert fixed.returncode == 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
+    else:
+        # A checkout's own Python cannot ask Hermes to build, so it says what is left.
+        checkout = [sys.executable, "-m", "petasos", *shlex.split(fix.group(1))]
+        fixed = _run(petasos_wheel, new, checkout)
+        assert fixed.returncode != 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
+        left = fixed.stdout.rstrip().splitlines()[-1]
+        assert left.startswith("Next: "), fixed.stdout[-3000:]
     with _hermes_alone(petasos_wheel, new):
+        if not sees_hermes:
+            step = _run(petasos_wheel, new, ["bash", "-c", left.removeprefix("Next: ")])
+            assert step.returncode == 0, step.stdout[-3000:] + step.stderr[-3000:]
         state = _enforcing(petasos_wheel, coder)
+        after = _hermes(petasos_wheel, coder, ["petasos", "doctor"])
     assert state["error"] is None and state["block"] and state["clean"] is None, state
+    assert after.returncode == 0 and after.stdout.startswith("Protected."), after.stdout

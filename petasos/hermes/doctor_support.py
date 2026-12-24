@@ -120,6 +120,16 @@ def refresh_command(home: Path) -> str:
     return in_home(home, command("hermes refresh", registered=True, home=False))
 
 
+def rebuild_command(home: Path) -> str:
+    """Hermes's own commands that build the environment of ``home`` again.
+
+    For a Hermes with no Petasos it can load: the plugin's stand-in answers
+    ``hermes petasos refresh`` there and can only name the install again.
+    Hermes builds nothing for a plugin that is already on, so it goes off first.
+    """
+    return f"{in_home(home, 'hermes plugins disable petasos')}; {enable_command(home)}"
+
+
 def migrate_command(home: Path) -> str:
     """The migrate command for ``home``."""
     return command("config migrate", home=home)

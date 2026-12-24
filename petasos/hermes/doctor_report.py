@@ -96,6 +96,7 @@ def _build(
     if read_problem is None:
         document = effective
     hermes = hermes_view_fn()
+    hermes_available = hermes.version is not None or hermes.status == "ok"
     checks: list[Check] = [
         petasos_check(),
         Check(
@@ -129,7 +130,12 @@ def _build(
     enabled_names, disabled_names = plugin_lists(document)
     plugin_on = PLUGIN_ID in enabled_names and PLUGIN_ID not in disabled_names
     checks.append(
-        environment_check(home, plugin_enabled=plugin_on if read_problem is None else None)
+        environment_check(
+            home,
+            plugin_enabled=plugin_on if read_problem is None else None,
+            # Only the dashboard skips the load, and Hermes is what runs the dashboard.
+            hermes_here=hermes_available or plugin_load_fn is None,
+        )
     )
     checks.append(
         dashboard_check(plugin_dir, document, home, config_readable=read_problem is None)
@@ -162,7 +168,6 @@ def _build(
             f"The old petasos: section in {home / 'config.yaml'} is not read any more. "
             "Delete it when you no longer need it.",
         )
-    hermes_available = hermes.version is not None or hermes.status == "ok"
     checks.append(approval_check(resolved, hermes_available=hermes_available))
     checks.append(rewriter_check(document))
     from petasos.hermes.plugin import command_checker

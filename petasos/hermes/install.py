@@ -21,10 +21,11 @@ from petasos.hermes.doctor_support import (
     enable_advice,
     plugin_lists,
     read_config,
+    rebuild_command,
     refresh_command,
     use_home,
 )
-from petasos.hermes.environment import probe_petasos, republish, runtime_python
+from petasos.hermes.environment import Probe, probe_petasos, republish, runtime_python
 from petasos.hermes.file_write import atomic_write
 from petasos.hermes.home import profile_directories
 from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
@@ -272,6 +273,7 @@ def _development(
         lines.append("")
         lines.append("The plugin files already match this version of Petasos.")
     pending = False
+    finish = ""
     with use_home(home):
         enabled, enable_message = enable_plugin()
         lines.append(enable_message)
@@ -310,17 +312,29 @@ def _development(
                             "The new files are saved and the plugin is already turned on. "
                             "This command could not confirm that Hermes runs them."
                         )
-                    lines.append(f"Next: {refresh_command(home)}")
+                    finish = _build_command(home, probe)
             else:
                 lines.append(
                     "The files are in place. Hermes did not turn the plugin on, "
                     "so tool calls are not checked yet."
                 )
-                lines.append(f"Next: {enable_advice(home, document)}")
+                finish = enable_advice(home, document)
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
+    if finish:
+        # Last, because it is the one step left, and the report has steps of its own.
+        text += f"\nOne step is left.\nNext: {finish}\n"
     return InstallResult(text=text, exit_code=max(report.exit_code, int(pending)), report=report)
+
+
+def _build_command(home: Path, probe: Probe | None) -> str:
+    """What makes Hermes build its environment, when this Python cannot ask it to."""
+    from petasos.hermes.host import load_module
+
+    if load_module("hermes_cli.plugins_cmd") is None and (probe is None or not probe.ok):
+        return rebuild_command(home)
+    return refresh_command(home)
 
 
 def _save_failure(home: Path, exc: OSError) -> InstallResult:
@@ -429,9 +443,11 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
         )
     with use_home(home):
         if load_module("hermes_cli.plugins_cmd") is None:
+            runtime = runtime_python(home)
+            probe = probe_petasos(runtime.python) if runtime is not None else None
             return InstallResult(
                 "Nothing was changed. Hermes is not importable in this Python.\n"
-                f"Next: {refresh_command(home)}\n",
+                f"Next: {_build_command(home, probe)}\n",
                 2,
             )
         ok, lines = _refresh_build(home, wheel)

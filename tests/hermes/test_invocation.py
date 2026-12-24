@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from dataclasses import replace
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import pytest
@@ -204,3 +205,19 @@ def test_doctor_on_the_home_in_hermes_home_does_not_read_the_account_s_own(
     watching = False
     assert opened == []
     assert str(home) in capsys.readouterr().out
+
+
+def test_a_profile_flag_hermes_removed_still_picks_the_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hermes takes ``--profile`` off the command line, and ``--home`` replaces its choice."""
+    hermes = ModuleType("hermes_cli.main")
+    hermes.explicit_cli_profile = lambda: "coder"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hermes_cli.main", hermes)
+    coder = tmp_path / "profiles" / "coder"
+    healthy_home(coder, monkeypatch)
+    parsed = _registered_parser().parse_args(["doctor", "--json", "--home", str(tmp_path)])
+    run_registered(parsed)
+    report = json.loads(capsys.readouterr().out)
+    assert report["home"] == str(coder)
+    assert report["home_reason"] == "profile coder, under the home you named with --home"

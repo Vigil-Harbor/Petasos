@@ -66,6 +66,7 @@ def _fix(cause: str) -> tuple[str, str]:
         return (
             f"petasos hermes install --home {quoted}",
             "Use the Python your Petasos checkout is installed in. "
+            "If it ends with one more command to run, run that before you restart. "
             f"If this message comes back, report it at {_ISSUES}.",
         )
     if "could not start" in cause:

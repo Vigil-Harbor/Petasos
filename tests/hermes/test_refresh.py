@@ -108,7 +108,9 @@ def test_refresh_preflight_changes_nothing(
     assert code != 0
     output = capsys.readouterr().out
     if problem == "no-hermes":
-        assert "not importable" in output and "hermes petasos refresh" in output
+        assert "not importable" in output and "hermes plugins disable petasos; " in output
+        # With no Petasos in Hermes, its stand-in could only name the install again.
+        assert "hermes petasos refresh" not in output
     assert _snapshot(tmp_path) == before
 
 

@@ -505,8 +505,22 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
 @invocation(registered=True)
 def run_registered(args: argparse.Namespace) -> int:
     """Run the subcommand Hermes parsed for ``hermes petasos``. Return the exit status."""
+    if getattr(args, "home", None) is not None and getattr(args, "profile", None) is None:
+        args.profile = _profile_hermes_took()
     with _advice_for(args):
         return _dispatch_registered(args)
+
+
+def _profile_hermes_took() -> str | None:
+    """The ``--profile`` the person typed, which Hermes reads and removes before Petasos.
+
+    Without ``--home`` it already chose the home. With one, that choice is
+    replaced, and the profile is under the home that was named. The module is
+    not imported here: importing it applies the flag again.
+    """
+    asked = getattr(sys.modules.get("hermes_cli.main"), "explicit_cli_profile", None)
+    name = asked() if callable(asked) else None
+    return name if isinstance(name, str) else None
 
 
 def _dispatch_registered(args: argparse.Namespace) -> int:
