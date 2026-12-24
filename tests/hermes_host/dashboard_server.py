@@ -66,20 +66,30 @@ def _ready(port: int) -> bool:
         return False
 
 
+def command(port: int, token: str) -> str:
+    """The shell command for one dashboard and nothing beside it.
+
+    From Hermes 1.0 a dashboard starts a gateway that outlives it unless
+    ``dashboard.sessions`` is ``legacy``, and installs Hermes's default plugins,
+    which rebuilds the environment without the wheel under test.
+    """
+    return (
+        f"export HERMES_DASHBOARD_SESSION_TOKEN={token} HERMES_DISABLE_LAZY_INSTALLS=1; "
+        "hermes config set dashboard.sessions legacy && "
+        "exec hermes dashboard --isolated --host 127.0.0.1 "
+        f"--port {port} --no-open --skip-build"
+    )
+
+
 def start(sandbox: Path, home: Path, *, timeout: float = 60) -> Dashboard:
     """Start the dashboard for ``home`` and wait until it answers."""
     os.environ["PETASOS_HERMES_SANDBOX"] = str(sandbox)
     port = free_port()
     log = sandbox / "tmp" / f"dashboard-{home.name}-{port}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    command = (
-        f"export HERMES_DASHBOARD_SESSION_TOKEN={TOKEN}; "
-        "exec hermes dashboard --isolated --host 127.0.0.1 "
-        f"--port {port} --no-open --skip-build"
-    )
     with log.open("w", encoding="utf-8") as handle:
         process = subprocess.Popen(
-            [str(sandbox / "bin" / "with-sandbox"), "bash", "-c", command],
+            [str(sandbox / "bin" / "with-sandbox"), "bash", "-c", command(port, TOKEN)],
             stdout=handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,

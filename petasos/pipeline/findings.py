@@ -11,6 +11,7 @@ from petasos.model import (
     ScanFinding,
     ScanResult,
     Severity,
+    SuppressedMatch,
     at_least,
     severity_rank,
 )
@@ -21,6 +22,7 @@ _logger = logging.getLogger("petasos.pipeline")
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from petasos.config.sections import RulesConfig
     from petasos.model import Direction, FloorScope
 
 # Lower rank claims less coverage. Two scanners may share a name (Pipeline does not
@@ -111,6 +113,22 @@ def _suppress_scanner_findings(
         else:
             out.append(r)
     return out
+
+
+def suppressed_matches(
+    results: Sequence[ScanResult], rules: RulesConfig, direction: Direction
+) -> tuple[SuppressedMatch, ...]:
+    """Each rule that matched and that ``rules`` drops, once per setting."""
+    found: dict[SuppressedMatch, None] = {}
+    for finding in (f for r in results for f in r.findings):
+        rule_id = finding.rule_id
+        if rule_id in rules.suppress and not _is_floor_rule(
+            rule_id, direction, rules.injection_floor_scope
+        ):
+            found[SuppressedMatch(rule_id, "rules.suppress")] = None
+        elif rules.confidence_floor > 0.0 and finding.confidence < rules.confidence_floor:
+            found[SuppressedMatch(rule_id, "rules.confidence_floor")] = None
+    return tuple(found)
 
 
 _STANDALONE_TIER3_CRITICAL_COUNT = 3

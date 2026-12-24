@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import math
-import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -387,7 +386,9 @@ class ToolCallGuard:
 
         if self._config.tools.fanout.enabled and normalized_name in self._delegate_tool_names:
             cap = self._fanout_cap(tier)
-            if not self._spawn_budget.try_consume(session_id, cap, time.monotonic()):
+            if not self._spawn_budget.try_consume(
+                session_id, cap, self._frequency_tracker.monotonic()
+            ):
                 return _finish(
                     GuardResult(
                         allowed=False,
