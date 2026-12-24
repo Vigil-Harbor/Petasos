@@ -1741,8 +1741,15 @@ every turn (`gateway/run_turn_runner.py`). Confirming it needs a gateway.
   manager's table. It has to know whether Tirith is loaded: when two plugins ask
   about one call, Hermes shows only the first question, and once that is approved
   for the session the second plugin's is never shown. A block always wins.
+- Hermes asks older plugins about a call before SDK ones. So when Petasos and
+  Tirith both ask, the person sees Tirith's question with this directory and
+  Petasos's with the older one. The SDK has no way to go first.
 - When two SDK or older plugins change one tool result, a plugin after an SDK one
   gets its text and both changes stay. Between older plugins the first text wins.
+  An SDK plugin gets an older plugin's text, so Tirith's warning can follow the
+  JSON when Petasos scans a result.
+- A plugin reload ends the settings service the old setup was given. Reads through
+  it raise, so the adapter takes the new one when it registers again.
 - `hermes petasos` keeps every command: the entry declares them from the same
   argument parser.
 
