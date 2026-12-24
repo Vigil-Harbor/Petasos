@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import math
+import random
 import re
 import string
 import time
@@ -33,6 +34,7 @@ from petasos.enforce import (
 )
 from petasos.model import Severity
 from petasos.scanners.minimal import RULE_TAXONOMY, MinimalScanner, credentials
+from petasos.scanners.minimal.credentials import find_credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -434,6 +436,45 @@ async def test_a_key_in_lists_in_lists_is_read_to_a_fixed_depth() -> None:
     result = await MinimalScanner().scan(text)
     assert result.error is None
     assert time.perf_counter() - start < 10
+
+
+_BEGINNINGS = {
+    "RSA, long": "MIIEpAIBAAKCAQEA",
+    "EC, long": "MIIBaAIBAQQg",
+    "PKCS#8, long": "MIIEvQIBADANBgkq",
+    "RSA, medium": "MIGcAgEAAkEA",
+    "EC, medium": "MIGkAgEBBDBa",
+    "PKCS#8, medium": "MIGHAgEAMBMGByqG",
+    "RSA, short": "MH8CAQACQQBa",
+    "EC, short": "MHcCAQEEIFpa",
+    "PKCS#8, short": "MC4CAQAwBQYDK2Vw",
+}
+
+
+@pytest.mark.parametrize("kind", _BEGINNINGS)
+def test_no_cut_or_noise_after_a_beginning_raises(kind: str) -> None:
+    beginning = _BEGINNINGS[kind]
+    assert credentials._FIELDS.match(beginning)
+    chance = random.Random(kind)
+    for size in range(1, 201):
+        body = beginning + "".join(chance.choices(_MIXED + "+/", k=chance.randrange(3_000)))
+        for text in (body, body[:size], beginning + body[-size:], f"{body[:size]}=\n{body}"):
+            find_credentials(text)
+
+
+@pytest.mark.parametrize("kind", _LISTED)
+def test_no_cut_or_changed_key_raises_or_is_read_past_three_zeros(kind: str) -> None:
+    """The scanner puts sixteen there, so a step more is seen here before it hurts."""
+    whole = base64.b64decode(_LISTED[kind])
+    chance = random.Random(kind)
+    telling = [0, 1, 2, 3, 4, 6, 0x30, 0x7F, 0x80, 0x81, 0x82, 0xA1, 0xFF]
+    for size in [*range(1, 201), *(chance.randrange(1, len(whole)) for _ in range(300))]:
+        raw = bytearray(whole[:size])
+        credentials._private_end(bytes(raw) + bytes(3), len(raw), 0)
+        for _ in range(3):
+            raw[chance.randrange(min(len(raw), 60))] = chance.choice(telling)
+            credentials._private_end(bytes(raw) + bytes(3), len(raw), 0)
+        find_credentials(base64.b64encode(raw).decode())
 
 
 async def test_a_beginning_that_leads_nowhere_does_not_hide_a_key() -> None:
@@ -1062,8 +1103,6 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
     ],
 )
 def test_hostile_text_costs_no_more_than_its_length(text: str) -> None:
-    from petasos.scanners.minimal.credentials import find_credentials
-
     start = time.perf_counter()
     find_credentials(text)
     long = time.perf_counter() - start

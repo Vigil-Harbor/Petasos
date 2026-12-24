@@ -111,6 +111,11 @@ _BODY_LINE = re.compile(_KEY_GAP + r"([A-Za-z0-9+/]{16,})")
 _BODY_LAST = re.compile(_KEY_GAP + r"([A-Za-z0-9+/]{1,15})(?![A-Za-z0-9+/])")
 _NUMBER, _BYTES, _NAME, _LIST, _CURVE, _PUBLIC = 0x02, 0x04, 0x06, 0x30, 0xA0, 0xA1
 _SECRET_MIN = 16
+# Zeros after the bytes of a body, so that no look needs to check where they end. A
+# look goes on only from bytes that are not zero, so from inside. The furthest is in a
+# body cut right before its version: the version, and the kind and the length of the
+# next field, are then the first three zeros. A test holds it to those three.
+_ZEROS = bytes(16)
 # The fields in front of the shortest secret and the secret, in Base64.
 _LISTED_MIN = 28
 
@@ -322,9 +327,9 @@ def _listed_keys(text: str, known: list[Credential]) -> list[Credential]:
         skip = at % 4
         if skip not in decoded:
             part = body[skip : len(body) - ((len(body) - skip) % 4 == 1)]
-            decoded[skip] = base64.b64decode(part + "=" * (-len(part) % 4)) + bytes(16)
+            decoded[skip] = base64.b64decode(part + "=" * (-len(part) % 4)) + _ZEROS
         raw = decoded[skip]
-        stop = _private_end(raw, len(raw) - 16, at // 4 * 3)
+        stop = _private_end(raw, len(raw) - len(_ZEROS), at // 4 * 3)
         if not stop:
             continue
         before = bisect(known, start, key=attrgetter("start"))
