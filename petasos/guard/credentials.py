@@ -59,6 +59,8 @@ VALUE_PATHS = (
     ".hermes/auth.json",
     ".kube/config",
     ".terraform.d/credentials.tfrc.json",
+    "huggingface/stored_tokens",
+    "huggingface/token",
     "/etc/gshadow",
     "/etc/shadow",
 )
@@ -144,19 +146,28 @@ def _holds_private_key(path: str) -> bool:
     return b"PRIVATE KEY-----" in head or head.startswith(b"PuTTY-User-Key-File")
 
 
+def _opened_kind(path: str) -> int:
+    """The kind of ``path`` by its name, by where it leads, and last by its first bytes.
+
+    A file already known by name is never opened: Petasos reads no ``.env``
+    and no saved token (see ``tests/test_credential_file_audit.py``).
+    """
+    kind = max(_file_kind(path), _file_kind(os.path.realpath(path)))
+    if kind == _NONE and _holds_private_key(path):
+        return _KEY
+    return kind
+
+
 def _disk_kind(place: str) -> int:
     native = _native_drive(place) if os.name == "nt" else place
     try:
         if not _GLOB.search(native):
-            return max(
-                _file_kind(os.path.realpath(native)),
-                _KEY if _holds_private_key(native) else _NONE,
-            )
+            return _opened_kind(native)
         kind = _NONE
         for index, match in enumerate(islice(glob.iglob(native), _MAX_MATCHES)):
-            kind = max(kind, _file_kind(match))
-            if index < 64 and _holds_private_key(match):
-                return _KEY
+            kind = max(kind, _opened_kind(match) if index < 64 else _file_kind(match))
+            if kind == _KEY:
+                return kind
         return kind
     except (OSError, ValueError):
         return _NONE
