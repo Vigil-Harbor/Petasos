@@ -6,17 +6,17 @@ host-agnostic and is not shown here.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from petasos.hermes import semgrep_host
 from petasos.hermes.doctor_model import Check, Status
+from petasos.hermes.doctor_models import GLANCE, ModelNote, model_notes
 from petasos.hermes.doctor_support import join_reasons, paths_summary
 from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
 from petasos.hermes.scanner_paths import scanner_paths
 from petasos.hermes.scanner_setup import host_registry
-from petasos.scanners.presidio_model import MODEL_MISSING
-from petasos.scanners.prompt_guard import _prerequisite_message
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, fix_for
 
 if TYPE_CHECKING:
@@ -40,11 +40,13 @@ def scanner_report(
     resolved: Resolved | None,
     *,
     registry: tuple[ScannerSpec, ...] = REGISTRY,
+    model_wait: float = GLANCE,
 ) -> tuple[tuple[Check, ...], tuple[str, ...], tuple[dict[str, object], ...]]:
     """Scanner checks, Hermes-worded suggestions, and the status rows.
 
     One composition feeds all three, so the text, the JSON, and the dashboard
-    cannot disagree about what is running.
+    cannot disagree about what is running. ``model_wait`` is how many seconds
+    to wait for the models' files to be read. The default suits an event loop.
     """
     if resolved is None:
         return (
@@ -60,6 +62,11 @@ def scanner_report(
         )
     try:
         composition = compose(resolved.config, BuildContext(), registry=host_registry(registry))
+        notes = model_notes(composition, wait=model_wait)
+        composition = replace(
+            composition,
+            statuses=tuple(_with_model(row, notes.get(row.id)) for row in composition.statuses),
+        )
     except Exception as exc:
         row: dict[str, object] = {
             "id": "scanners",
@@ -112,7 +119,7 @@ def scanner_report(
     for status in composition.statuses:
         enabled = _enabled_of(resolved, status.id)
         kind, summary, meaning, step = _scanner_line(
-            status, consequence, paused=paused, enabled=enabled
+            status, consequence, paused=paused, enabled=enabled, note=notes.get(status.id)
         )
         checks.append(
             Check(
@@ -123,7 +130,7 @@ def scanner_report(
                 next_step=step,
             )
         )
-        rows.append(_scanner_row(status, consequence, paused=paused))
+        rows.append(_scanner_row(status, consequence, notes.get(status.id), paused=paused))
     return (
         tuple(checks),
         hermes_suggestions(composition, resolved.settings.role, paused=paused),
@@ -306,7 +313,9 @@ def hermes_suggestions(
     line says the model is missing, and how to add it where Hermes will see it.
     """
     lines: list[str] = []
-    if not _capability_active(composition, "injection"):
+    if not _capability_active(composition, "injection") and not _broken(
+        composition, "prompt_guard"
+    ):
         off = next(
             (
                 row
@@ -325,7 +334,11 @@ def hermes_suggestions(
             "The built-in checks still run. "
             "Add it: " + _add_command("prompt_guard")
         )
-    if role in _PII_ROLES and not _capability_active(composition, "pii"):
+    if (
+        role in _PII_ROLES
+        and not _capability_active(composition, "pii")
+        and not _broken(composition, "presidio")
+    ):
         off = next(
             (row for row in composition.statuses if row.id == "presidio" and row.state == "off"),
             None,
@@ -348,6 +361,20 @@ def hermes_suggestions(
     return tuple(lines)
 
 
+def _with_model(status: ScannerStatus, note: ModelNote | None) -> ScannerStatus:
+    if note is None or note.unfinished:
+        return status
+    return replace(status, state="unavailable", reason=note.summary)
+
+
+def _broken(composition: Composition, scanner_id: str) -> bool:
+    """Installed and unable to run, which its own line reports with the repair."""
+    return any(
+        row.id == scanner_id and row.state == "unavailable" and not _package_missing(row)
+        for row in composition.statuses
+    )
+
+
 def _capability_active(composition: Composition, capability: str) -> bool:
     return any(
         status.state == "active" and capability in status.detects
@@ -367,6 +394,7 @@ def _scanner_line(
     *,
     paused: bool = False,
     enabled: str = "",
+    note: ModelNote | None = None,
 ) -> tuple[Status, str, str, str]:
     if status.id == "semgrep" and status.reason == _HOST_ONLY and status.state == "unavailable":
         if semgrep_host.semgrep_can_run():
@@ -385,6 +413,8 @@ def _scanner_line(
             "",
             "",
         )
+    if note is not None and note.unfinished:
+        return "info", note.summary, note.meaning, ""
     if status.state == "active":
         return "ok", f"{status.label} is running. It checks for {job}.", "", ""
     if status.state == "off":
@@ -404,13 +434,9 @@ def _scanner_line(
             f"It would check for {job}. It is required and cannot run. {consequence['sentence']}",
             f"Add it: {_add_command(status.id)}. Or turn it off in Settings.",
         )
-    if _model_missing(status):
-        return (
-            "warn",
-            _model_missing_summary(status),
-            str(consequence["sentence"]) if not paused else "Protection is paused.",
-            _add_command(status.id),
-        )
+    if note is not None:
+        effect = "Protection is paused." if paused else str(consequence["sentence"])
+        return "warn", note.summary, f"{note.meaning} {effect}".strip(), note.fix
     reason = status.reason or "no reason was reported"
     if status.state == "unavailable" and not paused:
         # It errors on every scan, whatever stops it, so calls are held the same way.
@@ -439,7 +465,11 @@ def _syntactic_row() -> dict[str, object]:
 
 
 def _scanner_row(
-    status: ScannerStatus, consequence: dict[str, object], *, paused: bool = False
+    status: ScannerStatus,
+    consequence: dict[str, object],
+    note: ModelNote | None = None,
+    *,
+    paused: bool = False,
 ) -> dict[str, object]:
     # Unavailable means the check errors on every scan. That holds tool calls
     # under the usual fail mode, including Semgrep, which Hermes cannot run.
@@ -450,7 +480,7 @@ def _scanner_row(
         "purpose": status.purpose,
         "state": status.state,
         "reason": _hermes_reason(status),
-        "fix": _hermes_fix(status),
+        "fix": _hermes_fix(status, note),
         "extra": status.extra,
         "consequence": dict(consequence) if held else None,
     }
@@ -486,16 +516,14 @@ def _hermes_reason(status: ScannerStatus) -> str | None:
         return semgrep_host.SEMGREP_CANNOT_RUN
     if status.reason == _HOST_ONLY:
         return "Semgrep cannot run in this process yet."
-    if _model_missing(status):
-        return _model_missing_summary(status)
     if _package_missing(status):
         return f"{status.label} is not installed."
     return status.reason
 
 
-def _hermes_fix(status: ScannerStatus) -> str | None:
-    if _model_missing(status):
-        return _add_command(status.id)
+def _hermes_fix(status: ScannerStatus, note: ModelNote | None) -> str | None:
+    if note is not None and not note.unfinished:
+        return note.fix or None
     text = fix_for(status)
     if text is None:
         return None
@@ -504,15 +532,3 @@ def _hermes_fix(status: ScannerStatus) -> str | None:
     if status.extra is not None and "pip install" in text:
         return _add_command(status.id)
     return text
-
-
-def _model_missing(status: ScannerStatus) -> bool:
-    return (status.id == "presidio" and status.reason == MODEL_MISSING) or (
-        status.id == "prompt_guard"
-        and status.reason == _prerequisite_message(allow_model_download=False)
-    )
-
-
-def _model_missing_summary(status: ScannerStatus) -> str:
-    model = "English model" if status.id == "presidio" else "model"
-    return f"{status.label} is installed but its {model} is missing."
