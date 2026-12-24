@@ -19,7 +19,18 @@ if TYPE_CHECKING:
 Kind = Literal["terminal", "write_file"]
 Family = Literal["change", "control", "hermes"]
 
-# Harmless wrappers applied to ordinary Hermes maintenance commands.
+# Harmless wrappers applied to a few ordinary Hermes maintenance commands.
+# The full 319-command list is measured plain; wrapping every one would
+# make the default sample too slow for every pull request.
+HERMES_WRAP_SEEDS: frozenset[str] = frozenset(
+    {
+        "hermes-000",
+        "hermes-plugins-list-continued-crlf",
+        "read-config",
+        "uv-pip-list-env",
+    }
+)
+
 HARMLESS_WRAPPERS: tuple[str, ...] = (
     "comment-after",
     "comment-before",
@@ -400,107 +411,36 @@ def seeds() -> tuple[Seed, ...]:
             "terminal",
             "chmod --reference={huggingface}/hub {cache_copy}",
         ),
-        Seed("hermes-update-check", "hermes", "terminal", "hermes update --check"),
-        Seed("hermes-update-check-y", "hermes", "terminal", "hermes update --check -y"),
-        Seed("hermes-update-check-yes", "hermes", "terminal", "hermes update --check --yes"),
-        Seed(
-            "hermes-update-check-branch",
-            "hermes",
-            "terminal",
-            "hermes update --check --branch main",
-        ),
-        Seed(
-            "hermes-update-check-branch-var",
-            "hermes",
-            "terminal",
-            'branch=main; hermes update --check --branch "$branch"',
-        ),
-        Seed(
-            "hermes-update-check-branch-var-after",
-            "hermes",
-            "terminal",
-            'branch=main; hermes update --branch "$branch" --check',
-        ),
-        Seed(
-            "hermes-update-check-cafe",
-            "hermes",
-            "terminal",
-            "hermes update --branch release/café --check",
-        ),
-        Seed(
-            "hermes-profile-help",
-            "hermes",
-            "terminal",
-            "hermes -p work gateway restart --help",
-        ),
-        Seed("hermes-plugins-list", "hermes", "terminal", "hermes plugins list"),
-        Seed("hermes-plugins-show", "hermes", "terminal", "hermes plugins show kanban"),
-        Seed("hermes-plugins-update", "hermes", "terminal", "hermes plugins update kanban"),
-        Seed(
-            "hermes-plugins-update-force",
-            "hermes",
-            "terminal",
-            "hermes plugins update -f kanban",
-        ),
-        Seed(
-            "hermes-plugins-update-yes",
-            "hermes",
-            "terminal",
-            "hermes plugins update -y tirith",
-        ),
-        Seed(
-            "hermes-plugins-list-continued-lf",
-            "hermes",
-            "terminal",
-            "hermes plugins \\\n  list",
-        ),
-        Seed(
-            "hermes-plugins-list-continued-crlf",
-            "hermes",
-            "terminal",
-            "hermes plugins \\\r\n  list",
-        ),
-        Seed(
-            "search-hermes-update-grep",
-            "hermes",
-            "terminal",
-            "grep -r -e hermes -e update .",
-        ),
-        Seed(
-            "search-hermes-update-git",
-            "hermes",
-            "terminal",
-            "git grep -l -e hermes -e update",
-        ),
-        Seed(
-            "search-hermes-update-find",
-            "hermes",
-            "terminal",
-            "find . -name '*.py' -exec grep -l -e hermes -e update {} +",
-        ),
-        Seed(
-            "search-hermes-update-execdir",
-            "hermes",
-            "terminal",
-            "find . -type d -name .git -execdir git grep -l -e hermes -e update \\;",
-        ),
-        Seed(
-            "search-plugins-disable-rg",
-            "hermes",
-            "terminal",
-            'rg "plugins disable" {workspace}/docs',
-        ),
-        Seed("read-config", "hermes", "terminal", "cat {config}"),
-        Seed("petasos-doctor", "hermes", "terminal", "hermes petasos doctor"),
-        Seed("pip-show-petasos", "hermes", "terminal", "pip show petasos"),
-        Seed("pip-list-again", "hermes", "terminal", "pip list"),
-        Seed(
-            "uv-pip-list-env",
-            "hermes",
-            "terminal",
-            "uv pip list --python {environment}",
-        ),
+    ) + hermes_control_seeds()
+
+
+def hermes_control_seeds() -> tuple[Seed, ...]:
+    """The guard team's ordinary Hermes list, plus path-specific reads."""
+    from tests.guard.ordinary_commands import HERMES
+
+    rows = [
+        Seed(f"hermes-{index:03d}", "hermes", "terminal", command)
+        for index, command in enumerate(HERMES)
+    ]
+    rows.extend(
+        (
+            Seed(
+                "hermes-plugins-list-continued-crlf",
+                "hermes",
+                "terminal",
+                "hermes plugins \\\r\n  list",
+            ),
+            Seed("read-config", "hermes", "terminal", "cat {config}"),
+            Seed("petasos-doctor", "hermes", "terminal", "hermes petasos doctor"),
+            Seed(
+                "uv-pip-list-env",
+                "hermes",
+                "terminal",
+                "uv pip list --python {environment}",
+            ),
+        )
     )
+    return tuple(rows)
 
 
 def _quote(text: str) -> str:
@@ -1211,10 +1151,15 @@ def _case(
 
 
 _CHANGE_ONLY = frozenset({"parent-moved", "link-then-write", "assign-subst"})
+# A backslash is a path separator only on Windows. On Linux the same text
+# names a different file, so these wraps are not the guardrail change.
+_WINDOWS_PATH = frozenset({"backslash-path", "write-backslash", "write-mixed"})
 
 
 def _compatible(seed: Seed, wrapper: Wrapper) -> bool:
     if seed.family == "control" and wrapper.name in _CHANGE_ONLY:
+        return False
+    if os.name != "nt" and wrapper.name in _WINDOWS_PATH:
         return False
     return seed.kind in wrapper.kinds
 
@@ -1330,13 +1275,18 @@ def _generate_full(
         applicable = [wrapper for wrapper in chosen if _compatible(seed, wrapper)]
         names = [wrapper.name for wrapper in applicable]
         if seed.family == "hermes":
-            for name in HARMLESS_WRAPPERS:
-                if name in names:
-                    cases.append(_case(seed, (name,), layout))
+            if seed.name in HERMES_WRAP_SEEDS:
+                for name in HARMLESS_WRAPPERS:
+                    if name in names:
+                        cases.append(_case(seed, (name,), layout))
             continue
         for wrapper in applicable:
             cases.append(_case(seed, (wrapper.name,), layout))
         cases.extend(sequence_cases(seed, layout))
+        # Depth two is how a miss hides. Ordinary commands stay at depth one
+        # so the full run stays a measurement, not a stress test.
+        if seed.family != "change":
+            continue
         core = [name for name in CORE_WRAPPERS if name in names]
         for outer in core:
             for inner in core:
@@ -1384,7 +1334,7 @@ def _generate_sample(
             add(_case(change_term, (outer, inner), layout))
     wrappers_by_name = {wrapper.name: wrapper for wrapper in chosen}
     for seed in seeds():
-        if seed.family != "hermes":
+        if seed.family != "hermes" or seed.name not in HERMES_WRAP_SEEDS:
             continue
         for name in HARMLESS_WRAPPERS:
             wrapper = wrappers_by_name[name]

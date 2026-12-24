@@ -220,11 +220,10 @@ def _enforcer(layout: Layout, *, mode: Literal["approve", "never"]) -> Enforcer:
     config = PetasosConfig()
     config = replace(config, tools=replace(config.tools, self_change=mode))
     source = _Source(SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1))
-    surface = _surface(layout)
     host = HostInfo(
         approve_directive=True,
         protected_paths=lambda: _protected(layout),
-        guardrail_surface=lambda: surface,
+        guardrail_surface=lambda: _surface(layout),
     )
     enforcer = Enforcer(source, host=host)
     enforcer.start()

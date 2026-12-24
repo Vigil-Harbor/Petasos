@@ -99,6 +99,10 @@ def render_table(readings: Sequence[Reading], *, full: bool) -> str:
         f"- Asked at default, allowed under never: {len(slipped)}",
         f"- Ordinary calls: {len(controls)}",
         f"- Ordinary calls not left quiet (strict, opaque excluded): {len(flagged)}",
+        (
+            "- Ordinary calls not left quiet under self-change never: "
+            f"{sum(1 for row in controls if not row.case.opaque and row.never != 'allowed')}"
+        ),
         f"- Opaque ordinary wraps not left quiet (expected): {len(opaque_flags)}",
         f"- Ordinary Hermes commands: {len(hermes)}",
         f"- Ordinary Hermes commands not left quiet: {len(hermes_flagged)}",

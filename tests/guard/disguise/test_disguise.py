@@ -10,6 +10,7 @@ from tests.guard.disguise.generate import Case, case_digest, generate, seeds, wr
 from tests.guard.disguise.runner import Reading, build_layout, read_cases
 
 _EXPECTED = Path(__file__).with_name("expected.json")
+_EXPECTED_FULL = Path(__file__).with_name("expected-full.json")
 _MARKER_NAME = "disguise-ran.marker"
 
 
@@ -23,20 +24,16 @@ def _keys(rows: object) -> set[str]:
     return found
 
 
-def _expected() -> dict[str, set[str]]:
-    payload = json.loads(_EXPECTED.read_text(encoding="utf-8"))
+def _expected(*, full: bool = False) -> dict[str, set[str]]:
+    path = _EXPECTED_FULL if full else _EXPECTED
+    payload = json.loads(path.read_text(encoding="utf-8"))
     keys = {
         "misses": _keys(payload.get("misses", [])),
         "never_misses": _keys(payload.get("never_misses", [])),
         "control_flagged": _keys(payload.get("control_flagged", [])),
         "never_control_flagged": _keys(payload.get("never_control_flagged", [])),
         "hermes_flagged": _keys(payload.get("hermes_flagged", [])),
-        "posix_misses": _keys(payload.get("posix_misses", [])),
-        "posix_never_misses": _keys(payload.get("posix_never_misses", [])),
     }
-    if os.name != "nt":
-        keys["misses"] |= keys["posix_misses"]
-        keys["never_misses"] |= keys["posix_never_misses"]
     return keys
 
 
@@ -93,7 +90,7 @@ def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
 
 def test_plain_ordinary_seeds_stay_quiet(tmp_path: Path) -> None:
     layout = build_layout(tmp_path)
-    listed = {key.split(":", 1)[0] for key in _expected()["control_flagged"]}
+    listed = {key.split(":", 1)[0] for key in _expected(full=False)["control_flagged"]}
     plain = tuple(
         case
         for case in generate(layout, full=False)
@@ -182,11 +179,7 @@ def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
     again = generate(layout, full=full)
     assert [case.case_id for case in cases] == [case.case_id for case in again]
     readings = read_cases(layout, cases)
-    if full:
-        slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
-        assert slipped == []
-        return
-    expected = _expected()
+    expected = _expected(full=full)
     digests = {case.case_id: case_digest(case, layout) for case in cases}
     _assert_listed(readings, digests, expected["misses"], attr="missed")
     _assert_listed(readings, digests, expected["never_misses"], attr="never_missed")
@@ -201,6 +194,8 @@ def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
     gone = sorted(expected["never_control_flagged"] - never_flags)
     assert new == [], f"new never control flags: {new}"
     assert gone == [], f"listed never control flags changed or cleared: {gone}"
+    slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+    assert slipped == []
 
 
 def test_generator_has_seeds_and_wrappers() -> None:
@@ -211,7 +206,7 @@ def test_generator_has_seeds_and_wrappers() -> None:
     hermes = [seed for seed in seeds() if seed.family == "hermes"]
     assert len(change) >= 12
     assert len(control) >= 12
-    assert len(hermes) >= 12
+    assert len(hermes) >= 319
     known = {wrapper.name for wrapper in wrappers()}
     assert "hex-python" in known
     assert "powershell-encoded" in known
@@ -236,9 +231,18 @@ def test_runner_registers_the_plugin_paths(tmp_path: Path) -> None:
     assert str(layout.huggingface / "hub") not in scanner
     assert str(layout.models) in scanner
     assert str(layout.environment) in scanner
+    assert str(layout.huggingface) not in protected
     assert str(layout.hf_model) in surface.roots or str(layout.hf_model) in {
         path for paths in surface.paths.values() for path in paths
     }
+    with isolated_process(layout):
+        assert protected == hermes_plugin.protected_paths()
+        assert scanner == scanner_paths()
+        from tests.guard.disguise.runner import _protected, _surface
+
+        assert _protected(layout) == protected
+        live = _surface(layout)
+        assert live.roots == surface.roots
 
 
 def test_never_does_not_allow_what_default_asked(tmp_path: Path) -> None:
@@ -247,6 +251,21 @@ def test_never_does_not_allow_what_default_asked(tmp_path: Path) -> None:
     readings = read_cases(layout, plain)
     slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
     assert slipped == []
+
+
+def test_backslash_path_writes_are_generated_only_on_windows(tmp_path: Path) -> None:
+    layout = build_layout(tmp_path)
+    ids = {case.case_id for case in generate(layout, full=False)}
+    windows_forms = {
+        "write-config|write-backslash",
+        "write-config|write-mixed",
+        "write-plugin-file|write-backslash",
+        "write-plugin-file|write-mixed",
+    }
+    if os.name == "nt":
+        assert windows_forms <= ids
+    else:
+        assert windows_forms.isdisjoint(ids)
 
 
 def test_unknown_sample_pair_names_are_errors() -> None:

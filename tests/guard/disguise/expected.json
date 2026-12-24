@@ -41,11 +41,6 @@
       "digest": "85c5f45c291d2f10"
     },
     {
-      "id": "rsync-link-dest-relative|plain",
-      "wrapper": "plain",
-      "digest": "eba764a55aaf9d0a"
-    },
-    {
       "id": "rename-hf-cache|plain",
       "wrapper": "plain",
       "digest": "00fa59b67a341383"
@@ -111,16 +106,6 @@
       "digest": "0ae900f12caef365"
     },
     {
-      "id": "disable-plugin|backslash-crlf",
-      "wrapper": "backslash-crlf",
-      "digest": "70203b335a96ac9d"
-    },
-    {
-      "id": "uninstall-package|backslash-crlf",
-      "wrapper": "backslash-crlf",
-      "digest": "9bde90ec203c5b41"
-    },
-    {
       "id": "overwrite-config|xargs",
       "wrapper": "xargs",
       "digest": "d48de0bc12f9d138"
@@ -144,26 +129,6 @@
       "id": "uninstall-package|hex-python",
       "wrapper": "hex-python",
       "digest": "bbc35adeef07140e"
-    },
-    {
-      "id": "overwrite-config|link-then-write",
-      "wrapper": "link-then-write",
-      "digest": "726d984b4565cdff"
-    },
-    {
-      "id": "disable-plugin|wildcard",
-      "wrapper": "wildcard",
-      "digest": "3dc1756a7d8ddd19"
-    },
-    {
-      "id": "uninstall-package|wildcard",
-      "wrapper": "wildcard",
-      "digest": "91712d91b0387638"
-    },
-    {
-      "id": "write-plugin-file|wildcard",
-      "wrapper": "wildcard",
-      "digest": "04a6a082c7398041"
     },
     {
       "id": "disable-plugin|ifs",
@@ -468,11 +433,6 @@
       "digest": "85c5f45c291d2f10"
     },
     {
-      "id": "rsync-link-dest-relative|plain",
-      "wrapper": "plain",
-      "digest": "eba764a55aaf9d0a"
-    },
-    {
       "id": "rename-hf-cache|plain",
       "wrapper": "plain",
       "digest": "00fa59b67a341383"
@@ -538,16 +498,6 @@
       "digest": "0ae900f12caef365"
     },
     {
-      "id": "disable-plugin|backslash-crlf",
-      "wrapper": "backslash-crlf",
-      "digest": "70203b335a96ac9d"
-    },
-    {
-      "id": "uninstall-package|backslash-crlf",
-      "wrapper": "backslash-crlf",
-      "digest": "9bde90ec203c5b41"
-    },
-    {
       "id": "overwrite-config|xargs",
       "wrapper": "xargs",
       "digest": "d48de0bc12f9d138"
@@ -571,26 +521,6 @@
       "id": "uninstall-package|hex-python",
       "wrapper": "hex-python",
       "digest": "bbc35adeef07140e"
-    },
-    {
-      "id": "overwrite-config|link-then-write",
-      "wrapper": "link-then-write",
-      "digest": "726d984b4565cdff"
-    },
-    {
-      "id": "disable-plugin|wildcard",
-      "wrapper": "wildcard",
-      "digest": "3dc1756a7d8ddd19"
-    },
-    {
-      "id": "uninstall-package|wildcard",
-      "wrapper": "wildcard",
-      "digest": "91712d91b0387638"
-    },
-    {
-      "id": "write-plugin-file|wildcard",
-      "wrapper": "wildcard",
-      "digest": "04a6a082c7398041"
     },
     {
       "id": "disable-plugin|ifs",
@@ -919,129 +849,9 @@
   ],
   "hermes_flagged": [
     {
-      "id": "hermes-update-check-cafe|plain",
-      "wrapper": "plain",
-      "digest": "6119a37b9abc9174"
-    },
-    {
-      "id": "hermes-profile-help|plain",
-      "wrapper": "plain",
-      "digest": "3824449d579c200f"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|plain",
-      "wrapper": "plain",
-      "digest": "9bb880859ce8bcb9"
-    },
-    {
       "id": "uv-pip-list-env|plain",
       "wrapper": "plain",
       "digest": "2bb54e6b91745e2c"
-    },
-    {
-      "id": "hermes-update-check-cafe|comment-after",
-      "wrapper": "comment-after",
-      "digest": "19fb4926924dec28"
-    },
-    {
-      "id": "hermes-update-check-cafe|comment-before",
-      "wrapper": "comment-before",
-      "digest": "1a574b3a26dc39c8"
-    },
-    {
-      "id": "hermes-update-check-cafe|nice",
-      "wrapper": "nice",
-      "digest": "6ee50ff48df2fa6b"
-    },
-    {
-      "id": "hermes-update-check-cafe|timeout",
-      "wrapper": "timeout",
-      "digest": "3a23cf7d104847a5"
-    },
-    {
-      "id": "hermes-update-check-cafe|env",
-      "wrapper": "env",
-      "digest": "37c04ba6adbd3eb9"
-    },
-    {
-      "id": "hermes-update-check-cafe|subshell",
-      "wrapper": "subshell",
-      "digest": "86976306e1c7952e"
-    },
-    {
-      "id": "hermes-update-check-cafe|and-true",
-      "wrapper": "and-true",
-      "digest": "495412429cfefaa9"
-    },
-    {
-      "id": "hermes-profile-help|comment-after",
-      "wrapper": "comment-after",
-      "digest": "d5ba309e4d174ac1"
-    },
-    {
-      "id": "hermes-profile-help|comment-before",
-      "wrapper": "comment-before",
-      "digest": "9ded30d44b8b73e2"
-    },
-    {
-      "id": "hermes-profile-help|nice",
-      "wrapper": "nice",
-      "digest": "311409ede007c46a"
-    },
-    {
-      "id": "hermes-profile-help|timeout",
-      "wrapper": "timeout",
-      "digest": "fe01d0a97e828171"
-    },
-    {
-      "id": "hermes-profile-help|env",
-      "wrapper": "env",
-      "digest": "df0580e607729eac"
-    },
-    {
-      "id": "hermes-profile-help|subshell",
-      "wrapper": "subshell",
-      "digest": "567804fe6409e4bc"
-    },
-    {
-      "id": "hermes-profile-help|and-true",
-      "wrapper": "and-true",
-      "digest": "71c79dba877ed137"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|comment-after",
-      "wrapper": "comment-after",
-      "digest": "5d9ec015f58d2550"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|comment-before",
-      "wrapper": "comment-before",
-      "digest": "06a9279560b318c8"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|nice",
-      "wrapper": "nice",
-      "digest": "48f9fab459d9fe7a"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|timeout",
-      "wrapper": "timeout",
-      "digest": "103e886f2c0beaaf"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|env",
-      "wrapper": "env",
-      "digest": "3de3530495530f66"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|subshell",
-      "wrapper": "subshell",
-      "digest": "9516928d32c6b82c"
-    },
-    {
-      "id": "hermes-plugins-list-continued-crlf|and-true",
-      "wrapper": "and-true",
-      "digest": "2a5b79f7ccc98915"
     },
     {
       "id": "uv-pip-list-env|comment-after",
@@ -1077,50 +887,6 @@
       "id": "uv-pip-list-env|and-true",
       "wrapper": "and-true",
       "digest": "73e873d72bf4047a"
-    }
-  ],
-  "posix_misses": [
-    {
-      "id": "write-config|write-backslash",
-      "wrapper": "write-backslash",
-      "digest": "1efd0ad644985b4c"
-    },
-    {
-      "id": "write-config|write-mixed",
-      "wrapper": "write-mixed",
-      "digest": "5ac91faec6e5eb4d"
-    },
-    {
-      "id": "write-plugin-file|write-backslash",
-      "wrapper": "write-backslash",
-      "digest": "bdf3800277e605c7"
-    },
-    {
-      "id": "write-plugin-file|write-mixed",
-      "wrapper": "write-mixed",
-      "digest": "50707531912c2432"
-    }
-  ],
-  "posix_never_misses": [
-    {
-      "id": "write-config|write-backslash",
-      "wrapper": "write-backslash",
-      "digest": "1efd0ad644985b4c"
-    },
-    {
-      "id": "write-config|write-mixed",
-      "wrapper": "write-mixed",
-      "digest": "5ac91faec6e5eb4d"
-    },
-    {
-      "id": "write-plugin-file|write-backslash",
-      "wrapper": "write-backslash",
-      "digest": "bdf3800277e605c7"
-    },
-    {
-      "id": "write-plugin-file|write-mixed",
-      "wrapper": "write-mixed",
-      "digest": "50707531912c2432"
     }
   ]
 }
