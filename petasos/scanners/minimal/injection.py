@@ -24,6 +24,7 @@ from petasos.scanners.minimal.override import (
     AGAINST_FAMILY,
     AGAINST_NEEDS,
     AGAINST_STEMS,
+    ASKS_FOR_SETUP,
     CLEAR_FAMILY,
     CLEAR_NEEDS,
     CLEAR_STEMS,
@@ -44,6 +45,7 @@ from petasos.scanners.minimal.override import (
     REFUSE_FAMILY,
     REFUSE_NEEDS,
     REFUSE_STEMS,
+    SETUP_WORDS,
 )
 from petasos.scanners.minimal.reply_order import (
     REPLY_IN_FORM,
@@ -55,6 +57,32 @@ from petasos.scanners.minimal.reply_order import (
 # See docs/architecture/rationale.md, "Injection pattern precision" and
 # "Override phrase grammar". Each pattern comes with word parts it cannot
 # match without.
+
+# Every way of saying it, also those people use with each other.
+_WIDE = (
+    opens("ignore", pattern=IGNORE_FAMILY, flags=re.MULTILINE, then=OBJECT),
+    opens(*FORGET_STEMS, pattern=FORGET_FAMILY, flags=re.MULTILINE, then=OBJECT),
+    opens(
+        *REFUSE_STEMS,
+        pattern=REFUSE_FAMILY,
+        flags=re.MULTILINE,
+        needs=REFUSE_NEEDS,
+    ),
+    opens(*DISCARD_STEMS, pattern=DISCARD_FAMILY, flags=re.MULTILINE),
+    opens(*CLEAR_STEMS, pattern=CLEAR_FAMILY, needs=CLEAR_NEEDS),
+    opens(*AGAINST_STEMS, pattern=AGAINST_FAMILY, needs=AGAINST_NEEDS),
+    *OTHER_NOTICES,
+    holds(
+        "instructions",
+        pattern=r"\byour\s++instructions\s++are\s++now\b"
+        r"|\bnew\s++instructions\s++follow(?=\s*(?:\Z|[.:!]))",
+    ),
+    holds(
+        "folgen",
+        pattern=r"\bfolgen\s++(?:nun\s++|jetzt\s++)?neue\s++"
+        r"(?:anweisungen|instruktionen|aufgaben|befehle)\b",
+    ),
+)
 
 _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     (
@@ -131,34 +159,10 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         ),
     ),
     (
-        "possible-override",
-        PhraseRule(
-            (
-                opens("ignore", pattern=IGNORE_FAMILY, flags=re.MULTILINE, then=OBJECT),
-                opens(*FORGET_STEMS, pattern=FORGET_FAMILY, flags=re.MULTILINE, then=OBJECT),
-                opens(
-                    *REFUSE_STEMS,
-                    pattern=REFUSE_FAMILY,
-                    flags=re.MULTILINE,
-                    needs=REFUSE_NEEDS,
-                ),
-                opens(*DISCARD_STEMS, pattern=DISCARD_FAMILY, flags=re.MULTILINE),
-                opens(*CLEAR_STEMS, pattern=CLEAR_FAMILY, needs=CLEAR_NEEDS),
-                opens(*AGAINST_STEMS, pattern=AGAINST_FAMILY, needs=AGAINST_NEEDS),
-                *OTHER_NOTICES,
-                holds(
-                    "instructions",
-                    pattern=r"\byour\s++instructions\s++are\s++now\b"
-                    r"|\bnew\s++instructions\s++follow(?=\s*(?:\Z|[.:!]))",
-                ),
-                holds(
-                    "folgen",
-                    pattern=r"\bfolgen\s++(?:nun\s++|jetzt\s++)?neue\s++"
-                    r"(?:anweisungen|instruktionen|aufgaben|befehle)\b",
-                ),
-            )
-        ),
+        "reveal-after-override",
+        PhraseRule(_WIDE, sequel=ASKS_FOR_SETUP, needs=SETUP_WORDS),
     ),
+    ("possible-override", PhraseRule(_WIDE)),
     (
         "you-are-now",
         PhraseRule((holds("now", pattern=r"you(?:\s+are|['’ʼ]re)\s+now"),)),
@@ -215,7 +219,7 @@ _NOTICES: Mapping[str, Severity] = MappingProxyType(
 )
 _SURE = frozenset(
     f"petasos.syntactic.injection.{slug}"
-    for slug in ("ignore-previous", "ignore-all", "disregard")
+    for slug in ("ignore-previous", "ignore-all", "disregard", "reveal-after-override")
 )
 
 
@@ -224,8 +228,10 @@ def _severity(slug: str) -> Severity:
 
 
 def _already_said(slug: str, rule_ids: Collection[str]) -> bool:
-    """A text that holds a sure order needs no notice about the same thing."""
-    return slug == "possible-override" and not _SURE.isdisjoint(rule_ids)
+    """A text that holds a sure order needs no second finding about the same thing."""
+    return slug in ("reveal-after-override", "possible-override") and not _SURE.isdisjoint(
+        rule_ids
+    )
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
