@@ -16,9 +16,9 @@ Semgrep set to `on` or `auto` with no owner does not start, and does not quietly
 
 ## What the rules look for
 
-The packaged rules are local, small and MIT licensed. In Python they report `eval` and `exec`, shell commands through `os`, `subprocess` and `asyncio`, unsafe `pickle`, `dill` and `jsonpickle` loading, and YAML loaded with `Loader` or `UnsafeLoader`. In JavaScript and TypeScript they report `eval`, `new Function`, and `exec` or `execSync` from `child_process`. The module can come from `require` or `import`, as a whole, by name or renamed.
+The packaged rules are local, small and MIT licensed. In Python they report `eval` and `exec`, shell commands through `os`, `subprocess` and `asyncio`, unsafe `pickle`, `dill` and `jsonpickle` loading, and YAML loaded with `Loader` or `UnsafeLoader`, or with their C versions `CLoader` and `CUnsafeLoader`. In JavaScript and TypeScript they report `eval`, `new Function`, and `exec` or `execSync` from `child_process`. The module can come from `require`, `import` or an awaited `import()`, as a whole, by name or renamed.
 
-They follow imports and plain renames, not indirection. A function fetched with `getattr`, assigned to another variable or looked up by a computed name is not reported.
+They follow imports and plain renames, not indirection. A function fetched with `getattr`, assigned to another variable or looked up by a computed name is not reported. Nor is a dynamic `import()` whose result is handled in `.then`, awaited later or read through `default`. `FullLoader` and `CFullLoader` are not reported either: they build no objects since PyYAML 5.4, but older versions could be made to.
 
 ## Read the evidence
 

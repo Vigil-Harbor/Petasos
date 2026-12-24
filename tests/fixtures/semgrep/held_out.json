@@ -760,5 +760,161 @@
     "language": "typescript",
     "source": "import cp = require(\"./copy\");\ncp.exec(command);",
     "finding": false
+  },
+  {
+    "id": "python-yaml_cloader",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, Loader=yaml.CLoader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_cloader_positional",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, yaml.CLoader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_load_all_cloader",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.load_all(document, Loader=yaml.CLoader))",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_load_all_cloader_positional",
+    "language": "python",
+    "source": "from yaml import load_all, CLoader\nlist(load_all(document, CLoader))",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_cunsafeloader",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, Loader=yaml.CUnsafeLoader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_cunsafeloader_positional",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, yaml.CUnsafeLoader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_load_all_cunsafeloader",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.load_all(document, Loader=yaml.CUnsafeLoader))",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_load_all_cunsafeloader_positional",
+    "language": "python",
+    "source": "from yaml import load_all, CUnsafeLoader\nlist(load_all(document, CUnsafeLoader))",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_cloader_or_loader",
+    "language": "python",
+    "source": "import yaml\ntry:\n    from yaml import CLoader as Loader\nexcept ImportError:\n    from yaml import Loader\nyaml.load(document, Loader=Loader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_csafe_loader",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, Loader=yaml.CSafeLoader)",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_load_all_csafe",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.load_all(document, Loader=yaml.CSafeLoader))",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_load_all_csafe_positional",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.load_all(document, yaml.CSafeLoader))",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_csafe_or_safe_loader",
+    "language": "python",
+    "source": "import yaml\ntry:\n    from yaml import CSafeLoader as Loader\nexcept ImportError:\n    from yaml import SafeLoader as Loader\nyaml.load(document, Loader=Loader)",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_cdumper",
+    "language": "python",
+    "source": "import yaml\nyaml.dump(document, Dumper=yaml.CDumper)",
+    "finding": false
+  },
+  {
+    "id": "javascript-dynamic_import_destructured",
+    "language": "javascript",
+    "source": "const { execSync } = await import(\"node:child_process\");\nexecSync(\"git status\");",
+    "finding": true
+  },
+  {
+    "id": "javascript-dynamic_import_renamed",
+    "language": "javascript",
+    "source": "let { spawn, exec: run } = await import(\"node:child_process\");\nrun(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-dynamic_import_module",
+    "language": "javascript",
+    "source": "async function go(command) {\n  const cp = await import(\"child_process\");\n  cp.exec(command);\n}",
+    "finding": true
+  },
+  {
+    "id": "javascript-dynamic_import_inline",
+    "language": "javascript",
+    "source": "(await import(\"node:child_process\")).execSync(command);",
+    "finding": true
+  },
+  {
+    "id": "typescript-dynamic_import_destructured",
+    "language": "typescript",
+    "source": "const { execSync } = await import(\"node:child_process\");\nconst out: Buffer = execSync(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-dynamic_import_unused",
+    "language": "javascript",
+    "source": "const cp = await import(\"node:child_process\");",
+    "finding": false
+  },
+  {
+    "id": "javascript-dynamic_import_spawn",
+    "language": "javascript",
+    "source": "const { spawn } = await import(\"node:child_process\");\nspawn(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "javascript-dynamic_import_exec_file",
+    "language": "javascript",
+    "source": "const cp = await import(\"node:child_process\");\ncp.execFileSync(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "javascript-dynamic_import_regex",
+    "language": "javascript",
+    "source": "const { spawn } = await import(\"node:child_process\");\nconst found = /a+/.exec(text);",
+    "finding": false
+  },
+  {
+    "id": "javascript-dynamic_import_other_module",
+    "language": "javascript",
+    "source": "const { execSync } = await import(\"./runner.js\");\nexecSync(command);",
+    "finding": false
+  },
+  {
+    "id": "javascript-dynamic_import_other_inline",
+    "language": "javascript",
+    "source": "(await import(\"./copy.js\")).exec(command);",
+    "finding": false
+  },
+  {
+    "id": "typescript-dynamic_import_other_module",
+    "language": "typescript",
+    "source": "const cp = await import(\"./copy\");\ncp.exec(command);",
+    "finding": false
   }
 ]
