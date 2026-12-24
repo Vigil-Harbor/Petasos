@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 from petasos.guard.bounds import _MAX_DEPTH, _TOO_DEEP, _TOO_LONG, _UNREAD
 from petasos.guard.code_text import code_hit
 from petasos.guard.decoded import encoded_command
+from petasos.guard.directories import at_and_below, holding
 from petasos.guard.functions import calls_written_out
 from petasos.guard.mutations import _INTERPRETERS, _READERS, _TEXT_ONLY, _mutation
 from petasos.guard.native_shell import _native_script, _native_shell
@@ -36,6 +37,7 @@ from petasos.guard.shell_parse import (
     _FIND_LAUNCHES,
     _SHELLS,
     _c_argument,
+    _find_starts,
     _HereString,
     _parse,
     _program,
@@ -193,6 +195,10 @@ class _Reader:
         if program == "xargs":
             return self._xargs(argv, feeding, level)
         if program == "find":
+            if unknown and any(_MARK.search(word) for word in _find_starts(argv)):
+                hit = self._found_somewhere(argv)
+                if hit is not None:
+                    return hit
             for index, word in enumerate(argv[:-1]):
                 if word in _FIND_LAUNCHES and unknown:
                     if not self.owned.work.spend_words(len(argv) - index):
@@ -441,6 +447,25 @@ class _Reader:
             hit = self.owned.work.set_aside(hit)
             if hit is not None:
                 return hit
+        return None
+
+    def _found_somewhere(self, argv: tuple[str, ...]) -> GuardrailHit | None:
+        """What ``-execdir`` runs when nothing shows where ``find`` starts.
+
+        It may be any folder, so the command is tried in those a protected path
+        stands under. One that changes such a path there is asked about.
+        """
+        for index, word in enumerate(argv):
+            if word not in {"-execdir", "-okdir"}:
+                continue
+            rest = argv[index + 1 :]
+            child = rest[: next((i for i, each in enumerate(rest) if each in {";", "+"}), None)]
+            folders = at_and_below(holding(self.owned), child)
+            if folders is None or not self.owned.work.spend_words(len(folders) * len(child)):
+                return GuardrailHit("settings", _TOO_LONG)
+            line = " ".join(map(_quoted, child))
+            if self.judge("\n".join(f"(cd {_quoted(place)} && {line})" for place in folders)):
+                return GuardrailHit("settings", _UNREAD)
         return None
 
     def _unseen(self, argv: tuple[str, ...]) -> GuardrailHit | None:
