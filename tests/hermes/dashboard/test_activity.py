@@ -1149,9 +1149,31 @@ def test_an_answer_for_the_session_says_which_later_changes_it_covers(tmp_path: 
     unnamed, plugin = (event["summary"] for event in _page(live)["events"])
     assert "allowed the agent to change the Petasos plugin" in plugin
     assert "later changes of this kind in this conversation, until 2023-11-14" in plugin
-    assert "no other kind" in plugin
     # A record from before the kind was kept claims no more than it holds.
     assert "later changes" not in unnamed
+
+
+@pytest.mark.parametrize("ids", [{"tool_call_id": "c"}, {}], ids=["call-id", "no-call-id"])
+def test_an_answer_about_two_kinds_is_told_for_each(tmp_path: Path, ids: dict[str, str]) -> None:
+    """One yes writes a record for each kind. The attempt takes the one it was asked about."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    rule = {"rule_id": "petasos.guardrail.1.s"}
+    until = 1_700_000_000
+    _emit(
+        live,
+        [
+            {"event_type": "selfmod_attempt", "tool": "terminal", "session_id": "s", **ids},
+            _decision("held", kind="restart", **rule, **ids),
+            _decision("session", kind="restart", until=until, **rule),
+            _decision("session", kind="package", until=until, **rule),
+        ],
+    )
+    package, restart, _held, attempt = _page(live)["events"]
+    assert "installed for Petasos" in package["summary"]
+    assert "restart or update Hermes" in restart["summary"]
+    assert attempt["summary"] == restart["summary"]
+    # Each names its own kind, and neither says the answer covered nothing else.
+    assert "no other" not in package["summary"] + restart["summary"]
 
 
 def test_every_kind_of_change_is_told_apart(tmp_path: Path) -> None:
