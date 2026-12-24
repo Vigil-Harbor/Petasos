@@ -29,7 +29,7 @@ Hermes already screens dangerous terminal commands. Petasos also checks the othe
 - **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), run at default settings, the built-in check marked none of 1,469 ordinary texts unsafe and gave none a warning. It flagged a few at a lower severity.
 - **Adds up warning signs.** Past a limit, tool calls stop for that conversation.
 - **Guards its own settings.** When Petasos recognises the agent trying to switch off or loosen its protection, the change needs your approval or is refused. A disguised attempt can get past it.
-- **Keeps a record.** The Petasos tab in Hermes's dashboard lists what was flagged, asked and blocked.
+- **Keeps a record.** A Petasos tab in the Hermes web dashboard (`hermes dashboard`) lists what was flagged, asked and blocked.
 - **Lets you try it.** Paste some text into Try it and see what Petasos would do. Nothing runs and nothing is recorded.
 
 The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. When it did notice warning signs, it is stricter with the calls that follow.
@@ -46,11 +46,13 @@ The optional model below is meant for reworded attacks in the text tools return.
 
 1. Run the install command above and restart Hermes.
 2. Run `hermes petasos doctor`. The first line should say "Protected." If it does not, the report names what is missing and the next step.
-3. Open Hermes's dashboard (`hermes dashboard`), choose the Petasos tab and make two choices:
+3. Open the Hermes web dashboard (`hermes dashboard`), choose the Petasos tab and make two choices:
    - **Job**: what the agent does (general, coding, research, customer support or admin).
    - **Strictness**: how soon warning signs lead to blocked tool calls (relaxed, balanced or strict).
 
-Until you choose, Petasos runs with the general job at balanced strictness.
+Until you choose, Petasos runs with the general job at balanced strictness. You can also make both choices [on the command line](docs/usage/commands.md#change-protection).
+
+Hermes plans to remove that dashboard. Petasos protects your agent without it, and `hermes petasos doctor` says whether you are protected.
 
 If Hermes says `petasos` is not a command, or the tab says it is not loaded, run `hermes plugins doctor petasos`. It says why Hermes could not load Petasos. `hermes plugins list` can still show the plugin as enabled then, and your agent is not protected until this is fixed.
 

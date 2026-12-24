@@ -51,6 +51,8 @@ from petasos.pipeline.findings import is_credential, is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
 
@@ -210,8 +212,7 @@ def _note_own_text(
         return
     # A read-only tool can be the one that sends the key off, in a search for it.
     keys = [f.rule_id for f in result.findings if is_credential(f)]
-    if keys:
-        _emit_noticed(core, call, session_id, "what looks like a key, token or password", keys)
+    _note_keys(core, call, session_id, keys, decision)
     rules: list[str] = []
     if not _read_only(call.tool):
         rules = [
@@ -225,8 +226,15 @@ def _note_own_text(
         _emit_noticed(core, call, session_id, "hidden-instruction wording", rules)
 
 
+def _note_keys(
+    core: Core, call: ToolCall, session_id: str, rules: Sequence[str], decision: Decision
+) -> None:
+    if rules and not isinstance(decision, Block):
+        _emit_noticed(core, call, session_id, "what looks like a key, token or password", rules)
+
+
 def _emit_noticed(
-    core: Core, call: ToolCall, session_id: str, what: str, rules: list[str]
+    core: Core, call: ToolCall, session_id: str, what: str, rules: Sequence[str]
 ) -> None:
     names = ", ".join(shorten_rule_id(rule) for rule in rules)
     core.emit(
@@ -271,7 +279,7 @@ def add_call_notice(
     return f"{format_call_notice(call.tool)}\n\n{text}"
 
 
-def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
+def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[str, ...]]:
     def run(coro: Any) -> Any:
         return core.run(coro)
 
@@ -280,6 +288,7 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
             call.tool,
             call.args,
             is_dangerous=_dangerous,
+            is_sending=lambda tool: core.is_sending(tool, call.args),
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
             run=run,
@@ -288,8 +297,8 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
         )
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
-        return None, None
-    return scanned.block, scanned.outcome
+        return None, None, ()
+    return scanned.block, scanned.outcome, scanned.credentials
 
 
 def _fallback(
@@ -446,7 +455,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     event_type="init_failed",
                     reason=_FAILED_PREFIX + detail,
                 )
-            block, outcome = _scan(core, call)
+            block, outcome, keys = _scan(core, call)
             decision = _guardrail_or_fallback(
                 core,
                 call,
@@ -461,6 +470,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     block_reason=_FAILED_BLOCK,
                 ),
             )
+            _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
             )
@@ -474,7 +484,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 event_type="cold_start_degraded",
                 reason=reason,
             )
-        block, outcome = _scan(core, call)
+        block, outcome, keys = _scan(core, call)
         if block is not None or outcome != "clean" or core.phase is not Phase.READY:
             decision = _guardrail_or_fallback(
                 core,
@@ -490,6 +500,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     block_reason=_COLD_BLOCK,
                 ),
             )
+            _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why="scanners not up"
             )

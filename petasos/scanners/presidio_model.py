@@ -19,11 +19,13 @@ from petasos.scanners.model_store import (
     HashMismatch,
     InsecureDownload,
     ModelBusyError,
+    NoRoom,
     UnsafeArchive,
     fetch_verified,
     model_directory,
     model_lock,
     open_https,
+    require_room,
     unpack_model,
 )
 from petasos.scanners.prepare import PrepareContext, PrepareResult
@@ -202,15 +204,6 @@ def _intact(path: Path, release: ModelRelease) -> bool:
         return False
 
 
-class _NoRoom(OSError):
-    """The disk cannot hold the archive and the unpacked model together."""
-
-    def __init__(self, needed: int, free: int) -> None:
-        super().__init__(errno.ENOSPC, "not enough disk space")
-        self.needed = needed
-        self.free = free
-
-
 _PROGRESS_SECONDS = 10.0
 
 
@@ -228,10 +221,8 @@ def _progress(context: PrepareContext, folder: Path) -> Callable[[int, int], Non
         if last is None:
             last = now
             # The archive is unpacked beside itself, and its files barely compress.
-            needed = total - done + total * 11 // 10
-            free = shutil.disk_usage(folder).free
-            if total and free < needed:
-                raise _NoRoom(needed, free)
+            if total:
+                require_room(total - done + total * 11 // 10, folder)
         elif now - last >= _PROGRESS_SECONDS and total:
             last = now
             context.say(f"Presidio's English model: {_megabytes(done)} of {_megabytes(total)} MB.")
@@ -363,7 +354,7 @@ def prepare_presidio(
             "offline",
             f"The English model download is offline or timed out; run {retry} to resume.",
         )
-    except _NoRoom as exc:
+    except NoRoom as exc:
         return PrepareResult(
             "disk_full",
             "There is not enough disk space for the English model: setting it up needs about "

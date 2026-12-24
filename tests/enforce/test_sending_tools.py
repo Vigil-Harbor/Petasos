@@ -38,16 +38,16 @@ def _host(tool: str, _args: Mapping[str, object]) -> bool:
         "gmail-send-email",
         _SLACK,
         "mcp__github__push_files",
-        "add_issue_comment",
         # Outlook's name for it.
         "forward_email",
         "mcp__outlook__forwardEmail",
-        # No verb from either list, so what it handles decides.
-        "create_tweet",
+        # Nothing but the thing that is sent.
+        "email",
         "mcp__phone__sms",
+        "mcp__phone__sms_message",
         # The server is registered as ``office__search``.
         "mcp__office__search__sendEmail",
-        "mcp__office__delete__create_message_",
+        "mcp__office__delete__post_message_",
     ],
 )
 def test_a_name_that_says_it_sends_is_a_sending_tool(tool: str) -> None:
@@ -64,6 +64,10 @@ def test_a_name_that_says_it_sends_is_a_sending_tool(tool: str) -> None:
         "mcp__mail__open_page",
         "mcp__office__mail__searchEmails",
         "mcp__office__send__open_page",
+        # The other word may be a verb that sends nothing.
+        "mcp__emailens__analyze_email",
+        "create_tweet",
+        "email_preview",
         # The thing comes first, and the verb still decides.
         "email_search",
         "mark_message_read",

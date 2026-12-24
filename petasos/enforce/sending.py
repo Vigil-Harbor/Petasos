@@ -27,7 +27,8 @@ _OTHER_VERBS = frozenset(
     ["get", "read", "list", "search", "fetch", "find", "delete", "remove"]
     + ["like", "unlike", "sign", "verify", "organize"]
 )
-# What is sent. These decide only when the name holds no verb from either list.
+# What is sent. These count only when the name holds nothing else: in ``analyze_email``
+# the other word may be a verb that sends nothing.
 _SENT_THINGS = frozenset(["mail", "email", "message", "sms", "tweet", "comment", "webhook"])
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
 
@@ -49,19 +50,19 @@ def name_was_shortened(tool_name: str) -> bool:
 def _named_as_sender(tool_name: str) -> bool:
     """True when the tool's own name says that it sends.
 
-    The first verb decides, and a name without one is judged by what it handles.
+    The first verb decides. A name with no word but the thing sent counts too.
     An MCP server's name can hold ``__`` too, so only the last part is read.
     """
     name = tool_name.strip()
     if name.startswith("mcp__"):
         name = name.rstrip("_").rpartition("__")[2]
-    words = _WORD_BREAK.split(canonicalize_tool_name(name))
+    words = [word for word in _WORD_BREAK.split(canonicalize_tool_name(name)) if word]
     for word in words:
         if word in _OTHER_VERBS:
             return False
         if word in _SENDING_VERBS:
             return True
-    return not _SENT_THINGS.isdisjoint(words)
+    return bool(words) and _SENT_THINGS.issuperset(words)
 
 
 def _no_host_tool(_tool_name: str, _args: Mapping[str, object]) -> bool:
