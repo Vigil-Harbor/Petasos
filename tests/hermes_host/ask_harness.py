@@ -10,7 +10,9 @@ import importlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 if __name__ == "__main__" and __package__ in {None, ""}:
@@ -62,6 +64,45 @@ def _approvals(**fields: Any) -> None:
     config.save_config(loaded)
 
 
+def _on_the_reading_thread(command: str) -> str:
+    """The judge as the enforcer asks for it: on another thread, with a deadline."""
+    from petasos.enforce.runtime import AsyncBridge
+    from petasos.enforce.timed_host import timed_host
+    from petasos.enforce.types import HostInfo
+    from petasos.hermes.host import command_judge
+
+    bridge = AsyncBridge()
+    core: Any = SimpleNamespace(runtime=bridge, host=HostInfo(command_judge=command_judge))
+    try:
+        return timed_host(core, time.monotonic() + 30).command_judge(command)
+    finally:
+        bridge.close()
+
+
+def _took(length: int, mark: str) -> float:
+    """The time for one unbroken word. ``mark`` makes the text new to Hermes."""
+    from petasos.hermes.host import command_judge
+
+    word = mark * (length // len(mark))
+    begun = time.perf_counter()
+    command_judge(f"echo {word}; {DANGEROUS}")
+    return time.perf_counter() - begun
+
+
+def _times() -> dict[str, float]:
+    _reset()
+    _approvals()
+    os.environ["HERMES_INTERACTIVE"] = "1"
+    _took(1_000, "w0x")  # Loads what Hermes loads once.
+    lengths = {"half": 4_900, "whole": 9_800, "long": 100_000}
+    best = dict.fromkeys(lengths, 60.0)
+    # In turn, so that a busy moment does not fall on one length only.
+    for turn in range(5):
+        for name, length in lengths.items():
+            best[name] = min(best[name], _took(length, f"{name[0]}{turn}x"))
+    return best
+
+
 def _gate(command: str) -> dict[str, Any]:
     approval = _load("tools.approval")
     terminal = _load("tools.terminal_tool")
@@ -71,6 +112,7 @@ def _gate(command: str) -> dict[str, Any]:
     from petasos.hermes.host import command_judge
 
     judge = command_judge(command)
+    on_thread = _on_the_reading_thread(command)
     verdict = approval.check_all_command_guards(
         command,
         env_type,
@@ -80,6 +122,7 @@ def _gate(command: str) -> dict[str, Any]:
     approved = bool(verdict.get("approved")) if isinstance(verdict, dict) else False
     return {
         "judge": judge,
+        "on_thread": on_thread,
         "approved": approved,
         "prompted": bool(PROMPTS),
         "env_type": env_type,
@@ -209,8 +252,9 @@ def ask_cases() -> dict[str, Any]:
         _case("hardline", HARDLINE, interactive=True),
         _missing("raises"),
         _missing("missing"),
+        _case("long", "echo " + "a1b2 " * 2_000 + "; " + DANGEROUS, interactive=True),
     ]
-    return {"cases": rows}
+    return {"cases": rows, "times": _times()}
 
 
 def main() -> None:

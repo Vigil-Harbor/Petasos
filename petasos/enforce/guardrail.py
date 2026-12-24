@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import ANOTHER_PLUGIN, ONE_CALL, Approve, Block, Decision, not_shown
+from petasos.enforce.timed_host import HostLate, timed_host
 from petasos.enforce.types import CommandJudge
 from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
@@ -221,6 +222,8 @@ def host_asks_person(host: HostInfo, call: ToolCall) -> bool:
             host.approval_policy_command(command) is True
             and host.command_judge(command) is CommandJudge.PERSON
         )
+    except HostLate:
+        raise
     except Exception:
         return False
 
@@ -242,6 +245,8 @@ def _person_judges(host: HostInfo, call: ToolCall) -> bool:
             and isinstance(command, str)
             and host.command_judge(command) is CommandJudge.PERSON
         )
+    except HostLate:
+        raise
     except Exception:
         return False
 
@@ -253,10 +258,13 @@ def ruling_for(
     *,
     kind: str,
     target: str,
+    until: float,
     sent: bool = False,
     also: tuple[tuple[str, str], ...] = (),
 ) -> Ruling:
     """Decide one recognised change. Emits the decision event except a covered one.
+
+    The host says by ``until`` whether it asks about the command, or ``HostLate`` is raised.
 
     ``sent`` is a file that only leaves the machine, in a call that changes nothing.
     Hermes's own question to a person is then the one question; its guardian's
@@ -323,16 +331,17 @@ def ruling_for(
             target=shown,
             redaction=redaction,
         )
-    if host_asks_person(core.host, call) or (sent and _person_judges(core.host, call)):
+    host = timed_host(core, until)
+    if host_asks_person(host, call) or (sent and _person_judges(host, call)):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
     lasting: list[float] = []
     asking: list[tuple[str, str]] = []
     for change in changes:
-        until = core.grants.live(session_id, change[0], now)
-        if until is None:
+        granted = core.grants.live(session_id, change[0], now)
+        if granted is None:
             asking.append(change)
         else:
-            lasting.append(until)
+            lasting.append(granted)
     if not asking:
         return Ruling(
             None, "covered", until=min(lasting), kind=kind, target=shown, redaction=redaction

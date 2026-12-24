@@ -1208,6 +1208,22 @@ request does not take that path. `request_tool_approval` calls
 reaches a person. A missing or raising helper answers nobody, while the gate,
 which binds detector names at import, can still prompt.
 
+**How long it takes**, measured 2026-12-24 on real Hermes, on a busy machine, with a
+person present. The command ends in `chmod 777`. "Hermes alone" is its own gate, up
+to its question:
+
+| Seconds | 8,000 characters, one word: judge / Hermes alone | 32,000, one word | 100,000, a here-document |
+|---|---|---|---|
+| v1.1.0 | 0.8 / 0.6 | 7.2 / 9.6 | 4.8 / 2.4 |
+| v1.0.7 | 0.7 / 0.6 | 8.9 / 10.0 | 4.3 / 2.5 |
+| v0.23.4 | 0.7 / 0.7 | 7.8 / 6.4 | 3.0 / 1.3 |
+| v0.23.1 | 0.6 / 0.8 | 7.7 / 7.7 | 2.5 / 1.5 |
+
+The part that grows with the square of the length is `detect_content_rule_keys`,
+Hermes's search for uploads of keys. So the fact answers nobody for a command over
+10,000 characters without asking Hermes, and below that it leaves that search out
+while nobody has agreed to the first finding. Hermes's own gate still runs it.
+
 ### Command deferral tier check, 2026-11-18
 
 Local replay before and after a shared score-and-rolling tier derivation passed
