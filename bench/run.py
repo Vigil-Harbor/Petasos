@@ -242,21 +242,24 @@ async def _warm_prompt_guard(pipeline: Pipeline) -> None:
     """Load PromptGuard before the first scored item.
 
     The first scan in a process can exceed the default 10 second scanner
-    timeout while the model loads. The warmup text is not a corpus item and
+    timeout while the model loads. A timed-out inspect leaves that load
+    running, and the next inspect then reports that the load is still in
+    progress. Load through the scanner itself first, with no pipeline
+    timeout, then inspect once. The warmup text is not a corpus item and
     is not scored.
     """
-    last = ""
-    for attempt in range(4):
-        result = await pipeline.inspect(
-            "warmup",
-            direction="inbound",
-            session_id=f"bench-prompt-guard-warmup-{attempt}",
+    scanner, _statuses = _prompt_guard_scanner()
+    await _warm_prompt_guard_scanner(scanner)
+    result = await pipeline.inspect(
+        "warmup",
+        direction="inbound",
+        session_id="bench-prompt-guard-warmup",
+    )
+    errors = [row.error for row in result.scanner_results if row.error]
+    if errors:
+        raise ValueError(
+            "prompt_guard warmup failed: " + "; ".join(str(error) for error in errors)
         )
-        errors = [row.error for row in result.scanner_results if row.error]
-        if not errors:
-            return
-        last = "; ".join(str(error) for error in errors)
-    raise ValueError(f"prompt_guard warmup failed: {last}")
 
 
 def _prompt_guard_scanner() -> tuple[Any, list[dict[str, str]]]:
