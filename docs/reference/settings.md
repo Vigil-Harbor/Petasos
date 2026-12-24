@@ -488,7 +488,7 @@ How many generations of helpers to follow back when passing on a restriction.
 
 ### `tools.lineage.max_edges` — Links remembered
 
-How many helper-to-parent links Petasos remembers at once.
+How many helper-to-parent links Petasos remembers at once. At the limit, a new link takes the place of the oldest one that no longer counts, or of the oldest of all. How much risk a helper carries plays no part.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
