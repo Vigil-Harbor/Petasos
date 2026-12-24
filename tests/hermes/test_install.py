@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import types
 from typing import TYPE_CHECKING
 
@@ -297,6 +298,47 @@ def test_profiles_of_one_hermes_name_the_same_wheel(
     assert wheel_source(project) == wheel
     assert "petasos[pii]==" in project.read_text()
     assert released.read_text() == render_plugin_project()
+
+
+@pytest.mark.parametrize("linked", ["one profile", "every profile"])
+def test_a_profile_linked_to_another_home_is_named_and_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
+) -> None:
+    """All of ``profiles`` on another disk is still this home. One linked profile may not be."""
+    source = tmp_path / "build.whl"
+    source.write_bytes(b"old")
+    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
+    home, elsewhere = tmp_path / "home", tmp_path / "elsewhere"
+    _install(elsewhere / "dev")
+    profile = home / "profiles" / "dev"
+    if linked == "one profile":
+        profile.parent.mkdir(parents=True)
+        _link(profile, elsewhere / "dev")
+    else:
+        home.mkdir()
+        _link(profile.parent, elsewhere)
+    before = _contents(elsewhere)
+    source.write_bytes(b"new")
+    installed = _install(home)
+    assert str(profile) in installed.text
+    kept = "keep the build they have" in installed.text
+    assert kept is (linked == "one profile")
+    assert (_contents(elsewhere) == before) is kept
+
+
+def _contents(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def _link(link: Path, folder: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        # A junction needs no privilege, which a symlink does here.
+        _winapi.CreateJunction(str(folder), str(link))
+    else:
+        link.symlink_to(folder, target_is_directory=True)
 
 
 def test_unchanged_build_does_not_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

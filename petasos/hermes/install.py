@@ -139,10 +139,17 @@ def _told(lines: list[str], tell: Callable[[str], None] | None) -> list[str]:
     return []
 
 
-def _sharing_plugins(home: Path) -> list[Path]:
-    """The plugin directories of the other profiles that run a local Petasos wheel."""
+def _sharing_plugins(home: Path) -> tuple[list[Path], list[Path]]:
+    """The plugin directories of the other profiles that run a local Petasos wheel.
+
+    The second list has the profiles that are links out of this home. The folder
+    behind such a link can be somebody's separate home, so only a command that
+    names it writes there. All of ``profiles`` may be a link, to another disk.
+    """
     base = profile_home(home, "default")
-    found = []
+    inside = (base.resolve(), (base / "profiles").resolve())
+    found: list[Path] = []
+    linked: list[Path] = []
     for other in (base, *profile_directories(base)):
         target = plugin_dir(other)
         if (
@@ -151,13 +158,14 @@ def _sharing_plugins(home: Path) -> list[Path]:
             and _owned(target)[0]
             and wheel_source(target / "pyproject.toml") is not None
         ):
-            found.append(target)
-    return found
+            here = any(other.resolve().is_relative_to(root) for root in inside)
+            (found if here else linked).append(target)
+    return found, linked
 
 
 def _prune(home: Path, wheel: Path) -> None:
-    others = _sharing_plugins(home)
-    sources = [wheel_source(other / "pyproject.toml") for other in others]
+    others, linked = _sharing_plugins(home)
+    sources = [wheel_source(other / "pyproject.toml") for other in (*others, *linked)]
     prune_wheels(
         wheel,
         directories=[
@@ -202,11 +210,16 @@ def _development(
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=2, report=report)
     owned, why = _owned(target)
-    others = _sharing_plugins(home)
+    others, linked = _sharing_plugins(home)
     sharing = [
         "Hermes gives every profile here one environment, so these profiles move to "
         "this build as well:",
         *(f"  {other}" for other in others),
+    ]
+    left = [
+        "These profiles are links to a folder outside this home, so they keep the build "
+        "they have. To move one, run its command:",
+        *(f"  {command('hermes install', home=other.parent.parent)}" for other in linked),
     ]
     lines = [
         f"Petasos will set up protection for {home} ({home_reason}).",
@@ -223,6 +236,7 @@ def _development(
         *[f"  {target / 'dashboard' / name}" for name in dashboard_texts()],
         f"  {wheels / '<digest>' / wheel_filename()}",
         *(sharing if others else []),
+        *(left if linked else []),
         "It will turn the plugin on through Hermes.",
         "Running this again refreshes those files to this version of Petasos.",
         "A Hermes process that is already running keeps its old environment "
