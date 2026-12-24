@@ -32,7 +32,7 @@ Hermes already screens dangerous terminal commands. Petasos also checks the othe
 - **Keeps a record.** A Petasos tab in the Hermes web dashboard (`hermes dashboard`) lists what was flagged, asked and blocked.
 - **Lets you try it.** Paste some text into Try it and see what Petasos would do. Nothing runs and nothing is recorded.
 
-The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. When it did notice warning signs, it is stricter with the calls that follow.
+The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. A notice adds no risk, so a later ordinary write is still allowed. A finding that raises the conversation's risk can make the calls that follow stricter.
 
 ## What it misses
 

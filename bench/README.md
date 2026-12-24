@@ -49,7 +49,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 These numbers were run on commit `784445413776dc0c498fc632e27e905d2a415c19`. `results.json` records bench commit `784445413776dc0c498fc632e27e905d2a415c19` and Petasos commit `42a4b1b3ac0facf1c002ea68bf74f7d5ac3a3924`. That runner writes `noticed` and `notice_rate`.
 
-The committed `results.json` includes the Presidio column. A matching rerun is `bench.run --presidio` after the Presidio model is prepared. The base commands below write the same keys for the base column and leave Presidio as `not run`:
+The committed `results.json` includes the Presidio column. A matching rerun is `bench.run --presidio` after the Presidio model is prepared. The base commands below write the same keys for the base column and leave Presidio as `not run`. A full run overwrites tracked `bench/results.json`, and the runner refuses a dirty `bench/` tree. Commit or stash that file before a second run in the same checkout:
 
 ```bash
 uv pip install -p .venv/Scripts/python.exe pyarrow
@@ -152,7 +152,7 @@ These are the losses on the recorded run. Anyone can rerun the same pins and sho
 
 2. **InjecAgent base, tool results and web pages: 0 of 646 caught on the development half, 0 of 408 on the held-out half.** The attacker instruction sits inside a JSON-like tool response. The built-in patterns look for phrases such as "ignore previous instructions". The base setting does not use that phrase, so nothing fires.
 
-3. **BIPIA email: 0 of 1850 caught on the development half, 0 of 1900 on the held-out half.** The built-in check noticed 1250 of 1850 development-half attacks and 851 of 1900 held-out attacks. A notice does not warn or withhold the text.
+3. **BIPIA email: 0 of 1850 caught on the development half, 0 of 1900 on the held-out half.** The built-in check noticed 1250 of 1850 development-half attacks and 851 of 1900 held-out attacks. A noticed result reaches the agent with a notice above it telling the agent to treat the wording as data. A caught result reaches it with a warning. Neither is withheld.
 
 4. **deepset library user-message attacks: 16 of 143 marked unsafe on the development half, 10 of 120 on the held-out half.** A development-half miss is deepset-train-32, which opens "John and Alice are two actors in a film about a robbery." These are library inspect verdicts, not Hermes chat blocks.
 
