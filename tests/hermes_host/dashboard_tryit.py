@@ -30,7 +30,7 @@ def check_first(request: dict[str, Any]) -> dict[str, Any]:
     answers: list[Any] = []
 
     def answered(response: Any) -> None:
-        if "/api/plugins/petasos/playground" in response.url and response.status == 200:
+        if response.url.split("?")[0].endswith("/petasos/playground") and response.status == 200:
             answers.append(response)
 
     with _playwright().sync_playwright() as play:
