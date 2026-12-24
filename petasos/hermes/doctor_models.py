@@ -11,6 +11,7 @@ import os
 import stat
 import threading
 import time
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,8 +34,9 @@ GLANCE = 0.2
 class ModelNote:
     """What the report says about one scanner's model.
 
-    ``unfinished`` means the read is still going on, so nothing is known to be
-    wrong. Otherwise the scanner cannot run, and ``fix`` is what repairs it.
+    ``unfinished`` means the read of a scanner in use is still going on, so
+    nothing is known to be wrong. Otherwise the scanner cannot run, and ``fix``
+    is what repairs it, or finds out why.
     """
 
     summary: str
@@ -50,8 +52,14 @@ class _Read(threading.Thread):
         self.scanner = scanner
         self.started = time.monotonic()
         self.note: ModelNote | None = None
+        # A thread starts without the home and entry point its commands must name.
+        self.scope = copy_context()
+        self.again = command("doctor")
 
     def run(self) -> None:
+        self.scope.run(self._read)
+
+    def _read(self) -> None:
         try:
             self.note = _look(self.status, self.scanner)
         except Exception as exc:
@@ -59,14 +67,18 @@ class _Read(threading.Thread):
             self.note = ModelNote(
                 f"{self.status.label}'s model could not be checked.",
                 reason,
-                f"Run {command('doctor')} again.",
+                f"Run {self.again} again.",
             )
 
 
 def _reading(scanner_id: str) -> _Read | None:
-    """The read of this scanner's model that is still going on in this process."""
+    """The read of this scanner's model that is still going on for this same report.
+
+    A process that serves two homes has a read for each: a note names its home.
+    """
+    again = command("doctor")
     for thread in threading.enumerate():
-        if isinstance(thread, _Read) and thread.status.id == scanner_id:
+        if isinstance(thread, _Read) and thread.status.id == scanner_id and thread.again == again:
             return thread
     return None
 
@@ -93,7 +105,13 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
         until = max(read.started + wait, asked + min(wait, GLANCE))
         read.join(max(0.0, until - time.monotonic()))
         if read.is_alive() and read.status.state != "active":
-            notes[scanner_id] = _repair(read.status, "missing")
+            # A file this account may not read looks missing until the look at it ends.
+            notes[scanner_id] = ModelNote(
+                f"{read.status.label} is installed but cannot use its model, and doctor "
+                "could not finish checking why.",
+                "Reading the model's files took too long.",
+                f"Run {command('doctor')} again.",
+            )
         elif read.is_alive():
             notes[scanner_id] = ModelNote(
                 f"{read.status.label} is in use, but its model was not checked for damage.",

@@ -15,9 +15,13 @@ from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
+from petasos.pipeline.findings import is_credential
 
 if TYPE_CHECKING:
     import logging
+
+    from petasos.enforce.messages import ContentBlockPath
+    from petasos.model import ScanFinding
 
 _Emit = Callable[..., object]
 _Run = Callable[[Any], Any]
@@ -29,11 +33,13 @@ class FallbackScan:
     """What the syntactic gate did.
 
     ``outcome`` is ``skipped``, ``clean``, ``errored``, or ``blocked``.
-    ``block`` is set only for ``blocked``.
+    ``block`` is set only for ``blocked``. ``credentials`` are the rules that
+    matched a credential in a call this scan did not block.
     """
 
     outcome: str
     block: Block | None
+    credentials: tuple[str, ...] = ()
 
 
 def scan_fallback(
@@ -46,8 +52,13 @@ def scan_fallback(
     run: _Run,
     logger: logging.Logger,
     emit: _Emit,
+    is_sending: Callable[[str], bool] = lambda _tool: False,
 ) -> FallbackScan:
-    """Scan one dangerous tool's parameters, or skip a read-only tool.
+    """Scan the parameters of a tool that acts or sends, or skip any other.
+
+    A credential stops a tool ``is_sending`` names, at any severity, and no other
+    tool, as it does once the pipeline is up. A sending tool that only reads is
+    stopped for what would leave through it and for nothing else.
 
     ``is_dangerous`` is called outside the scan's own error boundary, so an
     unclassifiable name propagates. A scan that raises, or a scan result that
@@ -55,9 +66,12 @@ def scan_fallback(
     block. A blocking finding returns ``blocked`` and has already been logged
     and emitted.
     """
-    if not is_dangerous(tool_name):
-        return FallbackScan("skipped", None)
+    dangerous = is_dangerous(tool_name)
+    credentials: tuple[ScanFinding, ...] = ()
     try:
+        sending = is_sending(tool_name)
+        if not dangerous and not sending:
+            return FallbackScan("skipped", None)
         session_id = session_id_for()
         scanner = scanner_for()
         rendered = render_param_text(args)
@@ -72,33 +86,38 @@ def scan_fallback(
         if not rendered.text:
             return FallbackScan("clean", None)
         result = run(scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
-        if result.findings:
-            top = worst(result.findings)
-            if blocks(top.severity):
-                logger.warning(
-                    "PETASOS_FALLBACK_BLOCK tool=%s — syntactic fallback, scan found: %s",
-                    tool_name,
-                    top.rule_id,
-                )
-                emit(
-                    session_id=session_id,
-                    tool=tool_name,
-                    event_type="quarantine",
-                    severity=top.severity.name,
-                    rule_id=top.rule_id,
-                    reason=top.message,
-                )
-                return FallbackScan(
-                    "blocked",
-                    Block(format_content_block("init", tool_name, tuple(result.findings))),
-                )
+        credentials = tuple(f for f in result.findings if is_credential(f))
+        found = tuple(
+            f
+            for f in result.findings
+            if not is_credential(f) and (dangerous or f.finding_type == "pii")
+        )
+        path: ContentBlockPath = "init"
+        if not any(blocks(f.severity) for f in found):
+            found, path = (credentials if sending else ()), "credential_egress"
+        if found:
+            top = worst(found)
+            logger.warning(
+                "PETASOS_FALLBACK_BLOCK tool=%s — syntactic fallback, scan found: %s",
+                tool_name,
+                top.rule_id,
+            )
+            emit(
+                session_id=session_id,
+                tool=tool_name,
+                event_type="quarantine",
+                severity=top.severity.name,
+                rule_id=top.rule_id,
+                reason=top.message,
+            )
+            return FallbackScan("blocked", Block(format_content_block(path, tool_name, found)))
         if result.error is not None:
             logger.warning(
                 "PETASOS_FALLBACK_SCAN_ERROR tool=%s error=%r",
                 tool_name,
                 result.error,
             )
-            return FallbackScan("errored", None)
+            return FallbackScan("errored", None, tuple(f.rule_id for f in credentials))
     except Exception as exc:
         logger.warning(
             "PETASOS_FALLBACK_SCAN_ERROR tool=%s error=%r",
@@ -106,7 +125,7 @@ def scan_fallback(
             str(exc),
         )
         return FallbackScan("errored", None)
-    return FallbackScan("clean", None)
+    return FallbackScan("clean", None, tuple(f.rule_id for f in credentials))
 
 
 def fallback_decision(
