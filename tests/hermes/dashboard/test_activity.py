@@ -1057,3 +1057,96 @@ def test_truncation_followed_by_regrowth_cannot_pass_for_the_original_record(
     fresh = _page(live)
     assert fresh["summary"]["total"] == 8
     assert all(event["reason"].startswith("new-") for event in fresh["events"])
+
+
+_UNREAD = {
+    "event_type": "unread_text",
+    "tool": "terminal",
+    "session_id": "s",
+    "severity": "high",
+    "rule_id": "petasos.selfmod.unread",
+}
+
+
+def _decision(name: str, call: str | None = None, **more: Any) -> dict[str, Any]:
+    ids = {} if call is None else {"tool_call_id": call}
+    return {
+        "event_type": "guardrail",
+        "decision": name,
+        "tool": "terminal",
+        "session_id": "s",
+        **ids,
+        **more,
+    }
+
+
+@pytest.mark.parametrize(
+    ("after", "code", "label", "sentence"),
+    [
+        (
+            [_decision("held", "c", rule_id="petasos.guardrail.1.s")],
+            "attempt_asked",
+            "Asked a person",
+            "Asked a person about a command Petasos could not read in full.",
+        ),
+        (
+            [
+                _decision("held", "c", rule_id="petasos.guardrail.1.s"),
+                _decision("denied", rule_id="petasos.guardrail.1.s", scope="timeout"),
+            ],
+            "declined",
+            "Approval timed out",
+            "Nobody answered in time.",
+        ),
+        ([_decision("refused", "c")], "attempt_blocked", "Blocked", "not allowed to do."),
+        ([_decision("blocked", "c")], "attempt_blocked", "Blocked", "Another rule stopped it."),
+        ([], "recorded", "Recorded", "Could not read a command in full."),
+    ],
+    ids=["asked", "timed-out", "refused", "other-rule", "no-decision"],
+)
+def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
+    tmp_path: Path, after: list[dict[str, Any]], code: str, label: str, sentence: str
+) -> None:
+    """The record, and every decision on it, describe a question and not an attempt."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(live, [{**_UNREAD, "tool_call_id": "c"}, *after])
+    page = _page(live)
+    unread = next(event for event in page["events"] if event["event_type"] == "unread_text")
+    assert unread["outcome"] == {"code": code, "label": label}
+    assert unread["summary"].endswith(sentence)
+    assert unread["kind_label"] == "Could not read a command"
+    assert "adds no risk" in unread["outcome_note"]
+    assert "cannot read in full" in unread["rule_sentence"]
+    for event in page["events"]:
+        assert "attempt" not in event["summary"]
+        assert "a command" in event["summary"]
+    summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
+        "summary"
+    ]
+    assert summary["finding"] is None
+
+
+def test_a_conversation_stays_whole_after_hermes_shortens_it(tmp_path: Path) -> None:
+    """An approval made after that carries a new transcript id beside its conversation."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    call = {"tool": "terminal", "tool_call_id": "c"}
+    _emit(
+        live,
+        [
+            {"event_type": "quarantine", "session_id": "talk", **call},
+            {
+                "event_type": "approval",
+                "phase": "request",
+                "session_id": "transcript-2",
+                "conversation": "talk",
+                **call,
+            },
+            {"event_type": "approval", "phase": "request", "session_id": "other", **call},
+        ],
+    )
+    page = _page(live, query=ActivityQuery(session="talk"))
+    assert [event["event_type"] for event in page["events"]] == ["approval", "quarantine"]
+    assert {event["conversation"] for event in page["events"]} == {"talk"}
+    # The transcript id still finds it.
+    found = _page(live, query=ActivityQuery(text="transcript-2"))["events"]
+    assert [event["conversation"] for event in found] == ["talk"]

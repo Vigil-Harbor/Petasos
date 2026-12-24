@@ -60,6 +60,10 @@ _LOOKS_FOR = MappingProxyType(
         "access-token": "Looks for access tokens and API keys.",
         "private-key": "Looks for private keys.",
         "database-password": "Looks for a password inside a database address.",
+        "unread": (
+            "Looks for a command Petasos cannot read in full, because part of it comes from "
+            "a file, the network or a variable, or is nested too deeply."
+        ),
     }
 )
 
@@ -104,6 +108,7 @@ _KIND_LABELS = MappingProxyType(
         "deferred": "Left for another check",
         "bypassed_disarmed": "Let through while paused",
         "selfmod_attempt": "Attempt to change the guardrails",
+        "unread_text": "Could not read a command",
         "guardrail": "Guardrail change",
         "settings_changed": "Settings change",
         "ingest_flagged": "Tool result flagged",
@@ -124,6 +129,9 @@ _NOTICE_KINDS = frozenset({"noticed_in_call", "noticed_in_result", "notices_adde
 _SAVES_TEXT = frozenset(map(canonicalize_tool_name, ("write_file", "patch", "skill_manage")))
 
 # Event types that mean the call they follow did not run.
+# What the guardrail check writes about a call, before the decision on it.
+RECOGNISED_KINDS = frozenset({"selfmod_attempt", "unread_text"})
+
 _STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
 
 _DECLINED = frozenset({"deny", "denied", "timeout", "cancelled", "refused"})
@@ -175,7 +183,7 @@ def outcome(
     whether the call was stopped or the settings changed.
     """
     kind = _text(event.get("event_type"))
-    if kind == "selfmod_attempt":
+    if kind in RECOGNISED_KINDS:
         then = _text(follower.get("event_type")) if follower is not None else ""
         # The block itself is its own event; these codes keep the call from
         # being counted twice among the blocks.
@@ -185,6 +193,9 @@ def outcome(
             return {"code": "attempt_asked", "label": "Asked a person"}
         if _guardrail_name(follower) in {"covered", "session", "once", "denied"}:
             return _guardrail_outcome(follower or {})
+        if kind == "unread_text":
+            # A command nobody could read is not a sign of an attempt, so it is no alarm.
+            return {"code": "recorded", "label": "Recorded"}
         return {"code": "outcome_unknown", "label": "Outcome not known"}
     if kind == "guardrail":
         return _guardrail_outcome(event)
@@ -328,6 +339,10 @@ def describe_event(
             else "after the extra checks had failed to start"
         )
         return f"The agent tried to {did} {why}."
+    if kind == "unread_text":
+        if outcome(event, follower)["code"] == "attempt_blocked" and not _guardrail_name(follower):
+            return f"Blocked a command Petasos could not read in full, {_stop_reason(follower)}."
+        return _unread_sentence(follower)
     if kind == "selfmod_attempt":
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
@@ -341,6 +356,8 @@ def describe_event(
             "Recorded an attempt to change Petasos or Hermes settings. Its outcome is not known."
         )
     if kind == "guardrail":
+        if follower is not None and follower.get("event_type") == "unread_text":
+            return _unread_sentence(event)
         return _guardrail_sentence(event)
     if kind == "settings_changed":
         return _settings_sentence(event)
@@ -449,6 +466,37 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
     return {"code": "recorded", "label": "Recorded"}
 
 
+def _unread_sentence(decision: Mapping[str, object] | None) -> str:
+    """What came of a command Petasos could not read. It is a question, not an attempt."""
+    name = _guardrail_name(decision)
+    blocked = "Blocked a command Petasos could not read in full. "
+    if name == "blocked":
+        return blocked + "Another rule stopped it."
+    if name == "refused":
+        return blocked + (
+            "It may have changed Petasos or Hermes settings, which the agent is not allowed to do."
+        )
+    if name == "unattended":
+        return blocked + "Nobody could be asked about it."
+    if name == "denied":
+        late = decision is not None and decision.get("scope") == "timeout"
+        return blocked + ("Nobody answered in time." if late else "A person said no.")
+    if name == "once":
+        return "A person allowed one command Petasos could not read in full."
+    if name in {"covered", "session"}:
+        when = _until_clause(decision.get("until")) if decision is not None else ""
+        return (
+            "Allowed a command Petasos could not read in full. A person said yes for this session"
+            + (f", {when}" if when else "")
+            + ", and that also covers changes to Petasos or Hermes settings."
+        )
+    if name == "deferred":
+        return "Left a command Petasos could not read in full for Hermes to ask a person about."
+    if name == "held" or (decision is not None and decision.get("event_type") == "approval"):
+        return "Asked a person about a command Petasos could not read in full."
+    return "Could not read a command in full."
+
+
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
@@ -534,6 +582,8 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
 
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
+    if event.get("event_type") == "unread_text":
+        return "This is not a sign of an attempt to change Petasos, and it adds no risk."
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
     return "The record cannot show whether the change took effect."

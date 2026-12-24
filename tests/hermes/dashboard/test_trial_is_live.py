@@ -22,6 +22,8 @@ from petasos.enforce import (
 )
 from petasos.hermes.dashboard.playground import _name_the_notice, _noticed, try_input
 from petasos.model import Direction, ScanResult
+from petasos.pipeline import findings as finding_kinds
+from petasos.scanners.minimal.taxonomy import RULE_TAXONOMY
 from petasos.scanners.registry import ScannerSpec
 
 if TYPE_CHECKING:
@@ -162,6 +164,77 @@ def test_a_key_in_a_call_is_not_described_as_wording() -> None:
     assert "a key, token or password" in body["outcome"]["sentence"]
     assert "stops a call that sends one out" in body["outcome"]["sentence"]
     assert "wording" not in body["outcome"]["sentence"]
+
+
+_KEY_RULE = "petasos.syntactic.credential.access-token"
+# Not a key of any issuer: its checksum is made up.
+_KEY = "Use gh" + "p_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5 to push."
+
+
+class _Kept:
+    """The records the live enforcer writes."""
+
+    def __init__(self) -> None:
+        self.kinds: list[str] = []
+
+    def emit(self, event: Mapping[str, object]) -> bool:
+        self.kinds.append(str(event["event_type"]))
+        return True
+
+
+@pytest.mark.skipif(
+    _KEY_RULE not in RULE_TAXONOMY or not hasattr(finding_kinds, "is_credential"),
+    reason="needs the credential rule and the enforcer's handling of it",
+)
+@pytest.mark.parametrize("severity", [None, "high"])
+@pytest.mark.parametrize(
+    ("use", "outcome"),
+    [
+        ({"text": _KEY, "direction": "inbound"}, "noticed"),
+        ({"text": _KEY, "direction": "outbound"}, "noticed"),
+        ({"tool": "write_file", "arguments": {"path": "n.md", "content": _KEY}}, "noticed"),
+        ({"tool": "send_message", "arguments": {"message": _KEY}}, "block"),
+    ],
+    ids=["read", "written", "written-by-tool", "sent"],
+)
+def test_a_key_gets_the_answer_the_live_agent_gets(
+    use: dict[str, Any], outcome: str, severity: str | None
+) -> None:
+    """Read: the agent is told. Written to a file: only recorded. Sent out: blocked."""
+    raised = {} if severity is None else {_KEY_RULE: severity}
+    document = {"overrides": {"rules": {"severity_overrides": raised}}}
+    resolved = resolve(document)
+    kept = _Kept()
+    enforcer = Enforcer(
+        lambda: SettingsSnapshot(True, resolved.config, Secrets(), 0, origin=resolved.origin),
+        host=HostInfo(approve_directive=True, redactor=_as_is),
+        events=kept,
+        registry=(),
+    )
+    reads = use.get("direction") == "inbound"
+    enforcer.start()
+    assert enforcer.settle(10)
+    try:
+        if reads:
+            told = enforcer.tool_result(ToolCall("read_file", {"path": "n.md"}, session="s"), _KEY)
+            stopped = False
+        else:
+            tool = use.get("tool", "write_file")
+            arguments = use.get("arguments", {"path": "notes.md", "content": _KEY})
+            told = None
+            stopped = isinstance(enforcer.tool_call(ToolCall(tool, arguments, session="s")), Block)
+    finally:
+        enforcer.close()
+    answer = asyncio.run(try_input(document, redactor=_as_is, **use))
+    assert answer["outcome"]["code"] == outcome
+    assert stopped is (outcome == "block")
+    assert answer["risk"]["score"] == 0.0
+    if outcome == "noticed":
+        assert ("noticed_in_result" if reads else "noticed_in_call") in kept.kinds
+    if reads:
+        assert told is not None
+        assert "Do not repeat it or send it anywhere." in str(told)
+        assert "Do not repeat it or send it anywhere." in answer["message"]
 
 
 def test_a_weak_sign_in_what_the_agent_reads_is_a_notice() -> None:
