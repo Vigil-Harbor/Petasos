@@ -289,6 +289,20 @@ Found by an outside review of the redesign before release.
   another language with letters that look Latin is no longer reported as a
   letter swap; a Latin word with such letters hidden in it still is.
 
+- Try it waits while the scanners load, says that they are starting, and shows a
+  verdict only when the input has been checked. When the first live call after a
+  restart can get a different answer, because a check is still loading, it says
+  so.
+
+- Try it says when a rule recognised the input but is turned off, and whether
+  the job or your own settings turned it off. It also says when no check read
+  the input. It opens on an example that every job catches.
+
+- When Hermes serves none of the tab's data, the tab asks Hermes whether Petasos
+  is on, names the causes that are left, and shows the command that explains a
+  load failure. A check added while the dashboard was open shows "Restart
+  needed".
+
 - Activity says a call was tried while the extra checks were starting, and does
   not claim that the basic checks ran. A call or tool result let through
   without every check is listed as "Not fully checked". While protection is
