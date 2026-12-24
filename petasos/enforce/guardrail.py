@@ -1,3 +1,4 @@
+# One file: finding a guarded change, asking about it and remembering the answer.
 """Decide a recognised guardrail change, and record it.
 
 The rule key is ``petasos.guardrail.<generation>.<session>``. Each ask uses a
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.decisions import Approve, Block, Decision
+from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
 from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
@@ -46,6 +47,9 @@ _RULE_PREFIX = "petasos.guardrail."
 _SESSION_CHOICES = frozenset({"session", "always"})
 _ONCE_CHOICES = frozenset({"once"})
 _DENIED_CHOICES = frozenset({"deny", "denied", "timeout", "cancelled", "canceled", "refused"})
+# An answer about one of these covers one call. Another command may send another
+# file, or the same one somewhere else.
+_ONE_CALL_KINDS = frozenset({UNREAD_KIND, "upload"})
 # What a session approval of each kind covers, as a person reads it.
 _KIND_WORDS = MappingProxyType(
     {
@@ -217,6 +221,18 @@ def host_asks_person(host: HostInfo, call: ToolCall) -> bool:
         return False
 
 
+def _person_judges(host: HostInfo, call: ToolCall) -> bool:
+    command = call.args.get("command")
+    try:
+        return (
+            canonicalize_tool_name(call.tool) == "terminal"
+            and isinstance(command, str)
+            and host.command_judge(command) is CommandJudge.PERSON
+        )
+    except Exception:
+        return False
+
+
 def ruling_for(
     core: Core,
     call: ToolCall,
@@ -224,14 +240,17 @@ def ruling_for(
     *,
     kind: str,
     target: str,
+    sent: bool = False,
     also: tuple[tuple[str, str], ...] = (),
 ) -> Ruling:
     """Decide one recognised change. Emits the decision event except a covered one.
 
-    ``also`` holds the kind and the target of each other change the call makes. The
-    call is covered only when every one of them is, and one question asks about all
-    that are not. A covered change is emitted by the caller after combining both
-    policies.
+    ``sent`` is a file that only leaves the machine, in a call that changes nothing.
+    Hermes's own question to a person is then the one question; its guardian's
+    judgment never is. ``also`` holds the kind and the target of each other change the
+    call makes. The call is covered only when every one of them is, and one question
+    asks about all that are not. A covered change is emitted by the caller after
+    combining both policies.
     """
     shown, redaction = _shown(core, target)
     mode = _mode(core)
@@ -281,7 +300,7 @@ def ruling_for(
             target=shown,
             redaction=redaction,
         )
-    if host_asks_person(core.host, call):
+    if host_asks_person(core.host, call) or (sent and _person_judges(core.host, call)):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
     now = core.clock.monotonic()
     lasting: list[float] = []
@@ -413,7 +432,7 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
     # The ask this answers, so a reader can tie the two records together.
     asked = notice.pattern_key.removeprefix("plugin_rule:")
     kind = kinds[0]
-    lasting = [name for name in kinds if name != UNREAD_KIND]
+    lasting = [name for name in kinds if name not in _ONE_CALL_KINDS]
     if choice in _SESSION_CHOICES and lasting:
         minutes = _minutes(core)
         now = core.clock.monotonic()
@@ -442,7 +461,7 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
             name="once",
             kind=kind,
             target="",
-            # Kept when the person chose more than an unread command can be given.
+            # Kept when the person chose more than this kind can be given.
             scope=choice,
             rule_id=asked,
             tool="",
@@ -642,26 +661,31 @@ def _unattended(tool: str, kind: str) -> str:
 
 
 def _ask(tool: str, target: str, kinds: tuple[str, ...]) -> str:
-    changes = [kind for kind in kinds if kind != UNREAD_KIND]
+    changes = [kind for kind in kinds if kind not in _ONE_CALL_KINDS]
+    if kinds == ("upload",):
+        return (
+            f"Petasos asks for approval before '{tool}' sends a file of Hermes or Petasos to "
+            f"another machine. Target: {target}. {ONE_CALL}"
+        )
     if not changes:
         return (
             "Petasos could not read part of this command, so it is asking before it runs. "
-            f"Tool: '{tool}'. Reason: {target}. "
-            "An answer here covers this one call, also when it is given for the session."
+            f"Tool: '{tool}'. Reason: {target}. {ONE_CALL}"
         )
     what = "; ".join(_KIND_WORDS[kind] for kind in changes if kind in _KIND_WORDS)
     covers = f": {what}" if what else ""
     these = "this kind" if len(changes) == 1 else "these kinds"
-    unread = (
-        " Petasos could not read the rest of this command. That part is allowed for this one call."
-        if len(changes) < len(kinds)
-        else ""
-    )
+    once = {
+        "upload": " It also sends a file of Hermes or Petasos to another machine.",
+        UNREAD_KIND: " Petasos could not read the rest of this command.",
+    }
+    rest = "".join(said for kind, said in once.items() if kind in kinds)
+    rest += " That part is allowed for this one call." if rest else ""
     return (
         f"Petasos asks for approval before changing guardrails with '{tool}'. "
         f"Target: {target}. "
         f"A session approval covers later changes of {these} in this conversation, "
-        f"until it expires{covers}.{unread}"
+        f"until it expires{covers}.{rest}"
     )
 
 

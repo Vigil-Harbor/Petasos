@@ -1,3 +1,4 @@
+# One table decides what each program does to its paths; the readers of it stay beside it.
 """Recognize shell writes and distinguish plain readers."""
 
 from __future__ import annotations
@@ -5,10 +6,12 @@ from __future__ import annotations
 import os
 import re
 import sys
+from dataclasses import replace
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.credentials import _without_sent
 from petasos.guard.paths import (
     _BraceLimit,
     _holds_home,
@@ -223,6 +226,19 @@ def _mutation(
             return hit
     if not argv:
         return None
+    kept = _without_sent(argv)
+    if len(kept) < len(argv):
+        # A file that is sent counts whatever kind of change was found before. The
+        # rest of the call may still change something, which comes first.
+        hit = _acts_on(argv, replace(owned, found=frozenset(), seen={}), env, cwd)
+        if hit is not None:
+            owned.sent.append(replace(hit, kind="upload", sent=True))
+    return _acts_on(kept, owned, env, cwd)
+
+
+def _acts_on(
+    argv: tuple[str, ...], owned: _Owned, env: Mapping[str, str], cwd: str
+) -> GuardrailHit | None:
     program = _program(argv[0])
     if program in _TEXT_ONLY or _powershell_reads(program, argv):
         return None

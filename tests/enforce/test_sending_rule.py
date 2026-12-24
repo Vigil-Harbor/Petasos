@@ -36,7 +36,7 @@ _VALUE = "ghp" + "_" + "".join(chr(97 + i * 7 % 26) + str(i * 3 % 10) for i in r
 _CAP = 1_000_000
 _MODES = pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
 _PHASES = pytest.mark.parametrize("phase", ["ready", "starting", "failed"])
-_UNCHECKED = "could not check the whole call for keys, tokens and passwords"
+_UNCHECKED = "could not check all of it for keys, tokens and passwords"
 
 
 @pytest.fixture

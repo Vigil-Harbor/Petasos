@@ -50,7 +50,7 @@ _CONTENT_REASON: dict[str, str] = {
         "Try again in a minute. If this does not clear, a person should restart Hermes."
     ),
     "unchecked_send": (
-        "This tool sends data out, and Petasos could not check the whole call for keys, tokens "
+        "This call sends data out, and Petasos could not check all of it for keys, tokens "
         "and passwords. If the call is very long, send it in parts."
     ),
     "non_pii_param": "Unsafe content detected in the tool parameters.",

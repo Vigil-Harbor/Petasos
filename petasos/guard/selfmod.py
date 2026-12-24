@@ -27,6 +27,7 @@ class _SelfmodMatch(NamedTuple):
     rule_id: str
     target: str
     kind: str | None = None
+    sent: bool = False
     # The kind and the target of each other change the call makes.
     also: tuple[tuple[str, str], ...] = ()
 
@@ -173,6 +174,7 @@ def _classify_selfmod(
                 rule_id=rule_of(hit),
                 target=hit.target,
                 kind=hit.kind,
+                sent=hit.sent,
                 also=tuple((other.kind, other.target) for other in others),
             )
         owned = self.selfmod_target_paths()

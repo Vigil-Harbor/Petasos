@@ -411,6 +411,8 @@ def test_no_step_starts_after_the_deadline(
     )
     monkeypatch.setattr("petasos.guard.selfmod.recognize", look("reading", None))
     monkeypatch.setattr("petasos.enforce.guardrail.recognize", look("reading", None))
+    monkeypatch.setattr("petasos.guard.guard.upload_finding", look("upload", None))
+    monkeypatch.setattr("petasos.enforce.fallback.upload_finding", look("upload", None))
     scan = MinimalScanner.scan
 
     async def counted(self: MinimalScanner, *args: Any, **options: Any) -> Any:
