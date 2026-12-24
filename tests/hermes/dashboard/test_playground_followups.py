@@ -320,6 +320,39 @@ def test_a_trial_never_uses_a_live_tracker_or_leaves_state_on_disk(
     assert state is not None and state.last_score == before.current_score
 
 
+def test_a_key_adds_no_risk_here_as_in_a_conversation() -> None:
+    class _Key(_PersonalInformation):
+        async def scan(
+            self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+        ) -> ScanResult:
+            finding = ScanFinding(
+                rule_id="custom.key",
+                finding_type="credential",
+                severity=Severity.HIGH,
+                confidence=1.0,
+                message="What looks like a token",
+                scanner_name=self.name,
+            )
+            return ScanResult(scanner_name=self.name, findings=(finding,), duration_ms=0.0)
+
+    body = _run(
+        text="a made-up token",
+        registry=(_spec(lambda _s, _c: _Key()),),
+        candidate={"overrides": {"frequency": {"weights": {"custom.*": 10}}}},
+    )
+    assert [finding["rule"] for finding in body["findings"]] == ["custom.key"]
+    assert body["risk"]["score"] == 0.0
+    assert "adds nothing to the conversation's risk score" in body["outcome"]["sentence"]
+    assert "Do not repeat it" in body["message"]
+
+
+def test_a_listed_tool_that_only_reads_stops_personal_information() -> None:
+    arguments = {"query": "someone@example.org"}
+    listed = {"overrides": {"egress": {"sink_tools": ["web_search"]}}}
+    assert _run(tool="web_search", arguments=arguments)["decision"] == "allow"
+    assert _run(tool="web_search", arguments=arguments, candidate=listed)["decision"] == "block"
+
+
 def test_a_disabled_personal_information_check_is_named() -> None:
     body = _run(
         candidate={
