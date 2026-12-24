@@ -135,7 +135,7 @@ def _only_here(home: Path, section: Mapping[str, Any], result: Migration) -> tup
     """
     names = {"session_secret": SESSION_ENV, "hash_key": HASH_ENV}
     kept = [key for key in names if section.get(key)]
-    saved = profile_secrets(home) if kept else None
+    saved = profile_secrets(home, [names[key] for key in kept]) if kept else None
     lost = [key for key in kept if secret_value(saved, names[key]) is None]
     return tuple(note for note in result.notes if note.partition(" ")[0] in lost)
 
