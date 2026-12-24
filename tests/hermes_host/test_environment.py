@@ -461,8 +461,8 @@ def test_scanner_add_and_remove_change_the_next_process(
         ],
     )
     # An extra index wins for names it publishes; PyPI resolves other Hermes dependencies.
-    # It is set before the first install: Hermes 1.0.7 records an index for torch in the
-    # first environment it builds, and keeps that index in every later one.
+    # It is set for every step: on Hermes 1.0.7, torch still came from PyPI when only
+    # ``scanner add`` had the index.
     monkeypatch.setenv("UV_EXTRA_INDEX_URL", index)
     monkeypatch.setenv("UV_INDEX_STRATEGY", "first-index")
     try:

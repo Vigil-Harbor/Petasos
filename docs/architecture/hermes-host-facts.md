@@ -1650,11 +1650,27 @@ had to do or expect.
 |---|---|---|
 | The tool dispatcher lives in `tools/calls.py`. `model_tools` still exports it, and old module paths are served by `hermes_agent/compat`. | v0.23.6 | Patch the module the function came from, not the one it was imported from. |
 | The message for a hook that timed out names the plugin and says to disable or fix it. | v1.0.0 | The call is still blocked. |
-| `hermes dashboard` starts a gateway of its own. It is detached, outlives the dashboard, and exits after ten idle minutes. | v1.0.0 | `dashboard.sessions: legacy` in the home's `config.yaml` prevents it. |
+| `hermes dashboard` makes sure a gateway is running. See "The dashboard and the gateway" below. | v1.0.0 | `dashboard.sessions: legacy` in the home's `config.yaml` prevents it. |
 | The dashboard calls itself deprecated, in favour of `hermes webapp` and Hermes Desktop. | v1.0.0 | The Petasos tab still loads in the dashboard. It was not looked for in the other two. |
 | Dashboard pages no longer carry the session token. A one-use link from `POST /api/webapp/window-ticket` signs in one browser tab, and the token is kept in that tab's session storage. | after v1.0.0 | Clearing session storage signs the tab out. |
 | A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. |
-| Every environment built for a home keeps the package index the first one recorded for a package. | seen on v1.0.7 | An extra index has to be set before the first install. On v0.23.1 setting it later was enough. |
+| In one run, `torch` kept PyPI as its source in the lock file when an extra index offering it was set only for a later `scanner add`. | seen on v1.0.7 | `torch` is already in the lock Hermes ships. The scanner test now sets the index for every step and passes; that does not show what decides the source. The same test passed on v0.23.1 with the index set only for the later step. |
+
+### The dashboard and the gateway
+
+**Read** in `hermes_cli/gateway_runtime.py` and `web_server_session_relay.py`.
+With the default `dashboard.sessions: gateway`, a starting dashboard looks for
+a running gateway. If there is none and a gateway service is installed for the
+home, it starts that service: the full gateway, which can connect messaging
+platforms and run scheduled jobs. If no service is installed, it starts an
+unmanaged gateway for sessions only, with no messaging and no scheduled jobs,
+which exits after ten idle minutes.
+
+**Ran.** Before the harness changed its settings, dashboards in homes with no
+service left detached unmanaged gateways running after they stopped. With
+`dashboard.sessions: legacy` set before the start, no gateway appeared, on
+v1.0.7 and v1.1.0. The harness always sets it, so it covers neither default
+path. A home with an installed service was not run.
 
 The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
 asks for `petasos` from PyPI gets the published release on the next rebuild, even
