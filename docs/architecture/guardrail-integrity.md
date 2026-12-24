@@ -611,10 +611,15 @@ last name, however the path to it is spelled.
     (`mv ~/.cache/huggingface /tmp`). `rm -rf` of the account's home or of
     anything above it is left to the destructive-command rules, and so is a
     `find` that names what it deletes (`find ~ -name '*.pyc' -delete`).
-  - A `cd` in an earlier tool call. A `cd` earlier in the same command is
-    followed. Because the directory a command really runs in is not known, a
-    relative name is also tried against `HERMES_HOME` and `HOME`, so writing
-    a relative `config.yaml` or `.env` asks wherever it is.
+  - A `cd` in an earlier tool call. Hermes keeps the folder a terminal command
+    ended in and starts the conversation's next one there. The guard does not
+    see it: a relative path counts from the folder of the Hermes process. After
+    `cd ~/.hermes` in one call, `rm -rf plugins` in the next is quiet, and so is
+    `rm plugin.yaml` after a `cd` into the plugin's folder. A `cd` earlier in the
+    same command is followed, and a folder the call itself names (`workdir`) is
+    where its paths count from. A relative name is also tried against
+    `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
+    wherever it is.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path

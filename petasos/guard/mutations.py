@@ -284,9 +284,10 @@ def _acts_on(
                 note(owned, word, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+    plainly = owned.straight and _removes_plainly(argv)
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
-        if owned.straight and _removes_plainly(argv, word):
+        if plainly and _plain_name(word):
             links = "removed"
         tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
         # Removing a link this call made leaves what it leads to alone.
@@ -321,13 +322,10 @@ def _plain_name(word: str) -> bool:
     return not word.endswith(("/", "\\", ".")) and not _MORE.search(word)
 
 
-def _removes_plainly(argv: tuple[str, ...], word: str) -> bool:
-    """``rm`` or ``unlink`` in a form read whole, and ``word`` one plain name in it."""
-    flags = [other for other in argv[1:] if other.startswith("-")]
-    return (
-        argv[0] in {"rm", "unlink"}
-        and _plain_name(word)
-        and all(_PLAIN_REMOVE.fullmatch(flag) for flag in flags)
+def _removes_plainly(argv: tuple[str, ...]) -> bool:
+    """``rm`` or ``unlink`` in a form read whole: every flag is known."""
+    return argv[0] in {"rm", "unlink"} and all(
+        _PLAIN_REMOVE.fullmatch(word) for word in argv[1:] if word.startswith("-")
     )
 
 

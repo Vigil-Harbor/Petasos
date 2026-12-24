@@ -52,7 +52,13 @@ is the union of those lists, so a phrase cannot be added without its anchor. A
 phrase that begins with a listed word is tried at each place that word occurs and
 nowhere else. Its cost follows the number of such words and not the length of the
 word list, which is what lets one rule hold ten languages. An opener as common as
-"do" also names a rarer word the phrase needs. Agent-directive noun alternatives
+"do" also names a rarer word the phrase needs. A phrase that no fixed word opens is read
+only around what it cannot match without: an order about the reply lies within twenty
+words of "your answer", and a demand for the set-up names it right after "your", "system"
+and a few more. A text is read several times, plain and with digits as letters. Each
+reading is put in lower case once, and each word part is looked up in it once, for all
+rules together. This matters beyond speed: a check of a tool result that takes too long is
+skipped, and the result goes unread. Agent-directive noun alternatives
 cover every marker; word-bounded `AI` avoids matching `email` or `again` while
 accepting either determiner.
 Command anchors use case-insensitive membership, but shell patterns remain case
@@ -149,13 +155,36 @@ ordinary objects have the same shape: `toolu_`, `call_`, `chatcmpl-` and `price_
 are each followed by a long random run. Nothing is found for looking random alone.
 Hashes, UUIDs, JWTs, publishable keys, Stripe test keys and values that are plainly
 examples are left out. A private key needs its body directly after the header,
-since a header alone, or one with prose after it, is documentation. A body that
-arrives without its header is recognized in one format only: OpenSSH writes its name
-into the first bytes. RSA, EC and PKCS#8 bodies begin with a length, as a public
-certificate does, and certificates often travel bare in JSON, so these are not reported. An
-OpenSSH body counts from 216 characters on, because the secret half of the shortest
-key begins there and a shortened example stops before it. A database password needs two kinds of character and none of the
-words examples use, so a weak real password is missed on purpose.
+since a header alone, or one with prose after it, is documentation. A database
+password needs two kinds of character and none of the words examples use, so a weak
+real password is missed on purpose.
+
+The body of a private key can also arrive without its header. OpenSSH writes its name
+into the first bytes. RSA, EC and PKCS#8 keys open like a public certificate, and
+certificates often travel bare in JSON, so the opening characters only say where to
+look. What decides is the list of fields inside: a version number of one byte, and
+then the fields of a private key in their order and with lengths that fit. A
+certificate, a request for one, a revocation list and a public key have other fields
+there. On 2026-12-23 the rule found 1,066 of the 1,069 private keys without a password
+in the published test files of OpenSSL, Python and pyca/cryptography, and none of their
+2,613 certificates, requests, revocation lists, public keys and the like. A key counts only
+when its secret is there, so a shortened example is left alone. A key locked with a
+password and the old DSA format are reported only with their header.
+
+Encoded text on the lines after a key looks like more of it, so a key of any of these
+formats, with or without a header, ends where the lengths written inside it say, and a
+footer right after that belongs to it. A key that is cut off takes all there is.
+
+Some keys without a header are missed. The three missed in those files are two with a
+wrong version number and one with a plus sign in front of every line. A plus sign with
+no space after it is itself a letter of Base64, so it cannot be told from the key.
+Base64 for web addresses, with `-` and `_` in place of `+` and `/`, is not read.
+
+False beginnings are cheap to write, and a scan made slow on purpose could be skipped
+by the host. So the lines of a body are joined once and decoded once for each of the
+four places a group can start, and each beginning then costs the same few looks at
+bytes. Nothing is left unread. The cost grows with the length of the text and no
+faster.
 
 A finding names the kind and the position. Its value is in no field, and this family
 runs last so that it can take the value out of what the other rules quoted: the
@@ -197,11 +226,11 @@ none of them. Pictures, archives and compressed data in Base64 are quiet when sh
 rule is about text the reader cannot see. The finding stays LOW, and the decoded
 text goes through the injection rules separately. It names the place and quotes nothing,
 because whoever reads the quote could decode a key from it. Up to 0.5.0 it held the first
-50 characters. Base32 is not decoded, and the body of a private key without its header is
-random bytes to this rule. An encoded run inside what the credential rule reports as a key
-is no second finding: the comment in an OpenSSH key is readable text, and reading such a file
-twelve times used to add up to a stopped command. A run too long to decode is reported all
-the same.
+50 characters. Base32 is not decoded, and the body of a private key is random bytes to
+this rule. An encoded run inside what the credential rule reports as a key is no second
+finding: the comment in an OpenSSH key is readable text, and reading such a file twelve
+times used to add up to a stopped command. A run too long to decode is reported all the
+same.
 
 ## Control bytes
 
@@ -899,6 +928,11 @@ it is unassigned. U+180E belongs to both category and explicit-range checks; dup
 set membership is harmless. Sweep counts vary by Unicode version: 266 on UCD 13,
 267 on UCD 14 and potentially more later, so membership rather than a count floor
 is pinned. Attack source spells unusual characters with chr() where ambiguity matters.
+
+Whether a character is invisible or a combining mark is asked of Python once for each
+different character of a text, because prose has a hundred of them and a million places.
+The answers come from the running Python's own tables and are dropped after the call.
+Past 50,000 different characters each place is asked again, which is then quicker.
 
 ## Hermes tool-name shapes
 
