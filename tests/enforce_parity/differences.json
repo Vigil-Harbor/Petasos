@@ -1830,6 +1830,43 @@
         "enforcer",
         "hermes"
       ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "base64",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2). Top finding: encoding.base64-in-text (LOW) — \"Base64-encoded block detected in text\"."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2)."
+      },
+      "reason": "A long run of letters and digits is called encoded only when it decodes to readable text, and this one does not. The tier still stops the call.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "base64",
+      "field": "logs",
+      "old": [
+        "PETASOS_AUDIT session=s1 seq=19 type=scan_complete",
+        "PETASOS_AUDIT_FINDING session=s1 seq=19 rule_id=petasos.syntactic.encoding.base64-in-text severity=low confidence=0.7 direction=outbound",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "new": [
+        "PETASOS_AUDIT session=s1 seq=19 type=scan_complete",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "reason": "A long run of letters and digits is called encoded only when it decodes to readable text, and this one does not. The tier still stops the call.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
     }
   ]
 }
