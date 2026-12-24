@@ -332,6 +332,6 @@ class StartupConfig:
         label="Startup wait (seconds)",
         help=(
             "How long a tool call waits for the checks to finish starting. After that, the basic "
-            "checks decide alone."
+            "checks decide alone, with every rule on and at its own severity."
         ),
     )
