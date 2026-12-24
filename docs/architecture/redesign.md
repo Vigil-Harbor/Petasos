@@ -1405,7 +1405,8 @@ in declaration order:
 (`ge`, `gt`, `le`, `lt`), `label`, `help`, `audience`, `restart`, `origin`
 (`default`, `role`, `level`, or `override`), `nullable`, and, on a row
 whose origin is `override`, `reset_to` (`value`, `origin`): what removing
-that override would leave. Every label and help sentence is declared with
+that override would leave. A mapping setting's row also has `inherited`: the
+entries it holds without the person's own. Every label and help sentence is declared with
 `setting()` in `petasos/config/sections/` and the roles and levels in
 `layers.py`; the front end derives none.
 
@@ -1421,8 +1422,11 @@ does not resolve; `problems` is `[{path, message}]` and leaf `value` /
 
 #### `POST /settings/preview`
 
-Body: any subset of `enabled`, `role`, `level`, `overrides`. `overrides` is
-a patch: omitted keys stay. Response: `stored` (the merged four), `sections`,
+Body: any subset of `enabled`, `role`, `level`, `overrides` and `remove`.
+`overrides` is a patch: omitted keys stay. `remove` maps the path of a
+mapping setting to the names of saved entries to drop before the patch is
+merged; a name is literal, because a rule id holds dots. An entry the job
+brings stays. Response: `stored` (the merged four), `sections`,
 `settings` (what the merge would resolve to), `changes` (leaves whose value
 or origin would differ: `path`, `before`, `after`, `origin_before`,
 `origin_after`, `restart`, `applies`), `applies` (one sentence for the
@@ -1441,6 +1445,11 @@ written. A secret key is HTTP 400 `secret`: those values are not set here.
 Hermes refusing a managed install or a pinned key is HTTP 403 `managed`,
 with a sentence that tells the person to change the managed configuration.
 If Hermes's writer is absent, HTTP 503 `writer_unavailable`.
+
+A merge cannot drop an entry, so a save that removes one writes every
+override that should remain, in the two steps described below for clearing.
+The settings are then read back: if a removed entry is still stored, the
+answer is HTTP 409 `not_removed`.
 
 Success (version `2`) is the `GET /settings` body plus `status` (the version
 `2` `GET /status` body, computed from a fresh read of the same home after
