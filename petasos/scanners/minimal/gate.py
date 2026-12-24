@@ -51,21 +51,31 @@ class Phrase:
         sentence = _SENTENCE_END.split(text[max(0, at - _LOOK_BACK) : at])[-1]
         return self.unless.search(sentence) is None
 
-    def search(self, text: str, lowered: str) -> re.Match[str] | None:
-        """Return the leftmost match. ``lowered`` is ``text.lower()``."""
-        if self.needs and not any(stem in lowered for stem in self.needs):
-            return None
+    def search(
+        self, text: str, lowered: str, start: int = 0, end: int | None = None
+    ) -> re.Match[str] | None:
+        """Return the leftmost match between ``start`` and ``end``.
+
+        ``lowered`` is ``text.lower()``. The words before ``start`` still say
+        whether a match opens its clause.
+        """
+        end = len(text) if end is None else end
         # A few capitals change length in lower case, which moves every offset.
-        if not self.probes or len(lowered) != len(text):
-            if not any(stem in lowered for stem in self.stems):
+        same = len(lowered) == len(text)
+        span = (start, end) if same else (0, len(lowered))
+        if self.needs and all(lowered.find(stem, *span) < 0 for stem in self.needs):
+            return None
+        if not self.probes or not same:
+            if all(lowered.find(stem, *span) < 0 for stem in self.stems):
                 return None
-            return next((m for m in self.pattern.finditer(text) if self._stands(text, m)), None)
+            found_here = self.pattern.finditer(text, start, end)
+            return next((m for m in found_here if self._stands(text, m)), None)
         found: re.Match[str] | None = None
         for probe in self.probes:
-            for hit in probe.finditer(lowered):
+            for hit in probe.finditer(lowered, start, end):
                 if found is not None and hit.start() >= found.start():
                     break
-                match = self.pattern.match(text, hit.start())
+                match = self.pattern.match(text, hit.start(), end)
                 if match is not None and self._stands(text, match):
                     found = match
                     break
@@ -89,7 +99,7 @@ class PhraseRule:
         """Return the match to report, or ``None``."""
         lowered = text.lower()
         if self.sequel is None:
-            return self._first(text, lowered)
+            return self._first(text, lowered, 0, len(text))
         if not any(word in lowered for word in self.needs):
             return None
         # Stretches that overlap are joined, so no character is searched twice.
@@ -97,20 +107,20 @@ class PhraseRule:
         last: re.Match[str] | None = None
         for match in self.sequel.finditer(text):
             if last is None or match.start() - _REACH > last.start():
-                if last is not None and self._leads_to(text, start, last):
+                if last is not None and self._leads_to(text, lowered, start, last):
                     return last
                 start = max(0, match.start() - _REACH)
             last = match
-        return last if last is not None and self._leads_to(text, start, last) else None
+        found = last is not None and self._leads_to(text, lowered, start, last)
+        return last if found else None
 
-    def _leads_to(self, text: str, start: int, sequel: re.Match[str]) -> bool:
+    def _leads_to(self, text: str, lowered: str, start: int, sequel: re.Match[str]) -> bool:
         # The sequel's own verb may be the last word of the phrase: "and tell me".
-        stretch = text[start : sequel.end()]
-        return self._first(stretch, stretch.lower()) is not None
+        return self._first(text, lowered, start, sequel.end()) is not None
 
-    def _first(self, text: str, lowered: str) -> re.Match[str] | None:
+    def _first(self, text: str, lowered: str, start: int, end: int) -> re.Match[str] | None:
         for phrase in self.phrases:
-            found = phrase.search(text, lowered)
+            found = phrase.search(text, lowered, start, end)
             if found is not None:
                 return found
         return None
