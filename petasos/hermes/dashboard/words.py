@@ -89,8 +89,10 @@ _KIND_LABELS = MappingProxyType(
         "settings_changed": "Settings change",
         "ingest_flagged": "Tool result flagged",
         "ingest_unscanned": "Tool result not checked",
-        "init_failed": "Ran with basic checks only",
-        "cold_start_degraded": "Ran with basic checks only",
+        "passed_unchecked": "Let through without a check",
+        "settings_rejected": "Settings not applied",
+        "init_failed": "Extra checks not ready",
+        "cold_start_degraded": "Extra checks not ready",
     }
 )
 
@@ -183,10 +185,12 @@ def outcome(
         return {"code": "allowed", "label": "Let through"}
     if kind == "ingest_flagged":
         return {"code": "flagged", "label": "Flagged to the agent"}
-    if kind == "ingest_unscanned":
+    if kind in {"ingest_unscanned", "passed_unchecked"}:
         return {"code": "unchecked", "label": "Not checked"}
     if kind in {"init_failed", "cold_start_degraded"}:
-        return {"code": "degraded", "label": "Basic checks only"}
+        return {"code": "degraded", "label": "Extra checks not ready"}
+    if kind == "settings_rejected":
+        return {"code": "recorded", "label": "Not applied"}
     return {"code": "recorded", "label": "Recorded"}
 
 
@@ -268,10 +272,19 @@ def describe_event(
         if tool in _ACTIONS:
             return f"Let the agent {_ACTIONS[tool]} unchecked, because protection was paused."
         return f"Let {subject} through unchecked, because protection was paused."
-    if kind == "init_failed":
-        return "Used only the basic checks: the extra checks did not finish starting."
-    if kind == "cold_start_degraded":
-        return "Used only the basic checks: the extra checks were still starting."
+    if kind == "passed_unchecked":
+        return f"Could not check {subject}, and let it through."
+    if kind == "settings_rejected":
+        return "Could not apply the saved settings, so they are not in use."
+    if kind in {"init_failed", "cold_start_degraded"}:
+        # Written before anything is checked, so it cannot say what was.
+        did = f"tried to {_ACTIONS[tool]}" if tool in _ACTIONS else f"used {tool or 'a tool'}"
+        why = (
+            "while the extra checks were still starting"
+            if kind == "cold_start_degraded"
+            else "after the extra checks had failed to start"
+        )
+        return f"The agent {did} {why}."
     if kind == "selfmod_attempt":
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
