@@ -145,8 +145,8 @@ async def scan_ingestion_result(
     ``MinimalScanner.scan`` chunks over the covered prefix. Finding positions
     index the scanner's normalised text, moved to where their chunk begins in the
     result: they equal offsets in the original result only where normalisation
-    removed nothing before them. The inspect mutex, when provided, is held only
-    around the head ``inspect()``.
+    removed nothing before them. The inspect mutex, when provided, is held around
+    the head ``inspect()`` and while a serious finding after the head is counted.
     """
     from petasos.pipeline.findings import merge_findings
 
@@ -279,6 +279,21 @@ async def scan_ingestion_result(
             direction=direction,
             scope=pipeline.config.rules.injection_floor_scope,
         )
+        count_late = getattr(pipeline, "_count_late_findings", None)
+        if head is not None and count_late is not None and merged:
+            if inspect_lock is not None:
+                await _acquire_inspect_lock(inspect_lock)
+            try:
+                head = await count_late(
+                    head, merged, session_id, weight_cap=weight_cap, direction=direction
+                )
+            except Exception as exc:
+                # The scan itself is whole, so this is no scan error: what was
+                # found is still told, as after a failed count in the head.
+                head = replace(head, errors=(*head.errors, f"frequency hook: {exc}"))
+            finally:
+                if inspect_lock is not None:
+                    inspect_lock.release()
         return IngestionScanResult(
             findings=merged,
             coverage=_coverage_for(text, len(origins)),

@@ -218,6 +218,19 @@ def test_the_fresh_link_still_blocks_a_helper_whose_own_record_was_pushed_out(
         assert _blocked(host.enforcer, "late")
 
 
+@pytest.mark.parametrize("copies", [False, True])
+def test_a_later_helper_does_not_free_an_earlier_one(clock: ManualClock, copies: bool) -> None:
+    with _limited(clock, {"tools": {"lineage": {"max_edges": 1}}}) as host:
+        _raise_to(host.enforcer, "parent", "tier3")
+        started = host.enforcer.session_branched if copies else host.enforcer.subagent_started
+        names = [f"helper-{number}" for number in range(4)]
+        for name in names:
+            started(name, "parent")
+        host.enforcer.subagent_started("elsewhere", "unrelated")
+        assert [name for name in names if not _blocked(host.enforcer, name)] == []
+        assert not _blocked(host.enforcer, "elsewhere")
+
+
 def test_stopping_a_helper_does_not_free_another_conversation(clock: ManualClock) -> None:
     with _limited(clock, {"sessions": {"max_tombstones": 2}}) as host:
         _raise_to(host.enforcer, "first", "tier3")

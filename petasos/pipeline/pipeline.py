@@ -25,6 +25,7 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
+    at_least,
     severity_rank,
 )
 from petasos.moved import LICENSE_ADVICE, PROFILE_ADVICE, without_profile
@@ -661,6 +662,54 @@ class Pipeline:
         return result
 
     _scan_with_breaker = _scan_with_breaker
+
+    async def _count_late_findings(
+        self,
+        head: PipelineResult,
+        findings: tuple[ScanFinding, ...],
+        session_id: str | None,
+        *,
+        weight_cap: float | None,
+        direction: Direction,
+    ) -> PipelineResult:
+        """Count a serious finding past the inspected head as one inside it counts.
+
+        ``findings`` are those of the whole text. One text adds at most one step:
+        a head that made its step is returned as it came. Without a cap there is
+        no step, so only the heaviest late finding counts, and only when the head
+        had no serious one. The late findings get their own audit record.
+        """
+        late = tuple(
+            f for f in findings if at_least(f.severity, Severity.HIGH) and f not in head.findings
+        )
+        late = tuple(f for f in late if risk_rule_ids((f,)))
+        if not late or session_id is None or not self._is_enabled("frequency"):
+            return head
+        weigh = self._frequency_tracker.weight_of
+        counted = findings
+        if weight_cap is None:
+            if any(at_least(f.severity, Severity.HIGH) for f in head.findings):
+                return head
+            counted = (max(late, key=lambda f: weigh((f.rule_id,))),)
+        elif weigh(risk_rule_ids(head.findings)) >= weight_cap:
+            return head
+        update = await self._frequency_hook(counted, session_id, weight_cap=weight_cap)
+        if update is None or update.rate_limited:
+            return head
+        tier = await self._escalation_hook(update, session_id)
+        told = replace(
+            head,
+            safe=False,
+            findings=late,
+            session_score=update.current_score,
+            escalation_tier=tier if head.escalation_tier != "tier3" else "tier3",
+        )
+        errors = list(head.errors)
+        audit_error = await self._audit_hook(told, session_id, update, direction)
+        if audit_error is not None:
+            errors.append(audit_error)
+        errors.extend(await self._alert_hook(told, session_id, update))
+        return replace(told, safe=head.safe, findings=head.findings, errors=tuple(errors))
 
     async def _frequency_hook(
         self,

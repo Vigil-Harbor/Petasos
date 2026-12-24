@@ -284,7 +284,7 @@ def apply_snapshot(
     namespaces = _names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
-    # two collections it trims in place, so even a failure after validation can
+    # tombstones it trims in place, so even a failure after validation can
     # restore the exact state (including alert buffers and guard tripwires).
     # The caller holds the inspect lock; the tracker lock also protects against
     # concurrent session bookkeeping while its tombstone cap changes.
@@ -303,8 +303,7 @@ def apply_snapshot(
         if engine.lineage is not None:
             owners.append(engine.lineage)
         saved = [(owner, vars(owner).copy()) for owner in owners]
-        records = (engine.tracker._terminated_ids, engine.tracker._stopped_helpers)
-        remembered = [record.copy() for record in records]
+        tombstones = engine.tracker._terminated_ids.copy()
         try:
             engine.pipeline.reconfigure(proposed)
             engine.guard.apply_config(live, origin=origin)
@@ -315,9 +314,8 @@ def apply_snapshot(
         except Exception:
             for owner, state in saved:
                 vars(owner).update(state)
-            for record, kept in zip(records, remembered, strict=True):
-                record.clear()
-                record.update(kept)
+            engine.tracker._terminated_ids.clear()
+            engine.tracker._terminated_ids.update(tombstones)
             raise
     engine.egress = egress
     engine.namespaces = namespaces

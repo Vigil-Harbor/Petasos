@@ -286,6 +286,12 @@ ingestion and parameter scans instead contribute exactly one configured step whe
 raw weight reaches it, or zero below it. A 3.0 command finding contributes zero
 under the shipped 3.75 cap. This bounds both poisoning and benign reread trajectories.
 
+The full inspection reads the first 2,048 characters of a tool result, and a faster
+sweep reads the rest. A high or critical finding of the sweep counts as one in the
+first part does. One result adds at most one step, wherever its findings are: when the
+first part made the step, the rest adds nothing. The later findings get an audit
+record and alerts of their own, because the first record was written before the sweep.
+
 A zero-contribution capped scan must not append a rolling-window entry: that
 independent count-based promotion path could otherwise promote a session at score
 zero. A cap of zero means no contribution of any kind; a tiny positive cap can
@@ -484,7 +490,9 @@ expires, and the helper's own session can be evicted. So a conversation that is
 stopped stops every helper below it at the same moment, and a helper registered
 under a stopped parent starts stopped. The stops of helpers are kept apart from
 the tombstones of conversations, so stopping a helper never makes Petasos forget
-another conversation's stop. An absent registry uses own-tier only.
+another conversation's stop. They have no limit of their own: `tools.lineage.max_edges`
+bounds the links, and a helper whose link was dropped to make room stays stopped. The
+cost is one name for each helper stopped since the process started. An absent registry uses own-tier only.
 Any failure during token minting, state lookup or tier combination returns tier
 three so it cannot reach a host adapter failure path that would allow the call.
 
