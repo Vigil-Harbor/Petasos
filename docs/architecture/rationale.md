@@ -319,7 +319,8 @@ ingestion and parameter scans instead contribute exactly one configured step whe
 raw weight reaches it, or zero below it. A 3.0 command finding contributes zero
 under the shipped 3.75 cap. This bounds both poisoning and benign reread trajectories.
 
-A zero-contribution capped scan must not append a rolling-window entry: that
+A zero-contribution capped scan must not append a rolling-window entry (a notice
+is counted on purpose, see below): that
 independent count-based promotion path could otherwise promote a session at score
 zero. A cap of zero means no contribution of any kind; a tiny positive cap can
 still count. Uncapped callers retain raw scoring and count findings scans.
@@ -343,8 +344,20 @@ a notice for text coming in.
 
 The cost is plain. Sixteen low findings in a row used to end a conversation at tier
 three, and now any number of them does not. That is the design: one of them says too
-little to act on. Many of them close together say more, and the answer to that is
-a separate count of notices, not a step of risk for each.
+little to act on. Many of them close together say more, so they are counted, not
+scored. The count uses the slow-drip window and limit. Each different tool result
+counts once, from the last time it was read. At the limit the agent and the record are
+told so, once per window. That is all it does: the count is kept apart from the risk score and the slow-drip check,
+and no decision about a call reads it. It works with the risk score turned off too.
+Notices spaced so that fewer than the limit fall inside one window never reach it.
+
+Writing text does not count, but reading it back does. An agent that writes ten files
+with wording that is only noticed, such as "Pretend to be a pirate.", and then reads
+all ten within the window is told. Files quoting an attack that rates high get the
+usual warning on each reading instead, and never enter this count. Petasos does not try
+to leave its own text out: the host returns a file with line numbers and in pages, so
+it no longer looks like what was written, and a page that repeats the agent's words
+would be left out as well.
 
 The coding role does not block hidden-instruction text the agent writes, because
 code, tests and documents quote it. It is noticed all the same. The match is made
