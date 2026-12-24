@@ -34,6 +34,7 @@ from petasos.pipeline.findings import (
     _standalone_tier3_check,
     _suppress_scanner_findings,
     merge_findings,
+    suppressed_matches,
 )
 from petasos.pipeline.health import _normalize_gather_result, _scan_with_breaker, scanner_health
 from petasos.scanners.minimal import (
@@ -51,7 +52,7 @@ _logger = logging.getLogger("petasos.pipeline")
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from petasos.model import Direction, Scanner
+    from petasos.model import Direction, Scanner, SuppressedMatch
     from petasos.scanners.semgrep.adapter import PreparedSemgrepScan
 
 
@@ -274,6 +275,7 @@ class Pipeline:
         errors: tuple[str, ...],
         freq_result: FrequencyUpdateResult | None,
         escalation_tier: str | None,
+        suppressed: tuple[SuppressedMatch, ...],
     ) -> PipelineResult:
         return PipelineResult(
             safe=safe,
@@ -285,6 +287,7 @@ class Pipeline:
             session_score=(freq_result.current_score if freq_result is not None else None),
             feature_status=self._build_feature_status(),
             backend_coverage=_merge_backend_coverage(scanner_results),
+            suppressed=suppressed,
         )
 
     async def _prepare_semgrep(
@@ -523,6 +526,7 @@ class Pipeline:
             ml_results.append(prepared_semgrep)
         all_results = [minimal_result] + ml_results
 
+        suppressed = suppressed_matches(all_results, rules, direction)
         # See docs/architecture/rationale.md, "Pipeline ordering and attribution".
         if rules.suppress:
             all_results = _suppress_scanner_findings(
@@ -612,6 +616,7 @@ class Pipeline:
             errors=tuple(errors),
             freq_result=freq_result,
             escalation_tier=escalation_tier,
+            suppressed=suppressed,
         )
 
         try:
@@ -636,6 +641,7 @@ class Pipeline:
                 errors=tuple(errors),
                 freq_result=freq_result,
                 escalation_tier=escalation_tier,
+                suppressed=suppressed,
             )
         return result
 
