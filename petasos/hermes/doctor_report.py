@@ -27,6 +27,7 @@ from petasos.hermes.doctor_install import (
     skipped_plugin_load,
 )
 from petasos.hermes.doctor_model import Check, HermesView, Report
+from petasos.hermes.doctor_models import MODEL_WAIT
 from petasos.hermes.doctor_pin import pin_report
 from petasos.hermes.doctor_profiles import other_profiles_check, profile_name
 from petasos.hermes.doctor_settings import old_settings_check, secret_checks, settings_check
@@ -152,7 +153,9 @@ def _build(
         checks.append(unconverted)
     session, hashed, secrets = secret_checks(home, resolved)
     checks.extend((session, hashed))
-    scanner_lines, suggestions, scanner_rows = scanner_report(resolved, registry=registry)
+    scanner_lines, suggestions, scanner_rows = scanner_report(
+        resolved, registry=registry, model_wait=MODEL_WAIT
+    )
     checks.extend(scanner_lines)
     if legacy and resolved is not None and unconverted is None:
         suggestions += (
