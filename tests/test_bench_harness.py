@@ -375,7 +375,9 @@ def test_published_pages_name_the_recorded_commits() -> None:
     )
     prompt = results["prompt_guard_code"]
     combined = results["minimal_prompt_guard_code"]
-    assert combined == prompt
+    assert combined["petasos_commit"] == "275e46a21b9b561da7d4f091fa73f5c50be6b1d5"
+    assert combined["bench_dirty"] is False
+    assert combined["petasos_dirty"] is False
     assert _hash_after(readme, "These PromptGuard figures were run on commit") == prompt["head"]
     assert (
         _hash_after(readme, "`results.json` records PromptGuard bench commit")
@@ -391,18 +393,26 @@ def test_published_pages_name_the_recorded_commits() -> None:
         == prompt["petasos_commit"]
     )
     assert (
-        _hash_after(readme, "names the commit that measured it: bench commit")
+        _hash_after(readme, "These combined PromptGuard figures were run on commit")
+        == combined["head"]
+    )
+    assert (
+        _hash_after(readme, "`results.json` records combined bench commit")
         == combined["bench_commit"]
     )
     assert (
         _hash_after(
             readme,
-            "names the commit that measured it: bench commit `"
+            "`results.json` records combined bench commit `"
             + combined["bench_commit"]
             + "` and Petasos commit",
         )
         == combined["petasos_commit"]
     )
+    assert results["minimal_prompt_guard_omp_num_threads"] == "4"
+    assert "| Combined, built-in plus PromptGuard | Both | 6121 | 1145 | 1469 | 14 |" in readme
+    assert "| Combined, built-in plus PromptGuard | Development | 3285 | 715 | 746 | 9 |" in readme
+    assert "| Combined, built-in plus PromptGuard | Held-out | 2836 | 430 | 723 | 5 |" in readme
     assert jobs["code"]["bench_dirty"] is True
     assert calls["code"]["bench_dirty"] is True
     assert "the only uncommitted change under `bench/` was `bench/results.json`" in false_alarms

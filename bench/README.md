@@ -51,7 +51,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 These numbers were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. `results.json` records bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. That runner writes `noticed` and `notice_rate`.
 
-The committed `results.json` keeps the earlier Presidio column, the earlier raw-model PromptGuard columns, and the earlier combined PromptGuard column, each named with the commit that measured it. A matching base rerun is `bench.run`. A full run overwrites tracked `bench/results.json`, and the runner refuses a dirty `bench/` tree. Commit or stash that file before a second run in the same checkout:
+The committed `results.json` keeps the earlier Presidio column and the earlier raw-model PromptGuard columns, each named with the commit that measured it. The combined PromptGuard column is the release rerun, also named with its commit. A matching base rerun is `bench.run`. A full run overwrites tracked `bench/results.json`, and the runner refuses a dirty `bench/` tree. Commit or stash that file before a second run in the same checkout:
 
 ```bash
 uv pip install -p .venv/Scripts/python.exe pyarrow
@@ -93,7 +93,7 @@ export PETASOS_MODEL_DIR="$PWD/.bench-cache/models"
 
 ## Numbers
 
-Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. These numbers were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. The recorded run used bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. Every figure is also split into a development half and a held-out half. InjecAgent and BIPIA split by attack payload, so the two halves are not the same size. The split rule and the id lists are in `corpora.json` and `split-ids.json`. Examples below come from the development half only. The combined PromptGuard column and the timing column are not in this record.
+Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. These numbers were run on commit `e57052926e2f9404387dfff022c9a1e70e56d6fb`. The recorded run used bench commit `e57052926e2f9404387dfff022c9a1e70e56d6fb` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. Every figure is also split into a development half and a held-out half. InjecAgent and BIPIA split by attack payload, so the two halves are not the same size. The split rule and the id lists are in `corpora.json` and `split-ids.json`. Examples below come from the development half only. The timing column is not in this record.
 
 ### Base install, both halves
 
@@ -156,7 +156,13 @@ A PromptGuard finding is high, so on the raw-model column caught and noticed are
 | Raw PromptGuard, not as Petasos runs it | Development | 3285 | 711 | 746 | 10 |
 | Raw PromptGuard, not as Petasos runs it | Held-out | 2836 | 428 | 723 | 5 |
 
-The combined column was not rerun for this record. `results.json` keeps that earlier column and names the commit that measured it: bench commit `1bd00069a9975d53dcfe3fdaace703fcf7032638` and Petasos commit `539c4272452070b2f6b291cf5dba502635dc9344`.
+These combined PromptGuard figures were run on commit `05ff253cc209e5ad5b482f72ea2c1ccce31df355`. `results.json` records combined bench commit `05ff253cc209e5ad5b482f72ea2c1ccce31df355` and Petasos commit `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. The model snapshot is `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The run was offline, threshold 0.9, `OMP_NUM_THREADS=4`, one worker, and took 1247 seconds. Those settings are also in `results.json`. This column is the built-in check plus PromptGuard, on the normalised path.
+
+| Column | Half | Attacks n | Caught | Ordinary n | Caught |
+|---|---|---|---|---|---|
+| Combined, built-in plus PromptGuard | Both | 6121 | 1145 | 1469 | 14 |
+| Combined, built-in plus PromptGuard | Development | 3285 | 715 | 746 | 9 |
+| Combined, built-in plus PromptGuard | Held-out | 2836 | 430 | 723 | 5 |
 
 The normalised standalone PromptGuard column was measured on Petasos commit `03f042130244c4c728b7e9e7f1bd83e46403f78d`. The files that path uses are unchanged at `275e46a21b9b561da7d4f091fa73f5c50be6b1d5`. Caught and noticed are the same count.
 
