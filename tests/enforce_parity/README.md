@@ -137,7 +137,7 @@ applies it on that step. A step that only names a home changes nothing.
 - Escapes inside a JSON result. The reference plugin scanned the text as it
   came, where a line break in a JSON string is a backslash and `n`. The enforcer
   makes the escapes real first, in a JSON document and in every record of a JSON
-  Lines result, and not in text that follows them. So it can flag a phrase that
+  Lines result, and not in the lines that are not JSON. So it can flag a phrase that
   was split over two lines, as it does in plain text. No recorded scenario has
   such a result, so `differences.json` cannot hold a row for it.
   `tests/enforce/test_result_lines.py` covers it.
