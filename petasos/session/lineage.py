@@ -10,15 +10,25 @@ import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from petasos.config.sections import PetasosConfig
 
 _logger = logging.getLogger(__name__)
 
 
 class LineageRegistry:
-    """Thread-safe store of ``child -> (parent, registered_monotonic)`` edges."""
+    """Thread-safe store of ``child -> (parent, registered_monotonic)`` edges.
 
-    def __init__(self, config: PetasosConfig) -> None:
+    ``monotonic`` must be the clock the tracker beside this registry reads, so
+    an edge and the session it keeps alive expire on the same time. Without
+    one, both read ``time.monotonic``.
+    """
+
+    def __init__(
+        self, config: PetasosConfig, *, monotonic: Callable[[], float] | None = None
+    ) -> None:
+        self._monotonic = monotonic
         self._config = config
         self._apply_bounds(config)
         self._lock = threading.Lock()
@@ -28,6 +38,9 @@ class LineageRegistry:
     def config(self) -> PetasosConfig:
         """The config tree this registry reads."""
         return self._config
+
+    def _now(self) -> float:
+        return time.monotonic() if self._monotonic is None else self._monotonic()
 
     def _apply_bounds(self, config: PetasosConfig) -> None:
         lineage = config.tools.lineage
@@ -60,7 +73,7 @@ class LineageRegistry:
         if child == parent:
             _logger.warning("lineage.register rejected self-edge (id=%r)", child)
             return
-        now = time.monotonic()
+        now = self._now()
         with self._lock:
             self._prune_expired_locked(now)
             if child in self._edges:
@@ -86,7 +99,7 @@ class LineageRegistry:
         Bounded by ``lineage_max_depth`` and a ``visited`` set (cycle-safe), and
         stops at the first edge older than ``lineage_edge_ttl_seconds``.
         """
-        now = time.monotonic()
+        now = self._now()
         result: list[str] = []
         with self._lock:
             visited: set[str] = {session_id}
@@ -110,14 +123,14 @@ class LineageRegistry:
 
         "Live" = non-expired (monotonic TTL) and the child still registered
         (an unregistered child has no entry in ``_edges``). Cheap; takes only
-        the registry lock. Shares ``time.monotonic()`` with ``FrequencyTracker``
-        so the pin window and the session-TTL window agree.
+        the registry lock. Reads the same clock as ``FrequencyTracker`` so the
+        pin window and the session-TTL window agree.
 
         This is the predicate ``FrequencyTracker`` consults to keep a tier-1/2
         parent alive while a child references it. It MUST stay O(small) and
         non-blocking, and must never call back into the tracker.
         """
-        now = time.monotonic()
+        now = self._now()
         with self._lock:
             for parent, registered in self._edges.values():
                 if parent == session_id and (now - registered) <= self._edge_ttl:

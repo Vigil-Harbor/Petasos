@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.parity.adapter import replay_corpus
 from tests.parity.load import (
     ALL_PROFILES,
@@ -116,23 +118,26 @@ def _expected_on_this_platform(expected: dict[str, Any]) -> dict[str, Any]:
     return expected
 
 
-def _apply_listed_differences(expected: dict[str, Any]) -> None:
-    """Change ``expected`` by every row in ``differences.json``.
+def _apply_differences(expected: dict[str, Any], document: dict[str, Any]) -> None:
+    """Change ``expected`` by every row of a ``differences.json`` document.
+
+    A tool case holds one verdict, so its changes name no step. A session holds
+    a list of them, and a text case holds one for each direction.
 
     A row whose ``old`` value is not what the record holds fails here. A row
     that no longer happens fails the comparison, since its ``new`` value is
     what the replay is then compared with.
     """
-    document = load_json(DIFFERENCES_PATH)
     reasons = document["reasons"]
     for row in document["differences"]:
         where = f"{row['kind']} profile={row['profile']} id={row['case']}"
         assert reasons.get(row["reason"]), f"{where} has no reason"
-        steps = expected[row["kind"]][row["profile"]][row["case"]]
+        recorded = expected[row["kind"]][row["profile"]][row["case"]]
         for change in row["changes"]:
-            step, field = steps[change["step"]], change["field"]
-            assert step[field] == change["old"], f"{where} step {change['step']} {field}"
-            step[field] = change["new"]
+            verdict = recorded[change["step"]] if "step" in change else recorded
+            field = change["field"]
+            assert verdict[field] == change["old"], f"{where} step {change.get('step')} {field}"
+            verdict[field] = change["new"]
 
 
 def _walk_rules(node: object, found: set[str]) -> None:
@@ -196,7 +201,7 @@ def test_verdicts_match_record() -> None:
     assert recorded.get("profiles") == list(ALL_PROFILES)
     # Profiles that share a verdict share one object, and a row changes one profile.
     expected = json.loads(json.dumps(expand_verdicts(recorded)))
-    _apply_listed_differences(expected)
+    _apply_differences(expected, load_json(DIFFERENCES_PATH))
     expected = _expected_on_this_platform(expected)
     actual = replay_corpus(corpus)
     diffs = _collect_diffs(expected, actual)
@@ -223,6 +228,26 @@ def test_the_record_was_not_rewritten() -> None:
     """A deliberate change is a row in ``differences.json``, never an edit of the record."""
     text = VERDICTS_PATH.read_text(encoding="utf-8")
     assert hashlib.sha256(text.encode()).hexdigest() == _RECORD_SHA256
+
+
+@pytest.mark.parametrize(
+    ("kind", "place"), [("tool", {}), ("session", {"step": 1}), ("text", {"step": "inbound"})]
+)
+def test_a_change_to_any_kind_of_case_can_be_listed(kind: str, place: dict[str, Any]) -> None:
+    def cases(changed: bool) -> dict[str, Any]:
+        same, other = {"allowed": True}, {"allowed": not changed}
+        verdicts = {"tool": other, "session": [same, other], "text": {"inbound": other}}
+        return {kind: {"general": {"case": verdicts[kind]}}}
+
+    change = {**place, "field": "allowed", "old": True, "new": False}
+    row = {"kind": kind, "profile": "general", "case": "case", "reason": "r", "changes": [change]}
+    document = {"reasons": {"r": "Why."}, "differences": [row]}
+    expected = cases(changed=False)
+    _apply_differences(expected, document)
+    assert expected == cases(changed=True)
+    # The same row does not fit a record that already says otherwise.
+    with pytest.raises(AssertionError, match="allowed"):
+        _apply_differences(expected, document)
 
 
 def test_record_json_is_canonical() -> None:

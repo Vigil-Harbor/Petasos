@@ -46,9 +46,11 @@ holds its digest. Nothing in the tree writes it. It was re-recorded once
 during the redesign; that file has been replaced by the original.
 
 A deliberate behaviour change is a row in `differences.json`, in the change
-that produces it. A row names the kind, profile and case, the step and field
-that changed with the recorded value and the new one, and a reason from the
-list at the top of the file. A difference that is not listed fails. A listed
+that produces it. A row names the kind, profile and case, the field that
+changed with the recorded value and the new one, and a reason from the list at
+the top of the file. A session change also gives its `step`, counted from 0. A
+text change gives its direction as the `step`. A tool case has one verdict, so
+its change has no `step`. A difference that is not listed fails. A listed
 one that no longer happens fails too. Do not add a row to make a failing
 replay pass.
 

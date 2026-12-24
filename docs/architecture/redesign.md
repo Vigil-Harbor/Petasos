@@ -739,9 +739,10 @@ session grant and its time limit live on the enforcer's clock. See
 
 `Limits` defaults to the plugin's deadlines: 2s to wait for initialisation,
 15s for one evaluation, and 5s added to the configured scanner timeout for a
-tool-result scan. `Clock` supplies monotonic time for those deadlines and for
-the 30s operator-log windows. `ManualClock.advance` opens a window without
-sleeping. Spool timestamps stay on the wall clock.
+tool-result scan. `Clock` supplies monotonic time for the startup
+wait, operator-log windows, session grants, risk scores, session and lineage
+expiry, alert windows and scanner cooldowns. `ManualClock.advance` opens a window, or lets a score
+decay, without sleeping. Spool timestamps stay on the wall clock.
 
 `init` is an `InitGate`. `held` keeps the enforcer in `starting` until
 `release` or `fail`. `failed` finishes in `failed` without building a pipeline.
@@ -758,7 +759,15 @@ live pipeline. A non-clean scan stays on the fallback.
 No host-facing method raises. `tool_call` turns an internal failure into
 `Allow` or `Block` under `fail_mode`, with an event and a log line. Under
 `open` a failure after the scan made a blocking finding still blocks on that
-finding (PET-299). A block always has a message. `tool_result` returns `None` when the text is unchanged
+finding (PET-299). A block always has a message. The event for a call that
+`open` let through this way is `passed_unchecked`. So is the event for a
+read-only call that runs with no scan, which every mode allows: on each failed
+check, and once per session while the scanners are starting or after they
+failed to. `cold_start_degraded` and `init_failed` mark only calls that had the
+syntactic scan. Settings that are read but not applied are a
+`settings_rejected` event, once per distinct failure, beside the rate-limited
+`PETASOS_RELOAD_FAILED` line. Settings that stop the pipeline from being built
+at startup are recorded the same way. `tool_result` returns `None` when the text is unchanged
 or the scan fails, which is the host's signal to keep the original string. A
 value that is not text is not scanned.
 
