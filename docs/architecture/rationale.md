@@ -165,6 +165,10 @@ in the published test files of OpenSSL, Python and pyca/cryptography, and none o
 when its secret is there, so a shortened example is left alone. A key locked with a
 password and the old DSA format are reported only with their header.
 
+Encoded text on the lines after a key looks like more of it, so a key of any of these
+formats, with or without a header, ends where the lengths written inside it say, and a
+footer right after that belongs to it. A key that is cut off takes all there is.
+
 Some keys without a header are missed. The three missed in those files are two with a
 wrong version number and one with a plus sign in front of every line. A plus sign with
 no space after it is itself a letter of Base64, so it cannot be told from the key.

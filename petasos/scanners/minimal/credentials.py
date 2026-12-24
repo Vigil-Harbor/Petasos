@@ -93,8 +93,8 @@ _HEX = re.compile(r"[0-9a-fA-F]*")
 # "openssh-key-v1", a zero byte and the high bytes of a length. No public key and no
 # certificate opens like this, so the body tells what it is without a header.
 _OPENSSH = "b3BlbnNzaC1rZXktdjEAAAAA"
-_KEY_CHARS = re.compile(r"[A-Za-z0-9+/=]*")
-_KEY_LAST = re.compile(_KEY_GAP + r"([A-Za-z0-9+/=]{1,15})(?![A-Za-z0-9+/=])")
+_NAMED = re.compile(_OPENSSH)
+_OPENSSH_NAME = b"openssh-key-v1\0"
 # An Ed25519 key is the shortest, and up to here it holds only its public half.
 _OPENSSH_MIN = 216
 
@@ -202,39 +202,20 @@ def _private_keys(text: str) -> list[Credential]:
         end = m.end()
         while field := _KEY_FIELD.match(text, end):
             end = field.end()
+        first = _KEY_LINE.match(text, end)
         body, end = _key_lines(text, end)
         footer = _KEY_FOOTER.match(text, end)
-        if len(body) < _KEY_MIN or (footer is None and _HEX.fullmatch(body)):
+        if first is None or len(body) < _KEY_MIN or (footer is None and _HEX.fullmatch(body)):
             continue
         rest = footer or _KEY_REST.match(text, end)
-        found.append(
-            Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), rest.end() if rest else end)
-        )
-    return found
-
-
-def _openssh_keys(text: str, known: list[Credential]) -> list[Credential]:
-    """OpenSSH key bodies that are in none of the ``known`` blocks."""
-    found = []
-    end = 0
-    while (start := text.find(_OPENSSH, end)) >= 0:
-        block = next((key for key in known if key.start <= start < key.end), None)
-        if block is not None:
-            end = block.end
-            continue
-        first = _KEY_CHARS.match(text, start)
-        assert first is not None
-        body, end = _key_lines(text, first.end())
-        length = len(first.group()) + len(body)
-        if length < _OPENSSH_MIN:
-            continue
-        footer = _KEY_FOOTER.match(text, end)
-        last = _KEY_LAST.match(text, end)
-        if footer is not None:
-            end = footer.end()
-        elif last is not None and (length + len(last.group(1))) % 4 == 0:
-            end = last.end()
-        found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
+        end = rest.end() if rest else end
+        if footer is None:
+            # Encoded text on the lines after the key looks like more of it.
+            body, there, here = _joined(text, first.start(1))
+            raw = _raw(body)
+            if stop := _key_end(raw + _ZEROS, len(raw), 0):
+                end = _place(text, there, here, min(len(body), (stop + 2) // 3 * 4))
+        found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), end))
     return found
 
 
@@ -252,6 +233,19 @@ def _joined(text: str, start: int) -> tuple[str, list[int], list[int]]:
         if line.re is _BODY_LAST:
             break
     return "".join(body), there, here
+
+
+def _place(text: str, there: list[int], here: list[int], size: int) -> int:
+    """Where the first ``size`` characters of a joined body end, with their padding."""
+    of = bisect(there, size - 1) - 1
+    end = here[of] + size - there[of]
+    return end + len(text[end : end + 2]) - len(text[end : end + 2].lstrip("="))
+
+
+def _raw(body: str) -> bytes:
+    """What ``body`` decodes to. One character alone at the end holds no byte."""
+    body = body[: len(body) - (len(body) % 4 == 1)]
+    return base64.b64decode(body + "=" * (-len(body) % 4))
 
 
 def _span(raw: bytes, at: int) -> tuple[int, int]:
@@ -299,8 +293,23 @@ def _private_end(raw: bytes, size: int, at: int, inner: bool = False) -> int:
     return 0
 
 
-def _listed_keys(text: str, known: list[Credential]) -> list[Credential]:
-    """RSA, EC and PKCS#8 key bodies that are in none of the ``known`` blocks.
+def _key_end(raw: bytes, size: int, at: int) -> int:
+    """Where the private key at ``at`` ends by its own lengths, or 0 when they say nothing."""
+    if not raw.startswith(_OPENSSH_NAME, at):
+        return _private_end(raw, size, at)
+    start = at
+    at += len(_OPENSSH_NAME)
+    # Cipher, derivation, its options, then after the count of keys the two halves.
+    for skipped in (0, 0, 0, 4, 0):
+        at += skipped
+        at += 4 + int.from_bytes(raw[at : at + 4], "big")
+        if at > size:
+            return 0
+    return at if (at - start) // 3 * 4 >= _OPENSSH_MIN else 0
+
+
+def _bare_keys(text: str, known: list[Credential]) -> list[Credential]:
+    """Private key bodies that are in none of the ``known`` blocks.
 
     Many false beginnings can stand in one body. It is joined once and decoded once
     for each of the four places a group can start, and each beginning costs the same
@@ -310,8 +319,7 @@ def _listed_keys(text: str, known: list[Credential]) -> list[Credential]:
     body, there, here, line = "", [0], [0], 0
     decoded: dict[int, bytes] = {}
     joined_to = end = 0
-    for m in _FIELDS.finditer(text):
-        start = m.start()
+    for start in sorted(m.start() for shape in (_FIELDS, _NAMED) for m in shape.finditer(text)):
         if start < end:
             continue
         if start >= joined_to:
@@ -322,23 +330,24 @@ def _listed_keys(text: str, known: list[Credential]) -> list[Credential]:
         while line + 1 < len(here) and here[line + 1] <= start:
             line += 1
         at = there[line] + start - here[line]
-        if len(body) - at < _LISTED_MIN:
+        named = text.startswith(_OPENSSH, start)
+        if len(body) - at < (_OPENSSH_MIN if named else _LISTED_MIN):
             continue
         skip = at % 4
         if skip not in decoded:
-            part = body[skip : len(body) - ((len(body) - skip) % 4 == 1)]
-            decoded[skip] = base64.b64decode(part + "=" * (-len(part) % 4)) + _ZEROS
+            decoded[skip] = _raw(body[skip:]) + _ZEROS
         raw = decoded[skip]
-        stop = _private_end(raw, len(raw) - len(_ZEROS), at // 4 * 3)
-        if not stop:
+        stop = _key_end(raw, len(raw) - len(_ZEROS), at // 4 * 3)
+        if not stop and not named:
             continue
         before = bisect(known, start, key=attrgetter("start"))
         if before and start < known[before - 1].end:
             continue
-        last = min(len(body), at + (stop - at // 4 * 3 + 2) // 3 * 4) - 1
-        of = bisect(there, last) - 1
-        end = here[of] + last - there[of] + 1
-        end += len(text[end : end + 2]) - len(text[end : end + 2].lstrip("="))
+        # The name is enough. A key that is cut off takes all there is.
+        size = at + (stop - at // 4 * 3 + 2) // 3 * 4 if stop else len(body)
+        end = _place(text, there, here, min(len(body), size))
+        footer = _KEY_FOOTER.match(text, end)
+        end = footer.end() if footer is not None else end
         found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
     return found
 
@@ -358,8 +367,7 @@ def _database_passwords(text: str) -> list[Credential]:
 def find_credentials(text: str) -> list[Credential]:
     """Every credential in ``text``, in the order it stands there."""
     keys = _private_keys(text)
-    bare = [*_openssh_keys(text, keys), *_listed_keys(text, keys)]
-    found = [*_tokens(text), *keys, *bare, *_database_passwords(text)]
+    found = [*_tokens(text), *keys, *_bare_keys(text, keys), *_database_passwords(text)]
     return sorted(found, key=lambda credential: credential.start)
 
 

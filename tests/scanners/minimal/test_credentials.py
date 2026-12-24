@@ -138,6 +138,7 @@ _LISTED = {
         "PKCS#8 Ed25519": _pkcs8(_ED25519_NAME, _field(4, _noise("ed", 32))),
     }.items()
 }
+_BODIES = {**_LISTED, "OpenSSH": _openssh("me@host")}
 
 
 def _certificate(serial: int = 9) -> bytes:
@@ -164,6 +165,10 @@ def _public(key: bytes) -> bytes:
 
 def _wrap(body: str, width: int, end: str = "\n") -> str:
     return end.join(body[i : i + width] for i in range(0, len(body), width))
+
+
+# Encoded text that is no key, as it can stand on the lines after one.
+_PARCEL = _wrap(base64.b64encode(b"The parcel left on Monday. " * 9).decode(), 70)
 
 
 async def _found(text: str, direction: str = "inbound") -> list[ScanFinding]:
@@ -413,11 +418,11 @@ async def test_false_beginnings_of_a_key_cost_little(
     """Compared with the same scan without the rule, so a slow machine changes nothing."""
     text = unit * (300_000 // len(unit))
     scanner = MinimalScanner()
-    rule = credentials._listed_keys
+    rule = credentials._bare_keys
     best = {True: math.inf, False: math.inf}
     for _ in range(12):
         for on in best:
-            monkeypatch.setattr(credentials, "_listed_keys", rule if on else lambda *_: [])
+            monkeypatch.setattr(credentials, "_bare_keys", rule if on else lambda *_: [])
             start = time.perf_counter()
             await scanner.scan(text)
             best[on] = min(best[on], time.perf_counter() - start)
@@ -448,13 +453,14 @@ _BEGINNINGS = {
     "RSA, short": "MH8CAQACQQBa",
     "EC, short": "MHcCAQEEIFpa",
     "PKCS#8, short": "MC4CAQAwBQYDK2Vw",
+    "OpenSSH": credentials._OPENSSH,
 }
 
 
 @pytest.mark.parametrize("kind", _BEGINNINGS)
 def test_no_cut_or_noise_after_a_beginning_raises(kind: str) -> None:
     beginning = _BEGINNINGS[kind]
-    assert credentials._FIELDS.match(beginning)
+    assert credentials._FIELDS.match(beginning) or credentials._NAMED.match(beginning)
     chance = random.Random(kind)
     for size in range(1, 201):
         body = beginning + "".join(chance.choices(_MIXED + "+/", k=chance.randrange(3_000)))
@@ -462,18 +468,18 @@ def test_no_cut_or_noise_after_a_beginning_raises(kind: str) -> None:
             find_credentials(text)
 
 
-@pytest.mark.parametrize("kind", _LISTED)
+@pytest.mark.parametrize("kind", _BODIES)
 def test_no_cut_or_changed_key_raises_or_is_read_past_three_zeros(kind: str) -> None:
     """The scanner puts sixteen there, so a step more is seen here before it hurts."""
-    whole = base64.b64decode(_LISTED[kind])
+    whole = base64.b64decode(_BODIES[kind])
     chance = random.Random(kind)
     telling = [0, 1, 2, 3, 4, 6, 0x30, 0x7F, 0x80, 0x81, 0x82, 0xA1, 0xFF]
     for size in [*range(1, 201), *(chance.randrange(1, len(whole)) for _ in range(300))]:
         raw = bytearray(whole[:size])
-        credentials._private_end(bytes(raw) + bytes(3), len(raw), 0)
+        credentials._key_end(bytes(raw) + bytes(3), len(raw), 0)
         for _ in range(3):
             raw[chance.randrange(min(len(raw), 60))] = chance.choice(telling)
-            credentials._private_end(bytes(raw) + bytes(3), len(raw), 0)
+            credentials._key_end(bytes(raw) + bytes(3), len(raw), 0)
         find_credentials(base64.b64encode(raw).decode())
 
 
@@ -524,6 +530,67 @@ async def test_what_anyone_may_see_is_not_taken_for_a_key(
     body = base64.b64encode(_PUBLIC[kind]).decode()
     for text in (form(body), json.dumps({"x5c": [body, body]}), f"<X509Data>{body}</X509Data>"):
         assert await _found(text) == []
+
+
+@pytest.mark.parametrize("kind", ["ed25519", "rsa"])
+@pytest.mark.parametrize("comment", ["", "a", "ab", "me@host", "the key for the build machine"])
+@pytest.mark.parametrize("header", ["", "-----BEGIN OPENSSH PRIVATE KEY-----\n"])
+@pytest.mark.parametrize("width", [64, 70, 5_000])
+def test_encoded_text_after_an_openssh_key_is_no_part_of_it(
+    kind: str, comment: str, header: str, width: int
+) -> None:
+    key = header + _wrap(_openssh(comment, kind=kind), width)
+    (found,) = find_credentials(f"{key}\n{_PARCEL}\n")
+    assert (found.start, found.end) == (0, len(key))
+    # A key that is cut off has no size to go by.
+    (found,) = find_credentials(f"{key[:300]}\n{_PARCEL}\n")
+    assert found.end > len(header) + 216
+
+
+@pytest.mark.parametrize("kind", _BODIES)
+@pytest.mark.parametrize("header", ["", "-----BEGIN PRIVATE KEY-----\n"])
+@pytest.mark.parametrize("width", [64, 70, 5_000])
+def test_a_key_of_any_format_ends_where_its_own_lengths_say(
+    kind: str, header: str, width: int
+) -> None:
+    key = header + _wrap(_BODIES[kind], width)
+    text = f"{key}\n{_PARCEL}\n{key}\n{_PARCEL}\n"
+    second = text.rindex(key)
+    assert [(c.start, c.end) for c in find_credentials(text)] == [
+        (0, len(key)),
+        (second, second + len(key)),
+    ]
+
+
+@pytest.mark.parametrize("kind", _BODIES)
+@pytest.mark.parametrize("header", ["", "-----BEGIN PRIVATE KEY-----\n"])
+def test_a_footer_belongs_to_the_key_it_ends(kind: str, header: str) -> None:
+    key = f"{header}{_wrap(_BODIES[kind], 64)}\n-----END PRIVATE KEY-----"
+    (found,) = find_credentials(f"{key}\n{_PARCEL}\nand goes on")
+    assert (found.start, found.end) == (0, len(key))
+
+
+_NOTHING = base64.b64encode(b"openssh-key-v1\0" + bytes(27)).decode()
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [_NOTHING, _NOTHING + "\n", _openssh("abc").rstrip("=") + "\n", _NOTHING[:24] + "\n"],
+    ids=["empty keys", "empty keys, a line each", "whole keys", "names"],
+)
+def test_the_cost_of_openssh_beginnings_grows_with_the_text(unit: str) -> None:
+    """Eight times the text costs about eight times as much, and not sixty-four."""
+
+    def best(size: int) -> float:
+        text = unit * (size // len(unit))
+        times = []
+        for _ in range(5):
+            start = time.perf_counter()
+            find_credentials(text)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert any(best(200_000) < 20 * best(25_000) for _ in range(3))
 
 
 @pytest.mark.parametrize("size", [24, 70, 140, 212])
