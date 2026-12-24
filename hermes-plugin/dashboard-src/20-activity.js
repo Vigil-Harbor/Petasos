@@ -707,7 +707,7 @@ function EventDetail(props) {
               onClick: function () {
                 go("tryit", {
                   rule: rule,
-                  direction: ["ingest_flagged", "noticed_in_result"].indexOf(event.event_type) >= 0 ? "inbound" : "outbound",
+                  direction: ["ingest_flagged", "noticed_in_result", "notices_added_up"].indexOf(event.event_type) >= 0 ? "inbound" : "outbound",
                 });
               },
             },

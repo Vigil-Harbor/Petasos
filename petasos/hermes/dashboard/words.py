@@ -87,7 +87,7 @@ _FAMILY = MappingProxyType(
         "pii": "personal information",
         "semgrep": "risky code",
         "selfmod": "a change to Petasos or Hermes settings",
-        "credential": "a key or token",
+        "credential": "a key, token or password",
     }
 )
 
@@ -353,7 +353,10 @@ def describe_event(
         )
         if saves_text(tool):
             return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
-        return saw.format("sent") + "The agent is told with the call's result, if that is text."
+        return saw.format("sent") + (
+            "The agent is told with the call's result, if that is text and protection is "
+            "still on by then."
+        )
     if kind == "noticed_in_result":
         source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
         if rule_family(rule) == "credential":
