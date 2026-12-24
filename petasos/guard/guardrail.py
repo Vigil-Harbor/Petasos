@@ -172,8 +172,9 @@ def recognize(
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
     hit = _first_change(tool, params, owned, host, env, work)
-    if hit is None and owned.makers and _runs_out_of_order(params):
-        # A command written before a link was made may run after it.
+    moved = owned.makers or owned.others or owned.carried or owned.carried_wild
+    if hit is None and moved and _runs_out_of_order(params):
+        # A command written before a link was made or moved may run after it.
         hit = _first_change(tool, params, owned, host, env, work)
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
