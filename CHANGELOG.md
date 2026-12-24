@@ -268,12 +268,13 @@ Found by an outside review of the redesign before release.
   instructions.
 - In Hermes, a stop and the risk score follow the whole conversation: across
   turns, across a kanban worker's turns, and when Hermes compacts the
-  transcript. A conversation at the first risk level stays there after it
-  compacts, so a risky command can still ask a person. The same holds for a
-  helper that compacts. An approval given while a scanner is failing, and text
-  remembered under `egress.taint_namespaces`, also last for the whole
-  conversation. `/new` and `/branch` start clean, and so does a conversation
-  resumed after Hermes restarts.
+  transcript. Compacting no longer resets the score, for a conversation or for
+  a helper. The risk level still falls with time. An approval given for the
+  session or always while a scanner is failing covers the whole conversation;
+  one given once covers that call only. Text remembered under
+  `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
+  conversation, and the oldest goes first. `/new` and `/branch` start clean,
+  and so does a conversation resumed after Hermes restarts.
 
 ### Fixed
 
@@ -376,21 +377,25 @@ Found by an outside review of the redesign before release.
 - The built-in check gives a notice for "you are a" and "act as" only where the
   sentence can give the reader a role. In the half of a public set of mail and
   forum posts that was kept aside while the rule was written, the share with
-  this notice fell from 1.34% to 0.23% of 13,532 texts. The two attacks there
-  that only this rule notices are still noticed. A role given in the middle of
-  a sentence, with no order after it, can pass without a notice. Nothing that
-  blocks changed.
-- Activity shows hidden-instruction wording that Petasos noticed and did not
-  stop, with its own count, and says whether the agent was told.
+  this notice fell from 1.34% to 0.23% of 13,532 ordinary texts. Some ordinary
+  sentences still get it, such as "you are a great help". In a separate set of
+  attacks, also kept aside, the two that only this rule notices are still
+  noticed. A role given in the middle of a sentence, with no order after it,
+  can pass without a notice; one followed by an order to the reader is still
+  noticed. One combination that blocked can now pass: an encoded sentence that
+  no longer gets this notice, beside an invisible character.
+- Activity shows that Petasos noticed hidden-instruction wording and did not
+  stop the call or result for it, and counts these events apart.
 - Rule settings says when the job turns a hidden-instruction rule off for text
   the agent writes. It does not offer "Report it without blocking" for such a
   rule when no setting can lower its severity.
 - `python -m petasos hermes install`, run from a checkout, takes the plugin's
   files and its package from that same checkout.
-- Doctor and the Petasos tab say when a file of an installed scanner's model is
-  damaged, and name the command that replaces it. When a file cannot be read
-  they say so, and how to give access back. Doctor waits about 10 seconds for
-  the files to be read, then says that the model was not checked.
+- Doctor says when a file of an installed scanner's model is damaged, and names
+  the command that replaces it. A Petasos tab in a freshly started dashboard
+  says the same. When a file cannot be read, the report says so, and how to give
+  access back. Doctor waits about 10 seconds for the files to be read, then says
+  that the model was not checked.
 
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned
   engineer" are no longer reported as a role switch. Text in Russian, Greek or
