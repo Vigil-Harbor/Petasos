@@ -869,6 +869,16 @@ normal benchmark calibration can spend minutes on a one-megabyte input. Recorded
 local component medians are about 3.4 ms for digit-dense pruning and 3.1 ms for the
 anchor-dense battery; these measurements are not portable CI timing assertions.
 
+A call that ran out of time is never read a second time, on any thread: what did
+not end once may not end again. Once the checks are up, a tool that acts is refused
+under every `fail_mode`, because nothing else in the call was checked either. While
+they start, and after a failed start, the scan and the reading of the command share
+the fifteen seconds, and a command not read by then counts as one the guard cannot
+read. One thread per enforcer checks every call. It cannot be stopped from outside,
+so while one reading hangs, each later call waits its own fifteen seconds and is
+refused, in every conversation that process serves. The next call after the reading
+ends is checked as usual.
+
 ## Sandbox package indexes
 
 The extra index is searched before PyPI and wins for names it publishes. The

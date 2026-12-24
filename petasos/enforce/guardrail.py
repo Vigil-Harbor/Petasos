@@ -14,12 +14,13 @@ not read is asked about too, and every answer to that covers the one call.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shlex
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
@@ -436,8 +437,15 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         )
 
 
-def hit_for(core: Core, call: ToolCall, session_id: str) -> GuardrailHit | CheckFailure | None:
-    """Recognise a change when the guard did not run. Never raises."""
+def hit_for(
+    core: Core, call: ToolCall, session_id: str, *, within: float
+) -> GuardrailHit | CheckFailure | None:
+    """Recognise a change when the guard did not run.
+
+    Raises ``TimeoutError`` when the call was not read ``within`` that many seconds,
+    and nothing else. The reading runs on the evaluation loop, so that a caller
+    never waits for one that does not end.
+    """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
     try:
@@ -445,12 +453,21 @@ def hit_for(core: Core, call: ToolCall, session_id: str) -> GuardrailHit | Check
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
         protected = core.host.protected_paths()
-        return recognize(
-            call.tool if isinstance(call.tool, str) else "",
-            call.args,
-            protected=protected,
-            surface=surface,
-        )
+
+        async def read() -> GuardrailHit | None:
+            await asyncio.sleep(0)  # As in ``calls._evaluate``.
+            return recognize(
+                call.tool if isinstance(call.tool, str) else "",
+                call.args,
+                protected=protected,
+                surface=surface,
+            )
+
+        if within <= 0:
+            raise TimeoutError
+        return cast("GuardrailHit | None", core.run(read(), within))
+    except TimeoutError:
+        raise
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)

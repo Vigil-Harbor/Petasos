@@ -24,12 +24,21 @@ _MAX_MESSAGE_LEN = 200
 
 # See docs/architecture/rationale.md, "Model-facing result notices".
 ContentBlockPath = Literal[
-    "init", "degraded", "non_pii_param", "credential_egress", "pii_egress", "taint_egress"
+    "init",
+    "degraded",
+    "out_of_time",
+    "non_pii_param",
+    "credential_egress",
+    "pii_egress",
+    "taint_egress",
 ]
 
 _CONTENT_REASON: dict[str, str] = {
     "init": "Blocked by the initialization-time security scan.",
     "degraded": "Parameter scan unavailable (scanner degraded); blocked by fail-mode policy.",
+    "out_of_time": (
+        "Petasos ran out of time checking this call. A shorter or simpler one may pass."
+    ),
     "non_pii_param": "Unsafe content detected in the tool parameters.",
     "credential_egress": (
         "What looks like a key, token or password was about to leave via this tool; "

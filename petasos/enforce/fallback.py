@@ -139,6 +139,7 @@ def fallback_decision(
     is_dangerous: _Dangerous,
     logger: logging.Logger,
     emit: _Emit,
+    message: ContentBlockPath = "degraded",
 ) -> Block | None:
     """Block a dangerous call the syntactic gate did not already block.
 
@@ -169,7 +170,7 @@ def fallback_decision(
         param_scan_degraded=True,
         reason=block_reason,
     )
-    return Block(format_content_block("degraded", tool_name, ()))
+    return Block(format_content_block(message, tool_name, ()))
 
 
 def tier3_unavailable_block(
