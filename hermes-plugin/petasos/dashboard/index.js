@@ -3656,7 +3656,7 @@
   var USES = {
     read: { label: "Reads it", other: "If the agent only read this text", unseen: "reads it", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
     write: { label: "Writes it", other: "If the agent wrote this text instead", unseen: "writes it", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file. To check a message it sends, use Calls a tool." },
-    command: { label: "Runs it", other: "If the agent ran this as a command instead", unseen: "runs it as a command", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run. A relative path counts from the folder this dashboard runs in." },
+    command: { label: "Runs it", other: "If the agent ran this as a command instead", unseen: "runs it as a command", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run. A relative path counts from the folder this dashboard runs in. The page cannot see an agent that was started with --yolo, which can get another answer." },
     tool: { label: "Calls a tool", mode: "tool", help: "You name the tool and write its arguments as JSON." },
   };
 

@@ -85,6 +85,8 @@ MAX_CHARS = 200_000
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
 _KEEP_EACH = 2
+# Hermes takes under a second to judge a command this long, and time grows with the square.
+_JUDGED_CHARS = 10_000
 
 # What each decision means, in words. ``sentence`` is said of a tool call, and
 # ``text_in`` of text the agent reads.
@@ -568,6 +570,12 @@ def _judge_with_a_person(judge: Callable[[str], CommandJudge], command: str) -> 
         return CommandJudge.NOBODY
 
 
+_TOO_LONG_TO_ASK = (
+    " This command is too long for the page to ask Hermes what it does with a person in the "
+    "conversation, which can be something else."
+)
+
+
 def _with_a_person(refused: bool, judge: CommandJudge) -> str:
     """How Hermes settles a command it checks too, when a person is in the conversation."""
     if refused and judge is CommandJudge.PERSON:
@@ -683,8 +691,12 @@ def _answer(
         own = body["guardrail"] or body["checks_incomplete"]
         refused = kinds.get("deferred", {}).get("host_refuses") is True
         if refused or (decision == "approve" and dangerous and not own):
-            judge = _judge_with_a_person(host.command_judge, str(call.args.get("command") or ""))
-            body["outcome"]["sentence"] += _with_a_person(refused, judge)
+            command = str(call.args.get("command") or "")
+            body["outcome"]["sentence"] += (
+                _with_a_person(refused, _judge_with_a_person(host.command_judge, command))
+                if len(command) <= _JUDGED_CHARS
+                else _TOO_LONG_TO_ASK
+            )
     body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
     body["risk"] = _risk(config, seen.tracker, seen.timed_out)
     return body
