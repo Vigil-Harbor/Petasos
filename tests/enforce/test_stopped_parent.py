@@ -287,3 +287,79 @@ def test_a_helper_started_before_the_scanners_were_up(clock: ManualClock) -> Non
         assert not _blocked(enforcer, "finished")
     finally:
         enforcer.close()
+
+
+def test_a_branch_of_a_stopped_conversation(enforcer: Enforcer, clock: ManualClock) -> None:
+    _raise_to(enforcer, "parent", "tier3")
+    for _ in range(2):
+        enforcer.session_branched("branch", "parent")
+    enforcer.session_branched("branch-of-branch", "branch")
+    assert _blocked(enforcer, "branch")
+    _pass_time(enforcer, clock)
+    assert _blocked(enforcer, "branch")
+    assert _blocked(enforcer, "branch-of-branch")
+
+
+def test_a_branch_of_a_running_conversation_is_on_its_own(enforcer: Enforcer) -> None:
+    _raise_to(enforcer, "parent", "tier2")
+    enforcer.session_branched("branch", "parent")
+    assert enforcer.session_tier("branch") != "tier2"
+    assert not _blocked(enforcer, "branch")
+    _raise_to(enforcer, "parent", "tier3")
+    assert not _blocked(enforcer, "branch")
+    _raise_to(enforcer, "branch", "tier3")
+    enforcer.session_branched("later", "parent-of-none")
+    assert not _blocked(enforcer, "later")
+
+
+def test_a_branch_before_the_scanners_are_up_or_without_a_name(clock: ManualClock) -> None:
+    snapshot = SettingsSnapshot(armed=True, config=_CONFIG, secrets=Secrets(), token=1)
+    enforcer = Enforcer(lambda: snapshot, host=HostInfo(subagent_hooks=True), clock=clock)
+    enforcer.session_branched("branch", "parent")
+    enforcer.start()
+    try:
+        assert enforcer.settle(10)
+        _raise_to(enforcer, "parent", "tier3")
+        enforcer.session_branched("", "parent")
+        enforcer.session_branched("other", "")
+        assert not _blocked(enforcer, "branch")
+        assert not _blocked(enforcer, "other")
+    finally:
+        enforcer.close()
+
+
+def test_a_helper_under_the_two_names_a_host_gives_it(
+    enforcer: Enforcer, clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hermes starts a helper by session and runs its tools under another id as well."""
+    from petasos.hermes import plugin
+
+    hooks: Any = plugin._Registration("home", enforcer, None, None)  # type: ignore[arg-type]
+    monkeypatch.setitem(plugin._registrations, "home", hooks)
+    parent = {"task_id": "parent-task", "session_id": "parent-session", "turn_id": "turn-1"}
+    child = {"task_id": "sa-1", "session_id": "child-session", "turn_id": "turn-2"}
+
+    def run(ids: dict[str, str]) -> Any:
+        ids = {**ids, "conversation_id": "parent-session"}
+        return hooks.pre_tool_call(tool_name="terminal", args={"command": "ls"}, **ids)
+
+    assert run(parent) is None
+    hooks.subagent_start(
+        parent_session_id="parent-session",
+        parent_turn_id="turn-1",
+        child_session_id="child-session",
+        child_subagent_id="sa-1",
+    )
+    assert run(child) is None
+    for _ in range(20):
+        hooks.transform_tool_result(
+            tool_name="read_file",
+            args={},
+            result=_INJECTION,
+            conversation_id="parent-session",
+            **parent,
+        )
+    assert run(parent)["action"] == "block"
+    hooks.subagent_stop(child_session_id="child-session")
+    _pass_time(enforcer, clock)
+    assert run(child)["action"] == "block"

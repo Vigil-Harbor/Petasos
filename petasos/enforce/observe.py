@@ -50,6 +50,13 @@ def subagent_stopped(core: Core, child: str) -> None:
         core.link_helper(child, None)
 
 
+def session_branched(core: Core, child: str, parent: str) -> None:
+    """Carry a stop of ``parent`` over to ``child``, a copy of it. Adds no link."""
+    engine = core.engine
+    if engine is not None and child and parent:
+        engine.tracker.helper_started(child, parent)
+
+
 def _fields(notice: ApprovalNotice) -> dict[str, object]:
     return {
         "coalesced": notice.coalesced,
