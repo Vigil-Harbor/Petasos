@@ -112,6 +112,7 @@ class Core:
         self._rejected_token: object = _UNSET
         self._pending: SettingsSnapshot | None = None
         self._secret_invalid = False
+        self._rejection: str | None = None
         self._init_done = threading.Event()
         self._init_lock = threading.Lock()
         self._deadline: float | None = None
@@ -250,6 +251,23 @@ class Core:
         except Exception:
             return False
 
+    def reject_settings(self, detail: str) -> None:
+        """Log settings that were not applied, and record each distinct failure once.
+
+        The log line repeats on its interval while the settings stay wrong. The
+        event does not, until usable settings have been read again.
+        """
+        self.book.log_reload_failure(detail)
+        self._record_rejection(detail)
+
+    def _record_rejection(self, detail: str) -> None:
+        if detail != self._rejection and self.emit(
+            event_type="settings_rejected",
+            armed=self.armed,
+            reason=f"settings not applied: {detail}",
+        ):
+            self._rejection = detail
+
     def fallback_scanner(self) -> Scanner:
         """The syntactic scanner used before the pipeline exists."""
         with self._fallback_lock:
@@ -305,6 +323,7 @@ class Core:
                 config,
                 secrets,
                 host=self.host,
+                clock=self.clock,
                 scanners=self.scanners,
                 registry=self.registry,
                 logger=logger,
@@ -320,6 +339,9 @@ class Core:
             self.init_error = str(exc) or type(exc).__name__
             self.phase = Phase.FAILED
             logger.error("Petasos initialization failed: %s", exc, exc_info=True)
+            if isinstance(exc, ValueError) and self.engine is None:
+                # Each value was read, but together they do not build a pipeline.
+                self._record_rejection(f"startup failed: {exc}")
         finally:
             if owns_build:
                 self._init_done.set()
@@ -333,7 +355,7 @@ class Core:
         if snap.token == self._rejected_token:
             return
         if snap.error or snap.config is None:
-            self.book.log_reload_failure(snap.error or "build failed")
+            self.reject_settings(snap.error or "build failed")
             return
         engine = self.engine
         pending = self._pending
@@ -346,7 +368,7 @@ class Core:
             try:
                 validate_snapshot(engine, snap.config)
             except Exception as exc:
-                self.book.log_reload_failure(f"apply failed: {exc}")
+                self.reject_settings(f"apply failed: {exc}")
                 return
         # Preserve the switch observation used by the disarmed/cold paths.
         # The config tree is only applied by the announcing call or refresh.
@@ -354,6 +376,7 @@ class Core:
         self.armed = snap.armed
         self.fail_mode = snap.config.fail_mode
         self._pending = snap
+        self._rejection = None
         if engine is not None and self.phase is Phase.READY and before_armed != snap.armed:
             record_applied_settings(self, engine.config, before_armed=before_armed)
         if announce:
@@ -391,7 +414,7 @@ class Core:
             self._rejected_token = snap.token
             self.armed = self._applied_armed
             self.fail_mode = engine.fail_mode()
-            self.book.log_reload_failure(f"apply failed: {exc}")
+            self.reject_settings(f"apply failed: {exc}")
             return
         finally:
             self.runtime.inspect.release()
@@ -402,12 +425,10 @@ class Core:
         try:
             snap = self.source()
         except Exception as exc:
-            self.book.log_reload_failure(f"build failed: {exc}")
+            self.reject_settings(f"build failed: {exc}")
             return None
         if not isinstance(snap, SettingsSnapshot):
-            self.book.log_reload_failure(
-                "build failed: settings source returned an unexpected value"
-            )
+            self.reject_settings("build failed: settings source returned an unexpected value")
             return None
         return snap
 
