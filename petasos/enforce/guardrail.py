@@ -1,3 +1,4 @@
+# One file: finding a guarded change, asking about it and remembering the answer.
 """Decide a recognised guardrail change, and record it.
 
 The rule key is ``petasos.guardrail.<generation>.<session>``. Each ask uses a
@@ -14,6 +15,7 @@ not read is asked about too, and every answer to that covers the one call.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shlex
 import threading
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.enforce.core import Core
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 
 logger = logging.getLogger("petasos.enforce")
@@ -480,26 +483,43 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
 
 
 def hit_for(
-    core: Core, call: ToolCall, session_id: str, also: list[GuardrailHit]
-) -> GuardrailHit | CheckFailure | None:
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    also: list[GuardrailHit],
+    *,
+    within: float,
+) -> GuardrailHit | CheckFailure | TimedOut | None:
     """Recognise a change when the guard did not run. Never raises.
 
-    The first change of each other kind is added to ``also``.
+    The first change of each other kind is added to ``also``. The whole check has
+    ``within`` seconds, the host's list of what it protects included, on a loop
+    where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
-    try:
+    if within <= 0:
+        return "out_of_time"
+    began = threading.Event()
+
+    async def read() -> GuardrailHit | None:
+        await asyncio.sleep(0)  # As in ``calls._evaluate``.
+        began.set()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
-        protected = core.host.protected_paths()
         return recognize(
             call.tool if isinstance(call.tool, str) else "",
             call.args,
-            protected=protected,
+            protected=core.host.protected_paths(),
             surface=surface,
             also=also,
         )
+
+    try:
+        return core.runtime.run_reading(read(), within)
+    except TimeoutError:
+        return "out_of_time" if began.is_set() else "busy"
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)

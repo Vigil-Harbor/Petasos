@@ -1,10 +1,12 @@
+# One file: the order of these checks decides a call, and it is read from top to bottom.
 """The tool-call decision.
 
 Disarmed calls are counted and not scanned. A call that arrives before the
 pipeline is ready, or after initialisation has failed, goes through the
 syntactic fallback. A clean scan that finishes as the pipeline becomes ready
 falls through to the guard. The guard's own failure uses the same fallback,
-except a terminated session, which is a tier-3 block.
+except a terminated session, which is a tier-3 block, and a call that ran out
+of time, which is not read a second time.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import concurrent.futures
 import contextlib
 import logging
 import math
+import threading
 from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
@@ -43,6 +46,7 @@ from petasos.enforce.messages import (
     format_content_block,
     shorten_rule_id,
 )
+from petasos.guard.bounds import UNREAD_KIND
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.selfmod import UNREAD_RULE, rule_of
@@ -82,6 +86,10 @@ _COLD_BLOCK = "cold-window block: scanners not up, no finding; blocked by fail-m
 _FAILED_BLOCK = (
     "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy"
 )
+_LATE = {
+    "out_of_time": "the call took too long to read",
+    "busy": "an earlier call was still being read",
+}
 _EVAL_TIMEOUT = "evaluation_timeout"
 _EVAL_ERROR = "evaluation_error"
 _EVAL_TIMEOUT_REASON = "guard evaluation unavailable: evaluation_timeout"
@@ -320,6 +328,12 @@ def _fallback(
     log_cause: str,
     block_reason: str,
 ) -> Block | None:
+    def sending() -> bool:
+        try:
+            return core.is_sending(call.tool, call.args)
+        except Exception:
+            return True
+
     return fallback_decision(
         call.tool,
         outcome,
@@ -330,14 +344,20 @@ def _fallback(
         is_dangerous=_dangerous,
         logger=logger,
         emit=core.emit,
+        sending=sending,
     )
 
 
-async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
+async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threading.Event) -> Any:
+    """Run the guard on one call. ``began`` is set once no other call is in the way."""
     kind, _timeout = core.fault.current()
     if kind == "error":
         raise RuntimeError("guard evaluation failed")
+    # A call that was given up on while another held the loop is cancelled here,
+    # and not checked for nobody.
+    await asyncio.sleep(0)
     if kind == "timeout":
+        began.set()
         await asyncio.Event().wait()
     acquired = False
     try:
@@ -345,6 +365,7 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
         # Only applying new settings is skipped when the pipeline is busy.
         await _acquire_inspect_lock(core.runtime.inspect)
         acquired = True
+        began.set()
         engine = core.engine
         if engine is None:
             raise RuntimeError("pipeline is not ready")
@@ -450,6 +471,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
         return Allow()
 
     ready = core.ensure()
+    until = core.clock.monotonic() + core.limits.eval_timeout_s
     session_id = core.book.session_id(call.session, call.agent)
     if not ready:
         latch = _latch_key(call, session_id)
@@ -479,6 +501,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="init failed",
                     block_reason=_FAILED_BLOCK,
                 ),
+                until=until,
             )
             _note_keys(core, call, session_id, keys, decision)
             why = f"scanner init failed: {detail}"
@@ -508,6 +531,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="cold window",
                     block_reason=_COLD_BLOCK,
                 ),
+                until=until,
             )
             _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
@@ -517,31 +541,38 @@ def decide(core: Core, call: ToolCall) -> Decision:
     core.observe(announce=True)
     session_id = core.book.session_id(call.session, call.agent)
     kind, fault_timeout = core.fault.current()
-    timeout = fault_timeout if kind == "timeout" and fault_timeout is not None else None
+    timeout = until - core.clock.monotonic()
+    if kind == "timeout" and fault_timeout is not None:
+        timeout = fault_timeout
+    began = threading.Event()
     try:
-        result = core.run(_evaluate(core, call, session_id), timeout)
+        result = core.run(_evaluate(core, call, session_id, began), timeout)
     except Exception as exc:
+        outcome = "errored"
         if isinstance(exc, concurrent.futures.TimeoutError):
             cause = _EVAL_TIMEOUT
             reason = _EVAL_TIMEOUT_REASON
+            outcome = "out_of_time" if began.is_set() else "busy"
         else:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
         _note_eval(core, call, session_id, exc, cause)
         if _terminated(core, session_id):
             return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
-        decision = _guardrail_or_fallback(
+        fallback = _fallback(
             core,
             call,
-            session_id,
-            _fallback(
-                core,
-                call,
-                "errored",
-                session_id=session_id,
-                log_cause=reason,
-                block_reason=reason,
-            ),
+            outcome,
+            session_id=session_id,
+            log_cause=reason,
+            block_reason=reason,
+        )
+        # A call that ran out of time is not read again: it could run out once more.
+        # ``fallback`` refuses every tool that acts or sends, whatever the failure policy.
+        decision = (
+            _guardrail_or_fallback(core, call, session_id, fallback, until=until)
+            if outcome == "errored"
+            else fallback or Allow()
         )
         if isinstance(decision, Allow):
             core.emit(
@@ -754,36 +785,45 @@ def _guardrail_or_fallback(
     call: ToolCall,
     session_id: str,
     fallback: Block | None,
+    *,
+    until: float,
 ) -> Decision:
-    """A fallback block wins. A recognised change is still not allowed through."""
+    """A fallback block wins. A recognised change is still not allowed through.
+
+    ``until`` is the end of the time for this call on the enforcer's clock. A call
+    not read by then is refused, under every failure policy.
+    """
     others: list[GuardrailHit] = []
-    hit = hit_for(core, call, session_id, others)
+    hit = hit_for(core, call, session_id, others, within=until - core.clock.monotonic())
     if isinstance(hit, CheckFailure):
         if core.fail_mode != "open":
             return Block(unavailable_message(call.tool))
         return fallback or Allow()
     if hit is None:
         return fallback or Allow()
-    rule = rule_of(hit)
+    if isinstance(hit, str):
+        rule, kind, target, sent = UNREAD_RULE, UNREAD_KIND, _LATE[hit], False
+        fallback = fallback or Block(format_content_block(hit, call.tool, ()))
+    else:
+        rule, kind, target, sent = rule_of(hit), hit.kind, hit.target, hit.sent
     _note_recognised(
         core,
         call,
         session_id,
         rule_id=rule,
         severity="high" if rule == UNREAD_RULE else "critical",
-        target=hit.target,
+        target=target,
     )
-    kind = hit.kind
     if fallback is not None:
-        note_blocked(core, call, session_id, kind=kind, target=hit.target)
+        note_blocked(core, call, session_id, kind=kind, target=target)
         return fallback
     ruling = ruling_for(
         core,
         call,
         session_id,
         kind=kind,
-        target=hit.target,
-        sent=hit.sent,
+        target=target,
+        sent=sent,
         also=tuple((other.kind, other.target) for other in others),
     )
     if ruling.decision is not None:

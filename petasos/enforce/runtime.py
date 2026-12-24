@@ -1,8 +1,9 @@
-"""The two event loops an enforcer owns.
+"""The event loops an enforcer owns.
 
 Evaluation and tool-result scans run on separate loops so a slow result scan
-cannot hold up the next tool call. Pipeline access is serialised by the
-inspect lock. ``close`` stops both loops and is safe to call twice.
+cannot hold up the next tool call. A command read without the guard has a loop of
+its own, so one that does not end cannot hold up the built-in scan. Pipeline
+access is serialised by the inspect lock. ``close`` stops the loops and is safe to call twice.
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ class AsyncBridge:
         self._ingest_thread: threading.Thread | None = None
         self._ingest_ready = threading.Event()
         self._ingest_lock: asyncio.Lock | None = None
+        self._reading_loop: asyncio.AbstractEventLoop | None = None
+        self._reading_thread: threading.Thread | None = None
+        self._reading_ready = threading.Event()
         self._closed = False
         self._lock = threading.Lock()
         self._pending: set[concurrent.futures.Future[Any]] = set()
@@ -51,6 +55,22 @@ class AsyncBridge:
         """Run a result scan with a caller-side deadline, even if its loop stops."""
         try:
             loop = self._ensure_ingest()
+        except Exception:
+            coro.close()
+            raise
+        return self._submit(coro, loop, timeout)
+
+    def run_reading(self, coro: Coroutine[Any, Any, _T], timeout: float) -> _T:
+        """Read one command, apart from the evaluation loop."""
+        try:
+            loop = self._ensure(
+                "reading",
+                self._reading_ready,
+                "_reading_thread",
+                "_reading_loop",
+                "petasos-reading",
+                ingest=False,
+            )
         except Exception:
             coro.close()
             raise
@@ -77,7 +97,7 @@ class AsyncBridge:
                 self._pending.discard(future)
 
     def close(self) -> None:
-        """Stop both loops. A second call does nothing."""
+        """Stop the loops. A second call does nothing."""
         with self._lock:
             if self._closed:
                 return
@@ -86,6 +106,7 @@ class AsyncBridge:
             pairs = (
                 (self._eval_loop, self._eval_thread),
                 (self._ingest_loop, self._ingest_thread),
+                (self._reading_loop, self._reading_thread),
             )
         for future in pending:
             future.cancel()

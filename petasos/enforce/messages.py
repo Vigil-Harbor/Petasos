@@ -25,12 +25,29 @@ _MAX_MESSAGE_LEN = 200
 
 # See docs/architecture/rationale.md, "Model-facing result notices".
 ContentBlockPath = Literal[
-    "init", "degraded", "non_pii_param", "credential_egress", "pii_egress", "taint_egress"
+    "init",
+    "degraded",
+    "out_of_time",
+    "busy",
+    "non_pii_param",
+    "credential_egress",
+    "pii_egress",
+    "taint_egress",
 ]
+
+# Why a call was not checked in time: by its own length, or by an earlier call.
+TimedOut = Literal["out_of_time", "busy"]
 
 _CONTENT_REASON: dict[str, str] = {
     "init": "Blocked by the initialization-time security scan.",
     "degraded": "Parameter scan unavailable (scanner degraded); blocked by fail-mode policy.",
+    "out_of_time": (
+        "Petasos ran out of time checking this call. A shorter or simpler one may pass."
+    ),
+    "busy": (
+        "Petasos is still busy with an earlier call, so it could not check this one in time. "
+        "Try again in a minute. If this does not clear, a person should restart Hermes."
+    ),
     "non_pii_param": "Unsafe content detected in the tool parameters.",
     "credential_egress": (
         "What looks like a key, token or password was about to leave via this tool; "
