@@ -71,6 +71,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   `PetasosConfig` or `resolve`, or stored in a configuration, is answered with
   the form to write now.
 
+- For library users: `PipelineResult.suppressed` names each rule that matched
+  and that the settings told Petasos to ignore, with the setting that did it. It
+  is for display. No decision, risk score or audit record uses it.
+
 - A [public benchmark](bench/README.md) of the built-in check, alone and with
   Presidio, on published attacks and ordinary text, with the steps to rerun it.
   It lists what Petasos misses.
