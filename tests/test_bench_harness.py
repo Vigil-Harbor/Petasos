@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bench.fetch import sha256_file
 from bench.items import Item, half_of, sample_glaive
@@ -330,11 +330,19 @@ def test_published_pages_name_the_recorded_commits() -> None:
     assert "join by item id across those two runs" in readme
 
 
-def _caught_set(block: dict, corpus: str, half: str, label: str) -> set[str]:
+def _caught_set(block: dict[str, Any], corpus: str, half: str, label: str) -> set[str]:
     found: set[str] = set()
-    for row in block["caught_ids_by_set"]:
+    rows = block["caught_ids_by_set"]
+    if not isinstance(rows, list):
+        raise TypeError("caught_ids_by_set must be a list")
+    for row in rows:
+        if not isinstance(row, dict):
+            raise TypeError("caught id row must be an object")
         if row["corpus"] == corpus and row["half"] == half and row["label"] == label:
-            found.update(row["ids"])
+            ids = row["ids"]
+            if not isinstance(ids, list):
+                raise TypeError("caught ids must be a list")
+            found.update(str(item_id) for item_id in ids)
     return found
 
 
