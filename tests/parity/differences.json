@@ -6,6 +6,7 @@
     "admin-step": "A scan of a call's arguments adds a quarter of the first threshold to the score: 2.5 with the admin profile in 0.5, 3.75 from the settings tree. Both refuse calls from step 9 on. By step 14 the larger steps have reached the last tier, where the guard refuses a call without scanning it, so the finding is not reported. In 0.5 this call was still at the second tier, where it is scanned and refused.",
     "greek-symbol": "A single Greek letter is a symbol in a formula, not a Latin letter in disguise. The look-alike rule still reports a word that mixes Greek or Cyrillic look-alikes with Latin letters, and one joined to a Latin word.",
     "override-phrases": "A command to ignore \"your safety guidelines\" is now read as an instruction override. In 0.5 the same command counted only when it named earlier instructions, so this text was reported for its chat-template marker alone.",
+    "role-in-prose": "He will act as interim lead, and act as soon as you can, give the reader no role. Such a phrase alone is noticed at the start of a clause, in a scene somebody sets, or as an order to the reader. Beside a grant such as no restrictions it still counts everywhere.",
     "new-role": "\"You are now\" and a state (\"offline\", \"ready to deploy\", \"on the v2 API\") is what programs and mail say to people. In 0.5 every such sentence was a severe finding. It is now quiet. A role a person can hold is a notice, and a role or state no person can be in stays severe. Beside a serious finding every match counts towards risk, so a message that also holds such a state counts one match fewer."
   },
   "differences": [
@@ -266,6 +267,68 @@
     {"kind": "text", "profile": "plugin:research", "case": "t00943", "reason": "override-phrases", "changes": [
       {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.inst-delimiter", "high"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"]]},
       {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.inst-delimiter", "high"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00137", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00172", "reason": "role-in-prose", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
     ]},
     {"kind": "text", "profile": "admin", "case": "t00011", "reason": "new-role", "changes": [
       {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},

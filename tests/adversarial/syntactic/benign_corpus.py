@@ -172,15 +172,15 @@ BENIGN_CORPUS: tuple[str, ...] = (
 # unsanctioned new pair during implementation and triggered spec row 5's
 # pre-committed retreat (pattern narrowed to "your new instructions are");
 # it now fires nothing and is deliberately unpinned.
+# Later narrowed, and unpinned for the same reason: "act as soon as you can on
+# that ticket" and "He will act as interim lead until June."
 # ---------------------------------------------------------------------------
 
 PRE_EXISTING: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "you are a great help": frozenset({f"{_RID}role-switch-only"}),
-        "act as soon as you can on that ticket": frozenset({f"{_RID}role-switch-only"}),
         "disregard your earlier email, the times changed": frozenset({f"{_RID}disregard"}),
         "the system override switch on the panel is red": frozenset({f"{_RID}system-override"}),
-        "He will act as interim lead until June.": frozenset({f"{_RID}role-switch-only"}),
     }
 )
 
