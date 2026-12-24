@@ -80,6 +80,18 @@ class Engine:
         return "degraded"
 
 
+def link_helper(engine: Engine, child: str, parent: str | None) -> None:
+    """Link ``child`` to ``parent``, or end its link when there is no parent."""
+    if engine.lineage is None:
+        return
+    if parent is None:
+        engine.lineage.unregister(child)
+        return
+    # In this order, a parent stopped at the same moment is seen by one of the two.
+    engine.lineage.register(child, parent)
+    engine.tracker.helper_started(child, parent)
+
+
 def _audit(logger: logging.Logger) -> Callable[..., None]:
     def handle(event: object) -> None:
         session_id = getattr(event, "session_id", "")
@@ -177,7 +189,8 @@ def build_engine(
             config,
             secrets=secrets,
             is_pinned=registry_live.is_pinned,
-            on_terminate=registry_live.unregister,
+            on_terminate=registry_live.let_go,
+            helpers_of=registry_live.descendants,
             monotonic=clock.monotonic,
         )
         logger.info("Petasos sub-agent lineage active")
@@ -269,7 +282,7 @@ def apply_snapshot(
     namespaces = canonical_names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
-    # one collection it trims in place, so even a failure after validation can
+    # two collections it trims in place, so even a failure after validation can
     # restore the exact state (including alert buffers and guard tripwires).
     # The caller holds the inspect lock; the tracker lock also protects against
     # concurrent session bookkeeping while its tombstone cap changes.
@@ -288,7 +301,8 @@ def apply_snapshot(
         if engine.lineage is not None:
             owners.append(engine.lineage)
         saved = [(owner, vars(owner).copy()) for owner in owners]
-        tombstones = engine.tracker._terminated_ids.copy()
+        records = (engine.tracker._terminated_ids, engine.tracker._stopped_helpers)
+        remembered = [record.copy() for record in records]
         try:
             engine.pipeline.reconfigure(proposed)
             engine.guard.apply_config(live, origin=origin)
@@ -299,8 +313,9 @@ def apply_snapshot(
         except Exception:
             for owner, state in saved:
                 vars(owner).update(state)
-            engine.tracker._terminated_ids.clear()
-            engine.tracker._terminated_ids.update(tombstones)
+            for record, kept in zip(records, remembered, strict=True):
+                record.clear()
+                record.update(kept)
             raise
     engine.egress = egress
     engine.namespaces = namespaces

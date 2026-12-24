@@ -49,7 +49,10 @@ class LineageConfig:
         gt=0,
         audience="expert",
         label="Link lifetime (seconds)",
-        help="How long a helper's link to the conversation that launched it is kept.",
+        help=(
+            "How long a helper takes on the risk of the conversation that launched it. If that "
+            "conversation is stopped, the helper is stopped too, however old the link is."
+        ),
     )
 
 
