@@ -64,7 +64,7 @@ jobs:
       # supplies it in a real install. There is no Node job: the tab's script
       # is tested from Python.
       - run: pip install -e ".[dev]"
-      - run: pytest tests/ -v --tb=short
+      - run: pytest tests/ -v --tb=short --benchmark-disable
 
   # Hermes Desktop runs on Windows, where paths, the shell and the clock all
   # differ. A separate job, so the check names the master ruleset requires
@@ -87,4 +87,4 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
-      - run: pytest tests/ -v --tb=short
+      - run: pytest tests/ -v --tb=short --benchmark-disable

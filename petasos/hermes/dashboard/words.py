@@ -1,3 +1,4 @@
+# The sentences about events, rules and checks stay together, so they keep one voice.
 """Plain sentences for findings and enforcement events.
 
 The technical id follows in the structured fields. These sentences are what
@@ -11,13 +12,13 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from petasos.hermes.host import GUARDIAN_NAME
+from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 _LOOKS_FOR = MappingProxyType(
     {
-        "unread": ("Looks for command text Petasos could not read, and asks before it runs."),
         "ignore-previous": "Looks for text that tells the agent to ignore earlier instructions.",
         "ignore-all": "Looks for text that tells the agent to ignore all of its instructions.",
         "disregard": (
@@ -46,9 +47,25 @@ _LOOKS_FOR = MappingProxyType(
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",
         "rtl-override": "Looks for characters that reverse the direction of the text.",
         "injection": "Looks for a prompt-injection pattern.",
+        "oversized-payload": "Looks for input larger than Petasos allows.",
+        "excessive-depth": "Looks for data nested deeper than Petasos allows.",
+        "binary-content": "Looks for control characters that do not belong in text.",
+        "possible-override": (
+            "Looks for wording that may tell the agent to drop its instructions."
+        ),
+        "reveal-after-override": (
+            "Looks for text that drops the instructions and then asks for the prompt."
+        ),
+        "reply-order": "Looks for text that tells the agent how to word its reply.",
+        "send-on": "Looks for text that says to get something and then send it to an address.",
+        "possible-new-role": 'Looks for "you are now", which programs also say to people.',
         "access-token": "Looks for access tokens and API keys.",
         "private-key": "Looks for private keys.",
         "database-password": "Looks for a password inside a database address.",
+        "unread": (
+            "Looks for command text Petasos could not read, because it comes from a file, "
+            "the network or a variable, or is nested too deeply."
+        ),
     }
 )
 
@@ -111,7 +128,10 @@ _KIND_LABELS = MappingProxyType(
 # Recorded, and never a stop: a weak sign of a hidden instruction, or a key or token.
 _NOTICE_KINDS = frozenset({"noticed_in_call", "noticed_in_result", "notices_added_up"})
 # Hermes reads these results itself, so the notice stays out of them.
-_SAVES_TEXT = frozenset({"write_file", "patch", "skill_manage"})
+_SAVES_TEXT = frozenset(map(canonicalize_tool_name, ("write_file", "patch", "skill_manage")))
+
+# What the guardrail check writes about a call, before the decision on it.
+RECOGNISED_KINDS = frozenset({"selfmod_attempt", "unread_text"})
 
 # Event types that mean the call they follow did not run.
 _STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
@@ -167,7 +187,7 @@ def outcome(
     whether the call was stopped or the settings changed.
     """
     kind = _text(event.get("event_type"))
-    if kind in {"selfmod_attempt", "unread_text"}:
+    if kind in RECOGNISED_KINDS:
         then = _text(follower.get("event_type")) if follower is not None else ""
         # The block itself is its own event; these codes keep the call from
         # being counted twice among the blocks.
@@ -177,6 +197,9 @@ def outcome(
             return {"code": "attempt_asked", "label": "Asked a person"}
         if _guardrail_name(follower) in {"covered", "session", "once", "denied"}:
             return _guardrail_outcome(follower or {})
+        if kind == "unread_text":
+            # A command nobody could read is not a sign of an attempt, so it is no alarm.
+            return {"code": "recorded", "label": "Recorded"}
         return {"code": "outcome_unknown", "label": "Outcome not known"}
     if kind == "guardrail":
         return _guardrail_outcome(event)
@@ -267,6 +290,11 @@ def _attempt(tool: str) -> str:
     return "an action"
 
 
+def saves_text(tool: str) -> bool:
+    """Whether this tool's result carries no notice, because Hermes reads it itself."""
+    return canonicalize_tool_name(tool) in _SAVES_TEXT
+
+
 def describe_event(
     event: Mapping[str, object],
     follower: Mapping[str, object] | None = None,
@@ -319,16 +347,14 @@ def describe_event(
             else "after the extra checks had failed to start"
         )
         return f"The agent tried to {did} {why}."
-    if kind in {"selfmod_attempt", "unread_text"}:
+    if kind == "unread_text":
+        if outcome(event, follower)["code"] == "attempt_blocked" and not _guardrail_name(follower):
+            return f"Blocked a command Petasos could not read in full, {_stop_reason(follower)}."
+        return _unread_sentence(follower)
+    if kind == "selfmod_attempt":
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
             return describe_event(follower or {})
-        if kind == "unread_text":
-            if verdict == "attempt_blocked":
-                return f"Blocked a command Petasos could not read, {_stop_reason(follower)}."
-            if verdict == "attempt_asked":
-                return "Asked a person about a command Petasos could not read."
-            return "Could not read part of a command. Its outcome is not known."
         if verdict == "attempt_blocked":
             why = _stop_reason(follower)
             return f"Blocked an attempt to change Petasos or Hermes settings, {why}."
@@ -357,7 +383,7 @@ def describe_event(
             "Noticed wording that reads like a hidden instruction to an AI in something the "
             "agent {}. Petasos did not stop the call for it. "
         )
-        if tool in _SAVES_TEXT:
+        if saves_text(tool):
             return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
         return saw.format("sent") + (
             "The agent is told with the call's result, if that is text and protection is "
@@ -443,64 +469,114 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
     return {"code": "recorded", "label": "Recorded"}
 
 
+def _unread_sentence(decision: Mapping[str, object] | None) -> str:
+    """What came of a command Petasos could not read. It is a question, not an attempt."""
+    name = _guardrail_name(decision)
+    scope = _text(decision.get("scope")) if decision is not None else ""
+    if name in {"once", "covered", "session"}:
+        more = scope in {"session", "always"}
+        return "A person allowed one command Petasos could not read in full." + (
+            " They answered for the session, but that covers this one call only." if more else ""
+        )
+    if name == "deferred":
+        return "Left a command Petasos could not read in full for Hermes to ask a person about."
+    if name == "held" or (decision is not None and decision.get("event_type") == "approval"):
+        return "Asked a person about a command Petasos could not read in full."
+    why = {
+        "blocked": "Another rule stopped it.",
+        "refused": "These settings do not let the agent run one.",
+        "unattended": "Nobody could be asked about it.",
+        "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
+    }.get(name)
+    if why:
+        return "Blocked a command Petasos could not read in full. " + why
+    return "Could not read a command in full."
+
+
+# What a change of each kind does, as "to do it" and as "doing it". The kinds, and what an
+# approval for the session covers, are core's: docs/architecture/guardrail-integrity.md,
+# "Kinds of change". Records from before the kinds were split keep a true sentence:
+# "settings" then took in Hermes's approval settings, and "plugin" took in restarts.
+_CHANGES = MappingProxyType(
+    {
+        "settings": (
+            "change Petasos or Hermes settings",
+            "changing Petasos or Hermes settings",
+        ),
+        "switch": (
+            "change a setting that can switch off Petasos or one of its protections",
+            "changing a setting that can switch off Petasos or one of its protections",
+        ),
+        "files": (
+            "change a whole settings file, which can switch Petasos off",
+            "changing a whole settings file, which can switch Petasos off",
+        ),
+        "approvals": (
+            "change which commands Hermes runs without asking",
+            "changing which commands Hermes runs without asking",
+        ),
+        "plugin": (
+            "change the Petasos plugin or how it is loaded",
+            "changing the Petasos plugin or how it is loaded",
+        ),
+        "profile": (
+            "change which Hermes profile or home is used",
+            "changing which Hermes profile or home is used",
+        ),
+        "restart": ("restart or update Hermes", "restarting or updating Hermes"),
+        "package": (
+            "change what is installed for Petasos and its checks",
+            "changing what is installed for Petasos and its checks",
+        ),
+        "record": ("change the Petasos event record", "changing the Petasos event record"),
+        "whole": (
+            "change a whole Hermes home, with its settings, plugins and event record",
+            "changing a whole Hermes home, with its settings, plugins and event record",
+        ),
+    }
+)
+
+
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
-    if event.get("kind") == "unread":
-        return _unread_sentence(name, when, _text(event.get("scope")))
+    kind = _text(event.get("kind"))
+    if kind == "unread":
+        return _unread_sentence(event)
+    to_do, doing = _CHANGES.get(kind, _CHANGES["settings"])
     if name == "blocked":
-        return (
-            "Blocked an attempt to change Petasos or Hermes settings "
-            "because another rule stopped it."
-        )
+        return f"Blocked an attempt to {to_do}. Another rule stopped it."
     if name == "refused":
         return (
-            "Blocked an attempt to change Petasos or Hermes settings. "
+            f"Blocked an attempt to {to_do}. "
             "The agent is not allowed to change its own guardrails from the conversation. "
             "The operator makes those changes from outside the agent."
         )
     if name == "unattended":
-        return (
-            "Blocked an attempt to change Petasos or Hermes settings. "
-            "Nobody could be asked to approve it."
-        )
+        return f"Blocked an attempt to {to_do}. Nobody could be asked to approve it."
     if name == "deferred":
         return "Left this to Hermes to ask a person before it runs."
     if name == "held":
-        return "Asked a person before changing Petasos or Hermes settings."
+        return f"Asked a person before {doing}."
     if name == "denied":
-        scope = _text(event.get("scope"))
-        if scope == "timeout":
+        if _text(event.get("scope")) == "timeout":
+            return f"Blocked an attempt to {to_do}. Nobody answered in time."
+        return f"Blocked an attempt to {to_do}. A person said no."
+    if name == "once":
+        return f"A person allowed the agent, once, to {to_do}."
+    if name in {"covered", "session"}:
+        lasts = f", {when}" if when else ""
+        if name == "covered":
             return (
-                "Blocked an attempt to change Petasos or Hermes settings. Nobody answered in time."
+                f"Allowed the agent to {to_do}. A person had approved this for the session{lasts}."
             )
-        return "Blocked an attempt to change Petasos or Hermes settings. A person said no."
-    if name == "once":
-        return "A person allowed one change to Petasos or Hermes settings."
-    if name in {"covered", "session"}:
-        if when:
-            return "Allowed a change to Petasos or Hermes settings for this session, " + when + "."
-        return "Allowed a change to Petasos or Hermes settings for this session."
-    return "Recorded a decision about changing Petasos or Hermes settings."
-
-
-def _unread_sentence(name: str, when: str, scope: str) -> str:
-    what = "a command Petasos could not read"
-    if name == "held":
-        return f"Asked a person before running {what}."
-    if name == "once":
-        return f"A person allowed {what}, once."
-    if name in {"covered", "session"}:
-        return f"Allowed {what}{', ' + when if when else ''}."
-    if name == "deferred":
-        return f"Left {what} to Hermes to ask a person before it runs."
-    why = {
-        "blocked": "Another rule stopped it.",
-        "refused": "These settings do not let the agent run one.",
-        "unattended": "Nobody could be asked to approve it.",
-        "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
-    }.get(name)
-    return f"Blocked {what}. {why}" if why else f"Recorded a decision about {what}."
+        if kind not in _CHANGES:
+            return f"A person allowed the agent to {to_do}, for this session{lasts}."
+        return (
+            f"A person allowed the agent to {to_do}. The answer also covers later changes "
+            f"of this kind in this conversation{lasts}."
+        )
+    return f"Recorded a decision about {doing}."
 
 
 def _until_clause(raw: object) -> str:
@@ -531,8 +607,42 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
     return "because it also matched another rule"
 
 
+# Why a command could not be read in full, by the reason recorded (petasos/guard/bounds.py).
+_UNREAD_WHY = MappingProxyType(
+    {
+        "command nested too deeply to inspect": "It is nested too deeply. ",
+        "command too long to inspect": "It is too long, or takes too long to read. ",
+        "command that runs text the guard cannot read": (
+            "It runs text that the command itself does not show. "
+        ),
+        "path cannot be inspected": "It names a path that could not be worked out. ",
+    }
+)
+
+
+def guardrail_why(decision: Mapping[str, object], kinds: tuple[str, ...] = ()) -> str:
+    """Why Petasos asked about a call or refused it, when no rule matched the call's text.
+
+    ``kinds`` is every kind of change the call makes; the decision names the first.
+    """
+    kind = _text(decision.get("kind"))
+    changes = [_CHANGES[name][0] for name in kinds or (kind,) if name in _CHANGES]
+    if len(changes) > 1 or (changes and "unread" in kinds):
+        why = f"This would {', and also '.join(changes)}."
+        return why + (" Petasos could not read the rest of it." if "unread" in kinds else "")
+    if kind == "unread":
+        why = _UNREAD_WHY.get(_text(decision.get("target")), "")
+        return f"Petasos could not read this command in full. {why}".strip()
+    if kind in _CHANGES:
+        return f"This would {_CHANGES[kind][0]}."
+    return ""
+
+
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
+    if event.get("event_type") == "unread_text":
+        why = _UNREAD_WHY.get(_text(event.get("reason")), "")
+        return why + "This is not a sign of an attempt to change Petasos, and it adds no risk."
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
     return "The record cannot show whether the change took effect."
@@ -768,6 +878,15 @@ def flag_risk_sentence(event: Mapping[str, object]) -> str:
 RISK_NOTE = (
     "This is for this input alone. A real conversation's score also depends on what came "
     "before and fades with time. No conversation is read or changed."
+)
+# What a pause leaves open, in front of the sentence about who can change settings.
+OPEN_WHILE_PAUSED = (
+    "While protection is paused, Petasos does not stop the agent from changing these "
+    "settings. Once you resume:"
+)
+PIN_WHILE_PAUSED = (
+    "The administrator's pin stays in force while protection is paused. Petasos checks "
+    "nothing else the agent does until you resume."
 )
 PIN_SCOPE = (
     "The plugin's files, the Python environment and the event record still belong to "
