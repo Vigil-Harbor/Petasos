@@ -146,7 +146,7 @@ PromptGuard was not run.
 
 ## Where Petasos loses
 
-These are the losses on the recorded run. A hostile reader can rerun the same pins and should see the same counts. Quoted misses come from the development half only.
+These are the losses on the recorded run. Anyone can rerun the same pins and should see the same counts. Quoted misses come from the development half only.
 
 1. **Under Hermes, a chat message is not checked.** The plugin hooks are tool-call, tool-result, session and approval. A stranger who pastes an attack into chat is not protected by this plugin at message submission.
 
