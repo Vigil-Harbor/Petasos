@@ -28,6 +28,7 @@ from petasos.enforce.decisions import COMMAND_RULE_PREFIX, Approve, Block
 from petasos.enforce.sending import sending_tools
 from petasos.enforce.types import CommandJudge, HostInfo, Limits, ToolCall
 from petasos.guard.params import PARAM_SCAN_DIRECTION
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, rehearse
@@ -581,6 +582,12 @@ _TOO_LONG_TO_ASK = (
 )
 
 
+_ANOTHER_PLUGIN_FIRST = (
+    " If another plugin that checks tool calls loads before Petasos, the agent is refused "
+    "instead and told why."
+)
+
+
 _CANNOT_ASK = (
     " The page cannot ask Hermes what it does with a person in the conversation, which can be "
     "something else."
@@ -710,6 +717,10 @@ def _answer(
                 if len(command) <= _JUDGED_CHARS
                 else _TOO_LONG_TO_ASK
             )
+    if decision == "approve" and (
+        body["guardrail"] or any(f.rule_id == UPLOAD_RULE for f in seen.findings)
+    ):
+        body["outcome"]["sentence"] += _ANOTHER_PLUGIN_FIRST
     body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
     body["risk"] = _risk(config, seen.tracker, seen.timed_out)
     return body
