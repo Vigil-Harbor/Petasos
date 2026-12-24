@@ -64,7 +64,7 @@ _FIGURES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("approved", "Person said yes", ("approved",)),
     ("deferred", "Left for another check", ("deferred",)),
     ("answered", "Answered", ("answered",)),
-    ("unchecked", "Not checked", ("unchecked",)),
+    ("unchecked", "Not fully checked", ("unchecked",)),
     ("degraded", "Extra checks not ready", ("degraded",)),
     ("recorded", "Recorded", ("recorded",)),
 )

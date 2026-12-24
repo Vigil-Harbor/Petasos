@@ -405,6 +405,23 @@ def test_a_start_up_marker_does_not_claim_a_check_ran(kind: str) -> None:
     assert "extra checks" in said
 
 
+@pytest.mark.parametrize("kind", ["init_failed", "cold_start_degraded"])
+@pytest.mark.parametrize("tool", ["browser_click", "write_file", ""])
+def test_a_start_up_marker_does_not_claim_the_call_ran(kind: str, tool: str) -> None:
+    """The marker comes before the decision, and the same call can then be blocked."""
+    assert describe_event({"event_type": kind, "tool": tool}).startswith("The agent tried to ")
+
+
+@pytest.mark.parametrize("kind", ["passed_unchecked", "ingest_unscanned"])
+def test_an_incomplete_check_is_not_called_no_check(kind: str) -> None:
+    """The basic checks can have finished when a slower one did not."""
+    event = {"event_type": kind, "tool": "read_file"}
+    assert outcome(event)["label"] == "Not fully checked"
+    assert "Could not fully check" in describe_event(event)
+    assert "without a check" not in kind_label(kind)
+    assert "unmarked" not in describe_event(event)
+
+
 def test_a_deferred_command_says_hermes_will_ask(tmp_path: Path) -> None:
     """Standing aside is its own outcome, and a delete rule does not call it a block."""
     live = tmp_path / "petasos-enforcement.jsonl"
