@@ -7,7 +7,8 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+import re
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -25,6 +26,7 @@ from petasos.normalize import canonicalize_tool_name
 if TYPE_CHECKING:
     import logging
 
+    from petasos.config.sections.tools import EgressConfig
     from petasos.guard.guard import GuardResult
     from petasos.scanners.model_check import ModelFault
 
@@ -32,6 +34,42 @@ COMMAND_RULE_PREFIX = "petasos.syntactic.command."
 CHECKER_COMMAND_RULES = frozenset(
     COMMAND_RULE_PREFIX + slug for slug in ("pipe-to-shell", "decode-exec", "fetch-exec")
 )
+# The first of these words in a tool's name says whether the tool sends.
+_SENDING_WORDS = frozenset(
+    [
+        "send",
+        "post",
+        "publish",
+        "upload",
+        "share",
+        "mail",
+        "message",
+        "reply",
+        "webhook",
+        "notify",
+        "invite",
+        "comment",
+        "push",
+    ]
+)
+_OTHER_WORDS = frozenset(
+    [
+        "get",
+        "read",
+        "list",
+        "search",
+        "fetch",
+        "find",
+        "delete",
+        "remove",
+        "like",
+        "unlike",
+        "sign",
+        "verify",
+        "organize",
+    ]
+)
+_WORD_BREAK = re.compile(r"[^a-z0-9]+")
 RESULT_SCAN_ERROR_REASON = "result scan unavailable"
 
 _Emit = Callable[..., object]
@@ -128,7 +166,50 @@ def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
     return not canon or canon not in non_ingesting
 
 
-def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
+def canonical_names(values: Iterable[str]) -> frozenset[str]:
+    """The canonical form of each tool name, without the empty ones."""
+    return frozenset(canon for canon in map(canonicalize_tool_name, values) if canon)
+
+
+def _named_as_sender(canon: str) -> bool:
+    """True when a sending word comes before any reading or removing word."""
+    for word in _WORD_BREAK.split(canon):
+        if word in _OTHER_WORDS:
+            return False
+        if word in _SENDING_WORDS:
+            return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class SendingTools:
+    """The tools the outgoing rule covers, asked by canonical name.
+
+    ``names`` are exact. With ``by_name``, a tool whose name says that it sends
+    is covered as well.
+    """
+
+    names: frozenset[str]
+    by_name: bool = False
+
+    def __contains__(self, canon: object) -> bool:
+        return canon in self.names or (
+            self.by_name and isinstance(canon, str) and _named_as_sender(canon)
+        )
+
+
+def sending_tools(egress: EgressConfig, host_names: Iterable[str] = ()) -> SendingTools:
+    """The sending tools under these settings, with those the host names.
+
+    An empty list turns the outgoing rule off, so nothing is recognised then.
+    """
+    names = canonical_names(egress.sink_tools)
+    if not names or not egress.recognise_tools:
+        return SendingTools(names)
+    return SendingTools(names | canonical_names(host_names), by_name=True)
+
+
+def is_egress_sink(tool_name: str, sinks: Container[str]) -> bool:
     """True when the canonical tool name is a member of ``sinks``."""
     return canonicalize_tool_name(tool_name) in sinks
 

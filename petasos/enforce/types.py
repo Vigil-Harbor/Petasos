@@ -193,6 +193,8 @@ class HostInfo:
     ``protected_paths`` is the set of filesystem paths the agent must not
     modify. ``retry_command`` takes a scanner id and returns the command that
     repairs that scanner's model; the default is the library's.
+    ``sending_tools`` names the host's own tools that send to a person or
+    another agent. They join the operator's list while tools are recognised.
     """
 
     host_id: str = "petasos"
@@ -211,6 +213,7 @@ class HostInfo:
     protected_paths: Callable[[], frozenset[str]] = _no_paths
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
+    sending_tools: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

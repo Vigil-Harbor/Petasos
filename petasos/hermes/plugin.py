@@ -439,6 +439,22 @@ def command_checker() -> str | None:
         return None
 
 
+# Hermes's own tools that reach a person or another agent. The terminal, browser
+# and web tools are left to the guard and Hermes's approvals.
+SENDING_TOOLS = frozenset(
+    {
+        "a2a_call",
+        "a2a_orchestrate",
+        "cronjob_manage",
+        "discord",
+        "discord_admin",
+        "kanban_comment",
+        "message_agent",
+        "react_to_message",
+    }
+)
+
+
 def host_info() -> HostInfo:
     """What this Hermes process can answer. Callables are read on each decision.
 
@@ -463,6 +479,7 @@ def host_info() -> HostInfo:
         protected_paths=protected_paths,
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
+        sending_tools=SENDING_TOOLS,
     )
 
 

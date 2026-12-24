@@ -27,10 +27,12 @@ from petasos.enforce.decisions import (
     Approve,
     Block,
     blocks,
+    canonical_names,
     dangerous_tool_decision,
     guard_denial,
     is_dangerous,
     is_egress_sink,
+    sending_tools,
     worst,
 )
 from petasos.enforce.messages import format_content_block, format_result_notice
@@ -38,7 +40,7 @@ from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for
 from petasos.hermes.host import GUARDIAN_NAME, approval_grant, command_judge
-from petasos.hermes.plugin import command_checker
+from petasos.hermes.plugin import SENDING_TOOLS, command_checker
 from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
 from petasos.model import (
     _TIMEOUT_ERROR_PREFIX,
@@ -655,8 +657,8 @@ async def _tool(
         elif not is_dangerous(tool, read_only):
             decision = "allow"
         else:
-            sinks = _names(config.egress.sink_tools)
-            namespaces = _names(config.egress.taint_namespaces)
+            sinks = sending_tools(config.egress, SENDING_TOOLS)
+            namespaces = canonical_names(config.egress.taint_namespaces)
             events: list[dict[str, object]] = []
             state = tracker.get_state(_SESSION)
             score = round(state.last_score, 1) if state is not None else 0.0
@@ -1004,10 +1006,6 @@ def _link(state: str, scanner_id: str) -> dict[str, str] | None:
     if state == "off" and scanner_id and scanner_id != "syntactic":
         return {"href": f"#settings?path=scanners.{scanner_id}.enabled"}
     return None
-
-
-def _names(values: Iterable[str]) -> frozenset[str]:
-    return frozenset(canon for canon in (canonicalize_tool_name(name) for name in values) if canon)
 
 
 def _argument_text(arguments: Mapping[str, Any]) -> str:

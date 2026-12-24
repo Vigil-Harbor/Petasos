@@ -320,6 +320,18 @@ def test_a_trial_never_uses_a_live_tracker_or_leaves_state_on_disk(
     assert state is not None and state.last_score == before.current_score
 
 
+@pytest.mark.parametrize("tool", ["mcp__slack__slack_post_message", "message_agent", "write_file"])
+@pytest.mark.parametrize("recognise", [True, False])
+def test_a_recognised_sending_tool_stops_personal_information(tool: str, recognise: bool) -> None:
+    body = _run(
+        tool=tool,
+        arguments={"content": "someone@example.org"},
+        candidate={"overrides": {"egress": {"recognise_tools": recognise}}},
+    )
+    stopped = recognise and tool != "write_file"
+    assert (body["decision"] == "block") is stopped
+
+
 def test_a_disabled_personal_information_check_is_named() -> None:
     body = _run(
         candidate={

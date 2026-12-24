@@ -561,11 +561,19 @@ Section. Audience: advanced. Restart: No.
 
 ### `egress.sink_tools` — Tools that send data out
 
-Tools that send content off the machine, such as email or a web request. One per line.
+Tools that send content off the machine, such as email or a web request. One per line. An empty list turns this protection off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
 | `tuple[str, ...]` | `["send_email", "send_message", "post_social", "http_request", "send_webhook", "clipboard_write"]` | No | No | advanced | — |
+
+### `egress.recognise_tools` — Recognise sending tools by name
+
+Also cover a tool whose name says that it sends, such as slack_post_message, and the agent's own messaging tools. Turn it off to cover only the tools in the list. Terminal, browser and web tools are not recognised. Neither is a sending tool whose name does not say so.
+
+| Type | Default | Nullable | Restart | Audience | Bounds |
+|---|---|---|---|---|---|
+| `bool` | `true` | No | No | advanced | — |
 
 ### `egress.taint_namespaces` — Tools whose results must not leave
 

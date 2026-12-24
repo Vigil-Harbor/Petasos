@@ -203,7 +203,17 @@ class EgressConfig:
         label="Tools that send data out",
         help=(
             "Tools that send content off the machine, such as email or a web request. One per "
-            "line."
+            "line. An empty list turns this protection off."
+        ),
+    )
+    recognise_tools: bool = setting(
+        default=True,
+        label="Recognise sending tools by name",
+        help=(
+            "Also cover a tool whose name says that it sends, such as "
+            "slack_post_message, and the agent's own messaging tools. Turn it off to "
+            "cover only the tools in the list. Terminal, browser and web tools are not "
+            "recognised. Neither is a sending tool whose name does not say so."
         ),
     )
     taint_namespaces: tuple[str, ...] = setting(
