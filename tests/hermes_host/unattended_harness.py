@@ -34,10 +34,12 @@ _TURNS = {
     "graph": ("unattended_mode", "approve", {"HERMES_SESSION_PLATFORM": "msgraph_webhook"}),
     "own_turn": ("unattended_mode", "approve", {}),
     "chat_again": ("unattended_mode", "approve", {}),
-    # A person answers for the session. Two turns with nobody there follow in that chat.
+    # A person answers for the session. Turns with nobody there follow in that chat. There
+    # are two chats, because the risk of enough refused calls in one blocks by itself.
     "chat_yes": ("unattended_mode", "deny", {}),
     "yes_cron": ("cron_mode", "deny", {"HERMES_CRON_SESSION": "1"}),
     "yes_own_turn": ("unattended_mode", "deny", {}),
+    "chat_yes_too": ("unattended_mode", "deny", {}),
     "yes_loop": ("unattended_mode", "deny", {}),
     "yes_slash_loop": ("unattended_mode", "deny", {}),
 }
@@ -75,7 +77,9 @@ def _turn(name: str, marks: dict[str, str]) -> dict[str, Any]:
     if name.endswith("loop"):
         session._SESSION_TURN_EVENT.set(_loop_event(name))
     seen = {}
-    talk = "chat_yes" if name.startswith("yes") else name
+    talk = name
+    if name.startswith("yes"):
+        talk = "chat_yes_too" if name.endswith("loop") else "chat_yes"
     for label, command in _CALLS.items():
         order_harness.EXECUTED.clear()
         order_harness.PROMPTS.clear()
@@ -99,7 +103,7 @@ def _turn(name: str, marks: dict[str, str]) -> dict[str, Any]:
 
 def _person(command: str, description: str, **_kwargs: Any) -> str:
     order_harness.PROMPTS.append({"command": command, "description": description})
-    yes = _NOW == ["chat_yes"] and "changing guardrails" in description
+    yes = _NOW[0].startswith("chat_yes") and "changing guardrails" in description
     return "session" if yes else "deny"
 
 

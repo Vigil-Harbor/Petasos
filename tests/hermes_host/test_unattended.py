@@ -22,7 +22,7 @@ def test_only_a_person_answers_petasos(installed: Sandbox) -> None:
         if name.startswith("chat"):
             assert [seen["questions"] for seen in turn.values()] == [1, 1], (name, turn)
             assert "held" in guardrail["recorded"], (name, turn)
-            assert guardrail["let_through"] is (name == "chat_yes"), (name, turn)
+            assert guardrail["let_through"] is name.startswith("chat_yes"), (name, turn)
             continue
         if name.endswith(tuple(report["unmarked"])):
             # Hermes says a person is there, so an earlier yes for the session still counts.
