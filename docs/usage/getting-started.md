@@ -42,7 +42,7 @@ This is for people working on Petasos itself. With the checkout installed in you
 
 Use `petasos hermes install --dry-run` to preview the development install. Add `--home /tmp/petasos-docs-home` when you want a throwaway target rather than the home Hermes selects. `--profile` selects a named profile under the target home; see the [command reference](../reference/commands.md).
 
-A profile you export does not carry the build with it. After importing it into another Hermes, run `petasos hermes install` for that profile there. Until then Petasos blocks its tool calls and prints that command.
+A profile you export does not carry the build with it. After importing it into another Hermes, run `petasos hermes install` for that profile there. Until you do, one of two things happens. If the Python that Hermes itself runs on already has a Petasos the plugin can use, the profile runs with that build, which may not be the one you exported. If not, Petasos blocks the profile's tool calls and prints that command.
 
 ## Make the two choices
 

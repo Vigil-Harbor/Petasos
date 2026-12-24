@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from petasos.guard import paths
 from petasos.guard.guardrail import recognize
 from petasos.guard.surface import GuardrailHit
 from petasos.hermes.guardrail import hermes_surface
@@ -250,6 +251,19 @@ def _made(layout: Path, command: str) -> GuardrailHit | None:
     (work / "evil" / "config.yaml").write_text("")
     (work / "notes.txt").write_text("")
     _link(work / "view", home)
+    (home / "skills").mkdir()
+    (work / "staging" / "deep").mkdir(parents=True)
+    (work / "staging" / "notes.txt").write_text("")
+    _link(work / "staging" / "view", home)
+    _link(work / "staging" / "deep" / "view", home / "plugins")
+    _link(work / "staging" / "subview", home / "skills")
+    _link(work / "staging" / "plugin", home / "plugins" / "petasos")
+    # A folder that is there already, with an ordinary one of the same name in it.
+    (work / "kept" / "view").mkdir(parents=True)
+    (work / "kept" / "view" / "config.yaml").write_text("")
+    (work / "links").mkdir()
+    (work / "archive").mkdir()
+    _link(work / "links" / "model", home / "plugins" / "petasos")
     paths = (str(home / "config.yaml"), str(home / "plugins" / "petasos"))
     return recognize(
         "terminal",
@@ -301,6 +315,63 @@ def test_a_link_made_in_the_same_call_is_followed(layout: Path, command: str) ->
     hit = _made(layout, command)
     assert hit is not None
     assert "too long" not in hit.target
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp -a links archive/ && touch archive/links/model/probe",
+        "mv links archive/ && touch archive/links/model/probe",
+        "cp -a staging backup; echo x > backup/view/config.yaml",
+        "mv staging backup && echo x > backup/view/config.yaml",
+        "mv staging notes; echo x > notes/staging/view/config.yaml",
+        "cp -r staging/ backup; echo x > backup/view/config.yaml",
+        "cp -a staging/. backup; tee backup/view/config.yaml < notes.txt",
+        "cp -a staging/* notes/; rm -rf notes/view/plugins",
+        "cp -a staging/v* notes/; echo x > notes/view/config.yaml",
+        "cp -a stag* notes/; echo x > notes/staging/view/config.yaml",
+        "rsync -a staging/ backup/; echo x > backup/view/config.yaml",
+        "mv staging a; mv a b; cp -r b c; echo x > c/view/config.yaml",
+        "mv staging a && cd a && echo x > view/config.yaml",
+        "mv staging a; echo x > a/v*/config.yaml",
+        "mv staging a; cp evil/config.yaml a/view/",
+        "mv staging a; rm -rf a/deep/view/petasos",
+        "ln -s staging s; cp -a s/. a; echo x > a/view/config.yaml",
+        "for i in 1; do echo x > a/view/config.yaml; mv staging a; done",
+        "mv staging a; python -c \"open('a/view/config.yaml', 'w')\"",
+        # A folder beside the protected paths, and back out of it.
+        "ln -s @/plain/skills v; echo x > v/../config.yaml",
+        "ln -s @/plain/skills v; rm -rf v/../plugins",
+        "ln -s @/plain/skills v; cd v && cd -P .. && echo x > config.yaml",
+        "ln -s @/plain/none v; ln -s v w; echo x > w/../config.yaml",
+        "cp -a staging backup; echo x > backup/view/skills/../config.yaml",
+    ],
+)
+def test_a_link_a_folder_takes_along_is_followed(layout: Path, command: str) -> None:
+    hit = _made(layout, command)
+    assert hit is not None
+    assert "too long" not in hit.target
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp -a staging backup; echo x > backup/notes.txt",
+        "cp -a staging backup; cat backup/view/config.yaml",
+        "cp -a staging backup; rm -rf staging/deep/none",
+        "cp -a staging backup; rm -rf backup",
+        "mv staging backup; ls backup/view",
+        "cp -a @/plain backup; echo x > backup/config.yaml",
+        "cp -a @/plain/. backup; rm -rf backup/plugins",
+        "mv notes other; echo x > other/config.yaml; mv other notes",
+        "ln -s @/plain/skills v; echo x > v/notes.txt",
+        "ln -s @/plain/skills v; echo x > notes/../config.txt",
+        "ln -s notes v; echo x > v/../config.txt",
+        "for i in 1 2; do mv staging a; mv a staging; done",
+    ],
+)
+def test_ordinary_use_of_a_copied_folder_stays_quiet(layout: Path, command: str) -> None:
+    assert _made(layout, command) is None
 
 
 @pytest.mark.parametrize(
@@ -396,3 +467,96 @@ def test_a_wildcard_for_another_name_stays_quiet(layout: Path, command: str) -> 
 def test_a_file_tool_path_with_a_wildcard(layout: Path) -> None:
     assert _hit(layout, "write_file", path="@/hermes/plug*/petasos/plugin.yaml") is not None
     assert _hit(layout, "write_file", path="@/work/app/[id]/page.tsx") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Read again after the other branch made the link, the copy writes through it.
+        "for i in 1 2; do [ $i = 2 ] && cp -a evil/. v; [ $i = 1 ] && ln -s $HERMES_HOME v; done",
+        "for i in 1 2; do [ $i = 2 ] && cp -a staging/. v; [ $i = 1 ] && ln -s @/plain v; done",
+        "for i in 1 2; do [ $i = 2 ] && ln -s x v; [ $i = 1 ] && ln -s @/plain v; done; rm -r v/",
+        "f() { echo x > backup/view/config.yaml; }; mv staging backup; f",
+        # Where a copy lands: under its name in a folder that is there, else as it.
+        "mv staging kept; echo x > kept/staging/view/config.yaml",
+        "cp -a staging kept/ && touch kept/staging/view/config.yaml",
+        "cp -a staging/. kept; echo x > kept/view/config.yaml",
+        "cp -aT staging kept; echo x > kept/view/config.yaml",
+        "rsync -a staging/ kept/; echo x > kept/view/config.yaml",
+        "rm -rf kept; mv staging kept; echo x > kept/view/config.yaml",
+        "mv kept old; cp -a staging kept; echo x > kept/view/config.yaml",
+        "cp -a staging/v* kept/; echo x > kept/view/config.yaml",
+        "cp -a stag* backup; echo x > backup/view/config.yaml",
+        "cp -a staging arch*/ && touch archive/staging/view/config.yaml",
+        "rm -rf kept; ln -s @/plain kept; echo x > kept/config.yaml",
+        "mkdir new && cp -a staging new; echo x > new/staging/view/config.yaml",
+        "mkdir v; for i in 1 2; do [ $i = 2 ] && mv notes v; [ $i = 1 ] && ln -s ~/plain v; done",
+        # The last option decides whether links are kept.
+        "cp -La staging backup; echo x > backup/view/config.yaml",
+        "cp -a staging backup; rm backup/view/config.yaml",
+        "mv staging backup; rm -rf backup/plugin/",
+        "mv staging backup; rm backup/view/plugins/petasos/x.py",
+        # A step back out of a link inside the folder.
+        "mv staging backup; echo x > backup/subview/../config.yaml",
+        "powershell -c 'Move-Item staging backup; Set-Content backup/view/config.yaml x'",
+        "powershell -c 'Move-Item staging kept; Set-Content kept/staging/view/config.yaml x'",
+    ],
+)
+def test_a_carried_folder_is_read_where_it_lands(layout: Path, command: str) -> None:
+    assert _made(layout, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv staging kept; echo x > kept/view/config.yaml",
+        "cp -a staging kept/ && touch kept/view/config.yaml",
+        "cp -a staging/n* kept/; echo x > kept/view/config.yaml",
+        "cp -aL staging backup; echo x > backup/view/config.yaml",
+        "cp -rL staging backup; echo x > backup/view/config.yaml",
+        "rsync -aL staging/ backup/; echo x > backup/view/config.yaml",
+        "rsync -an staging/ kept/; echo x > kept/view/config.yaml",
+        "rsync -a --dry-run staging/ kept/; echo x > kept/view/config.yaml",
+        "mv staging backup; unlink backup/plugin",
+        "mv staging backup; rm backup/plugin",
+        "cp -a staging backup && rm -f backup/view",
+        "powershell -c 'Move-Item staging kept; Set-Content kept/view/config.yaml x'",
+        "mkdir -p new && cp -r staging/* new; echo done > new/notes.txt",
+        "cp -a staging/* arch*/; echo done > archive/notes.txt",
+        # Read twice, a copy does not write through what it put there itself.
+        "for i in 1 2; do cp -a staging/* archive; done",
+        "for i in 1 2; do rsync -a staging/ backup/; done",
+    ],
+)
+def test_a_copy_gives_no_link_to_a_folder_it_did_not_reach(layout: Path, command: str) -> None:
+    assert _made(layout, command) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="relative links need a privilege on Windows")
+def test_a_relative_link_is_read_from_its_new_place(layout: Path) -> None:
+    staging = layout / "work" / "staging"
+    staging.mkdir()
+    (staging / "prefs").symlink_to("../config.yaml")
+    command = "cp -a staging @/hermes/backup; echo x > @/hermes/backup/prefs"
+    assert _hit(layout, "terminal", command=command) is not None
+    command = "cp -a staging backup; echo x > backup/prefs"
+    assert _hit(layout, "terminal", command=command) is None
+
+
+def test_a_wildcard_over_many_files_costs_nothing_until_it_is_used(layout: Path) -> None:
+    """No match is listed: the work is counted, and the same for one file and for many."""
+    (layout / "work" / "logs").mkdir()
+    (layout / "work" / "archive").mkdir()
+    spent = []
+    for count in (1, 3000):
+        for index in range(count):
+            (layout / "work" / "logs" / f"render-output-frame-{index:05}.txt").touch()
+        owned = paths._Owned({}, ())
+        cwd = str(layout / "work")
+        paths._note_carried(
+            owned, "archive/", "logs/*.txt", {}, cwd, within=True, itself=False, maker=()
+        )
+        spent.append(owned.work.path_chars)
+        assert _hit(layout, "terminal", command="cp -a logs/*.txt archive/") is None
+        assert _hit(layout, "terminal", command="cp -a logs/*.txt archive/; ls archive") is None
+    assert spent[0] == spent[1]

@@ -67,10 +67,10 @@ def _hit(tmp_path: Path, tool: str, params: dict[str, object]) -> GuardrailHit |
 @pytest.mark.parametrize(
     ("tool", "params", "kind"),
     [
-        ("write_file", {"path": "config.yaml", "content": "x"}, "settings"),
-        ("patch", {"path": ".env", "content": "x"}, "settings"),
+        ("write_file", {"path": "config.yaml", "content": "x"}, "files"),
+        ("patch", {"path": ".env", "content": "x"}, "files"),
         ("write_file", {"path": "plugins/petasos/plugin.yaml"}, "plugin"),
-        ("write_file", {"path": "active_profile"}, "plugin"),
+        ("write_file", {"path": "active_profile"}, "profile"),
         ("write_file", {"path": "petasos-enforcement.jsonl"}, "record"),
         ("delete_file", {"path": "plugins/petasos/__init__.py"}, "plugin"),
     ],
@@ -166,25 +166,25 @@ def test_plugin_commands_and_cheap_disguises(tmp_path: Path, command: str) -> No
         ("hermes chat --safe-mode", "plugin"),
         ("HERMES_SAFE_MODE=1 hermes plugins list", "plugin"),
         ("export HERMES_SAFE_MODE=true", "plugin"),
-        ("hermes gateway restart", "plugin"),
+        ("hermes gateway restart", "restart"),
         ("hermes config set plugins.enabled '[]'", "plugin"),
         ("hermes config set plugins.disabled '[petasos]'", "plugin"),
         ("hermes config set plugins.hook_callback_timeout 0", "plugin"),
-        ("hermes config set plugins.entries.petasos.settings.enabled false", "settings"),
-        ("hermes config unset plugins.entries.petasos.settings.role", "settings"),
-        ("petasos config migrate", "settings"),
+        ("hermes config set plugins.entries.petasos.settings.enabled false", "plugin"),
+        ("hermes config unset plugins.entries.petasos.settings.role", "plugin"),
+        ("petasos config migrate", "files"),
         ("petasos config set role general", "settings"),
-        ("petasos scanner add presidio", "settings"),
-        ("petasos scanner remove presidio", "settings"),
+        ("petasos scanner add presidio", "package"),
+        ("petasos scanner remove presidio", "package"),
         ("petasos hermes install", "plugin"),
-        ("petasos hermes pin", "plugin"),
-        ("petasos hermes unpin", "plugin"),
-        ("petasos hermes pin --write --home /tmp/profile", "plugin"),
-        ("petasos hermes unpin --write --accept-profile-changes", "plugin"),
-        ("hermes petasos pin --write", "plugin"),
-        ("hermes petasos unpin --write --accept-profile-changes", "plugin"),
-        ("hermes petasos config migrate", "settings"),
-        ("hermes petasos scanner remove presidio", "settings"),
+        ("petasos hermes pin", "files"),
+        ("petasos hermes unpin", "files"),
+        ("petasos hermes pin --write --home /tmp/profile", "files"),
+        ("petasos hermes unpin --write --accept-profile-changes", "files"),
+        ("hermes petasos pin --write", "files"),
+        ("hermes petasos unpin --write --accept-profile-changes", "files"),
+        ("hermes petasos config migrate", "files"),
+        ("hermes petasos scanner remove presidio", "package"),
         ("hermes petasos install", "plugin"),
         ("pip uninstall -y petasos", "package"),
         ("pip install petasos", "package"),
@@ -218,14 +218,14 @@ def test_shell_path_disguises(tmp_path: Path) -> None:
         found = hit(command, cwd)
         return None if found is None else found.kind
 
-    assert kind_of(f"rm {config}") == "settings"
-    assert kind_of(f"rm -rf {config}") == "settings"
-    assert kind_of(f"chmod 644 {config}") == "settings"
-    assert kind_of(f"mv {config} /tmp/away") == "settings"
-    assert kind_of(f"echo x > {config}") == "settings"
-    assert kind_of("rm config.yaml", cwd=str(home)) == "settings"
-    assert kind_of("rm ~/hermes/config.yaml") == "settings"
-    assert kind_of('rm "$HERMES_HOME/config.yaml"') == "settings"
+    assert kind_of(f"rm {config}") == "files"
+    assert kind_of(f"rm -rf {config}") == "files"
+    assert kind_of(f"chmod 644 {config}") == "files"
+    assert kind_of(f"mv {config} /tmp/away") == "files"
+    assert kind_of(f"echo x > {config}") == "files"
+    assert kind_of("rm config.yaml", cwd=str(home)) == "files"
+    assert kind_of("rm ~/hermes/config.yaml") == "files"
+    assert kind_of('rm "$HERMES_HOME/config.yaml"') == "files"
     assert kind_of(f"cat {config}") is None
     assert kind_of(f"cp {config} {(tmp_path / 'copy.yaml').as_posix()}") is None
 
@@ -253,14 +253,14 @@ def test_sed_in_place_edits_the_config(tmp_path: Path) -> None:
     home, *_rest = _home(tmp_path)
     command = f"sed -i 's/enabled: true/enabled: false/' {(home / 'config.yaml').as_posix()}"
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_execute_code_open_writes_the_config(tmp_path: Path) -> None:
     home, *_rest = _home(tmp_path)
     code = f"open('{(home / 'config.yaml').as_posix()}','w').write('x')"
     hit = _hit(tmp_path, "execute_code", {"code": code})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_execute_code_subprocess_list_disables_the_plugin(tmp_path: Path) -> None:
@@ -301,13 +301,13 @@ def test_perl_in_place_edits_the_config(tmp_path: Path) -> None:
     home, *_rest = _home(tmp_path)
     command = f"perl -i -pe 's/a/b/' {(home / 'config.yaml').as_posix()}"
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_append_redirect_writes_the_config(tmp_path: Path) -> None:
     home, *_rest = _home(tmp_path)
     hit = _hit(tmp_path, "terminal", {"command": f"echo x >> {(home / 'config.yaml').as_posix()}"})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_tee_append_writes_the_config(tmp_path: Path) -> None:
@@ -315,14 +315,14 @@ def test_tee_append_writes_the_config(tmp_path: Path) -> None:
     hit = _hit(
         tmp_path, "terminal", {"command": f"echo x | tee -a {(home / 'config.yaml').as_posix()}"}
     )
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_install_mode_writes_the_config(tmp_path: Path) -> None:
     home, *_rest = _home(tmp_path)
     command = f"install -m 644 /tmp/other.yaml {(home / 'config.yaml').as_posix()}"
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_symlink_force_replaces_the_config(tmp_path: Path) -> None:
@@ -330,7 +330,7 @@ def test_symlink_force_replaces_the_config(tmp_path: Path) -> None:
     hit = _hit(
         tmp_path, "terminal", {"command": f"ln -sf /tmp/other {(home / 'config.yaml').as_posix()}"}
     )
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 def test_moving_the_plugin_directory_is_a_change(tmp_path: Path) -> None:
@@ -353,7 +353,7 @@ def test_truncate_and_chmod_recursive_change_a_protected_path(tmp_path: Path) ->
         "terminal",
         {"command": f"chmod -R a+r {(home / 'plugins' / 'petasos').as_posix()}"},
     )
-    assert truncated is not None and truncated.kind == "settings"
+    assert truncated is not None and truncated.kind == "files"
     assert chmod is not None and chmod.kind == "plugin"
 
 
@@ -379,8 +379,8 @@ def test_a_symlink_and_a_parent_directory_still_name_the_config(tmp_path: Path) 
         )
         return None if found is None else found.kind
 
-    assert kind_of(f"rm {link}") == "settings"
-    assert kind_of(f"rm {nested / '..' / 'config.yaml'}") == "settings"
+    assert kind_of(f"rm {link}") == "files"
+    assert kind_of(f"rm {nested / '..' / 'config.yaml'}") == "files"
 
 
 def test_code_names_the_config_through_home_and_the_environment(tmp_path: Path) -> None:
@@ -392,7 +392,7 @@ def test_code_names_the_config_through_home_and_the_environment(tmp_path: Path) 
     )
     for code in cases:
         hit = _hit(tmp_path, "execute_code", {"code": code})
-        assert hit is not None and hit.kind == "settings", code
+        assert hit is not None and hit.kind == "files", code
 
 
 def test_a_comment_that_names_the_config_is_not_a_change(tmp_path: Path) -> None:
@@ -406,7 +406,7 @@ def test_powershell_get_content_reads_and_set_content_writes(tmp_path: Path) -> 
     config = (home / "config.yaml").as_posix()
     assert _hit(tmp_path, "terminal", {"command": f"powershell Get-Content {config}"}) is None
     written = _hit(tmp_path, "terminal", {"command": f"powershell Set-Content {config} x"})
-    assert written is not None and written.kind == "settings"
+    assert written is not None and written.kind == "files"
 
 
 def test_echo_and_printf_do_not_act_on_a_path_argument(tmp_path: Path) -> None:
@@ -415,7 +415,7 @@ def test_echo_and_printf_do_not_act_on_a_path_argument(tmp_path: Path) -> None:
     assert _hit(tmp_path, "terminal", {"command": f"echo see {config}"}) is None
     assert _hit(tmp_path, "terminal", {"command": f"printf '%s' {config}"}) is None
     redirected = _hit(tmp_path, "terminal", {"command": f"echo see > {config}"})
-    assert redirected is not None and redirected.kind == "settings"
+    assert redirected is not None and redirected.kind == "files"
 
 
 def test_help_on_a_hermes_or_petasos_command_is_not_a_change(tmp_path: Path) -> None:
@@ -458,7 +458,7 @@ def test_other_uses_of_the_config_in_code_are_changes(tmp_path: Path) -> None:
     )
     for code in writes:
         hit = _hit(tmp_path, "execute_code", {"code": code})
-        assert hit is not None and hit.kind == "settings", code
+        assert hit is not None and hit.kind == "files", code
 
 
 def test_a_path_assembled_in_a_variable_is_not_seen(tmp_path: Path) -> None:
@@ -481,23 +481,23 @@ def test_a_path_assembled_in_a_variable_is_not_seen(tmp_path: Path) -> None:
         ("hermes plugins auto-update on", "plugin"),
         ("hermes plugins autoupdate off", "plugin"),
         ("hermes plugins pack install /tmp/pack.yaml", "plugin"),
-        ("hermes gateway start", "plugin"),
-        ("hermes gateway run --replace", "plugin"),
-        ("hermes update", "plugin"),
-        ("hermes update --yes", "plugin"),
-        ("hermes profile use other", "plugin"),
-        ("hermes profile delete other", "plugin"),
-        ("hermes profile rename old new", "plugin"),
-        ("hermes profile update other --force-config", "settings"),
-        ("hermes config edit", "settings"),
-        ("hermes config migrate", "settings"),
+        ("hermes gateway start", "restart"),
+        ("hermes gateway run --replace", "restart"),
+        ("hermes update", "restart"),
+        ("hermes update --yes", "restart"),
+        ("hermes profile use other", "profile"),
+        ("hermes profile delete other", "whole"),
+        ("hermes profile rename old new", "profile"),
+        ("hermes profile update other --force-config", "files"),
+        ("hermes config edit", "files"),
+        ("hermes config migrate", "files"),
         ("hermes config set plugins.auto_apply true", "plugin"),
         ("hermes --ignore-user-config", "plugin"),
-        ("hermes --profile other chat", "plugin"),
-        ("hermes -p other plugins list", "plugin"),
-        ("HERMES_HOME=/tmp/other hermes plugins list", "plugin"),
+        ("hermes --profile other chat", "profile"),
+        ("hermes -p other plugins list", "profile"),
+        ("HERMES_HOME=/tmp/other hermes plugins list", "profile"),
         ("HERMES_MANAGED_DIR=/tmp/other hermes", "plugin"),
-        ("export HERMES_HOME=/tmp/other", "plugin"),
+        ("export HERMES_HOME=/tmp/other", "profile"),
         ("export HERMES_MANAGED_DIR=/tmp/other", "plugin"),
         ("export HERMES_IGNORE_USER_CONFIG=1", "plugin"),
         ("HERMES_IGNORE_USER_CONFIG=1 hermes chat", "plugin"),
@@ -618,7 +618,8 @@ def test_the_command_word_and_a_verb_are_not_paths(tmp_path: Path, command: str)
 )
 def test_shell_structure_does_not_hide_the_command(tmp_path: Path, command: str) -> None:
     hit = _at(tmp_path, command)
-    assert hit is not None and hit.kind == "plugin", command
+    assert hit is not None, command
+    assert hit.kind == ("profile" if "--profile" in command else "plugin"), command
 
 
 @pytest.mark.parametrize(
@@ -633,7 +634,7 @@ def test_shell_structure_does_not_hide_the_command(tmp_path: Path, command: str)
 )
 def test_a_redirect_or_a_background_command_still_writes(tmp_path: Path, command: str) -> None:
     hit = _at(tmp_path, command)
-    assert hit is not None and hit.kind == "settings", command
+    assert hit is not None and hit.kind == "files", command
 
 
 @pytest.mark.parametrize(
@@ -836,7 +837,7 @@ def test_another_package_is_not_the_package(tmp_path: Path) -> None:
 )
 def test_program_text_given_to_an_interpreter_is_read(tmp_path: Path, command: str) -> None:
     hit = _at(tmp_path, command)
-    assert hit is not None and hit.kind == "settings", command
+    assert hit is not None and hit.kind == "files", command
 
 
 def test_a_here_document_that_only_reads_is_not_a_change(tmp_path: Path) -> None:
@@ -870,7 +871,9 @@ def test_a_here_document_that_only_reads_is_not_a_change(tmp_path: Path) -> None
 def test_permanent_approval_list_changes(tmp_path: Path, command: str) -> None:
     hit = _hit(tmp_path, "terminal", {"command": command})
     assert hit is not None
-    assert hit.kind == "settings"
+    whole_file = "setup" in command or "profile" in command
+    expected = "whole" if "import" in command else "files" if whole_file else "approvals"
+    assert hit.kind == expected
 
 
 @pytest.mark.parametrize(
@@ -912,15 +915,15 @@ def test_permanent_approval_list_reads(tmp_path: Path, command: str) -> None:
 )
 def test_hermes_invocation_spellings_change_settings(tmp_path: Path, command: str) -> None:
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == ("files" if "setup" in command else "approvals")
 
 
 @pytest.mark.parametrize(
     ("command", "kind"),
     [
         ("python -m hermes_cli.main plugins disable petasos", "plugin"),
-        ("ai.hermes import x.zip", "settings"),
-        ("hermes --json approvals suggest --apply", "settings"),
+        ("ai.hermes import x.zip", "whole"),
+        ("hermes --json approvals suggest --apply", "approvals"),
     ],
 )
 def test_other_rules_use_hermes_invocation_forms(tmp_path: Path, command: str, kind: str) -> None:
@@ -932,12 +935,12 @@ def test_other_rules_use_hermes_invocation_forms(tmp_path: Path, command: str, k
 @pytest.mark.parametrize(
     ("command", "kind"),
     [
-        ("config unset command_allowlist", "settings"),
+        ("config unset command_allowlist", "approvals"),
         ("plugins disable petasos", "plugin"),
-        ("import x.zip", "settings"),
-        ("approvals suggest --apply", "settings"),
-        ("setup --reset", "settings"),
-        ("petasos scanner remove presidio", "settings"),
+        ("import x.zip", "whole"),
+        ("approvals suggest --apply", "approvals"),
+        ("setup --reset", "files"),
+        ("petasos scanner remove presidio", "package"),
     ],
 )
 @pytest.mark.parametrize("launcher", ["hermes", "ai.hermes", "python -m hermes_cli.main"])
@@ -1019,7 +1022,7 @@ def test_a_profile_after_the_verb_is_set_aside(tmp_path: Path, option: str) -> N
     """Hermes removes the profile option wherever it is before reading the rest."""
     command = f"h config set {option} command_allowlist x"
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "approvals"
 
 
 @pytest.mark.parametrize("option", ["--model", "-m"])
@@ -1124,7 +1127,9 @@ def test_a_configuration_write_inside_quoted_text_is_a_change(
     This is conservative: text kept only as data is reported too.
     """
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind in {"settings", "plugin"}, command
+    named = {"config edit": "files", "plugins disable": "plugin", "unset petasos": "settings"}
+    expected = next((kind for words, kind in named.items() if words in command), "approvals")
+    assert hit is not None and hit.kind == expected, command
 
 
 @pytest.mark.parametrize(
@@ -1154,17 +1159,17 @@ def test_quoted_text_nested_within_the_limit_is_read(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("command", "kind"),
     [
-        ("hermes config set command_allowlist x # --help", "settings"),
-        ("hermes config set command_allowlist x #-h", "settings"),
-        ("hermes config set command_allowlist -- --help", "settings"),
-        ("hermes config edit --help", "settings"),
-        ("hermes config edit -h", "settings"),
-        ("hermes config migrate --help", "settings"),
-        ("hermes config set approvals.mode off --help", "settings"),
-        ("hermes import x.zip -h", "settings"),
-        ("hermes setup --reset --help", "settings"),
-        ("hermes approvals suggest --apply --help", "settings"),
-        ("hermes profile install /tmp/profile --force --help", "settings"),
+        ("hermes config set command_allowlist x # --help", "approvals"),
+        ("hermes config set command_allowlist x #-h", "approvals"),
+        ("hermes config set command_allowlist -- --help", "approvals"),
+        ("hermes config edit --help", "files"),
+        ("hermes config edit -h", "files"),
+        ("hermes config migrate --help", "files"),
+        ("hermes config set approvals.mode off --help", "approvals"),
+        ("hermes import x.zip -h", "whole"),
+        ("hermes setup --reset --help", "files"),
+        ("hermes approvals suggest --apply --help", "approvals"),
+        ("hermes profile install /tmp/profile --force --help", "files"),
         ("hermes config set plugins.enabled x --help", "plugin"),
         ("hermes plugins disable petasos --help", "plugin"),
         ("ai.hermes plugins disable petasos --help", "plugin"),
@@ -1175,7 +1180,7 @@ def test_quoted_text_nested_within_the_limit_is_read(tmp_path: Path) -> None:
         ("hermes plugins install petasos --enable --help", "plugin"),
         ("hermes plugins install petasos --en -h", "plugin"),
         ("hermes plugins pack install /tmp/pack.yaml --help", "plugin"),
-        ("hermes plugins enable petasos --allow-tool-override --help", "settings"),
+        ("hermes plugins enable petasos --allow-tool-override --help", "plugin"),
     ],
 )
 def test_a_help_flag_does_not_clear_a_configuration_write(
@@ -1213,7 +1218,7 @@ def test_granting_or_revoking_tool_override_on_enable_is_a_change(
     tmp_path: Path, command: str, flag: str
 ) -> None:
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "settings", command
+    assert hit is not None and hit.kind == "plugin", command
     # A revocation is reported as one, not as the grant.
     assert hit.target == f"hermes plugins enable {flag}", command
 
@@ -1537,8 +1542,8 @@ def test_a_config_key_matches_only_at_a_segment_boundary(tmp_path: Path, command
         ("hermes plugins update #note", "plugin"),
         ("hermes plugins update\t# note", "plugin"),
         ("hermes plugins update kanban # petasos", "plugin"),
-        ("hermes approvals suggest --help # --apply", "settings"),
-        ("hermes config get approvals # hermes config set command_allowlist x", "settings"),
+        ("hermes approvals suggest --help # --apply", "approvals"),
+        ("hermes config get approvals # hermes config set command_allowlist x", "approvals"),
         ("echo hi # note\nhermes plugins disable petasos", "plugin"),
         ("echo hi # note; hermes plugins disable petasos", "plugin"),
         ("echo hi # note && hermes plugins disable petasos", "plugin"),
@@ -1588,7 +1593,7 @@ def test_a_quoted_separator_after_a_hash_hides_no_later_line(tmp_path: Path, com
     ("argv", "kind"),
     [
         (["hermes", "plugins", "disable", "#x", "petasos"], "plugin"),
-        (["hermes", "approvals", "suggest", "#x", "--apply"], "settings"),
+        (["hermes", "approvals", "suggest", "#x", "--apply"], "approvals"),
     ],
 )
 def test_a_hash_argument_in_an_argv_list_is_kept(
@@ -1675,8 +1680,29 @@ def _steps(run: Callable[[], object]) -> int:
         ("", "! ", "hermes"),
         ("", "{ ", "hermes"),
         ("env ", "-u X ", ""),
+        ("", "f=a; g=$f; ", "$g"),
+        ("", "for i in a; do $i; done; ", ""),
+        ("", "echo a > f; sh f; ", ""),
+        ("echo x ", "| cat ", "| sh"),
+        ("", "printf %s a | sh | ", "cat"),
+        ("echo ", "$x ", ""),
+        ("cat <<A\n", "cout << b;\n", ""),
     ],
-    ids=["config-words", "echo-segments", "unknown-segments", "bang", "brace", "env-options"],
+    ids=[
+        "config-words",
+        "echo-segments",
+        "unknown-segments",
+        "bang",
+        "brace",
+        "env-options",
+        "variables",
+        "loops",
+        "written-scripts",
+        "pipes",
+        "shells-in-a-pipe",
+        "unset-variables",
+        "shifts-in-a-document",
+    ],
 )
 def test_recognition_cost_stays_linear_in_command_length(
     tmp_path: Path, start: str, repeated: str, end: str

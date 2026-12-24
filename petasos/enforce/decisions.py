@@ -17,6 +17,7 @@ from petasos.enforce.messages import (
     format_block_message,
     format_content_block,
     format_result_notice,
+    many_notices_sentence,
 )
 from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import CommandJudge
@@ -128,11 +129,6 @@ def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
     """True unless a known canonical name is excluded from result scanning."""
     canon = canonicalize_tool_name(tool_name)
     return not canon or canon not in non_ingesting
-
-
-def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
-    """True when the canonical tool name is a member of ``sinks``."""
-    return canonicalize_tool_name(tool_name) in sinks
 
 
 def match_source_namespace(tool_name: str, namespaces: frozenset[str]) -> str | None:
@@ -498,6 +494,8 @@ def annotate_ingestion(
     emit: _Emit,
     faults: Sequence[ModelFault] = (),
     retry_command: RetryCommand | None = None,
+    count_notice: Callable[[], int] = lambda: 0,
+    window_s: float = 0.0,
 ) -> str | None:
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
@@ -507,7 +505,8 @@ def annotate_ingestion(
     event for the cause and its cadence. That banner, and the one for findings,
     names each model fault and its repair command. PII findings produce no
     banner. A scan that hit the length ceiling and found nothing serious
-    yields the ceiling banner.
+    yields the ceiling banner. ``count_notice`` is called for noticed wording and
+    answers how many there have been within ``window_s`` when that is worth saying.
     """
 
     def noticed(path: Literal["possible", "credential"], possible: list[ScanFinding]) -> str:
@@ -528,6 +527,20 @@ def annotate_ingestion(
             len(possible),
             coverage="full" if regime == "full" else None,
         )
+        # Only wording adds up. A key is not a sign of a hidden instruction.
+        many = count_notice() if path == "possible" else 0
+        if many:
+            emit(
+                session_id=session_id,
+                tool=tool_name,
+                event_type="notices_added_up",
+                rule_id=possible[0].rule_id,
+                reason=(
+                    f"{many} different tool results within {window_s:g} seconds carried "
+                    "wording that may be a hidden instruction"
+                ),
+            )
+            notice += "\n" + many_notices_sentence(many, window_s)
         return notice + "\n\n"
 
     keys = noticed("credential", [f for f in findings if is_credential(f)])

@@ -98,6 +98,12 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   does not block, because people write the same things honestly. The rule is
   `petasos.syntactic.injection.reply-order`.
 
+- When ten different tool results within five minutes each carry wording that may
+  be a hidden instruction, the agent is told so once and Activity gets one row.
+  The risk score and every decision stay as they were. Ten notices spread more
+  than 33 seconds apart do not trigger it. The limits are
+  `frequency.rolling_threshold` and `frequency.rolling_window_seconds`.
+
 - The [scanner reference](docs/reference/scanners.md) lists every built-in rule
   with a sentence on what it means.
 
@@ -116,10 +122,6 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   [guardrail guide](docs/usage/guardrail-integrity.md) starts with what
   Petasos can miss. The plugin README lists what Petasos downloads, reads and
   starts.
-- Library: `compose` with `BuildContext(check_models=True)` compares the files
-  of each prepared Presidio and PromptGuard model with the digests Petasos ships
-  and reports a model that differs as unavailable, without loading it. It is off
-  by default. Doctor makes the same check of the files.
 - For library users: `ApprovalNotice.conversation` names the conversation an
   approval belongs to. An approval row in the event record has a `conversation`
   field when that differs from its `session_id`.
@@ -145,7 +147,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   A changed, added or unreadable file refuses the load; the configured failure
   policy applies, as for a missing model. After the repair command the next
   scan loads the model without a restart. Running setup again also fetches a
-  Presidio model whose files changed, and removes a file added to
+  Presidio model whose files changed, keeping the old copy until the new one is
+  downloaded and verified, and removes a file added to
   PromptGuard's snapshot. It deletes nothing through a link that leads
   PromptGuard's model folder out of the cache, and says to remove the link.
 - When a model is missing or fails its check, the approval prompt, the block
@@ -236,6 +239,9 @@ Found by an outside review of the redesign before release.
   link made earlier in the same command is followed. Making a hard link to a
   protected file asks. Wildcards in write targets and plugin names are read.
   Reading, searching and copying out through such a link does not ask.
+- The guard follows a link that a command copies or moves along with its folder,
+  and a `..` after a link the command made. A loop that copies such a folder and
+  writes under the copy can ask when nothing protected is touched.
 - The guard reads a command that contains carriage returns both as written and
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,
@@ -275,6 +281,34 @@ Found by an outside review of the redesign before release.
   `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
   conversation, and the oldest goes first. `/new` and `/branch` start clean,
   and so does a conversation resumed after Hermes restarts.
+- The built-in check finds access tokens, private keys and database passwords in
+  text. The agent gets a notice when it reads one, and a call to a tool that
+  sends data out is stopped when it carries one. In any other call, such as a
+  command or a file write, the key is recorded in Activity and the call runs,
+  unless that tool is on the `egress.sink_tools` list. A key adds no risk for
+  being a key. At strict, the body of a private key also counts as long encoded
+  text, which does add risk. Findings, messages and records give the kind
+  of key and never its value. A token from an issuer Petasos does not know, with
+  no word such as `token` before it, is missed, and so is a key that is encoded.
+- A finding from the built-in check no longer quotes a key the check recognises.
+  In 0.5.0 the rule for long encoded text kept the first 50 characters of a
+  private key's body in its finding, where code that uses the library could
+  store them.
+- Personal details rated high or critical are stopped in a call to any tool
+  whose name says that it sends, such as `slack_post_message`, and to Hermes's
+  own messaging tools. 0.5.0 looked only for the exact names in its list. The
+  built-in check does not look for personal details, so this needs the Presidio
+  check. A tool whose name Hermes had to shorten counts as one that sends. A
+  tool whose name does not say that it sends, such as `create_issue`, has to be
+  added to `egress.sink_tools`. The terminal, browser and web tools are not
+  covered unless they are on that list, and the agent's reply in a chat never
+  is. Turn off `egress.recognise_tools` to
+  use the list alone. The [egress guide](docs/deployment/banking-egress.md) has
+  the details.
+- A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
+  is stopped too when the call carries such personal details or a key.
+- For scanner authors: a finding of type `credential` is treated as a key,
+  whatever its severity.
 
 ### Fixed
 
@@ -393,8 +427,10 @@ Found by an outside review of the redesign before release.
   files and its package from that same checkout.
 - Doctor says when a file of an installed scanner's model is damaged, and names
   the command that replaces it. A Petasos tab in a freshly started dashboard
-  says the same. When a file cannot be read, the report says so, and how to give
-  access back. Doctor waits about 10 seconds for the files to be read, then says
+  says the same. When PromptGuard's files are damaged or removed while it is
+  running, both say so. It works from memory until the next start. When a file
+  cannot be read, the report says so, and how to give access back. The next scan
+  then works, with no restart and no new download. Doctor waits about 10 seconds for the files to be read, then says
   that the model was not checked.
 
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned

@@ -479,13 +479,46 @@ def _unread_sentence(decision: Mapping[str, object] | None) -> str:
     return "Could not read a command in full."
 
 
-# What each kind of guardrail change is about. An answer for the session covers one kind.
-_CHANGED = MappingProxyType(
+# What a change of each kind does, as "to do it" and as "doing it". The kinds, and what an
+# approval for the session covers, are core's: docs/architecture/guardrail-integrity.md,
+# "Kinds of change". Records from before the kinds were split keep a true sentence:
+# "settings" then took in Hermes's approval settings, and "plugin" took in restarts.
+_CHANGES = MappingProxyType(
     {
-        "settings": "Petasos or Hermes settings",
-        "plugin": "the Petasos plugin",
-        "record": "the Petasos event record",
-        "package": "the installed packages Petasos runs from",
+        "settings": (
+            "change Petasos or Hermes settings",
+            "changing Petasos or Hermes settings",
+        ),
+        "switch": (
+            "change a setting that can switch off Petasos or one of its protections",
+            "changing a setting that can switch off Petasos or one of its protections",
+        ),
+        "files": (
+            "change a whole settings file, which can switch Petasos off",
+            "changing a whole settings file, which can switch Petasos off",
+        ),
+        "approvals": (
+            "change which commands Hermes runs without asking",
+            "changing which commands Hermes runs without asking",
+        ),
+        "plugin": (
+            "change the Petasos plugin or how it is loaded",
+            "changing the Petasos plugin or how it is loaded",
+        ),
+        "profile": (
+            "change which Hermes profile or home is used",
+            "changing which Hermes profile or home is used",
+        ),
+        "restart": ("restart or update Hermes", "restarting or updating Hermes"),
+        "package": (
+            "change what is installed for Petasos and its checks",
+            "changing what is installed for Petasos and its checks",
+        ),
+        "record": ("change the Petasos event record", "changing the Petasos event record"),
+        "whole": (
+            "change a whole Hermes home, with its settings, plugins and event record",
+            "changing a whole Hermes home, with its settings, plugins and event record",
+        ),
     }
 )
 
@@ -496,34 +529,40 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
     kind = _text(event.get("kind"))
     if kind == "unread":
         return _unread_sentence(event)
-    what = _CHANGED.get(kind, _CHANGED["settings"])
+    to_do, doing = _CHANGES.get(kind, _CHANGES["settings"])
     if name == "blocked":
-        return f"Blocked an attempt to change {what} because another rule stopped it."
+        return f"Blocked an attempt to {to_do}. Another rule stopped it."
     if name == "refused":
         return (
-            f"Blocked an attempt to change {what}. "
+            f"Blocked an attempt to {to_do}. "
             "The agent is not allowed to change its own guardrails from the conversation. "
             "The operator makes those changes from outside the agent."
         )
     if name == "unattended":
-        return f"Blocked an attempt to change {what}. Nobody could be asked to approve it."
+        return f"Blocked an attempt to {to_do}. Nobody could be asked to approve it."
     if name == "deferred":
         return "Left this approval-policy change to Hermes to ask a person before it runs."
     if name == "held":
-        return f"Asked a person before changing {what}."
+        return f"Asked a person before {doing}."
     if name == "denied":
-        scope = _text(event.get("scope"))
-        if scope == "timeout":
-            return f"Blocked an attempt to change {what}. Nobody answered in time."
-        return f"Blocked an attempt to change {what}. A person said no."
+        if _text(event.get("scope")) == "timeout":
+            return f"Blocked an attempt to {to_do}. Nobody answered in time."
+        return f"Blocked an attempt to {to_do}. A person said no."
     if name == "once":
-        return f"A person allowed one change to {what}."
+        return f"A person allowed the agent, once, to {to_do}."
     if name in {"covered", "session"}:
-        said = f"Allowed a change to {what} for this session{', ' + when if when else ''}."
-        if name == "session" and kind in _CHANGED:
-            said += " The answer also covers later changes of the same kind until then."
-        return said
-    return f"Recorded a decision about changing {what}."
+        lasts = f", {when}" if when else ""
+        if name == "covered":
+            return (
+                f"Allowed the agent to {to_do}. A person had approved this for the session{lasts}."
+            )
+        if kind not in _CHANGES:
+            return f"A person allowed the agent to {to_do}, for this session{lasts}."
+        return (
+            f"A person allowed the agent to {to_do}. The answer also covers later changes "
+            f"of this kind in this conversation{lasts}, and no other kind."
+        )
+    return f"Recorded a decision about {doing}."
 
 
 def _until_clause(raw: object) -> str:
@@ -554,10 +593,24 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
     return "because it also matched another rule"
 
 
+# Why a command could not be read in full, by the reason recorded (petasos/guard/bounds.py).
+_UNREAD_WHY = MappingProxyType(
+    {
+        "command nested too deeply to inspect": "It is nested too deeply. ",
+        "command too long to inspect": "It is too long. ",
+        "command that runs text the guard cannot read": (
+            "It runs text that the command itself does not show. "
+        ),
+        "path cannot be inspected": "It names a path that could not be worked out. ",
+    }
+)
+
+
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
     if event.get("event_type") == "unread_text":
-        return "This is not a sign of an attempt to change Petasos, and it adds no risk."
+        why = _UNREAD_WHY.get(_text(event.get("reason")), "")
+        return why + "This is not a sign of an attempt to change Petasos, and it adds no risk."
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
     return "The record cannot show whether the change took effect."
