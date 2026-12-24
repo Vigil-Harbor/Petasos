@@ -63,7 +63,7 @@ def _fields(notice: ApprovalNotice) -> dict[str, object]:
         "description": notice.description,
         "pattern_key": notice.pattern_key,
         "pattern_keys": list(notice.pattern_keys),
-        "session_id": notice.session_id,
+        "session_id": notice.conversation or notice.session_id,
         "session_key": notice.session_key,
         "surface": notice.surface,
         "tool_call_id": notice.tool_call_id,

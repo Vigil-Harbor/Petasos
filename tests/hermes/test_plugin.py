@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from petasos.enforce.types import ToolCall
+    from petasos.enforce.types import ApprovalNotice, ToolCall
 
 
 class _Manager:
@@ -573,7 +573,7 @@ def test_outer_only_host_passes_the_resolved_call_to_enforcement(
     call = seen[0]
     assert call.tool == "terminal" and call.args == {"command": "echo ok"}
     assert (call.session, call.host_session, call.turn_id, call.tool_call_id) == (
-        "task",
+        "host",
         "host",
         "turn",
         "call",
@@ -636,23 +636,58 @@ def test_a_conversation_keeps_one_id_and_a_helper_has_its_own(
     assert stopped == ["c2"]
 
 
-def test_a_forgotten_conversation_keeps_its_id(
+def test_the_id_map_is_bounded_and_keeps_stopped_helpers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The map is bounded. What falls out is worked out again from the next call."""
+    """A stopped helper that is forgotten would be judged as its parent, and allowed."""
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     monkeypatch.setattr(plugin_mod, "_MAX_IDS", 4)
+    monkeypatch.setattr(
+        Enforcer, "session_tier", lambda self, sid: "tier3" if sid == "stopped" else "none"
+    )
     _install_host(monkeypatch, approve=True, subagent=True, yolo=False)
     try:
         register(_Ctx())
         reg = next(iter(plugin_mod._registrations.values()))
-        assert reg.conversation("s1", root="s1", task_id="t1") == "s1"
+        reg.helper("stopped")
+        reg.helper("running")
+        # An ordinary conversation takes no room.
         for number in range(9):
-            reg.conversation(f"x{number}", root=f"x{number}", task_id=f"y{number}")
-        assert len(reg._conversations) == 4
-        assert reg.conversation("s1", root="s1", task_id="t2") == "s1"
+            reg.conversation(f"s{number}", root=f"s{number}", task_id=f"s{number}")
+        assert reg.conversation("running", root="s1") == "running"
+        for number in range(9):
+            assert reg.conversation("s1", root="s1", task_id=f"t{number}") == "s1"
+        assert len(reg._ids) == 4
+        assert reg.conversation("stopped", root="s1") == "stopped"
     finally:
         close()
+
+
+def test_an_approval_is_recorded_under_the_conversation_and_keeps_its_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The row must match its call's, while the answer is matched by Hermes's session."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    notices: list[ApprovalNotice] = []
+
+    class _Record(Enforcer):
+        def approval_requested(self, notice: ApprovalNotice) -> None:
+            notices.append(notice)
+
+        approval_answered = approval_requested
+
+    _install_host(monkeypatch, approve=True, subagent=True, yolo=False)
+    monkeypatch.setattr(plugin_mod, "Enforcer", _Record)
+    ctx = _Ctx()
+    try:
+        register(ctx)
+        ids = {"session_id": "s2", "turn_id": "turn", "tool_call_id": "call"}
+        ctx.hooks["pre_tool_call"][0](tool_name="read_file", args={}, conversation_id="s1", **ids)
+        ctx.hooks["pre_approval_request"][0](command="rm x", **ids)
+        ctx.hooks["post_approval_response"][0](command="rm x", choice="once", **ids)
+    finally:
+        close()
+    assert [(n.session_id, n.conversation) for n in notices] == [("s2", "s1"), ("s2", "s1")]
 
 
 def test_retry_command_names_the_home_only_when_a_fresh_shell_would_miss_it(
