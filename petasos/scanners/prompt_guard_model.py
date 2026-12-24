@@ -110,7 +110,8 @@ def _credential(context: PrepareContext, endpoint: str | None = None) -> tuple[s
             warnings.simplefilter("error", getpass.GetPassWarning)
             try:
                 return getpass.getpass(_prompt(endpoint)).strip() or None, "the entered token"
-            except (getpass.GetPassWarning, EOFError, OSError):
+            except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
+                # Ctrl-C here is the answer of someone who has no token.
                 pass
     return None, ""
 
@@ -265,6 +266,12 @@ def prepare_prompt_guard(
                 validate(path)
             return _ready(path, files, context)
     except KeyboardInterrupt:
+        if all((snapshot_directory() / file.name).is_file() for file in files):
+            return _failure(
+                "check_stopped",
+                "PromptGuard's model is in place, but the check of its files was stopped",
+                context,
+            )
         return _failure(
             "interrupted",
             "PromptGuard setup was interrupted (files already complete are kept)",
@@ -308,13 +315,12 @@ def _exception_result(exc: Exception, source: str, context: PrepareContext) -> P
             context,
         )
     if isinstance(exc, GatedRepoError):
-        return _failure(
+        return PrepareResult(
             "terms_required",
-            "The token's account has no access to PromptGuard's model yet (submit Meta's "
-            "access form on the model page; a submitted request may still await approval). "
-            f"{_NEEDS}",
-            context,
-            MODEL_PAGE,
+            f"The account behind {source} has no access to PromptGuard's model yet. If you have "
+            f"not asked for it, submit Meta's form at {MODEL_PAGE}. If you have, wait until that "
+            "page says you have access. If it already does, use a token of type Read. "
+            f"Then run {context.retry_command} again.",
         )
     # Hub 0.34 whoami re-raises requests.HTTPError rather than HfHubHTTPError;
     # Hub 1.x keeps the Hub type. Both preserve the HTTP response.

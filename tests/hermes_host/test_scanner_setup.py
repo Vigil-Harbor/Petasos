@@ -172,6 +172,20 @@ def test_prompt_guard_no_token_leaves_model_missing_with_retry(
     added = _hermes(sandbox, home, ["petasos", "scanner", "add", "prompt_guard"], extra_env=env)
     assert added.returncode == 2, added.stdout + added.stderr
     assert "token" in added.stdout and "scanner add prompt_guard" in added.stdout
+    # Without a token nothing is installed, so nothing is held.
+    project = home / "plugins" / "petasos" / "pyproject.toml"
+    assert "prompt-guard" not in project.read_text(encoding="utf-8")
+
+    # With one, a setup that stops at the download leaves the packages alone in place.
+    with (home / ".env").open("a", encoding="utf-8") as secrets:
+        secrets.write("\nHF_TOKEN=synthetic-never-sent\n")
+    offline = {**env, "HF_HUB_OFFLINE": "1"}
+    added = _hermes(
+        sandbox, home, ["petasos", "scanner", "add", "prompt_guard"], extra_env=offline
+    )
+    assert added.returncode == 2, added.stdout + added.stderr
+    assert "scanner add prompt_guard" in added.stdout
+    assert "scanner remove prompt_guard" in added.stdout
     doctor = _hermes(sandbox, home, ["petasos", "doctor", "--json"], extra_env=env)
     assert doctor.returncode in (0, 1), doctor.stdout + doctor.stderr
     check = next(
