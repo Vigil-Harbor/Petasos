@@ -90,13 +90,12 @@ class ToolsConfig:
         label="Check tool calls",
         help=(
             "Check each tool call before it runs, and block tool calls once a "
-            "conversation's risk score is too high. Off skips the check of what a "
-            "tool call passes in, the warning and blocking steps as risk rises, and "
-            "the limit on starting sub-agents. Off never lets a conversation Petasos "
-            "has ended call tools again, and never lets the agent change Petasos's "
-            "or Hermes's settings or plugins unchecked: those changes are still "
-            "refused or held for a person, as 'When the agent tries to change its "
-            "own guardrails' says."
+            "conversation's risk score is too high. When this is off, what a tool call "
+            "passes in is not checked, rising risk does not warn or block, and helper "
+            "agents are not limited. Keys and passwords in a call that sends data out are "
+            "not looked for either. Two things stay on: a conversation Petasos has stopped "
+            "cannot call tools, and a change to Petasos's or Hermes's settings or plugins "
+            "is refused or needs a person."
         ),
     )
     dangerous_posture: Literal["block", "approve"] = setting(
@@ -114,7 +113,7 @@ class ToolsConfig:
     exempt: tuple[str, ...] = setting(
         default=(),
         normalize=str.casefold,
-        label="Tools allowed while the conversation is blocked",
+        label="Tools still allowed while tool calls are blocked",
         help=(
             "Tools that keep working after a conversation's tool calls are blocked. "
             "One tool name per line, such as web_search."
