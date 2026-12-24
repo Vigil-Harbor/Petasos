@@ -362,7 +362,7 @@ def hermes_suggestions(
 
 
 def _with_model(status: ScannerStatus, note: ModelNote | None) -> ScannerStatus:
-    if note is None or note.unfinished:
+    if note is None or note.unfinished or note.running:
         return status
     return replace(status, state="unavailable", reason=note.summary)
 
@@ -415,6 +415,8 @@ def _scanner_line(
         )
     if note is not None and note.unfinished:
         return "info", note.summary, note.meaning, ""
+    if note is not None and note.running:
+        return "warn", note.summary, note.meaning, note.fix
     if status.state == "active":
         return "ok", f"{status.label} is running. It checks for {job}.", "", ""
     if status.state == "off":
