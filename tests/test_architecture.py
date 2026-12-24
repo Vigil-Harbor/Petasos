@@ -547,6 +547,7 @@ def test_the_wheel_carries_the_tab_where_install_looks_for_it() -> None:
     """The build puts the tab's files at the path an installed copy reads them from."""
     import tomllib
 
+    from petasos.hermes import manifest as plugin
     from petasos.hermes.dashboard import manifest
 
     document = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -554,6 +555,8 @@ def test_the_wheel_carries_the_tab_where_install_looks_for_it() -> None:
     source = manifest.DASHBOARD_DIR.relative_to(_REPO_ROOT).as_posix()
     packaged = manifest._PACKAGED_TAB.relative_to(_REPO_ROOT).as_posix()
     assert carried[source] == packaged
+    entry = plugin.ENTRY_PATH.relative_to(_REPO_ROOT).as_posix()
+    assert carried[entry] == plugin._PACKAGED_ENTRY.relative_to(_REPO_ROOT).as_posix()
 
 
 _SCANNER_CLASSES = frozenset(
@@ -960,7 +963,7 @@ def test_plugin_directory_only_binds_the_package() -> None:
     """The directory holds no policy: it binds the adapter, or says why the package cannot.
 
     It must load when the package is missing or too old, so nothing from
-    ``petasos`` is imported at module level, and only two names are imported
+    ``petasos`` is imported at module level, and only the adapter is imported
     from it at all. Hermes guesses a plugin's kind from this file's text, and
     these words would take Petasos out of its general loader.
     """
@@ -989,7 +992,7 @@ def test_plugin_directory_only_binds_the_package() -> None:
                     module == "hermes_cli.managed_scope"
                     or module.partition(".")[0] in sys.stdlib_module_names
                 )
-    assert taken == {("petasos.hermes.plugin", "register"), ("petasos", "__version__")}
+    assert taken == {("petasos.hermes.plugin", "register")}
 
 
 _BUNDLE_ROOT = Path(__file__).resolve().parents[1]

@@ -3,17 +3,28 @@
 Hermes installs this directory and the petasos package separately, so the
 package can be missing, too old to hold the adapter, or broken. Hermes only
 logs a plugin that fails to load, and the agent then runs unchecked while the
-plugin list says enabled. This file says what is wrong wherever a person
-looks, and blocks tool calls until it is fixed.
+plugin list says enabled. So whatever goes wrong here ends with a hook that
+blocks tool calls and says why, and with a ``hermes petasos`` that says it too.
+That part imports nothing from the package.
 """
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
+import os
+import shlex
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 __all__ = ["register"]
+
+_PLUGIN = Path(__file__).absolute().parent
+_HOME = _PLUGIN.parents[1]
+_PROFILE = _HOME.name if _HOME.parent.name == "profiles" else "default"
+_ISSUES = "https://github.com/Vigil-Harbor/Petasos/issues"
 
 # The README's command, run again. "hermes plugins update" is not enough: it
 # leaves the package alone when this directory is already current. Running it
@@ -25,35 +36,44 @@ _REINSTALL = (
 
 
 def _hermes(tail: str) -> str:
-    """A Hermes command for the profile this plugin directory belongs to."""
-    home = Path(__file__).absolute().parents[2]
-    profile = f"-p {home.name} " if home.parent.name == "profiles" else ""
-    return f"hermes {profile}{tail}"
+    """A Hermes command for the profile this plugin directory belongs to.
+
+    The profile is always named. Without it, Hermes runs the command for the
+    profile the person last chose, which can be another one.
+    """
+    return f"hermes -p {_PROFILE} {tail}"
 
 
-def _explain(exc: Exception) -> str:
-    """What is wrong with the installed package, and the command that fixes it."""
-    later = (
+def _cause(exc: BaseException) -> str:
+    """What is wrong with the installed package."""
+    try:
+        version = metadata.version("petasos")
+    except Exception:
+        return "the petasos package it needs is not installed"
+    if isinstance(exc, ImportError) and (exc.name or "").startswith("petasos"):
+        return f"the installed petasos package ({version}) is too old for this plugin"
+    return (
+        f"the installed petasos package ({version}) could not start: {type(exc).__name__}: {exc}"
+    )
+
+
+def _fix(cause: str) -> tuple[str, str]:
+    """The command that puts it right, and what to do if that does not help."""
+    project = _PLUGIN / "pyproject.toml"
+    if project.is_file() and "[tool.uv.sources]" in project.read_text(encoding="utf-8"):
+        home = str(_HOME)
+        quoted = "'" + home.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(home)
+        return (
+            f"petasos hermes install --home {quoted}",
+            "Use the Python your Petasos checkout is installed in. "
+            f"If this message comes back, report it at {_ISSUES}.",
+        )
+    if "could not start" in cause:
+        return _hermes(_REINSTALL), f"If this message comes back, report it at {_ISSUES}."
+    return _hermes(_REINSTALL), (
         "If the command fails or this message comes back, the petasos release this "
         "plugin needs may not be out yet: look at https://pypi.org/project/petasos/ "
         "and run the command again after the next release."
-    )
-    try:
-        from petasos import __version__ as version
-    except ImportError:
-        cause = "the petasos package it needs is not installed"
-    else:
-        if isinstance(exc, ImportError) and (exc.name or "").startswith("petasos"):
-            cause = f"the installed petasos package ({version}) is too old for this plugin"
-        else:
-            cause = f"the installed petasos package ({version}) could not start: {exc}"
-            later = (
-                "If this message comes back, report it at "
-                "https://github.com/Vigil-Harbor/Petasos/issues."
-            )
-    return (
-        f"Petasos is turned on but cannot check anything, because {cause}. "
-        f"Run {_hermes(_REINSTALL)} and restart Hermes. {later}"
     )
 
 
@@ -76,18 +96,50 @@ def _without_petasos() -> str:
     if pin is None:
         return f"To work without Petasos, {disable}"
     return (
-        "Petasos is pinned on for this machine. "
-        f"After that restart, {_hermes('petasos unpin')} removes the pin. "
-        "To work without Petasos before that, take petasos out of plugins.enabled in "
-        f"{pin}, {disable}"
+        "Petasos is pinned on for this machine. To work without it, take petasos out of "
+        f"plugins.enabled in {pin}, {disable}"
     )
 
 
-def _register_unusable(ctx: Any, problem: str) -> None:
-    """Block tool calls with ``problem``, and answer ``hermes petasos`` with it."""
-    logging.getLogger("petasos.hermes").error(problem)
+def _describe(exc: BaseException) -> tuple[str, str]:
+    """The message a person reads, and the same facts for ``doctor --json``."""
+    where = f"the Hermes profile {_PROFILE} ({_HOME})"
+    cause = _cause(exc)
+    wrong = f"Petasos is turned on for {where} but cannot check anything, because {cause}."
+    fix, later = _fix(cause)
+    after = f"{later} {_without_petasos()}"
+    check = {
+        "id": "plugin_load",
+        "status": "fail",
+        "summary": wrong,
+        "meaning": after,
+        "next_step": fix,
+        "detail": [],
+    }
+    report = {
+        "verdict": "not_protected",
+        "exit_code": 2,
+        "summary": wrong,
+        "home": str(_HOME),
+        "checks": [check],
+        "suggestions": [],
+    }
+    message = f"{wrong} Until that is fixed, it blocks every tool call. "
+    return f"{message}Run {fix} and restart Hermes. {after}", json.dumps(report, indent=2)
 
-    problem = f"{problem} {_without_petasos()}"
+
+def _register_unusable(ctx: Any, exc: BaseException) -> None:
+    """Block tool calls and answer ``hermes petasos``, both with what is wrong."""
+    try:
+        problem, report = _describe(exc)
+    except Exception:
+        problem = (
+            f"Petasos cannot start in {_HOME}, so it blocks every tool call. "
+            f"To work without Petasos, run {_hermes('plugins disable petasos')} "
+            "and restart Hermes."
+        )
+        report = json.dumps({"verdict": "not_protected", "exit_code": 2, "summary": problem})
+    logging.getLogger("petasos.hermes").error("%s", problem)
 
     def block(**_call: object) -> dict[str, str]:
         return {"action": "block", "message": problem}
@@ -96,18 +148,18 @@ def _register_unusable(ctx: Any, problem: str) -> None:
         # The person may type any Petasos command, such as "doctor --json".
         parser.add_argument("words", nargs="...", help="Any Petasos command")
 
-    def answer(_args: object) -> int:
-        print(problem)
+    def answer(args: Any) -> int:
+        print(report if "--json" in args.words else problem)
         return 2
 
-    try:
+    paused = False
+    with contextlib.suppress(Exception):
         paused = ctx.get_config("enabled", True) is False
-    except Exception:
-        paused = False
     # A person who paused Petasos already chose to run unchecked.
     if not paused:
         ctx.register_hook("pre_tool_call", block)
-    ctx.register_cli_command("petasos", "Say why Petasos cannot run.", accept_any, answer)
+    with contextlib.suppress(Exception):
+        ctx.register_cli_command("petasos", "Say why Petasos cannot run.", accept_any, answer)
 
 
 def register(ctx: Any) -> None:
@@ -116,6 +168,8 @@ def register(ctx: Any) -> None:
         from petasos.hermes.plugin import register as bind
 
         bind(ctx)
-    except Exception as exc:
+    except BaseException as exc:
         # Any failure here would leave the agent running with no hook at all.
-        _register_unusable(ctx, _explain(exc))
+        _register_unusable(ctx, exc)
+        if isinstance(exc, KeyboardInterrupt):
+            raise

@@ -207,6 +207,34 @@ def test_a_plugin_whose_package_is_too_old_says_so_and_the_command_it_names_fixe
     _assert_protected(petasos_wheel, home, release.version)
 
 
+def test_the_fix_is_for_the_profile_that_is_broken(
+    petasos_wheel: Path, release: _Release, request: pytest.FixtureRequest
+) -> None:
+    """Hermes runs a command that names no profile for the one last chosen."""
+    project = release.repo / "hermes-plugin" / "petasos" / "pyproject.toml"
+    ready = project.read_text(encoding="utf-8")
+    project.write_text(re.sub(r'"petasos>=[^"]*"', '"petasos>=0.5,<0.6"', ready), encoding="utf-8")
+    release.commit("a plugin that accepts a package too old for it")
+    home = fresh_home(petasos_wheel, request.node.name)
+    installed = release.run(petasos_wheel, home, shlex.split(RELEASED_COMMAND), index=False)
+    assert installed.returncode == 0, _said(installed)
+    assert _hermes(petasos_wheel, home, ["profile", "create", "coder"]).returncode == 0
+    assert _hermes(petasos_wheel, home, ["profile", "use", "coder"]).returncode == 0
+
+    doctor = _hermes(petasos_wheel, home, ["-p", "default", "petasos", "doctor", "--json"])
+    assert doctor.returncode == 2, _said(doctor)
+    report = json.loads(doctor.stdout)
+    assert report["verdict"] == "not_protected" and report["home"] == str(home)
+
+    project.write_text(ready, encoding="utf-8")
+    release.commit("release")
+    fixed = release.run(petasos_wheel, home, shlex.split(report["checks"][0]["next_step"]))
+    assert fixed.returncode == 0, _said(fixed)
+    assert not (home / "profiles" / "coder" / "plugins" / "petasos").exists()
+    assert _hermes(petasos_wheel, home, ["profile", "use", "default"]).returncode == 0
+    _assert_protected(petasos_wheel, home, release.version)
+
+
 def _any_call(sandbox: Path, home: Path) -> str:
     """What Hermes answers for a harmless call: the block message, or nothing."""
     code = textwrap.dedent(

@@ -18,7 +18,7 @@ from petasos.hermes.dashboard.manifest import render_dashboard_manifest
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.install import dashboard_texts, render_project
 from petasos.hermes.invocation import RELEASED_COMMAND
-from petasos.hermes.manifest import render_manifest
+from petasos.hermes.manifest import ENTRY_PATH, render_manifest
 from petasos.hermes.wheel import wheel_source
 
 if TYPE_CHECKING:
@@ -76,7 +76,7 @@ def test_install_is_idempotent(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert f"Next: {_enable_hint(tmp_path)}" in out
     written = _files(tmp_path)
     assert written["plugin.yaml"] == render_manifest()
-    assert written["__init__.py"] == "from petasos.hermes.plugin import register\n"
+    assert written["__init__.py"] == ENTRY_PATH.read_text(encoding="utf-8")
     target = tmp_path / "plugins" / "petasos"
     wheel = wheel_source(target / "pyproject.toml")
     assert wheel is not None and wheel.is_file()
