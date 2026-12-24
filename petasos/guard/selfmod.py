@@ -196,15 +196,16 @@ def _classify_selfmod(
         content_keys = _CONTENT_KEYS.get(canon_pre_alias, frozenset())
         top_level_strs: list[str] = []
         all_parts: list[str] = []
+        not_content: list[str] = []
         for key, value in tool_params.items():
             if value is None:
                 continue
-            if isinstance(value, str):
-                if key not in content_keys:
+            parts = [value] if isinstance(value, str) else self._extract_leaf_strings(value)
+            all_parts.extend(parts)
+            if key not in content_keys:
+                not_content.extend(parts)
+                if isinstance(value, str):
                     top_level_strs.append(value)
-                all_parts.append(value)
-            else:
-                all_parts.extend(self._extract_leaf_strings(value))
 
         overflow = self._EXTRACT_OVERFLOW in all_parts
         if overflow:
@@ -237,7 +238,7 @@ def _classify_selfmod(
 
         if work.spent:
             return _SelfmodMatch(rule_id=UNREAD_RULE, target=_TOO_LONG, kind=UNREAD_KIND)
-        if any(map(disk._unplaced, all_parts)):
+        if any(map(disk._unplaced, not_content)):
             return _SelfmodMatch(rule_id=UNREAD_RULE, target=_UNREADABLE, kind=UNREAD_KIND)
         return None
     except OutOfTime:

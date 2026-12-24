@@ -756,7 +756,11 @@ class _Reader:
         text = _expand_vars(word, self.env)
         if text == "~" or text.startswith(("~/", "~\\")):
             text = self.home + text[1:]
-        return posixpath.normpath(os.path.join(self.folder, text).replace("\\", "/"))
+        place = os.path.join(self.folder, text).replace("\\", "/")
+        if os.name == "nt" and place.startswith("//./"):
+            # Both prefixes name the same device, and ``normpath`` drops this one.
+            place = f"//?/{place[4:]}"
+        return posixpath.normpath(place)
 
     def _file(self, word: str, bundles: bool = False) -> int:
         """What kind of credential ``word`` names. ``bundles`` takes in whole folders."""
@@ -782,7 +786,7 @@ class _Reader:
                 here = max(here, _wild_kind(place))
             # A device path that does not show where it leads may lead to a key.
             unplaced = disk._unplaced(_expand_vars(variant, self.env))
-            if unplaced or (bundles and _above(place, self.home)):
+            if unplaced or disk._unplaced(place) or (bundles and _above(place, self.home)):
                 here = _KEY
             if self.disk and max(kind, here) < _VALUES:
                 here = max(here, _disk_kind(place, self.work))
@@ -803,7 +807,10 @@ class _Reader:
 
 
 def _may_send(commands: Sequence[_Simple]) -> str:
-    """A program that sends, in a text too long to follow that also names a credential."""
+    """A program that sends, in a text too long to follow that also names a credential.
+
+    A device path that does not show where it leads counts as one.
+    """
     heads = (_strip_wrappers(command.argv)[0][:1] for command in commands)
     sender = next((p for head in heads if head and (p := _program(head[0])) in SENDERS), "")
     if not sender:
@@ -811,6 +818,8 @@ def _may_send(commands: Sequence[_Simple]) -> str:
     for command in commands:
         for word in (*command.argv, *command.documents, *(v for _, v in command.assignments)):
             if any(_file_kind(name) or _wild_kind(name) for name in _SPLIT.split(word) if name):
+                return sender
+            if disk._unplaced(word):
                 return sender
     return ""
 

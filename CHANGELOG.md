@@ -454,7 +454,7 @@ Found by an outside review of the redesign before release.
   written and does not look it up on the disk, unless that machine holds your
   home folder, the working folder or the Hermes home. A command that changes a
   device path asks when the path names no drive or volume, such as a pipe or a
-  serial port.
+  serial port. With `tools.self_change: never` it is refused.
 - The guard reads a command that contains carriage returns both as written and
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,

@@ -828,7 +828,9 @@ A path is compared by where it leads and by the links it crosses:
   not looked up on the disk, unless that machine holds the home folder, the
   working folder or the Hermes home. A device path (`\\?\...`, `\\.\...`) is
   looked up when it names a drive or a volume of this machine. For any other
-  the guard cannot tell where it leads, so a command that changes one asks.
+  the guard cannot tell where it leads, so a command that changes one is
+  treated as a command the guard cannot read: it asks under `approve`, and is
+  refused under `never`.
 - A link that stands inside a protected folder is part of that folder,
   wherever it leads. Writing through it, removing it and replacing it are
   changes.

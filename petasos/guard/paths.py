@@ -1275,6 +1275,12 @@ def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -
             roots.extend(
                 root for root in (env.get(key, "") for key in ("HERMES_HOME", "HOME")) if root
             )
+        if os.name == "nt":
+            # ``_clean`` takes two backslashes for one, also where a path starts with them.
+            roots = [root.replace("\\", "/") for root in roots]
+            # A ``..`` can climb out of a device folder it is joined to.
+            if any(disk._unplaced(f"{_clean(r)}/{text}") for r in roots if r.startswith("//")):
+                raise _Unreadable(text)
         bases = [os.path.join(root, text) for root in roots]
         if os.name == "nt" and not _DRIVE_PREFIX.match(text):
             # A native program and the shell read ``..`` differently, so both
