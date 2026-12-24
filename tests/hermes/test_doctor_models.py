@@ -95,7 +95,7 @@ def test_an_installed_scanner_is_not_also_called_not_installed(missing: bool) ->
     assert not suggestions
 
 
-def test_a_missing_model_is_reported_even_when_the_look_at_it_runs_out_of_time(
+def test_a_model_is_called_missing_only_after_the_look_at_it_ends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     release = threading.Event()
@@ -105,9 +105,13 @@ def test_a_missing_model_is_reported_even_when_the_look_at_it_runs_out_of_time(
         going_on = doctor_models._reading("prompt_guard")
     finally:
         release.set()
-    assert check.status == "warn" and "its model is missing" in check.summary
+    assert check.status == "warn" and "could not finish checking why" in check.summary
+    assert "missing" not in check.summary + check.meaning
+    assert "scanner add" not in check.next_step and "doctor again" in check.next_step
     assert row["state"] == "unavailable" and going_on is not None
     going_on.join(30)
+    check, _, _ = _line(_registry(lambda: None, missing=True), model_wait=20)
+    assert "its model is missing" in check.summary and "scanner add" in check.next_step
 
 
 def _snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
