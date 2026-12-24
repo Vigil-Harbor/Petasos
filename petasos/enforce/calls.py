@@ -45,9 +45,10 @@ from petasos.enforce.messages import (
     format_content_block,
     shorten_rule_id,
 )
+from petasos.guard.bounds import UNREAD_KIND
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
-from petasos.guard.selfmod import UNREAD_KIND, UNREAD_RULE, kind_of, rule_of
+from petasos.guard.selfmod import UNREAD_RULE, rule_of
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_credential, is_notice
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
 
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
+    from petasos.guard.surface import GuardrailHit
 
 logger = logging.getLogger("petasos.enforce")
 # What a held finding becomes when it cannot be read to say why.
@@ -670,6 +672,7 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             session_id,
             kind=kind,
             target=target,
+            also=tuple(getattr(result, "guardrail_also", ())),
         )
         if isinstance(ruling.decision, Approve) and isinstance(decision, Approve):
             return Approve(
@@ -778,7 +781,8 @@ def _guardrail_or_fallback(
     ``until`` is the end of the time for this call on the enforcer's clock. A call
     not read by then is refused, under every failure policy.
     """
-    hit = hit_for(core, call, session_id, within=until - core.clock.monotonic())
+    others: list[GuardrailHit] = []
+    hit = hit_for(core, call, session_id, others, within=until - core.clock.monotonic())
     if isinstance(hit, CheckFailure):
         if core.fail_mode != "open":
             return Block(unavailable_message(call.tool))
@@ -789,7 +793,7 @@ def _guardrail_or_fallback(
         rule, kind, target = UNREAD_RULE, UNREAD_KIND, _LATE[hit]
         fallback = fallback or Block(format_content_block(hit, call.tool, ()))
     else:
-        rule, kind, target = rule_of(hit), kind_of(hit), hit.target
+        rule, kind, target = rule_of(hit), hit.kind, hit.target
     _note_recognised(
         core,
         call,
@@ -801,7 +805,14 @@ def _guardrail_or_fallback(
     if fallback is not None:
         note_blocked(core, call, session_id, kind=kind, target=target)
         return fallback
-    ruling = ruling_for(core, call, session_id, kind=kind, target=target)
+    ruling = ruling_for(
+        core,
+        call,
+        session_id,
+        kind=kind,
+        target=target,
+        also=tuple((other.kind, other.target) for other in others),
+    )
     if ruling.decision is not None:
         return ruling.decision
     note_covered(core, call, session_id, ruling)

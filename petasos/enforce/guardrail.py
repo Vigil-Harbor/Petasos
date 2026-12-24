@@ -26,8 +26,8 @@ from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
+from petasos.guard.bounds import UNREAD_KIND
 from petasos.guard.guardrail import CheckFailure, recognize
-from petasos.guard.selfmod import UNREAD_KIND
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 from petasos.normalize import canonicalize_tool_name
@@ -96,9 +96,12 @@ class Grants:
         # By session and kind of change.
         self._until: dict[tuple[str, str], tuple[float, float]] = {}
         self._next = 1
-        self._asked: dict[str, dict[int, str]] = {}
+        # The kinds each open ask showed.
+        self._asked: dict[str, dict[int, tuple[str, ...]]] = {}
 
-    def issue(self, session_id: str, kind: str, blocked: Callable[[str], bool]) -> str | None:
+    def issue(
+        self, session_id: str, kinds: tuple[str, ...], blocked: Callable[[str], bool]
+    ) -> str | None:
         """A key Hermes will not auto-approve, or ``None`` when every try would."""
         with self._lock:
             for _ in range(_MAX_BUMP):
@@ -119,24 +122,24 @@ class Grants:
                         del self._asked[next(iter(self._asked))]
                     if len(asked) >= _MAX_ASKED:
                         del asked[min(asked)]
-                    asked[generation] = kind
+                    asked[generation] = kinds
                     return key
             return None
 
-    def claim(self, session_id: str, generation: int) -> str | None:
-        """The kind of change that was asked about, once for each key issued here.
+    def claim(self, session_id: str, generation: int) -> tuple[str, ...]:
+        """The kinds of change that were asked about, once for each key issued here.
 
         An answer for a key that was never issued here, or was already
-        answered, gives ``None`` and starts nothing.
+        answered, gives none and starts nothing.
         """
         with self._lock:
             asked = self._asked.get(session_id)
             if asked is None or generation not in asked:
-                return None
-            kind = asked.pop(generation)
+                return ()
+            kinds = asked.pop(generation)
             if not asked:
                 del self._asked[session_id]
-            return kind
+            return kinds
 
     def accept(
         self, session_id: str, kind: str, now: float, seconds: float, until_wall: float
@@ -222,10 +225,14 @@ def ruling_for(
     *,
     kind: str,
     target: str,
+    also: tuple[tuple[str, str], ...] = (),
 ) -> Ruling:
     """Decide one recognised change. Emits the decision event except a covered one.
 
-    A covered change is emitted by the caller after combining both policies.
+    ``also`` holds the kind and the target of each other change the call makes. The
+    call is covered only when every one of them is, and one question asks about all
+    that are not. A covered change is emitted by the caller after combining both
+    policies.
     """
     shown, redaction = _shown(core, target)
     mode = _mode(core)
@@ -277,10 +284,25 @@ def ruling_for(
         )
     if host_asks_person(core.host, call):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
-    until = core.grants.live(session_id, kind, core.clock.monotonic())
-    if until is not None:
-        return Ruling(None, "covered", until=until, kind=kind, target=shown, redaction=redaction)
-    key = core.grants.issue(session_id, kind, lambda rule: _always(core, rule))
+    now = core.clock.monotonic()
+    lasting: list[float] = []
+    asking: list[tuple[str, str]] = []
+    for change in ((kind, target), *also):
+        until = core.grants.live(session_id, change[0], now)
+        if until is None:
+            asking.append(change)
+        else:
+            lasting.append(until)
+    if not asking:
+        return Ruling(
+            None, "covered", until=min(lasting), kind=kind, target=shown, redaction=redaction
+        )
+    kinds = tuple(dict.fromkeys(name for name, _target in asking))
+    kind = kinds[0]
+    texts = [_shown(core, text) for _name, text in asking]
+    shown = "; ".join(text for text, _redaction in texts)
+    redaction = next((state for _text, state in texts if state != "unchanged"), "unchanged")
+    key = core.grants.issue(session_id, kinds, lambda rule: _always(core, rule))
     if key is None:
         _emit(
             core,
@@ -321,7 +343,7 @@ def ruling_for(
         key,
     )
     return Ruling(
-        Approve(_ask(call.tool, shown, kind), key),
+        Approve(_ask(call.tool, shown, kinds), key),
         "held",
         kind=kind,
         target=shown,
@@ -380,8 +402,8 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
     if parsed is None:
         return
     generation, session_id = parsed
-    kind = core.grants.claim(session_id, generation)
-    if kind is None:
+    kinds = core.grants.claim(session_id, generation)
+    if not kinds:
         logger.info(
             "PETASOS_GUARDRAIL answer ignored session=%s generation=%s (not an open ask)",
             session_id,
@@ -391,24 +413,27 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
     choice = notice.choice.strip().lower() if isinstance(notice.choice, str) else ""
     # The ask this answers, so a reader can tie the two records together.
     asked = notice.pattern_key.removeprefix("plugin_rule:")
-    if choice in _SESSION_CHOICES and kind != UNREAD_KIND:
+    kind = kinds[0]
+    lasting = [name for name in kinds if name != UNREAD_KIND]
+    if choice in _SESSION_CHOICES and lasting:
         minutes = _minutes(core)
         now = core.clock.monotonic()
         wall = core.clock.time()
         until = wall + minutes * 60
-        core.grants.accept(session_id, kind, now, minutes * 60, until)
-        _emit(
-            core,
-            None,
-            session_id,
-            name="session",
-            kind=kind,
-            target="",
-            until=until,
-            scope="always" if choice == "always" else "session",
-            rule_id=asked,
-            tool="",
-        )
+        for kind in lasting:
+            core.grants.accept(session_id, kind, now, minutes * 60, until)
+            _emit(
+                core,
+                None,
+                session_id,
+                name="session",
+                kind=kind,
+                target="",
+                until=until,
+                scope="always" if choice == "always" else "session",
+                rule_id=asked,
+                tool="",
+            )
         return
     if choice in _ONCE_CHOICES or choice in _SESSION_CHOICES:
         _emit(
@@ -439,12 +464,18 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
 
 
 def hit_for(
-    core: Core, call: ToolCall, session_id: str, *, within: float
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    also: list[GuardrailHit],
+    *,
+    within: float,
 ) -> GuardrailHit | CheckFailure | TimedOut | None:
     """Recognise a change when the guard did not run. Never raises.
 
-    The whole check has ``within`` seconds, the host's list of what it protects
-    included, on a loop where a caller does not wait for one that does not end.
+    The first change of each other kind is added to ``also``. The whole check has
+    ``within`` seconds, the host's list of what it protects included, on a loop
+    where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
@@ -463,6 +494,7 @@ def hit_for(
             call.args,
             protected=core.host.protected_paths(),
             surface=surface,
+            also=also,
         )
 
     try:
@@ -605,20 +637,27 @@ def _unattended(tool: str, kind: str) -> str:
     )
 
 
-def _ask(tool: str, target: str, kind: str) -> str:
-    if kind == UNREAD_KIND:
+def _ask(tool: str, target: str, kinds: tuple[str, ...]) -> str:
+    changes = [kind for kind in kinds if kind != UNREAD_KIND]
+    if not changes:
         return (
             "Petasos could not read part of this command, so it is asking before it runs. "
             f"Tool: '{tool}'. Reason: {target}. "
             "An answer here covers this one call, also when it is given for the session."
         )
-    what = _KIND_WORDS.get(kind)
+    what = "; ".join(_KIND_WORDS[kind] for kind in changes if kind in _KIND_WORDS)
     covers = f": {what}" if what else ""
+    these = "this kind" if len(changes) == 1 else "these kinds"
+    unread = (
+        " Petasos could not read the rest of this command. That part is allowed for this one call."
+        if len(changes) < len(kinds)
+        else ""
+    )
     return (
         f"Petasos asks for approval before changing guardrails with '{tool}'. "
         f"Target: {target}. "
-        "A session approval covers later changes of this kind in this conversation, "
-        f"until it expires{covers}."
+        f"A session approval covers later changes of {these} in this conversation, "
+        f"until it expires{covers}.{unread}"
     )
 
 
