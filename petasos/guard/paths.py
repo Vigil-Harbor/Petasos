@@ -392,14 +392,14 @@ def _note_link(
 def _note_gone(owned: _Owned, word: str, env: Mapping[str, str], cwd: str) -> None:
     """Remember that this command takes away what ``word`` names. A wildcard may name anything."""
     for written in _written_paths(word, env, cwd, hedge=False):
-        place = _resolved(written)
+        place = _leads(written, owned.places, owned.work)
         owned.gone.add(Path(place).anchor if _GLOB.search(place) else place)
 
 
 def _note_born(owned: _Owned, word: str, env: Mapping[str, str], cwd: str) -> None:
     """Remember that ``word`` names a folder once this ``mkdir`` has run."""
     for written in _written_paths(word, env, cwd, hedge=False):
-        place = _resolved(written)
+        place = _leads(written, owned.places, owned.work)
         owned.born.add(place)
         owned.gone.discard(place)
 
@@ -662,10 +662,12 @@ def _wild_links(written: str, owned: _Owned) -> list[str]:
         at = next((index for index, part in enumerate(rest) if _GLOB.search(part)), None)
         if at is None:
             item = os.path.join(folder, *rest)
-            if _resolved(item) != os.path.normpath(item):
+            if _leads(item, owned.places, owned.work) != os.path.normpath(item):
                 found.append(item)
             continue
         folder = os.path.join(folder, *rest[:at])
+        if owned.work.late():
+            return found
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:

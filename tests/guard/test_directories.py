@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from base64 import b64encode
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -146,8 +146,12 @@ def test_a_look_at_the_disk_that_returns_late_ends_the_reading(
         "touch " + " ".join(f"f{n}" for n in range(12)),
         "cd " + "/".join("abcdefghijkl") + "; ls",
         "cp -r f0 " + "/".join("abcdefghijkl"),
+        "rm " + " ".join(f"f{n}" for n in range(12)),
+        "rmdir " + " ".join(f"f{n}" for n in range(12)),
+        "mkdir " + " ".join(f"f{n}" for n in range(12)),
+        "rm " + " ".join(f"{name}*/x" for name in "abcdefghijkl"),
     ],
-    ids=["one deep path", "many paths", "cd", "copy"],
+    ids=["one deep path", "many paths", "cd", "copy", "rm", "rmdir", "mkdir", "wildcards"],
 )
 def test_twelve_slow_looks_stop_at_the_first_after_five_seconds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
@@ -155,17 +159,36 @@ def test_twelve_slow_looks_stop_at_the_first_after_five_seconds(
     (tmp_path / "work" / Path(*"abcdefghijkl")).mkdir(parents=True)
     clock = [0.0]
     looks: list[float] = []
+    # A look made while the protected paths are worked out, or inside another, is free.
+    counting = [False]
 
-    def slowly(look: Callable[[str], str | None]) -> Callable[[str], str | None]:
-        def looked(path: str) -> str | None:
+    def slowly(look: Callable[[str], Any]) -> Callable[[str], Any]:
+        def looked(path: str) -> Any:
+            if not counting[0]:
+                return look(path)
             looks.append(clock[0])
             clock[0] += 1.2
-            return look(path)
+            counting[0] = False
+            try:
+                return look(path)
+            finally:
+                counting[0] = True
 
         return looked
 
+    def reading(*args: Any) -> Any:
+        counting[0] = True
+        try:
+            return read(*args)
+        finally:
+            counting[0] = False
+
+    read = guardrail._read
+    monkeypatch.setattr(guardrail, "_read", reading)
     monkeypatch.setattr(paths, "_look", slowly(paths._look))
     monkeypatch.setattr(directories, "_look", paths._look)
+    monkeypatch.setattr(paths, "_resolved", slowly(paths._resolved))
+    monkeypatch.setattr(os, "scandir", slowly(os.scandir))
     monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
     monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
     hit = _hit(tmp_path, command)
