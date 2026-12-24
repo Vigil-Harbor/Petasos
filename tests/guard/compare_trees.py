@@ -91,7 +91,7 @@ def read(checkout: str, home: str) -> None:
 
 def main(before: str, yours: str, extra: list[str]) -> int:
     commands = strings((Path(before), Path(yours)), extra)
-    env = {name: value for name, value in os.environ.items() if name != "HERMES_HOME"}
+    env = {name: value for name, value in os.environ.items() if not name.startswith("HERMES_")}
     with tempfile.TemporaryDirectory(prefix="petasos-gate-") as raw:
         home = Path(raw).resolve()
         for name in (
@@ -103,7 +103,9 @@ def main(before: str, yours: str, extra: list[str]) -> int:
         ):
             (home / name).mkdir(parents=True)
         (home / "hermes" / "config.yaml").touch()
-        env |= {"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": ""}
+        # Hermes keeps its home in one of these when nothing names it.
+        env |= dict.fromkeys(("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA"), str(home))
+        env["PYTHONPATH"] = ""
         runs = [
             subprocess.Popen(
                 [sys.executable, __file__, "--read", str(Path(tree).resolve()), str(home)],
