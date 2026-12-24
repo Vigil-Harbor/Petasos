@@ -1161,7 +1161,7 @@ def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
     assert unread["summary"].endswith(sentence)
     assert unread["kind_label"] == "Could not read a command"
     assert "adds no risk" in unread["outcome_note"]
-    assert "cannot read in full" in unread["rule_sentence"]
+    assert "could not read" in unread["rule_sentence"]
     for event in page["events"]:
         assert "attempt" not in event["summary"]
         assert "command Petasos could not read" in event["summary"] or event is unread

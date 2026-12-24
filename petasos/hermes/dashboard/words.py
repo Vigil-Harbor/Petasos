@@ -63,8 +63,8 @@ _LOOKS_FOR = MappingProxyType(
         "private-key": "Looks for private keys.",
         "database-password": "Looks for a password inside a database address.",
         "unread": (
-            "Looks for a command Petasos cannot read in full, because part of it comes from "
-            "a file, the network or a variable, or is nested too deeply."
+            "Looks for command text Petasos could not read, because it comes from a file, "
+            "the network or a variable, or is nested too deeply."
         ),
     }
 )
