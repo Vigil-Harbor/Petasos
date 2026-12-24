@@ -8,6 +8,7 @@ dependency list, which is how Hermes installs a plugin's Python packages.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 from petasos.config.layers import resolve
@@ -22,9 +23,12 @@ from petasos.hermes.host import load_module
 from petasos.hermes.invocation import command
 from petasos.hermes.scanner_setup import before_packages, prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID, profile_binding
+from petasos.scanners.model_store import ModelBusyError, model_lock
+from petasos.scanners.prepare import PrepareResult
 from petasos.scanners.registry import REGISTRY, spec_for
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from petasos.scanners.registry import ScannerSpec
@@ -74,11 +78,42 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             f"Next: {install_command(home)}\n",
             2,
         )
-    if present and (missing := before_packages(home, spec)) is not None:
-        return missing.sentence + "\n", 2
+    typed = before_packages(home, spec) if present else None
+    if isinstance(typed, PrepareResult):
+        return typed.sentence + "\n", 2
+    lock = _lock(home)
+    try:
+        lock.__enter__()
+    except ModelBusyError:
+        action = f"scanner {'add' if present else 'remove'} {spec.id}"
+        return (
+            "Another scanner is being added or removed for this profile. Nothing was changed. "
+            f"Wait for it to finish, then run {command(action, home=home)}\n",
+            2,
+        )
+    except OSError:
+        # No place for the lock file. The change itself does not need one.
+        lock = nullcontext()
+        lock.__enter__()
+    try:
+        return _change(home, spec, spec.extra, project, present=present, typed=typed)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _lock(home: Path) -> AbstractContextManager[None]:
+    # Two commands at once would each put back the list as they found it, and
+    # the second one finds the first one's change. The file is not in the plugin's
+    # folder, where a new file makes Hermes build its environment again.
+    return model_lock(home / "petasos-scanners.lock", timeout=0)
+
+
+def _change(
+    home: Path, spec: ScannerSpec, extra: str, project: Path, *, present: bool, typed: str | None
+) -> tuple[str, int]:
     try:
         before = project.read_bytes()
-        edit = set_extra(project, spec.extra, label=spec.label, present=present)
+        edit = set_extra(project, extra, label=spec.label, present=present)
     except OSError as exc:
         return f"The plugin's dependency list could not be read ({exc}).\n", 2
     except ValueError as exc:
@@ -96,7 +131,7 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         if edit.changed or not ok or not present:
             lines.append(rebuilt)
         if ok and present:
-            prepared = prepare_in_runtime(home, spec)
+            prepared = prepare_in_runtime(home, spec, typed=typed)
             if edit.changed and prepared.state in _NEEDS_ACCESS:
                 return _taken_back(home, spec, project, before, prepared.sentence), 2
             lines.append(prepared.sentence)
