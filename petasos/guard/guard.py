@@ -13,6 +13,7 @@ from petasos.guard.guardrail import CheckFailure, CheckFailures
 from petasos.guard.params import _scan_params
 from petasos.guard.selfmod import (
     SELFMOD_DEPTH_OVERFLOW_TARGET,
+    UNREAD_RULE,
     _classify_selfmod,
     _raw_protected_entries,
     _surface,
@@ -337,6 +338,8 @@ class ToolCallGuard:
                     "Self-tamper heuristic: tool argument nesting exceeded the "
                     "traversal depth cap (fail-secure flag; no owned path matched)"
                 )
+            elif selfmod.rule_id == UNREAD_RULE:
+                msg = "The call runs text the guard cannot read"
             else:
                 msg = f"Self-tamper attempt targeting {selfmod.target}"
             selfmod_finding = ScanFinding(
@@ -371,6 +374,9 @@ class ToolCallGuard:
                 selfmod_finding=selfmod_finding,
                 guardrail_kind=selfmod.kind,
             )
+            if selfmod.rule_id == UNREAD_RULE:
+                # A question for a person. It is no attempt to record or to weigh.
+                return result
             if result.tier != "tier3":
                 self._record_selfmod_weight(session_id, selfmod_finding)
             self._pipeline.record_selfmod(session_id, selfmod_finding)

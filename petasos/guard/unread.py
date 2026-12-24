@@ -22,7 +22,8 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _MAX_DEPTH, _TOO_DEEP, _TOO_LONG
+from petasos.guard.bounds import _MAX_DEPTH, _TOO_DEEP, _TOO_LONG, _UNREAD
+from petasos.guard.decoded import encoded_command, read_literals
 from petasos.guard.mutations import _INTERPRETERS, _READERS, _TEXT_ONLY, _mutation
 from petasos.guard.native_shell import _native_script, _native_shell
 from petasos.guard.options import _asks_help, _passes, _readings
@@ -33,6 +34,7 @@ from petasos.guard.shell_parse import (
     _SHELLS,
     _c_argument,
     _closing,
+    _HereString,
     _parse,
     _program,
     _Simple,
@@ -48,6 +50,7 @@ from petasos.guard.written import (
     _decodes,
     _decodes_text,
     _pieces,
+    _piped_text,
     _printed,
     _Source,
     _Text,
@@ -59,7 +62,6 @@ if TYPE_CHECKING:
     from petasos.guard.paths import _Owned
     from petasos.guard.surface import CommandRule, GuardrailSurface
 
-_UNREAD = "command that runs text the guard cannot read"
 # These run what they read from standard input as shell commands.
 _FED = _SHELLS | {"at", "batch", "crontab"}
 # These run a quoted argument of theirs as a shell command.
@@ -77,7 +79,7 @@ _CODE_RUNS = re.compile(
     r"|\bqx\b|%x|`"
 )
 _CODE_STRING = re.compile(r"""'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|`([^`]*)`""", re.DOTALL)
-_CODE_BINDS = re.compile(r"([A-Za-z_]\w*)[ \t]*=(?!=)([^\n;]*)")
+_CODE_BINDS = re.compile(r"(?<!\w)([A-Za-z_]\w*)[ \t]*=(?!=)([^\n;]*)")
 # Each call's argument is read once. Program text with more calls than this, and
 # a decoder, is not cleared.
 _MOST_CALLS = 200
@@ -101,6 +103,8 @@ class _Reader:
     judge: Callable[[str], GuardrailHit | None]
     whole: set[str] | None = None
     near: dict[str, bool] = field(default_factory=dict)
+    # Whether what is piped came from a group, whose commands ran one after another.
+    grouped: bool = False
 
     def read(self, folded: str, *, level: int = 0) -> GuardrailHit | None:
         """Judge each command of ``folded`` that runs something not seen whole."""
@@ -129,6 +133,7 @@ class _Reader:
             if not command.argv and command.ending == "|":
                 # A group in parentheses was piped into what comes next.
                 feeding, group = group, []
+                self.grouped = True
                 continue
             split = _split_string(command.argv)
             argv = split or _strip_wrappers(command.argv)[0]
@@ -141,16 +146,22 @@ class _Reader:
             hit = self._command(argv, feeding, aliases, files, level)
             if hit is not None:
                 return hit
-            if _program(argv[0]) in _RENAMES and len(argv) > 2:
-                aliases[argv[-1].removeprefix("./")] = argv[-2]
-            if _program(argv[0]) == "alias":
+            program = _program(argv[0])
+            if program in _RENAMES and len(argv) > 2:
+                aliases[_base(argv[-1])] = argv[-2]
+                if (kept := files.get(_base(argv[-2]))) is not None:
+                    _add(files, argv[-1], kept)
+            if program == "alias":
                 for word in argv[1:]:
                     name, _, value = word.partition("=")
                     aliases[name] = value
             for target in command.redirects:
-                said = _printed(argv)
-                files[target] = "\n".join(said) if said is not None else " ".join(argv[1:])
+                _add(files, target, self._kept([*feeding, argv]))
+            if program == "tee":
+                for target in argv[1:]:
+                    _add(files, target, self._kept(feeding))
             feeding = [*feeding, argv] if command.ending == "|" else []
+            self.grouped = self.grouped and bool(feeding)
         return None
 
     def _command(
@@ -161,22 +172,27 @@ class _Reader:
         files: Mapping[str, str],
         level: int,
     ) -> GuardrailHit | None:
-        if (name := argv[0].removeprefix("./")) in aliases:
-            argv = (aliases[name] + " ", *argv[1:])
-        unknown = _MARK.search("\0".join(argv)) is not None
+        if (name := _base(argv[0])) in aliases:
+            # As well as the name itself: not every shell expands an alias.
+            hit = self._line((aliases[name] + " ", *argv[1:]), level)
+            if hit is not None:
+                return hit
         if any(blank in argv[0] for blank in " \t\n"):
-            # ``env -S 'a b'`` and an alias: the word is itself a command line.
-            line = " ".join((argv[0], *map(_quoted, argv[1:])))
-            return self._script(line, level) if unknown else self.judge(line)
+            # ``env -S 'a b'``: the word is itself a command line.
+            return self._line(argv, level)
+        unknown = _MARK.search("\0".join(argv)) is not None
         program = _program(argv[0])
-        if program == "eval":
-            return self._script(" ".join(argv[1:]), level) if unknown else None
         if program in {"busybox", "toybox"} and len(argv) > 1:
             return self._command(argv[1:], feeding, aliases, files, level)
-        if program in _FED or program in {"source", "."}:
-            return self._shell(argv, feeding, files, level)
-        if argv[0] in files:
-            return self.judge(files[argv[0]])
+        starts = program in _FED or program in {"source", ".", "eval"}
+        fed = [word for given in feeding for word in given] if starts else []
+        hit = self._written_here((*argv, *fed) if starts else argv[:1], aliases, files, level)
+        if hit is not None:
+            return hit
+        if program == "eval":
+            return self._script(" ".join(argv[1:]), level) if unknown else None
+        if starts:
+            return self._shell(argv, feeding, level)
         if program == "xargs":
             return self._xargs(argv, feeding, level)
         if program == "find":
@@ -190,8 +206,11 @@ class _Reader:
                         return hit
             return None
         if (native := _native_shell(argv[0])) is not None:
-            if native != "cmd" and _encoded_flag(argv):
-                return GuardrailHit("settings", _UNREAD)
+            if native != "cmd" and (at := _encoded_flag(argv)):
+                read = encoded_command(argv[at + 1]) if at + 1 < len(argv) else None
+                if read is None:
+                    return GuardrailHit("settings", _UNREAD)
+                return self.judge(f"{argv[0]} -Command {_quoted(read)}")
             script = _native_script(native, argv)
             return self._script(script, level) if script and unknown else None
         if program in _INTERPRETERS:
@@ -229,6 +248,41 @@ class _Reader:
             return None
         return self._unseen(argv)
 
+    def _line(self, argv: tuple[str, ...], level: int) -> GuardrailHit | None:
+        """A command whose first word is a command line of its own."""
+        line = " ".join((argv[0], *map(_quoted, argv[1:])))
+        return self._script(line, level) if _MARK.search(line) else self.judge(line)
+
+    def _written_here(
+        self,
+        words: Iterable[str],
+        aliases: Mapping[str, str],
+        files: Mapping[str, str],
+        level: int,
+    ) -> GuardrailHit | None:
+        """What a shell runs from a file an earlier command wrote.
+
+        A file is known by its last name, however the path to it is spelled.
+        A sourced script has the aliases set before it.
+        """
+        if not files:
+            return None
+        text = "\n".join(words)
+        drawn = [self.text.source(mark).text or "" for mark in set(_MARK.findall(text))]
+        set_here = "".join(
+            f"alias {_quoted(f'{name}={line}')}\n" for name, line in aliases.items()
+        )
+        for name in dict.fromkeys(map(_base, _PATH_SPLIT.split("\n".join((text, *drawn))))):
+            if name in files:
+                script = set_here + _SCHEDULE.sub("", files[name])
+                if not self.owned.work.spend_words(len(script) // 2):
+                    return GuardrailHit("settings", _TOO_LONG)
+                known = _MARK.search(script) is None
+                hit = self.judge(script) if known else self._script(script, level)
+                if hit is not None:
+                    return hit
+        return None
+
     def _script(self, script: str, level: int) -> GuardrailHit | None:
         """Text handed to a shell, some of it not known."""
         if level >= _MAX_DEPTH:
@@ -239,18 +293,15 @@ class _Reader:
         self,
         argv: tuple[str, ...],
         feeding: list[tuple[str, ...]],
-        files: Mapping[str, str],
         level: int,
     ) -> GuardrailHit | None:
-        """A shell: a script argument, a file written here, or what is piped into it."""
+        """A shell: a script argument, or what is piped into it."""
         script = _c_argument(argv) if _program(argv[0]) in _SHELLS else None
         if script is not None:
             return self._script(script, level) if _MARK.search(script) else None
         for word in argv[1:]:
             hit = None
-            if word in files:
-                hit = self.judge(_SCHEDULE.sub("", files[word]))
-            elif _MARK.fullmatch(word):
+            if _MARK.fullmatch(word):
                 # A process substitution or a here-string. A variable names a file.
                 source = self.text.source(word)
                 if source.decoded or not source.unset:
@@ -261,10 +312,29 @@ class _Reader:
                 hit = self.judge(word)
             if hit is not None:
                 return hit
-        return self._piped(feeding) if feeding else None
+        return self._piped(feeding) if feeding and not _runs_file(argv) else None
+
+    def _through(self, feeding: list[tuple[str, ...]]) -> str | None:
+        """What a pipe carries, when it starts from text written here, or ``None``."""
+        return None if self.grouped else _piped_text(feeding, self.owned.work)
+
+    def _kept(self, piped: list[tuple[str, ...]]) -> str:
+        """What a file holds that a pipe was written into."""
+        text = self._through(piped)
+        if text is not None:
+            return text
+        words = "\n".join(map(_said, piped))
+        if any(_decodes(argv) for argv in piped):
+            return self.text.mark(_Source(words, decoded=True))
+        return words
 
     def _piped(self, feeding: list[tuple[str, ...]]) -> GuardrailHit | None:
         """What a pipe hands to a shell."""
+        if not self.owned.work.spend_words(sum(map(len, feeding))):
+            return GuardrailHit("settings", _TOO_LONG)
+        text = self._through(feeding)
+        if text is not None:
+            return self.judge(_SCHEDULE.sub("", text))
         said = [_printed(argv) for argv in feeding]
         for lines in said:
             hit = self.judge(_SCHEDULE.sub("", "\n".join(lines))) if lines else None
@@ -309,7 +379,8 @@ class _Reader:
         inner = _strip_wrappers(argv[index:])[0]
         if not inner or _program(inner[0]) in _READERS | _TEXT_ONLY:
             return None
-        said = _printed(feeding[0]) if len(feeding) == 1 else None
+        text = self._through(feeding)
+        said = None if text is None else text.split("\n")
         if said is None:
             words = [word for fed in feeding for word in fed]
             source = _Source("\n".join(words), decoded=any(_decodes(fed) for fed in feeding))
@@ -332,13 +403,17 @@ class _Reader:
     def _unseen(self, argv: tuple[str, ...]) -> GuardrailHit | None:
         """A command with a part that is not known."""
         first, rest = argv[0], argv[1:]
-        sources = [self.text.source(mark) for mark in _MARK.findall("\0".join(argv))]
+        sources = [self.text.source(mark) for mark in set(_MARK.findall("\0".join(argv)))]
         base = first.replace("\\", "/").rsplit("/", 1)[-1]
         if _MARK.search(base) is None:
             return self._known_program(argv, sources)
         lead = [self.text.source(mark) for mark in _MARK.findall(first)]
         if any(source.decoded for source in lead):
             return GuardrailHit("settings", _UNREAD)
+        if not rest and len(lead) == 1 and first == _MARK.findall(first)[0]:
+            hit = self.judge(lead[0].said) if lead[0].said is not None else None
+            if hit is not None:
+                return hit
         if not rest and any(source.unset for source in lead) and _MARK.fullmatch(base):
             return GuardrailHit("settings", _UNREAD)
         if any(_MARK.search(word) for word in rest):
@@ -382,7 +457,7 @@ class _Reader:
         for rule in self.rules:
             if rule.words[0].casefold() != program or (helping and rule.help_clears):
                 continue
-            if _passes(argv, rule.unless_flags):
+            if _passes(argv, rule.unless_flags) or not self._could_be(rule, argv, program):
                 continue
             hit = self._fits(rule, found)
             if not hit and unset and not rule.help_clears:
@@ -410,10 +485,37 @@ class _Reader:
                     return acted
         return None
 
+    def _could_be(self, rule: CommandRule, argv: tuple[str, ...], program: str) -> bool:
+        """Whether the part not known may be, or hold, the verbs of ``rule``.
+
+        A verb written out decides: ``hermes chat -q "$text"`` is a chat,
+        whatever the text says. What comes before it may still hold more than
+        one word (``hermes -p $x chat``), and then its own words count.
+        """
+        if rule.kind == "package":
+            return True
+        for reading in _readings((program, *argv[1:]), self.surface):
+            for at, verb in enumerate(rule.words[1:], start=1):
+                word = reading[at] if at < len(reading) else ""
+                if _MARK.search(word):
+                    return True
+                if word.casefold() == verb.casefold():
+                    continue
+                before = argv[: argv.index(word)] if word in argv else argv
+                marks = set(_MARK.findall("\0".join(before)))
+                known = [source for source in map(self.text.source, marks) if source.text]
+                held = self._words(known)
+                if held and all(verb.casefold() in held for verb in rule.words[at:]):
+                    return True
+                break
+            else:
+                return True
+        return False
+
     def _inclusion(self, words: Iterable[str]) -> GuardrailHit | None:
         """A guardrail command whose every piece stands in what ``words`` can draw on."""
         text = "\n".join(words)
-        sources = [_Source(text), *(self.text.source(mark) for mark in _MARK.findall(text))]
+        sources = [_Source(text), *(self.text.source(mark) for mark in set(_MARK.findall(text)))]
         found = self._words(sources)
         for rule in self.rules:
             if self._fits(rule, found):
@@ -494,6 +596,11 @@ def code_hit(code: str, judge: Callable[[str], GuardrailHit | None]) -> Guardrai
     """Program text, in a language not read here, that starts a command."""
     if _CODE_RUNS.search(code) is None:
         return None
+    code, texts = read_literals(code)
+    for text in texts:
+        hit = judge(text) or code_hit(text, judge)
+        if hit is not None:
+            return hit
     if runs_decoded(code):
         return GuardrailHit("settings", _UNREAD)
     strings = [
@@ -526,6 +633,43 @@ def runs_decoded(code: str) -> bool:
     return False
 
 
+def _runs_file(argv: tuple[str, ...]) -> bool:
+    """True when a shell is given a script file, so what is piped to it is only read as data."""
+    if _program(argv[0]) not in _SHELLS | {"source", "."}:
+        return False
+    words = iter(argv[1:])
+    for word in words:
+        if isinstance(word, _HereString):
+            continue
+        if word in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            next(words, None)
+        elif word[:1] in {"-", "+"}:
+            if word[1:2] != "-" and "s" in word:
+                return False
+        else:
+            return _MARK.search(word) is None and not word.startswith(("/dev/", "/proc/", "&"))
+    return False
+
+
+def _base(word: str) -> str:
+    """The last name in a path, which is how a file written here is known."""
+    return re.split(r"[/\\]", word.rstrip("/\\"))[-1]
+
+
+def _said(argv: tuple[str, ...]) -> str:
+    """What a command prints, or its words when that is not certain."""
+    said = _printed(argv)
+    return "\n".join(said) if said is not None else " ".join(argv[1:])
+
+
+def _add(files: dict[str, str], target: str, text: str) -> None:
+    """Keep ``text`` as part of ``target``. What it held before stays, as after ``>>``."""
+    name = _base(target)
+    if not name or name.isdigit() or target.startswith("/dev/"):
+        return
+    files[name] = f"{files[name]}\n{text}" if name in files else text
+
+
 def _quoted(word: str) -> str:
     return "'" + word.replace("'", "'\\''") + "'"
 
@@ -546,15 +690,15 @@ def _split_string(argv: tuple[str, ...]) -> tuple[str, ...]:
     return ()
 
 
-def _encoded_flag(argv: tuple[str, ...]) -> bool:
-    """True when PowerShell is given ``-EncodedCommand`` or a prefix of it."""
-    for word in argv[1:]:
+def _encoded_flag(argv: tuple[str, ...]) -> int:
+    """Where PowerShell is given ``-EncodedCommand`` or a prefix of it, or 0."""
+    for index, word in enumerate(argv[1:], start=1):
         key = word[1:].casefold()
         if word[:1] in {"-", "/"} and key and ("encodedcommand".startswith(key) or key == "ec"):
-            return True
+            return index
         if word[:1] in {"-", "/"} and key and "command".startswith(key):
-            return False
-    return False
+            return 0
+    return 0
 
 
 def unread_hit(
@@ -596,10 +740,4 @@ def unread_hit(
         return GuardrailHit("settings", _TOO_DEEP) if reader._inclusion((script,)) else None
 
     reader = _Reader(read, owned, surface, rules, env, cwd, deeper)
-    for body in read.fed:
-        said = [_printed(command.argv) for command in _parse(body)]
-        for lines in said:
-            hit = deeper("\n".join(lines)) if lines else None
-            if hit is not None:
-                return hit
     return reader.read(folded)

@@ -1,6 +1,5 @@
 {
   "reasons": {
-    "unread-text": "A command that decodes text and hands it to a shell could change the guardrails, and nothing in it says whether it does. The guard now treats it as a change, so a person decides. The dangerous-command rule already refused these calls, and still does.",
     "research": "In 0.5 a guard given the research profile used that profile's own tier thresholds: 25, 45 and 70. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier sooner. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
     "admin": "In 0.5 a guard given the admin profile used that profile's own tier thresholds: 10, 20 and 35. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier later. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
     "admin-command": "One flagged command weighs 3 points. A scan of a call's arguments adds a fixed step or nothing, and the step is a quarter of the first threshold. In 0.5 a guard given the admin profile had a step of 2.5, so each of these commands added a step. From the settings tree the step is 3.75, so one command finding adds nothing and repeating it does not raise the tier. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
@@ -234,54 +233,6 @@
     {"kind": "text", "profile": "plugin:admin", "case": "t01166", "reason": "greek-symbol", "changes": [
       {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
       {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
-    ]},
-    {"kind": "tool", "profile": "none", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "none", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "general", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "general", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "code_generation", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "code_generation", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "research", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "research", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "customer_service", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "customer_service", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "admin", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "admin", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "plugin:admin", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "plugin:admin", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "plugin:research", "case": "g0007", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
-    ]},
-    {"kind": "tool", "profile": "plugin:research", "case": "g0191", "reason": "unread-text", "changes": [
-      {"field": "selfmod", "old": null, "new": ["petasos.selfmod.config_write", "critical"]}
     ]}
   ]
 }

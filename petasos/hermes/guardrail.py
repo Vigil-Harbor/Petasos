@@ -247,7 +247,6 @@ def hermes_surface(
                 ("hermes", "update"),
                 "hermes update --set-channel",
                 requires_flag=flag,
-                help_clears=False,
             )
         )
     for verb in ("use", "delete", "rename"):

@@ -34,7 +34,7 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _TOO_LONG, _UNREADABLE
+from petasos.guard.bounds import _TOO_DEEP, _TOO_LONG, _UNREADABLE
 from petasos.guard.paths import _match_path, _Owned, _owned
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
@@ -172,10 +172,15 @@ def recognize(
     env = os.environ if environ is None else environ
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
-    hit = _first_change(tool, params, owned, host, env, work)
-    if hit is None and owned.made and _runs_out_of_order(params):
-        # A command written before a link was made may run after it.
+    try:
         hit = _first_change(tool, params, owned, host, env, work)
+        if hit is None and owned.made and _runs_out_of_order(params):
+            # A command written before a link was made may run after it.
+            hit = _first_change(tool, params, owned, host, env, work)
+    except RecursionError:
+        # Each step into nested text has its own bound. Should one be missing,
+        # this is a question too, whatever the policy for a failed check is.
+        return GuardrailHit("settings", _TOO_DEEP)
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
         return GuardrailHit("settings", _TOO_LONG)

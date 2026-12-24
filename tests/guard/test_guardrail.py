@@ -1568,6 +1568,9 @@ def _steps(run: Callable[[], object]) -> int:
         ("", "for i in a; do $i; done; ", ""),
         ("", "echo a > f; sh f; ", ""),
         ("echo x ", "| cat ", "| sh"),
+        ("", "printf %s a | sh | ", "cat"),
+        ("echo ", "$x ", ""),
+        ("cat <<A\n", "cout << b;\n", ""),
     ],
     ids=[
         "config-words",
@@ -1580,6 +1583,9 @@ def _steps(run: Callable[[], object]) -> int:
         "loops",
         "written-scripts",
         "pipes",
+        "shells-in-a-pipe",
+        "unset-variables",
+        "shifts-in-a-document",
     ],
 )
 def test_recognition_cost_stays_linear_in_command_length(

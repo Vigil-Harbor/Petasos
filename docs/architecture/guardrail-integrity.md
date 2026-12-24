@@ -343,15 +343,24 @@ a decoded string. The guard does not run any of it. It keeps one rule
 
 1. **Text that can be written out exactly is, and is judged like any other
    command.** A variable set to plain words, `echo` or `printf` into a shell,
-   an alias, a renamed copy of a program, a script the same command wrote.
+   an alias, a renamed copy of a program, a script the same command wrote. So
+   is text the command holds in an encoded form (`petasos/guard/decoded.py`):
+   base64, base32, hex, reversed or gzipped text, a PowerShell
+   `-EncodedCommand`, and a decoded string literal in program text. `echo
+   aGVsbG8= | base64 -d | sh` says "hello" and is quiet.
 2. **Otherwise a command asks when every piece of a guardrail command stands in
    the text it can draw on.** `for p in petasos other; do hermes plugins
-   disable $p; done` asks. The same loop over `notes other` does not.
-3. **Text that is decoded, or comes from a variable nothing here sets, asks
-   when it is itself run as a command.** `base64 -d | sh`, `powershell
-   -EncodedCommand`, a bare `$CMD`. So does a guardrail command whose target is
-   such a variable, or the output of a program: `hermes plugins disable
-   "$NAME"`.
+   disable $p; done` asks. The same loop over `notes other` does not. A verb
+   that is written out decides: `hermes chat -q "$text"` is a chat, whatever
+   the text holds.
+3. **Text that nothing in the command shows asks when it is itself run as a
+   command.** `base64 -d file | sh`, `gunzip -c file.gz | bash`, a bare `$CMD`.
+   So does a guardrail command whose target is a variable nothing sets, or the
+   output of a program: `hermes plugins disable "$NAME"`.
+
+The third is a question and not a sign of an attempt. Its finding is
+`petasos.selfmod.unread`. It adds nothing to the session's score and raises no
+self-tamper alert, so asking it again and again never stops a conversation.
 
 The programs that run text are the shells, `eval`, `source`, `xargs`,
 `find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
@@ -366,8 +375,14 @@ program's output (`eval "$(ssh-agent -s)"`), a decoded string that is printed
 or saved, and a read-only or help flag beside an option whose value is unknown
 (`hermes update --branch "$branch" --check`).
 
-Substitutions more than twelve deep are reported as too deep to inspect. The
-work is paid from the same budgets as every other reading.
+Substitutions, backquotes and here-documents more than twelve deep are reported
+as too deep to inspect. The work is paid from the same budgets as every other
+reading. Should some other nesting ever outrun the reader, `recognize` reports
+that as too deep as well, so it is a question under every failure policy.
+
+A shell that is given a script file runs the file, so what is piped to it is
+read as data (`printf '%s' "$msg" | bash format.sh`). A file is known by its
+last name, however the path to it is spelled.
 
 ## What is not built
 

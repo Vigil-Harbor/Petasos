@@ -8,6 +8,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from petasos.guard.bounds import _UNREAD
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.paths import normalize_path_text
 from petasos.guard.surface import GuardrailSurface
@@ -28,6 +29,9 @@ class _SelfmodMatch(NamedTuple):
     kind: str | None = None
 
 
+# A call that runs text the guard cannot read. It asks, and has no weight in a
+# session's score: it is a question, not a sign of an attempt.
+UNREAD_RULE = "petasos.selfmod.unread"
 # See docs/architecture/rationale.md, "Guard overflow attribution".
 SELFMOD_DEPTH_OVERFLOW_TARGET = "<argument-depth-overflow>"
 # The parameters of Hermes's write and patch tools that carry file content,
@@ -151,8 +155,9 @@ def _classify_selfmod(
             surface=self._surface(),
         )
         if hit is not None:
+            unread = hit.target == _UNREAD
             return _SelfmodMatch(
-                rule_id="petasos.selfmod.config_write",
+                rule_id=UNREAD_RULE if unread else "petasos.selfmod.config_write",
                 target=hit.target,
                 kind=hit.kind,
             )
