@@ -18,7 +18,7 @@ from petasos.hermes.dashboard import manifest as tab_manifest
 from petasos.hermes.dashboard.manifest import render_dashboard_manifest
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.install import dashboard_texts, render_project
-from petasos.hermes.invocation import RELEASED_COMMAND
+from petasos.hermes.invocation import RELEASED_COMMAND, command
 from petasos.hermes.manifest import ENTRY_PATH, render_manifest, render_plugin_project
 from petasos.hermes.wheel import shared_wheels, wheel_source
 
@@ -304,7 +304,7 @@ def test_profiles_of_one_hermes_name_the_same_wheel(
 def test_a_profile_linked_to_another_home_is_named_and_left_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
 ) -> None:
-    """All of ``profiles`` on another disk is still this home. One linked profile may not be."""
+    """The same whether the link is one profile or all of ``profiles``, and the command works."""
     source = tmp_path / "build.whl"
     source.write_bytes(b"old")
     monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
@@ -322,9 +322,12 @@ def test_a_profile_linked_to_another_home_is_named_and_left_alone(
     source.write_bytes(b"new")
     installed = _install(home)
     assert str(profile) in installed.text
-    kept = "keep the build they have" in installed.text
-    assert kept is (linked == "one profile")
-    assert (_contents(elsewhere) == before) is kept
+    assert "keep the build they have" in installed.text
+    assert _contents(elsewhere) == before
+    behind = profile.resolve()
+    assert command("hermes install", home=behind) in installed.text
+    _install(behind)
+    assert _contents(elsewhere) != before
 
 
 def test_two_installs_do_not_change_one_hermes_at_once(

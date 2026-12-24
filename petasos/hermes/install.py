@@ -144,12 +144,10 @@ def _told(lines: list[str], tell: Callable[[str], None] | None) -> list[str]:
 def _sharing_plugins(home: Path) -> tuple[list[Path], list[Path]]:
     """The plugin directories of the other profiles that run a local Petasos wheel.
 
-    The second list has the profiles that are links out of this home. The folder
-    behind such a link can be somebody's separate home, so only a command that
-    names it writes there. All of ``profiles`` may be a link, to another disk.
+    The second list has the profiles that are links out of this home, which only
+    a command that names the folder behind the link writes to.
     """
     base = profile_home(home, "default")
-    inside = (base.resolve(), (base / "profiles").resolve())
     found: list[Path] = []
     linked: list[Path] = []
     for other in (base, *profile_directories(base)):
@@ -160,8 +158,7 @@ def _sharing_plugins(home: Path) -> tuple[list[Path], list[Path]]:
             and _owned(target)[0]
             and wheel_source(target / "pyproject.toml") is not None
         ):
-            here = any(other.resolve().is_relative_to(root) for root in inside)
-            (found if here else linked).append(target)
+            (linked if leads_outside(base, other) else found).append(target)
     return found, linked
 
 
@@ -227,8 +224,11 @@ def _development(
     ]
     left = [
         "These profiles are links to a folder outside this home, so they keep the build "
-        "they have. To move one, run its command:",
-        *(f"  {command('hermes install', home=other.parent.parent)}" for other in linked),
+        "they have. To move one, run the command under it:",
+        *(
+            f"  {profile}\n    {command('hermes install', home=profile.resolve())}"
+            for profile in (other.parent.parent for other in linked)
+        ),
     ]
     lines = [
         f"Petasos will set up protection for {home} ({home_reason}).",
