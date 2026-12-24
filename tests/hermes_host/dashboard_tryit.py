@@ -80,12 +80,15 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         out.mkdir(parents=True, exist_ok=True)
     report: dict[str, Any] = {"shots": [], "starting": 0}
     replies = int(request.get("replies", 40))
+    width, height = request.get("size", (WIDTH, HEIGHT))
 
     with _playwright().sync_playwright() as play:
         browser = play.chromium.launch(headless=True)
         page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
         watch = Watch(page)
         _theme(page, base, dict(THEMES)[prefix])
+        # Hermes's own theme button is off a short page, so the page is made small after it.
+        page.set_viewport_size({"width": width, "height": height})
         _open(page, base, "tryit")
         page.locator("#petasos-try-result .petasos-decision").wait_for(timeout=30000)
         page.locator("#petasos-try-example").click()
@@ -112,11 +115,16 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
         result = page.locator("#petasos-try-result")
         result.get_by_text("Loading for").wait_for(timeout=20000)
         report["half"] = result.inner_text()
+        report["top"] = result.evaluate("node => node.getBoundingClientRect().top")
         if out is not None:
             page.mouse.move(2, HEIGHT - 2)
             _shot(page, out, f"{prefix}-tryit-half", report["shots"])
-        page.locator("[data-petasos-run=live]").wait_for(timeout=60000)
+        live = page.locator("[data-petasos-run=live] [data-petasos-state]").first
+        live.wait_for(timeout=60000)
+        _settle(page)
         report["result"] = result.inner_text()
+        report["both_top"] = result.evaluate("node => node.getBoundingClientRect().top")
+        report["live_bottom"] = live.evaluate("node => node.getBoundingClientRect().bottom")
         if out is not None:
             _settle(page)
             _shot(page, out, f"{prefix}-tryit-both", report["shots"])
