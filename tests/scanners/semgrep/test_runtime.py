@@ -1629,10 +1629,10 @@ def test_marker_guards_refuse_without_reading_or_unlinking(
             return Small()
         return real_stat(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "stat", small)
-    with pytest.raises(OSError, match="marker_refused"):
-        remove_owned_root(grown)
-    monkeypatch.undo()
+    with monkeypatch.context() as grown_since:
+        grown_since.setattr(os, "stat", small)
+        with pytest.raises(OSError, match="marker_refused"):
+            remove_owned_root(grown)
     assert grown_marker.is_file()
     assert grown_marker.stat().st_size == before
 
