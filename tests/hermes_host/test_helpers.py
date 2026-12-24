@@ -38,3 +38,12 @@ def test_a_helper_is_stopped_with_the_conversation_that_started_it(
         assert calls[start["child_session_id"]] == start["child_subagent_id"]
         assert start["child_subagent_id"] != start["child_session_id"]
         assert start["parent_session_id"] in calls
+
+
+def test_a_stop_after_a_compaction_reaches_a_running_helper(installed: Sandbox) -> None:
+    """With ``compression.in_place: false`` the parent has a new session when it is stopped."""
+    report = call(installed, {"stop_parent": True, "rotate": True}, harness=_HARNESS)
+    assert report["finished"], report
+    assert report["next_session"] != report["parent_session"], report
+    for agent in ("parent", "nested", "helper"):
+        assert "BLOCKED by Petasos" in report["reads"][agent], report

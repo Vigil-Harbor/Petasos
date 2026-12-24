@@ -358,6 +358,17 @@ A helper's tool calls reach `pre_tool_call` with `task_id` set to its
 v1.1.0, for a helper and for a helper's own helper, with Hermes's agents and a
 scripted model server on 127.0.0.1 (`tests/hermes_host/test_helpers.py`).
 
+Two limits of the link from a helper to its parent. Both are **read**, not run:
+
+- A helper sent to another Hermes profile starts in one profile and runs its
+  tools in the other. `subagent_start` fires in the first and `pre_tool_call` in
+  the second (`agent/subagents/routes.py`), so that profile's Petasos has no link
+  and the parent's stop does not reach the helper.
+- With `compression.in_place: false`, a helper that compacts reports its new
+  session at `subagent_stop`. Petasos knows it by the first one, so its link
+  stays until it expires. At `tools.lineage.max_edges` links, a stale one can
+  push out the link of a helper that is still running.
+
 A kanban worker's turns share a `session_id` and a `conversation_id`, and each
 has a new `task_id`. Ran on the same three versions for a goal card
 (`tests/hermes_host/test_turns.py`). **Read** in `agent/prompt_cache_scope.py`:
