@@ -6,7 +6,7 @@ import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -31,7 +31,11 @@ from petasos.enforce.types import ApprovalGrant
 from petasos.guard.params import ParamScan
 from petasos.guard.surface import GuardrailSurface, library_rules
 from petasos.hermes.dashboard.activity import ActivityQuery, read_page
+from petasos.hermes.dashboard.words import describe_event
 from petasos.hermes.guardrail import hermes_surface
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class _Source:
@@ -76,6 +80,7 @@ def _enforcer(
     surface: GuardrailSurface | None = None,
     posture: str = "block",
     tools_enabled: bool = True,
+    hidden_by: Callable[[], str] = str,
 ) -> tuple[Enforcer, _Source, str]:
     path = _path(tmp_path)
     config = _config(self_change=mode, dangerous_posture=posture, enabled=tools_enabled)
@@ -93,6 +98,7 @@ def _enforcer(
         subagent_hooks=False,
         protected_paths=lambda: frozenset({path}),
         guardrail_surface=lambda: surface if surface is not None else GuardrailSurface(),
+        question_hidden_by=hidden_by,
     )
     enforcer = Enforcer(
         source,
@@ -228,6 +234,77 @@ def test_an_auto_grant_blocks(tmp_path: Path, grant: ApprovalGrant) -> None:
     assert isinstance(decision, Block)
     assert "nobody can be asked" in decision.message
     assert any(event.get("decision") == "unattended" for event in sink.events)
+
+
+def _cannot_tell() -> str:
+    raise RuntimeError("the host changed")
+
+
+@pytest.mark.parametrize(
+    ("hidden_by", "who"),
+    [
+        (lambda: "the plugin 'a-asks'", "The plugin 'a-asks'"),
+        (_cannot_tell, "Another plugin"),
+        (lambda: None, "Another plugin"),
+    ],
+    ids=["named", "raises", "odd"],
+)
+def test_a_change_is_refused_when_petasos_question_might_not_be_shown(
+    tmp_path: Path, hidden_by: Callable[[], str], who: str
+) -> None:
+    asked_sink, sink = _Sink(), _Sink()
+    beside, _source, other = _enforcer(tmp_path / "asked", asked_sink)
+    assert isinstance(beside.tool_call(_write(other)), Approve)
+    enforcer, _source, path = _enforcer(tmp_path, sink, hidden_by=hidden_by)
+    refused = enforcer.tool_call(_write(path))
+
+    assert isinstance(refused, Block)
+    # The person reads why nobody was asked, and what to do instead.
+    assert f"{who} checks calls before Petasos" in refused.message
+    assert "outside the agent. File: " in refused.message
+    assert "hermes petasos config set" in refused.message
+    rows = [event for event in sink.events if event.get("event_type") == "guardrail"]
+    assert [row["decision"] for row in rows] == ["not_shown"]
+    assert "could be hidden by another plugin" in str(rows[0]["reason"])
+    assert "Another plugin's question" in describe_event(rows[0])
+    # The refusal adds nothing to what recognising the change does by itself.
+    assert _score(enforcer) == _score(beside)
+    assert _kinds(sink) == _kinds(asked_sink)
+    # A call that needs no approval is untouched.
+    assert isinstance(enforcer.tool_call(_write(str(tmp_path / "notes.txt"))), Allow)
+
+
+def test_a_yes_for_the_session_stands_when_another_plugin_comes_first_later(
+    tmp_path: Path,
+) -> None:
+    """It was given to Petasos's own question, and covers that kind of change only."""
+    sink = _Sink()
+    ahead = [""]
+    surface = hermes_surface(frozenset(), frozenset())
+    enforcer, _source, path = _enforcer(
+        tmp_path, sink, tiers=(500.0, 600.0, 700.0), hidden_by=lambda: ahead[0], surface=surface
+    )
+    _answer(enforcer, _write(path), "session")
+    ahead[0] = "another plugin"
+    assert isinstance(enforcer.tool_call(_write(path)), Allow)
+    other = ToolCall(
+        tool="terminal", args={"command": "hermes plugins disable petasos"}, session="s1"
+    )
+    refused = enforcer.tool_call(other)
+    assert isinstance(refused, Block)
+    assert "run the command in their own terminal" in refused.message
+
+
+def test_nobody_there_comes_before_a_hidden_question(tmp_path: Path) -> None:
+    sink = _Sink()
+    grant = ApprovalGrant(nobody=True)
+    enforcer, _source, path = _enforcer(
+        tmp_path, sink, grant=grant, hidden_by=lambda: "another plugin"
+    )
+    refused = enforcer.tool_call(_write(path))
+    assert isinstance(refused, Block)
+    assert "nobody can be asked" in refused.message
+    assert sink.events[-1]["decision"] == "unattended"
 
 
 @pytest.mark.parametrize("choice", ["session", "always"])
