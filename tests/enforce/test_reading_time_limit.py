@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -31,6 +36,11 @@ _MARGIN = 10.0
 _NO_TIME = (
     "[BLOCKED by Petasos] Tool 'terminal' was NOT executed. "
     "Petasos ran out of time checking this call. A shorter or simpler one may pass."
+)
+_BUSY = (
+    "[BLOCKED by Petasos] Tool 'terminal' was NOT executed. "
+    "Petasos is still busy with an earlier call, so it could not check this one in time. "
+    "Try again in a minute. If this does not clear, a person should restart Hermes."
 )
 
 
@@ -122,7 +132,7 @@ def test_a_reading_that_never_ends_is_refused_in_time_and_not_started_again(
     # One thread checks every call, so the next one waits its own time out, in any conversation.
     waited = _timed(enforcer, "second", session="other")
     assert isinstance(waited, Block)
-    assert waited.message == _NO_TIME
+    assert waited.message == _BUSY
     assert reader.started == ["first"]
     assert {row["reason"] for row in sink.events} == {
         "guard evaluation unavailable: evaluation_timeout"
@@ -148,7 +158,7 @@ def test_the_reading_outside_the_guard_has_the_same_limit(
             # A clean scan would have let this call through.
             assert "Petasos could not read part of this command" in refused.message
         elif phase == "broken" and command == "second":
-            assert refused.message == _NO_TIME  # The guard is up, and waits for the first.
+            assert refused.message == _BUSY
         else:
             assert "Parameter scan unavailable" in refused.message
     assert reader.started == ["first"]
@@ -167,3 +177,48 @@ def test_a_tool_that_only_reads_is_let_through_and_recorded(
     assert isinstance(enforcer.tool_call(ToolCall("read_file", {"path": "a"}, session="s")), Allow)
     assert time.monotonic() - begun < _LIMIT + _MARGIN
     assert sink.events[-1]["event_type"] == "passed_unchecked"
+
+
+_REAL = """
+import json, os, sys, time
+from petasos.config.layers import resolve
+from petasos.config.secrets import Secrets
+from petasos.enforce import Enforcer, HostInfo, Limits, SettingsSnapshot, ToolCall
+
+config = resolve({"role": "general"}).config
+snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
+owned = frozenset({os.path.abspath("owned/config.yaml")})
+enforcer = Enforcer(
+    lambda: snapshot,
+    host=HostInfo(protected_paths=lambda: owned),
+    registry=(),
+    limits=Limits(eval_timeout_s=2.0),
+)
+enforcer.start()
+assert enforcer.settle(30)
+rows = []
+for session, command in (("a", "ln -s l/x l; rm l/y"), ("a", "ls"), ("b", "ls")):
+    begun = time.monotonic()
+    decision = enforcer.tool_call(ToolCall("terminal", {"command": command}, session=session))
+    rows.append([type(decision).__name__, time.monotonic() - begun])
+print(json.dumps(rows), flush=True)
+os._exit(0)  # The reading may still run.
+"""
+
+
+def test_a_link_that_leads_through_itself_gets_an_answer_in_time(tmp_path: Path) -> None:
+    """The guard's own reading, in a process of its own, because it may not end."""
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])}
+    done = subprocess.run(
+        [sys.executable, "-c", _REAL],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    rows = json.loads(done.stdout)
+    assert all(seconds < 2.0 + _MARGIN for _answer, seconds in rows), rows
+    print(rows)

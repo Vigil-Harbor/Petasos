@@ -27,6 +27,7 @@ ContentBlockPath = Literal[
     "init",
     "degraded",
     "out_of_time",
+    "busy",
     "non_pii_param",
     "credential_egress",
     "pii_egress",
@@ -38,6 +39,10 @@ _CONTENT_REASON: dict[str, str] = {
     "degraded": "Parameter scan unavailable (scanner degraded); blocked by fail-mode policy.",
     "out_of_time": (
         "Petasos ran out of time checking this call. A shorter or simpler one may pass."
+    ),
+    "busy": (
+        "Petasos is still busy with an earlier call, so it could not check this one in time. "
+        "Try again in a minute. If this does not clear, a person should restart Hermes."
     ),
     "non_pii_param": "Unsafe content detected in the tool parameters.",
     "credential_egress": (

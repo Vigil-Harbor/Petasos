@@ -15,6 +15,7 @@ import concurrent.futures
 import contextlib
 import logging
 import math
+import threading
 from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
@@ -328,7 +329,8 @@ def _fallback(
     )
 
 
-async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
+async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threading.Event) -> Any:
+    """Run the guard on one call. ``began`` is set once no other call is in the way."""
     kind, _timeout = core.fault.current()
     if kind == "error":
         raise RuntimeError("guard evaluation failed")
@@ -336,6 +338,7 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
     # and not checked for nobody.
     await asyncio.sleep(0)
     if kind == "timeout":
+        began.set()
         await asyncio.Event().wait()
     acquired = False
     try:
@@ -343,6 +346,7 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
         # Only applying new settings is skipped when the pipeline is busy.
         await _acquire_inspect_lock(core.runtime.inspect)
         acquired = True
+        began.set()
         engine = core.engine
         if engine is None:
             raise RuntimeError("pipeline is not ready")
@@ -520,13 +524,16 @@ def decide(core: Core, call: ToolCall) -> Decision:
     session_id = core.book.session_id(call.session, call.agent)
     kind, fault_timeout = core.fault.current()
     timeout = fault_timeout if kind == "timeout" and fault_timeout is not None else None
+    began = threading.Event()
     try:
-        result = core.run(_evaluate(core, call, session_id), timeout)
+        result = core.run(_evaluate(core, call, session_id, began), timeout)
     except Exception as exc:
         out_of_time = isinstance(exc, concurrent.futures.TimeoutError)
+        message: ContentBlockPath = "degraded"
         if out_of_time:
             cause = _EVAL_TIMEOUT
             reason = _EVAL_TIMEOUT_REASON
+            message = "out_of_time" if began.is_set() else "busy"
         else:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
@@ -540,7 +547,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             session_id=session_id,
             log_cause=reason,
             block_reason=reason,
-            message="out_of_time" if out_of_time else "degraded",
+            message=message,
         )
         # A call that ran out of time is not read again: it could run out once more.
         # ``fallback`` refuses every tool that acts, whatever the failure policy.
