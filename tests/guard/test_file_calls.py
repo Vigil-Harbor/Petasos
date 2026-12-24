@@ -316,7 +316,7 @@ def test_the_work_grows_with_the_text(
     codes = make(25), make(100)
     judge(codes[0])
     read = [calls(code) for code in codes]
-    monkeypatch.setattr(shell, "_file_script", lambda *_args: "")
+    monkeypatch.setattr(shell, "_file_script", lambda *_args, **_kwargs: "")
     added = [with_it - calls(code) for with_it, code in zip(read, codes, strict=True)]
     assert added[0] > 1_000, "the program was not read"
     # Four times the text. Work that grows with its square would take sixteen times as much.
@@ -348,6 +348,10 @@ def test_a_program_that_is_too_long_already_is_not_read_in_full_again(
             return super().read(cost)
 
     monkeypatch.setattr(file_calls, "_CommandLiterals", Counted)
-    hit = judge("w = (" + "''," * 3_000 + ")\n" + "os.system(''.join(w))\n" * 3_000)
+    long = "w = (" + "''," * 3_000 + ")\n" + "os.system(''.join(w))\n" * 3_000
+    hit = judge(long + "os.remove(p)")
     assert hit is not None and hit.target == "command too long to inspect"
     assert 0 < read < 100_000
+    # One that only starts programs has nothing left to read.
+    monkeypatch.setattr("petasos.guard.file_calls.ast.parse", None)
+    assert _file_script(long, {}, asks=True) == ""

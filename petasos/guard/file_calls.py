@@ -82,10 +82,9 @@ _METHODS: Mapping[str, tuple[tuple[str, ...], int]] = {
     "write_text": (("tee",), 0),
 }
 # A program without one of these names changes no file that is read here.
-_NAMES = {name.rpartition(".")[2] for name in (*_CALLS, *_METHODS)}
-_HINT = re.compile(
-    rf"\b(?:{'|'.join(sorted(_NAMES | {'getattr', 'popen', 'subprocess', 'system'}))})\b"
-)
+_NAMES = {name.rpartition(".")[2] for name in (*_CALLS, *_METHODS)} | {"getattr"}
+_FILE_HINT = re.compile(rf"\b(?:{'|'.join(sorted(_NAMES))})\b")
+_HINT = re.compile(rf"\b(?:{'|'.join(sorted(_NAMES | {'popen', 'subprocess', 'system'}))})\b")
 _WILD = re.compile(r"[*?\[]")
 _APART = re.compile(r"[/\\~]")
 # One line that holds a separator, starts at a home, or is a single name.
@@ -387,7 +386,8 @@ def _starts_unread(call: ast.Call, paths: _Paths) -> bool:
         name in {"os.popen", "os.system"} or name.startswith("subprocess.") for name in names
     ):
         return False
-    given = paths.literals.resolve(call.args[0])
+    literals = paths.literals
+    given = literals.resolve(call.args[0])
     parts = given.elts if isinstance(given, (ast.List, ast.Tuple)) else [given]
     if not any("*" in (paths.text(part) or "*") for part in parts):
         return False
@@ -648,22 +648,25 @@ def _file_script(
     source: str,
     env: Mapping[str, str],
     until: float = math.inf,
-    budget: int = MAX_PARAM_TEXT_LEN,
+    *,
+    asks: bool = False,
 ) -> str | None:
     """The file calls of ``source`` as one shell script, or ``None`` when it is too long to read.
 
-    ``until`` is when the reading stops, on the monotonic clock. ``budget`` is
-    how much text it may build and read on the way.
+    ``until`` is when the reading stops, on the monotonic clock.
+    A program that ``asks`` as too long already is read only for its own file
+    calls, and with a small part of the budget.
 
     Empty when there is nothing to judge. A command the program runs is among
     them once a link or a change of folder can alter what that command names.
     """
-    if _HINT.search(source) is None:
+    if (_FILE_HINT if asks else _HINT).search(source) is None:
         return ""
     if len(source) > MAX_PARAM_TEXT_LEN:
         return None
     try:
         tree = ast.parse(source)
+        budget = MAX_PARAM_TEXT_LEN // 16 if asks else MAX_PARAM_TEXT_LEN
         program = _Program(tree, env, until, budget)
         lines, moved = program.lines()
     except (SyntaxError, ValueError):
