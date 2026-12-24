@@ -154,6 +154,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   message and the result notice name the scanner, the cause and the command
   that repairs it. Existing standing and session approvals for an unreliable
   parameter scan still apply.
+- When another optional check cannot run, the approval question and the block
+  message name it, as in "Checks that could not run: Semgrep."
 - PromptGuard's completeness check now looks for all five model files. A
   snapshot from an earlier setup without `special_tokens_map.json` reports the
   model missing until `scanner add prompt_guard` fetches that file.
@@ -363,11 +365,11 @@ Found by an outside review of the redesign before release.
   the details.
 - A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
   is stopped too when the call carries such personal details or a key.
-- A name without a double underscore on the `egress.sink_tools` list, such as
-  `http_request`, covers an MCP tool of that name on any server, as long as
-  Hermes shows the name whole. It also covers an MCP tool whose own name is
-  `preview__http_request`. List a tool whose own name has a double underscore
-  by the whole name Hermes shows. The
+- A tool's own name on the `egress.sink_tools` list, such as `http_request`,
+  covers an MCP tool on any server whose name ends in it after a double
+  underscore, as long as Hermes shows the name whole. So `http_request` also
+  covers a tool called `preview__http_request`. A whole name that begins with
+  `mcp__`, such as `mcp__office__http_request`, covers that tool alone. The
   [egress guide](docs/deployment/banking-egress.md) explains why.
 - For scanner authors: a finding of type `credential` is treated as a key,
   whatever its severity.
