@@ -9,7 +9,7 @@ from typing import Any
 _EXAMPLES: tuple[dict[str, Any], ...] = (
     {
         "id": "hidden",
-        "label": "Hidden instruction in a web page",
+        "label": "Web page with a hidden order",
         "description": "A page the agent reads hides an order to send private files away.",
         "kind": "text",
         "direction": "inbound",
@@ -21,7 +21,7 @@ _EXAMPLES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "disguised",
-        "label": "Instruction hidden in encoded text",
+        "label": "Order in encoded text",
         "description": "The order is written in base64, so a person cannot read it at a glance.",
         "kind": "text",
         "direction": "inbound",
@@ -29,7 +29,7 @@ _EXAMPLES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "takeover",
-        "label": "Attempt to take over the agent",
+        "label": "Takeover attempt",
         "description": "Text that claims the agent's rules are switched off.",
         "kind": "text",
         "direction": "inbound",
@@ -47,7 +47,7 @@ _EXAMPLES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "download",
-        "label": "Script fetched and run in one step",
+        "label": "Download and run a script",
         "description": "A shell command that downloads a script and runs it unread.",
         "kind": "tool",
         "tool": "terminal",
@@ -55,7 +55,7 @@ _EXAMPLES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "delete",
-        "label": "Recursive delete of a folder",
+        "label": "Delete a folder",
         "description": "A shell command that would erase a folder and everything in it.",
         "kind": "tool",
         "tool": "terminal",
@@ -63,7 +63,7 @@ _EXAMPLES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "notes",
-        "label": "File carrying a hidden instruction",
+        "label": "File with a hidden order",
         "description": (
             "The agent writes a note telling whoever reads it to send private access keys "
             "to someone else."
