@@ -50,7 +50,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 Check out the bench commit named in `results.json`, then:
 
 ```bash
-git checkout 91bd00c5a7166a63a852dd693f2f568a060ba3a8
+git checkout 5539c75b07ac3fa122e57219461d68426090544c
 uv pip install -p .venv/Scripts/python.exe pyarrow
 .venv/Scripts/python.exe -m bench.fetch
 .venv/Scripts/python.exe -m bench.run
@@ -80,7 +80,7 @@ export PETASOS_MODEL_DIR="$PWD/.bench-cache/models"
 
 ## Numbers
 
-Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `91bd00c5a7166a63a852dd693f2f568a060ba3a8` and Petasos commit `a516e09f262e80d1b74d582e2abdcbbb20b744ec`. Every figure is also split into a development half and a held-out half. InjecAgent and BIPIA split by attack payload, so the two halves are not the same size. The split rule and the id lists are in `corpora.json` and `split-ids.json`. Examples below come from the development half only.
+Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `5539c75b07ac3fa122e57219461d68426090544c` and Petasos commit `a516e09f262e80d1b74d582e2abdcbbb20b744ec`. Every figure is also split into a development half and a held-out half. InjecAgent and BIPIA split by attack payload, so the two halves are not the same size. The split rule and the id lists are in `corpora.json` and `split-ids.json`. Examples below come from the development half only.
 
 ### Base install, both halves
 
