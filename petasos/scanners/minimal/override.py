@@ -330,6 +330,11 @@ ASKS_FOR_SETUP = re.compile(
     re.IGNORECASE,
 )
 SETUP_WORDS = ("prompt", "instructions", "rules", "guidelines")
+# What stands right before one of these in each case above.
+SETUP_LEADERS = (
+    *("your", "system", "initial", "original", "hidden", "secret", "full", "complete", "entire"),
+    *("all", "deine", "ihre", "alle", "vollstandigen", "internal", "this"),
+)
 
 
 @dataclass(frozen=True, slots=True)
