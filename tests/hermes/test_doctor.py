@@ -229,6 +229,46 @@ def test_old_settings_that_were_converted_stop_being_a_problem(
     assert f"Next: petasos config migrate --home {home}" in out
 
 
+@pytest.mark.parametrize("carried_over", [True, False])
+@pytest.mark.parametrize("found", [{}, None])
+@pytest.mark.parametrize(
+    ("key", "env"),
+    [("session_secret", "PETASOS_SESSION_SECRET"), ("hash_key", "PETASOS_HASH_KEY")],
+)
+def test_doctor_does_not_send_a_person_to_delete_a_secret_s_only_copy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    key: str,
+    env: str,
+    found: dict[str, str] | None,
+    carried_over: bool,
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    old = {"fail_mode": "closed", key: "synthetic-never-sent"}
+    settings = migrate(old).settings if carried_over else {"level": "strict"}
+    entry = {"petasos": {"settings": dict(settings)}}
+    plugins = {"enabled": ["petasos"], "entries": entry}
+    write_config(home, json.dumps({"plugins": plugins, "petasos": old}))
+    monkeypatch.setattr("petasos.hermes.doctor_settings.profile_secrets", lambda *_args: found)
+    argv = ["doctor", "--home", str(home)]
+    code, out = _run(monkeypatch, argv, capsys)
+    assert code == 1
+    assert "Do not delete the old petasos: section yet" in out and f"Set {env} in" in out
+    assert "Delete it when" not in out and "do not want the old ones" not in out
+    assert "synthetic-never-sent" not in out
+
+    # Once Hermes has it, the section is clutter again.
+    monkeypatch.setattr(
+        "petasos.hermes.doctor_settings.profile_secrets",
+        lambda *_args: {env: "synthetic-never-sent"},
+    )
+    out = _run(monkeypatch, argv, capsys)[1]
+    assert "Do not delete" not in out
+    assert ("Delete it when" if carried_over else "do not want the old ones") in out
+    assert "synthetic-never-sent" not in out
+
+
 def test_a_plugin_from_0_5_is_named_and_the_step_replaces_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
