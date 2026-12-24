@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -39,7 +40,14 @@ from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, lo
 from petasos.hermes.host import GUARDIAN_NAME, approval_grant, command_judge
 from petasos.hermes.plugin import command_checker
 from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
-from petasos.model import Direction, PipelineResult, ScanFinding, Severity
+from petasos.model import (
+    _TIMEOUT_ERROR_PREFIX,
+    Direction,
+    PipelineResult,
+    ScanFinding,
+    ScanResult,
+    Severity,
+)
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
 from petasos.pipeline.findings import _is_floor_rule
@@ -230,16 +238,60 @@ def _mark(body: dict[str, Any], *, paused: bool) -> dict[str, Any]:
     return body
 
 
-def _load_engine(scanner: Scanner) -> None:
-    """Load what this scanner's first scan would, outside that scan's time limit."""
+def _load_engine(scanner: Scanner) -> bool:
+    """Load what this scanner's first scan would, and say whether it has anything to load.
+
+    Outside that scan's time limit, which a live first scan is not: see ``_cold_start``.
+    """
     from petasos.scanners.prompt_guard import PromptGuardScanner, _ensure_model
 
     if isinstance(scanner, PromptGuardScanner):
         _ensure_model(allow_model_download=False)
-        return
+        return True
     load = getattr(scanner, "_ensure_loaded", None)
-    if callable(load):
-        load()
+    if not callable(load):
+        return False
+    load()
+    return True
+
+
+class _StillLoading:
+    """A scanner as a live call meets it before it has loaded: out of time."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    async def scan(
+        self, text: str, *, direction: Direction = "inbound", session_id: str | None = None
+    ) -> ScanResult:
+        return ScanResult(self.name, (), 0.0, error=f"{_TIMEOUT_ERROR_PREFIX}: still loading")
+
+
+def _seconds(value: float) -> str:
+    shown = f"{value:.3g}"
+    return f"{shown} second{'' if shown == '1' else 's'}"
+
+
+def _cold_start(label: str, took: float, limit: float, then: str) -> dict[str, Any]:
+    """What the agent meets before this check has loaded.
+
+    ``expected`` is whether the load here was already longer than a live check may take.
+    """
+    expected = took >= limit
+    brief = "less than a second" if took < 1 and not expected else _seconds(took)
+    met = (
+        f"These settings allow a check {_seconds(limit)}, so until it has loaded "
+        if expected
+        else f"If that takes longer than the {_seconds(limit)} these settings allow, then until "
+        "it has loaded "
+    )
+    return {
+        "expected": expected,
+        "sentence": (
+            f"The first time the agent acts after Hermes starts, Petasos has to load {label}, "
+            f"which took {brief} here. {met}{then}"
+        ),
+    }
 
 
 class TrialScanners:
@@ -254,14 +306,18 @@ class TrialScanners:
     def __init__(self) -> None:
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
         self._loaded: dict[tuple[str, object, object], Scanner] = {}
+        # The longest load of each scanner so far. A second one can find its engine loaded.
+        self._took: dict[str, float] = {}
 
     def start(
         self,
         config: PetasosConfig,
         specs: tuple[ScannerSpec, ...],
         built_by: Mapping[str, object],
-    ) -> Composition:
+    ) -> tuple[Composition, dict[str, float]]:
         """Compose for one trial on the worker thread, loading each new scanner once.
+
+        Also returns how long each scanner in it took to load.
 
         Composition runs every time, so each status is current. A scanner that
         failed to load is not kept: this check reports it and the next tries again.
@@ -285,8 +341,11 @@ class TrialScanners:
         for spec in specs:
             if spec.id not in active or key(spec) in self._loaded or spec.id not in scanners:
                 continue
+            began = time.monotonic()
             try:
-                _load_engine(scanners[spec.id])
+                if _load_engine(scanners[spec.id]):
+                    took = time.monotonic() - began
+                    self._took[spec.id] = max(took, self._took.get(spec.id, 0.0))
             except Exception:
                 logger.warning("playground could not load %s", spec.id, exc_info=True)
                 continue
@@ -294,7 +353,8 @@ class TrialScanners:
             for old in same[: len(same) - _KEEP_EACH + 1]:
                 del self._loaded[old]
             self._loaded[key(spec)] = scanners[spec.id]
-        return composition
+        kept = {spec.id for spec in specs if key(spec) in self._loaded} & active
+        return composition, {name: self._took[name] for name in kept & self._took.keys()}
 
 
 def _not_started(resolved: Any, redactor: _Redactor | None) -> dict[str, Any]:
@@ -351,31 +411,57 @@ async def _try(
     try:
         # On timeout a queued start is dropped; one that is running finishes
         # and its scanners are there for the next call.
-        composition = await asyncio.wait_for(pending, timeout=START_WAIT_S)
+        composition, loads = await asyncio.wait_for(pending, timeout=START_WAIT_S)
     except TimeoutError:
         logger.info("playground scanners still starting after %ss", START_WAIT_S)
         return _not_started(resolved, redactor)
-    if text is not None:
-        return await _text(
+
+    async def answer(scanners: tuple[Any, ...]) -> dict[str, Any]:
+        if text is not None:
+            return await _text(
+                resolved,
+                scanners,
+                composition.statuses,
+                text,
+                direction,
+                redactor,
+                time_budget,
+            )
+        return await _tool(
             resolved,
-            composition.scanners,
+            scanners,
             composition.statuses,
-            text,
-            direction,
+            tool or "",
+            arguments or {},
             redactor,
+            paths,
+            guardrail_surface,
             time_budget,
         )
-    return await _tool(
-        resolved,
-        composition.scanners,
-        composition.statuses,
-        tool or "",
-        arguments or {},
-        redactor,
-        paths,
-        guardrail_surface,
-        time_budget,
+
+    body = await answer(composition.scanners)
+    if not loads or body["timed_out"]:
+        return body
+    # A live check loads its engine inside its own time limit, and this one did
+    # not. Ask again as if none had loaded, and say so when the answer differs.
+    cold = await answer(
+        tuple(
+            _StillLoading(scanner.name) if scanner.name in loads else scanner
+            for scanner in composition.scanners
+        )
     )
+    slowest = max(loads, key=lambda name: loads[name])
+    label = next(spec.label for spec in specs if spec.id == slowest)
+    limit = resolved.config.scanners.timeout_seconds
+    noted = cold["outcome"]["code"] != "flag" and resolved.config.fail_mode != "open"
+    if text is not None and direction != "outbound" and noted:
+        then = "the agent gets text with a note that it was not fully checked."
+    elif cold["outcome"]["label"] != body["outcome"]["label"]:
+        then = f"the answer is: {cold['outcome']['label']}."
+    else:
+        return body
+    body["cold_start"] = _cold_start(label, loads[slowest], limit, then)
+    return body
 
 
 def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars: int) -> None:
@@ -816,6 +902,7 @@ def _body(
         normalized_changed=changed,
         scanners=scanners,
         timed_out=timed_out,
+        cold_start=None,
         check_note=CHECK_NOTE,
     )
 
