@@ -186,6 +186,9 @@ def _altered_message(*, allow_model_download: bool = True) -> str:
     return f"PromptGuard's model failed its hash check: revision {_MODEL_REVISION}; run {retry}."
 
 
+_UNREADABLE = "PromptGuard's model is there but could not be read; check who may read its folder."
+
+
 def _window(text: str) -> str:
     """The text the model is offered: normalized, whitespace-collapsed, head only.
 
@@ -523,12 +526,16 @@ class PromptGuardScanner:
         folder = _snapshot_dir()
         altered = _altered_message(allow_model_download=self._allow_model_download)
         current = _snapshot_signature()
-        if _REPORTED is not None and _REPORTED[:2] == (folder, current):
-            return None if _REPORTED[2] else altered
         try:
+            for file in MODEL_FILES:
+                # Access can go without changing the signature.
+                with open(os.path.join(folder, file.name), "rb"):
+                    pass
+            if _REPORTED is not None and _REPORTED[:2] == (folder, current):
+                return None if _REPORTED[2] else altered
             matches = _snapshot_matches(Path(folder))
         except OSError:
-            return altered
+            return _UNREADABLE
         _REPORTED = (folder, current, matches)
         return None if matches else altered
 

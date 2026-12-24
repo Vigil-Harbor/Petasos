@@ -177,6 +177,10 @@ MODEL_ALTERED = (
     "Presidio's English model failed its hash check; run petasos scanner prepare presidio."
 )
 
+MODEL_UNREADABLE = (
+    "Presidio's English model is there but could not be read; check who may read its folder."
+)
+
 
 def _validate_model(path: Path) -> None:
     import spacy
@@ -382,6 +386,7 @@ def prepare_presidio(
 __all__ = [
     "MODEL_ALTERED",
     "MODEL_MISSING",
+    "MODEL_UNREADABLE",
     "model_matches",
     "prepare_presidio",
     "prepared_model",

@@ -164,6 +164,12 @@ def test_a_damaged_model_is_reported_before_anything_loads_it(
         monkeypatch.setattr(presidio_model, "prepared_release", lambda: (folder, release))
         assert scanner.check_model() is None
 
+        # Access can go, and come back, without changing size or time.
+        with monkeypatch.context() as denied:
+            denied.setattr("petasos.scanners.model_check.readable", lambda path: False)
+            assert scanner.check_model() == presidio_model.MODEL_UNREADABLE
+        assert scanner.check_model() is None
+
         # The same size, so only the contents tell.
         (folder / "config.cfg").write_bytes(b"DATA")
         os.utime(folder / "config.cfg", ns=(1, 1))

@@ -385,10 +385,11 @@ class PresidioScanner:
         reports, and when this scanner has already loaded one.
         """
         global _REPORTED
-        from petasos.scanners.model_check import signature
+        from petasos.scanners.model_check import readable, signature
         from petasos.scanners.presidio_model import (
             MODEL_ALTERED,
             MODEL_MISSING,
+            MODEL_UNREADABLE,
             model_matches,
             prepared_release,
         )
@@ -398,12 +399,15 @@ class PresidioScanner:
             return None
         path, release = found
         current = signature(path)
+        if not readable(path):
+            # Not remembered: access can return without changing the signature.
+            return MODEL_UNREADABLE if path.is_dir() else MODEL_MISSING
         if _REPORTED is not None and _REPORTED[:2] == (path, current):
             return _REPORTED[2]
         try:
             fault = None if model_matches(path, release) else MODEL_ALTERED
         except OSError:
-            return MODEL_ALTERED if path.is_dir() else MODEL_MISSING
+            return MODEL_UNREADABLE if path.is_dir() else MODEL_MISSING
         _REPORTED = (path, current, fault)
         return fault
 

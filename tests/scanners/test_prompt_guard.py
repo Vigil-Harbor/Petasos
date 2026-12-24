@@ -36,6 +36,7 @@ from petasos.scanners.model_check import ModelFile
 if TYPE_CHECKING:
     from pathlib import Path
 
+_POSIX_USER = os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0
 _HF_ENV = (
     "HF_HOME",
     "HF_HUB_CACHE",
@@ -685,6 +686,12 @@ class TestPromptGuardSharing:
         assert scanner.check_model() is None
 
         damaged = _snapshot_dir(tmp_path / "hf" / "hub") / _SNAPSHOT_NAMES[0]
+        # Access can go, and come back, without changing size or time.
+        if _POSIX_USER:
+            damaged.chmod(0)
+            assert scanner.check_model() == pg._UNREADABLE
+            damaged.chmod(0o600)
+            assert scanner.check_model() is None
         # The same size, so only the contents tell.
         damaged.write_bytes(b"y")
         os.utime(damaged, ns=(1, 1))
