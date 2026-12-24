@@ -1,5 +1,19 @@
 
 // See docs/architecture/rationale.md, "Dashboard source packaging".
+var COMMAND_TOOL = "terminal";
+
+// What the agent would do with the text. Each names the check a live agent would get.
+var USES = {
+  read: { label: "Reads it", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
+  write: { label: "Writes it", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
+  command: { label: "Runs it", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
+  tool: { label: "Calls a tool", mode: "tool", help: "You name the tool and write its arguments as JSON." },
+};
+
+function useOf(mode, direction) {
+  return mode === "text" ? (direction === "outbound" ? "write" : "read") : mode;
+}
+
 function exampleIn(list, id) {
   return (list || []).filter(function (item) {
     return item.id === id;
@@ -9,6 +23,11 @@ function exampleIn(list, id) {
 function inputOf(example) {
   if (!example) return null;
   if (example.kind === "tool") {
+    var args = example.arguments || {};
+    // A shell command is one line of text, so it goes in the same box as any other text.
+    if (example.tool === COMMAND_TOOL && Object.keys(args).length === 1 && typeof args.command === "string") {
+      return { mode: "command", text: args.command };
+    }
     return { mode: "tool", tool: example.tool, args: JSON.stringify(example.arguments || {}, null, 2) };
   }
   return { mode: "text", text: example.text, direction: example.direction || "inbound" };
@@ -49,7 +68,17 @@ function Marked(props) {
     cursor = Math.min(span.end, text.length);
   });
   if (cursor < text.length) parts.push(text.slice(cursor));
-  return h("pre", { className: "petasos-marked", "aria-label": props.label }, parts);
+  // In a long text the first match can sit below the visible part of the box.
+  var box = useRef(null);
+  var firstAt = spans.length ? spans[0].start : -1;
+  useEffect(
+    function () {
+      var first = box.current && box.current.querySelector("mark");
+      if (first) box.current.scrollTop = Math.max(0, first.offsetTop - box.current.offsetTop - 24);
+    },
+    [props.text, firstAt]
+  );
+  return h("pre", { className: "petasos-marked", "aria-label": props.label, ref: box, tabIndex: 0 }, parts);
 }
 
 function FindingList(props) {
@@ -349,7 +378,7 @@ function RuleFocus(props) {
     Notice,
     { tone: "info", title: "Testing one rule", action: h(Btn, { ghost: true, onClick: props.onClose }, "Close") },
     h("p", null, h(Ident, { className: "petasos-faint" }, props.rule)),
-    h("p", null, "The original text is not kept. Paste it below, then press Check.")
+    h("p", null, "The original text is not kept. Paste it here, then press Check.")
   );
 }
 
@@ -369,7 +398,7 @@ function TryIt(props) {
   var examples = examplesState[0];
   var noteState = useState("");
   var checkNote = noteState[0];
-  var modeState = useState("tool");
+  var modeState = useState("text");
   var mode = modeState[0];
   var textState = useState("");
   var directionState = useState("inbound");
@@ -403,6 +432,7 @@ function TryIt(props) {
   var copyState = useState(null);
   var announceState = useState("");
   var showResult = useRef(false);
+  var boxRef = useRef(null);
   var interacted = useRef(false);
   var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
 
@@ -421,10 +451,11 @@ function TryIt(props) {
     var input = inputOf(example);
     if (!input) return;
     exampleState[1](example.id);
+    inputErrorState[1]("");
     modeState[1](input.mode);
-    if (input.mode === "text") {
+    if (input.mode !== "tool") {
       textState[1](input.text);
-      directionState[1](input.direction);
+      if (input.direction) directionState[1](input.direction);
     } else {
       toolState[1](input.tool);
       argsState[1](input.args);
@@ -445,7 +476,9 @@ function TryIt(props) {
           directionState[1](params.direction === "inbound" ? "inbound" : "outbound");
           return;
         }
-        var first = exampleIn(list, params.example) || exampleIn(list, body.default) || list[0];
+        // The box starts empty: this page is for the person's own text. A link that names an
+        // example, or that carries settings to look at, comes with something to check.
+        var first = exampleIn(list, params.example) || (initialCandidate ? exampleIn(list, body.default) || list[0] : null);
         if (!first) return;
         load(first);
         run(initialCandidate, Object.assign({ text: "", direction: "inbound", tool: "", args: "{}" }, inputOf(first)));
@@ -456,9 +489,22 @@ function TryIt(props) {
       });
   }, [examplesRetryState[0]]);
 
+  useEffect(function () {
+    if (params.example || initialCandidate) return;
+    // Someone moving through the tabs with the keyboard keeps their place.
+    var held = document.activeElement;
+    var byKeyboard = held && held !== document.body && held.matches && held.matches(":focus-visible");
+    if (boxRef.current && !byKeyboard) boxRef.current.focus({ preventScroll: true });
+    // Loads the extra checks while the person is still typing. The answer is not shown.
+    call("/playground", { method: "POST", body: { text: "", direction: "inbound" } }).catch(function () {});
+  }, []);
+
   function body(input) {
-    if (input.mode === "text") {
-      return { text: input.text, direction: input.direction };
+    if (input.mode !== "tool") {
+      if (!String(input.text || "").trim()) throw new Error("There is nothing to check yet. Type or paste something first.");
+      return input.mode === "command"
+        ? { tool: COMMAND_TOOL, arguments: { command: input.text } }
+        : { text: input.text, direction: input.direction };
     }
     var parsed;
     try {
@@ -492,7 +538,7 @@ function TryIt(props) {
   ]);
   // Only what the request carries: fields of the editor that is not in use do not make a result stale.
   function signature(input, using) {
-    var sent = input.mode === "text" ? ["text", input.text, input.direction] : ["tool", String(input.tool || "").trim(), input.args];
+    var sent = input.mode === "text" ? ["text", input.text, input.direction] : input.mode === "command" ? ["command", input.text] : ["tool", String(input.tool || "").trim(), input.args];
     return JSON.stringify([sent, using || null, savedStamp]);
   }
 
@@ -516,6 +562,7 @@ function TryIt(props) {
       request = body(input);
     } catch (err) {
       inputErrorState[1](err.message);
+      if (input.mode !== "tool" && boxRef.current) boxRef.current.focus({ preventScroll: true });
       return;
     }
     inputErrorState[1]("");
@@ -523,7 +570,7 @@ function TryIt(props) {
     runningState[1](true);
     // Another input can take the place of a waiting one. What the old one had finished goes with it.
     startingState[1](running && startingState[0] ? { seconds: startingState[0].seconds, half: null } : null);
-    var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
+    var checked = input.mode === "tool" ? argumentText(request.arguments) : input.text;
     var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
     var stamp = signature(input, using);
     var latest = beginRun();
@@ -555,7 +602,7 @@ function TryIt(props) {
         startingState[1](null);
         resultState[1](answers[0]);
         baselineState[1](answers[1] || null);
-        ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
+        ranState[1]({ text: checked, mode: input.mode, tool: request.tool, signature: stamp, trial: Boolean(using) });
         var outcome = answers[0].outcome || {};
         announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
         if (readStart().begun) writeStart({ tried: true });
@@ -658,21 +705,7 @@ function TryIt(props) {
   // While the checks load, another input can take the place of the one that is waiting.
   var busy = running && !startingState[0];
   var checkLabel = busy ? "Checking…" : active ? "Check with trial settings" : "Check";
-  var preview = (function () {
-    var now = current();
-    var text = "";
-    var tool = "";
-    if (now.mode === "text") text = now.text;
-    else {
-      tool = String(now.tool || "").trim();
-      try {
-        text = argumentText(JSON.parse(now.args || "{}"));
-      } catch (_e) {
-        text = "";
-      }
-    }
-    return { text: text, tool: tool, marked: Boolean(result && ran && !stale && ran.text === text) };
-  })();
+  var use = useOf(mode, directionState[0]);
   var checkRow = h(
     Fragment,
     null,
@@ -682,15 +715,12 @@ function TryIt(props) {
       h(Btn, { onClick: check, disabled: busy || trialInvalid }, checkLabel),
       checkNote ? h("p", { className: "petasos-secondary petasos-check-note" }, checkNote) : null
     ),
-    trialInvalid ? h("p", { className: "petasos-secondary" }, "Fix the trial settings above to check with them.") : null,
-    trial.length && !trialInvalid
-      ? h("p", { className: "petasos-trial-line" }, h("strong", null, "Trying: "), trial.join(", ") + ". Not saved.")
-      : null
+    trialInvalid ? h("p", { className: "petasos-secondary" }, "Fix the trial settings below to check with them.") : null
   );
   var input = h(
     Panel,
     {
-      title: focus ? "Test a rule" : "Try an example",
+      title: focus ? "Test a rule" : "Try your own text",
     },
     focus
       ? h(RuleFocus, {
@@ -701,142 +731,127 @@ function TryIt(props) {
           },
         })
       : null,
-    focus
-      ? null
-      : h(Choice, {
-          id: "petasos-try-example",
-          label: "Example",
-          value: exampleState[0] || "",
-          placeholder: examples ? (mode === "tool" || textState[0] ? "Your own input" : "Choose an example…") : "Loading examples…",
-          options: (examples || []).map(function (example) {
-            return { value: example.id, label: example.label };
+    mode === "tool"
+      ? h(
+          Fragment,
+          null,
+          h(C.Label, { className: "petasos-label", htmlFor: "petasos-try-tool" }, "Tool"),
+          h(C.Input, {
+            id: "petasos-try-tool",
+            value: toolState[0],
+            "aria-describedby": "petasos-try-tool-help",
+            onChange: function (e) {
+              interacted.current = true;
+              toolState[1](e.target.value);
+              exampleState[1]("");
+            },
           }),
-          onChange: function (value) {
-            interacted.current = true;
-            var example = exampleIn(examples, value);
-            if (!example) return;
-            load(example);
-            run(undefined, Object.assign({ text: "", direction: "inbound", tool: "", args: "{}" }, inputOf(example)));
-          },
-        }),
-    examplesFailureState[0] && !focus
-      ? h(
-          Notice,
-          {
-            tone: "destructive",
-            title: "The examples could not be loaded",
-            action: h(Btn, { onClick: function () { examplesRetryState[1](examplesRetryState[0] + 1); } }, "Try again"),
-          },
-          examplesFailureState[0].message + " You can still type your own input under Edit the input."
+          h("p", { className: "petasos-help", id: "petasos-try-tool-help" }, "The tool's name in Hermes, such as terminal or write_file."),
+          h(C.Label, { className: "petasos-label", htmlFor: "petasos-try-args" }, "Arguments"),
+          h("textarea", {
+            id: "petasos-try-args",
+            className: "petasos-textarea petasos-mono-area",
+            rows: 5,
+            value: argsState[0],
+            "aria-describedby": "petasos-try-args-help",
+            onChange: function (e) {
+              interacted.current = true;
+              argsState[1](e.target.value);
+              exampleState[1]("");
+            },
+          }),
+          h("p", { className: "petasos-help", id: "petasos-try-args-help" }, 'A JSON object, for example {"command": "ls"}.')
         )
-      : null,
-    chosen && chosen.description && !focus ? h("p", { className: "petasos-try-desc" }, chosen.description) : null,
-    preview.text
-      ? h(
-          "div",
-          { className: "petasos-try-preview" },
-          h(
-            "p",
-            { className: "petasos-label", id: "petasos-try-preview-label" },
-            "What gets checked"
-          ),
-          preview.tool
-            ? h("p", { className: "petasos-secondary" }, "The text the agent passes to the ", h(Mono, null, preview.tool), " tool.")
-            : null,
-          h(Marked, {
-            text: preview.text,
-            findings: preview.marked ? result.findings : [],
-            label: preview.marked ? "The checked input with matches marked" : "The input",
+      : h(
+          Fragment,
+          null,
+          h(C.Label, { className: "petasos-label", htmlFor: "petasos-try-text" }, "Your text"),
+          h("textarea", {
+            id: "petasos-try-text",
+            className: "petasos-textarea petasos-try-box",
+            rows: 6,
+            ref: boxRef,
+            value: textState[0],
+            placeholder: "Type or paste anything: part of a web page, an email, a command.",
+            "aria-invalid": inputErrorState[0] ? "true" : undefined,
+            "aria-describedby": inputErrorState[0] ? "petasos-try-problem" : undefined,
+            onChange: function (e) {
+              interacted.current = true;
+              textState[1](e.target.value);
+              exampleState[1]("");
+              inputErrorState[1]("");
+            },
           })
-        )
-      : null,
+        ),
+    inputErrorState[0] ? h("p", { className: "petasos-field-error", id: "petasos-try-problem", role: "alert" }, inputErrorState[0]) : null,
     h(
-      Disclosure,
-      {
-        label: "Edit the input",
-        openLabel: "Hide the editor",
-        remember: focus ? undefined : "tryit-input",
-        defaultOpen: Boolean(focus),
-      },
+      "div",
+      { className: "petasos-try-use" },
       h(
         "div",
         { className: "petasos-filter-group" },
-        h("span", { className: "petasos-filter-label", id: "petasos-try-mode-label" }, "Kind"),
+        h("span", { className: "petasos-filter-label", id: "petasos-try-mode-label" }, "The agent"),
         h(Segmented, {
           id: "petasos-try-mode",
           labelledBy: "petasos-try-mode-label",
-          value: mode,
-          options: [
-            { value: "text", label: "Text" },
-            { value: "tool", label: "Tool call" },
-          ],
+          describedBy: "petasos-try-mode-help",
+          value: use,
+          options: Object.keys(USES).map(function (key) {
+            return { value: key, label: USES[key].label };
+          }),
           onChange: function (value) {
             interacted.current = true;
-            modeState[1](value);
+            modeState[1](USES[value].mode);
+            if (USES[value].direction) directionState[1](USES[value].direction);
             exampleState[1]("");
+            inputErrorState[1]("");
           },
         })
       ),
-      mode === "text"
-        ? h(
-            Fragment,
-            null,
-            h(C.Label, { className: "petasos-label", htmlFor: "petasos-try-text" }, "Text"),
-            h("textarea", {
-              id: "petasos-try-text",
-              className: "petasos-textarea",
-              rows: 5,
-              value: textState[0],
-              placeholder: focus ? "Paste the text here" : undefined,
-              onChange: function (e) {
-                interacted.current = true;
-                textState[1](e.target.value);
-                exampleState[1]("");
-              },
-            }),
-            h(Choice, {
-              id: "petasos-try-direction",
-              label: "Direction",
-              value: directionState[0],
-              options: [
-                { value: "inbound", label: "Coming in: a tool result, page or file the agent reads" },
-                { value: "outbound", label: "Going out: text the agent writes into a tool call" },
-              ],
-              onChange: function (value) { interacted.current = true; directionState[1](value); },
-            })
-          )
-        : h(
-            Fragment,
-            null,
-            h(C.Label, { className: "petasos-label", htmlFor: "petasos-try-tool" }, "Tool"),
-            h(C.Input, {
-              id: "petasos-try-tool",
-              value: toolState[0],
-              "aria-describedby": "petasos-try-tool-help",
-              onChange: function (e) {
-                interacted.current = true;
-                toolState[1](e.target.value);
-                exampleState[1]("");
-              },
-            }),
-            h("p", { className: "petasos-help", id: "petasos-try-tool-help" }, "The tool's name in Hermes, such as terminal or write_file."),
-            h(C.Label, { className: "petasos-label", htmlFor: "petasos-try-args" }, "Arguments"),
-            h("textarea", {
-              id: "petasos-try-args",
-              className: "petasos-textarea petasos-mono-area",
-              rows: 5,
-              value: argsState[0],
-              "aria-describedby": "petasos-try-args-help",
-              onChange: function (e) {
-                interacted.current = true;
-                argsState[1](e.target.value);
-                exampleState[1]("");
-              },
-            }),
-            h("p", { className: "petasos-help", id: "petasos-try-args-help" }, 'A JSON object, for example {"command": "ls"}.')
-          )
+      h("p", { className: "petasos-help", id: "petasos-try-mode-help" }, USES[use].help)
     ),
-    inputErrorState[0] ? h("p", { className: "petasos-field-error", role: "alert" }, inputErrorState[0]) : null,
+    checkRow,
+    focus
+      ? null
+      : h(
+          "div",
+          { className: "petasos-try-examples" },
+          h("p", { className: "petasos-label", id: "petasos-try-examples-label" }, "Or start from an example"),
+          examplesFailureState[0]
+            ? h(
+                Notice,
+                {
+                  tone: "warning",
+                  title: "The examples could not be loaded",
+                  action: h(Btn, { onClick: function () { examplesRetryState[1](examplesRetryState[0] + 1); } }, "Try again"),
+                },
+                examplesFailureState[0].message + " You can still check your own text."
+              )
+            : h(
+                "div",
+                { className: "petasos-chips", role: "group", "aria-labelledby": "petasos-try-examples-label" },
+                (examples || []).map(function (example) {
+                  return h(
+                    "button",
+                    {
+                      key: example.id,
+                      type: "button",
+                      className: cn("petasos-chip", exampleState[0] === example.id && "petasos-chip-on"),
+                      "aria-pressed": exampleState[0] === example.id,
+                      "data-petasos-example": example.id,
+                      title: example.description,
+                      onClick: function () {
+                        load(example);
+                        showResult.current = true;
+                        run(undefined, Object.assign({ text: "", direction: "inbound", tool: "", args: "{}" }, inputOf(example)));
+                      },
+                    },
+                    example.label
+                  );
+                })
+              ),
+          chosen && chosen.description ? h("p", { className: "petasos-secondary" }, chosen.description) : null
+        ),
     h(
       "div",
       { className: "petasos-filter-group petasos-try-using" },
@@ -872,8 +887,7 @@ function TryIt(props) {
           baselineState[1](null);
         },
       })
-    ),
-    trialOn ? null : checkRow
+    )
   );
 
   var output;
@@ -944,7 +958,7 @@ function TryIt(props) {
             ? "Not checked. Fix the trial settings, then press Check."
             : focus
               ? "Paste the text, then press Check."
-              : "Press Check to see what Petasos would do."
+              : "Nothing checked yet. Petasos shows here what it would do with your text, and marks the part that matched."
       )
     );
   } else {
@@ -974,7 +988,7 @@ function TryIt(props) {
         ? h(Notice, { tone: "warning", title: trialPaused ? "Protection is paused in these trial settings" : "Protection is paused" }, result.paused_note)
         : null,
       stale
-        ? h(Notice, { tone: "info", title: "Out of date" }, "The input, the trial settings or the saved settings changed since this check. Press Check to run it again.")
+        ? h(Notice, { tone: "info", title: "Out of date" }, "The text, the trial settings or the saved settings changed since this check. Press Check to run it again.")
         : null,
       baseline
         ? h(
@@ -1027,6 +1041,19 @@ function TryIt(props) {
                   : why
                 : "The run with your live settings did not complete every check") +
               ", so matches may be missing. “Checks in this run” shows which checks are confirmed."
+          )
+        : null,
+      ran && ran.text
+        ? h(
+            "div",
+            { className: "petasos-try-preview" },
+            h(
+              "p",
+              { className: "petasos-label" },
+              (ran.mode === "tool" ? "What the agent would pass to " + ran.tool : ran.mode === "command" ? "The command that was checked" : "The text that was checked") +
+                ((result.findings || []).some(function (finding) { return finding.span; }) ? ", with the match marked" : "")
+            ),
+            h(Marked, { text: ran.text, findings: result.findings, label: "The checked text with matches marked" })
           )
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
@@ -1237,7 +1264,9 @@ function TryIt(props) {
           }),
           advancedError ? h("p", { className: "petasos-field-error", id: "petasos-try-overrides-error", role: "alert" }, advancedError) : null
         ),
-        checkRow,
+        trial.length && !trialInvalid
+          ? h("p", { className: "petasos-trial-line" }, h("strong", null, "Trying: "), trial.join(", ") + ". Not saved.")
+          : null,
         candidate
           ? h(
               "div",
