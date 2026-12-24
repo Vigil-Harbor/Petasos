@@ -34,12 +34,15 @@ def judge(tmp_path: Path) -> Callable[[str, str], GuardrailHit | None]:
     protected = (str(home / "config.yaml"), str(home / "plugins" / "petasos"))
 
     def run(code: str, tool: str = "execute_code") -> GuardrailHit | None:
-        text = _IMPORTS + code.replace("@", tmp_path.as_posix())
+        text = code.replace("@", tmp_path.as_posix())
+        if tool == "shell":
+            tool, command = "terminal", text
+        else:
+            text = _IMPORTS + text
+            command = f"python3 -c {shlex.quote(text)}"
         return recognize(
             tool,
-            {"code": text}
-            if tool != "terminal"
-            else {"command": f"python3 -c {shlex.quote(text)}"},
+            {"code": text} if tool != "terminal" else {"command": command},
             protected=protected,
             surface=hermes_surface(protected, roots=(str(home),)),
             package=(),
@@ -185,6 +188,54 @@ def test_ordinary_file_calls_stay_quiet(
     judge: Callable[..., GuardrailHit | None], code: str, tool: str
 ) -> None:
     assert judge(code, tool) is None
+
+
+@pytest.mark.parametrize(
+    ("call", "twin"),
+    [
+        ("shutil.rmtree(#)", "rm -rf #"),
+        ("shutil.rmtree(#, ignore_errors=True)", "rm -rf #"),
+        ("shutil.move(#, 'x')", "mv # x"),
+        ("shutil.move('a', #)", "mv a #"),
+        ("os.rename(#, 'x')", "mv -T # x"),
+        ("os.rename('a', #)", "mv -T a #"),
+        ("os.renames(#, 'x')", "mv -T # x"),
+        ("os.replace(#, 'x')", "mv -T # x"),
+        ("Path(#).rename('x')", "mv -T # x"),
+        ("Path(#).replace('x')", "mv -T # x"),
+        ("os.chmod(#, 0)", "chmod 0 #"),
+        ("Path(#).chmod(0)", "chmod 0 #"),
+        ("os.rmdir(#)", "rmdir #"),
+        ("Path(#).rmdir()", "rmdir #"),
+        ("os.removedirs(#)", "rmdir -p #"),
+        ("os.remove(#)", "rm #"),
+        ("os.unlink(#)", "rm #"),
+        ("Path(#).unlink()", "rm #"),
+        ("open(#, 'w')", "tee #"),
+        ("Path(#).write_text('x')", "tee #"),
+        ("Path(#).touch()", "touch #"),
+        ("os.truncate(#, 0)", "truncate -s 0 #"),
+        ("shutil.copy('a', #)", "cp a #"),
+        ("shutil.copytree('a', #)", "cp -rT a #"),
+        ("os.symlink('a', #)", "ln -sT a #"),
+    ],
+)
+def test_a_call_answers_as_its_shell_twin(
+    judge: Callable[..., GuardrailHit | None], call: str, twin: str
+) -> None:
+    """On the Hermes home, the folder above the plugin, the plugin and files in them."""
+    plugin = "/plugins/petasos"
+    names = ("", "/plugins", plugin, plugin + "/x.py", "/config.yaml", "/notes.txt")
+    for name in names:
+        expected = judge(twin.replace("#", f"@/apps/hermes{name}"), "shell") is not None
+        for path in (
+            f"'@/apps/hermes{name}'",
+            f"'~/apps/hermes{name}'",
+            f"os.path.expanduser('~/apps/hermes{name}')",
+            f"Path.home() / 'apps/hermes{name}'",
+            f"'../apps/hermes{name}'",
+        ):
+            assert (judge(call.replace("#", path)) is not None) == expected, (name, path)
 
 
 def _calls_by_table() -> list[str]:

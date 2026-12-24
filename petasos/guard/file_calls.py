@@ -87,6 +87,7 @@ _HINT = re.compile(
     rf"\b(?:{'|'.join(sorted(_NAMES | {'getattr', 'popen', 'subprocess', 'system'}))})\b"
 )
 _WILD = re.compile(r"[*?\[]")
+_APART = re.compile(r"[/\\~]")
 # One line that holds a separator, starts at a home, or is a single name.
 _LIKE_PATH = re.compile(r"[^\n\r\0]*[/\\][^\n\r\0]*|~[^\n\r\0]*|[\w.@-]+")
 _KEYWORDS = {"src": 0, "source": 0, "path": 0, "file": 0, "dst": 1, "destination": 1}
@@ -575,6 +576,7 @@ class _Program:
         if self.unread.enters and len(self.calls) > 1 and programs - {"cd"}:
             self.unread.removes = True
         lines: list[str] = []
+        plain: dict[str, dict[str, None]] = {}
         for call, words in self._in_time(commands):
             if words is None and _starts_unread(call, self.paths):
                 self.unread.removes = self.unread.writes = True
@@ -585,6 +587,11 @@ class _Program:
                 lines += _process_commands(call, self.literals, self.names) if moved else []
             elif moved or words[0] not in _WRITES or not self.spelled.issuperset(words[2:]):
                 lines.append(shlex.join(words))
+            elif words[0] != "cp" and words[2]:
+                # In one command, for a program with many of them.
+                name = words[2]
+                plain.setdefault(words[0], {})[name if _APART.search(name) else "./" + name] = None
+        lines += [shlex.join([program, "--", *names]) for program, names in plain.items()]
         loose = _Paths(self.literals, self.names, self.paths.env)
         loose.loops, loose.given = self.paths.loops, self.given
         loose.longest = _MAX_PATH
