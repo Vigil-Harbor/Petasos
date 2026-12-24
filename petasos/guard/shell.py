@@ -185,6 +185,34 @@ def _shell_change(
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
 ) -> GuardrailHit | None:
+    """Judge ``text`` as written, then without its carriage returns.
+
+    Git Bash drops every carriage return from what it runs, so a line that
+    ends in one, a backslash before one and a word with one inside all read
+    there as if it were not present. A shell that keeps them gets the first
+    reading. The second can only add a hit, and shares the work budgets.
+    """
+    for reading in dict.fromkeys((text, text.replace("\r", ""))):
+        hit = _shell_readings(
+            reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
+        )
+        if hit is not None:
+            return hit
+    return None
+
+
+def _shell_readings(
+    text: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    plain: tuple[str, ...] | None,
+    quoted: bool,
+) -> GuardrailHit | None:
     """Judge each whole-text reading, each with its own directory history.
 
     The original reading runs first and keeps every word. The comment-aware

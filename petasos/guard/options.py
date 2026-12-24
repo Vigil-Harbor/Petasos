@@ -29,8 +29,10 @@ def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tu
     or an expansion (``#``, ``${X#``), end the command another program was
     given (``\\;``, ``{}``), or be that other program's own option
     (``-RedirectStandardOutput``), and then what follows is not the
-    program's. Words past it still count toward a match.
+    program's. Words past it still count toward a match. The last word of a
+    Windows line may end in a carriage return, which is not part of the word.
     """
+    words = tuple(word.removesuffix("\r") for word in words)
     for index, word in enumerate(words):
         if word not in flags and _PLAIN_ARGUMENT.fullmatch(word) is None:
             return words[:index]

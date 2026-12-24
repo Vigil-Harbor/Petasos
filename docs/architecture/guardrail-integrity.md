@@ -451,6 +451,10 @@ it got in.
     started command, by every rule. One that only reads or prints
     (`-exec grep -l -e hermes {} +`) starts nothing, whatever its words say.
 
+    Git Bash on Windows drops every carriage return from the text it runs,
+    so text that holds one is read twice: as written, and without them. The
+    second reading can only add a match.
+
     The recogniser does not parse shell comments, and text it cannot fully
     model never removes a match. A word that starts with `#` stays a word,
     and so do the words after it, on the same line and on later lines, in
