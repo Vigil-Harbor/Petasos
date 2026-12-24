@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -24,6 +25,25 @@ def _isolate_account_home() -> None:
     """
     for name in tuple(key for key in os.environ if key.upper().startswith("HERMES_")):
         del os.environ[name]
+    kept: list[str] = []
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            folder = Path(entry).resolve()
+        except OSError:
+            folder = Path(entry)
+        if folder.name.lower() == "bin" and folder.parent.name.lower() == "hermes":
+            continue
+        kept.append(entry)
+    os.environ["PATH"] = os.pathsep.join(kept)
+    for tool in ("uv", "hermes"):
+        found = shutil.which(tool)
+        if found is None:
+            continue
+        parent = Path(found).resolve().parent
+        if parent.name.lower() == "bin" and parent.parent.name.lower() == "hermes":
+            raise RuntimeError(f"{tool} still resolves inside a Hermes bin folder")
     os.environ["PETASOS_MODEL_DIR"] = str(_CACHE / "models")
     os.environ["HF_HOME"] = str(_CACHE / "huggingface")
     os.environ["HF_HUB_CACHE"] = str(_CACHE / "huggingface" / "hub")
