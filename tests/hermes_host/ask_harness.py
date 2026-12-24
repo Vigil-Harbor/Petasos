@@ -10,7 +10,9 @@ import importlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 if __name__ == "__main__" and __package__ in {None, ""}:
@@ -62,6 +64,42 @@ def _approvals(**fields: Any) -> None:
     config.save_config(loaded)
 
 
+def _on_the_reading_thread(command: str) -> str:
+    """The judge as the enforcer asks for it: on another thread, with a deadline."""
+    from petasos.enforce.asking import timed_host
+    from petasos.enforce.runtime import AsyncBridge
+    from petasos.enforce.types import HostInfo
+    from petasos.hermes.host import command_judge
+
+    bridge = AsyncBridge()
+    core: Any = SimpleNamespace(runtime=bridge, host=HostInfo(command_judge=command_judge))
+    try:
+        return timed_host(core, time.monotonic() + 30).command_judge(command)
+    finally:
+        bridge.close()
+
+
+def _took(length: int, mark: str) -> float:
+    """The best of three times for one unbroken word, each with new text."""
+    from petasos.hermes.host import command_judge
+
+    best = 60.0
+    for turn in range(3):
+        word = f"{mark}{turn}x" * (length // len(f"{mark}{turn}x"))
+        begun = time.perf_counter()
+        command_judge(f"echo {word}; {DANGEROUS}")
+        best = min(best, time.perf_counter() - begun)
+    return best
+
+
+def _times() -> dict[str, float]:
+    _reset()
+    _approvals()
+    os.environ["HERMES_INTERACTIVE"] = "1"
+    _took(1_000, "w")  # Loads what Hermes loads once.
+    return {"half": _took(4_900, "a"), "whole": _took(9_800, "b"), "long": _took(100_000, "c")}
+
+
 def _gate(command: str) -> dict[str, Any]:
     approval = _load("tools.approval")
     terminal = _load("tools.terminal_tool")
@@ -71,6 +109,7 @@ def _gate(command: str) -> dict[str, Any]:
     from petasos.hermes.host import command_judge
 
     judge = command_judge(command)
+    on_thread = _on_the_reading_thread(command)
     verdict = approval.check_all_command_guards(
         command,
         env_type,
@@ -80,6 +119,7 @@ def _gate(command: str) -> dict[str, Any]:
     approved = bool(verdict.get("approved")) if isinstance(verdict, dict) else False
     return {
         "judge": judge,
+        "on_thread": on_thread,
         "approved": approved,
         "prompted": bool(PROMPTS),
         "env_type": env_type,
@@ -209,8 +249,9 @@ def ask_cases() -> dict[str, Any]:
         _case("hardline", HARDLINE, interactive=True),
         _missing("raises"),
         _missing("missing"),
+        _case("long", "echo " + "a1b2 " * 2_000 + "; " + DANGEROUS, interactive=True),
     ]
-    return {"cases": rows}
+    return {"cases": rows, "times": _times()}
 
 
 def main() -> None:

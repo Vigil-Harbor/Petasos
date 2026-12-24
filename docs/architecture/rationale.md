@@ -1024,6 +1024,12 @@ command and the guard are all measured against it. Every step asks `start_step` 
 passed. An answer that comes after it lets nothing through. Only the wait for the
 checks to start is not counted, because `startup.wait_seconds` limits that.
 
+After the check, Petasos may ask the host who judges the command. That is inside the
+same deadline and on the thread that reads commands. A host that is late ends the call
+as out of time under every `fail_mode`: something was found, and nobody has judged it.
+A pattern search in Python holds every thread while it runs, so the deadline cannot cut
+one short. The host adapter therefore also limits the length of what it asks about.
+
 While the checks start and after a failed start, the built-in scan and the reading
 of the command run without the guard. After a check that broke, a tool that acts is
 refused under every `fail_mode`. A tool that sends and only reads gets the built-in

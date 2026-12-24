@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from petasos.enforce.asking import HostLate
 from petasos.enforce.messages import (
     RetryCommand,
     failure_sentences,
@@ -74,9 +75,11 @@ def _command_text(args: Any) -> str:
 
 
 def _host_judge(command: str, judge: _Judge) -> CommandJudge:
-    """Who judges ``command``. A failed probe answers nobody."""
+    """Who judges ``command``. A failed probe answers nobody; a late one raises."""
     try:
         return judge(command) if command else CommandJudge.NOBODY
+    except HostLate:
+        raise
     except Exception:
         return CommandJudge.NOBODY
 
