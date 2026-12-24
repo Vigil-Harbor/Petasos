@@ -88,6 +88,77 @@ def _openssh(comment: str = "", seed: str = "petasos test", kind: str = "ed25519
     return base64.b64encode(head + field(public) + field(private)).decode()
 
 
+def _field(kind: int, *parts: bytes) -> bytes:
+    """One field as certificates and keys are written: its kind, its length, its content."""
+    content = b"".join(parts)
+    size = len(content)
+    if size < 0x80:
+        return bytes([kind, size]) + content
+    length = size.to_bytes(1 if size < 0x100 else 2, "big")
+    return bytes([kind, 0x80 + len(length)]) + length + content
+
+
+def _noise(name: str, size: int) -> bytes:
+    """A made-up number of ``size`` bytes. The keys made of them open nothing."""
+    return b"\x5a" + hashlib.shake_256(name.encode()).digest(size - 1)
+
+
+def _rsa(size: int = 256, version: int = 0) -> bytes:
+    half = size // 2
+    numbers = [("n", size), ("d", size), *((name, half) for name in "pqxyz")]
+    fields = [_field(2, _noise(name, length)) for name, length in numbers]
+    return _field(0x30, _field(2, bytes([version])), fields[0], _field(2, b"\1\0\1"), *fields[1:])
+
+
+_RSA_NAME = _field(0x30, bytes.fromhex("06092a864886f70d0101010500"))
+_EC_NAME = _field(0x30, bytes.fromhex("06072a8648ce3d020106082a8648ce3d030107"))
+_ED25519_NAME = _field(0x30, bytes.fromhex("06032b6570"))
+_EC_POINT = _field(0xA1, _field(3, b"\0\4", _noise("point", 64)))
+_EC_CURVE = _field(0xA0, bytes.fromhex("06082a8648ce3d030107"))
+
+
+def _pkcs8(name: bytes, secret: bytes) -> bytes:
+    return _field(0x30, _field(2, b"\0"), name, _field(4, secret))
+
+
+_LISTED = {
+    kind: base64.b64encode(raw).decode()
+    for kind, raw in {
+        "RSA 1024": _rsa(128),
+        "RSA 2048": _rsa(),
+        "RSA 4096": _rsa(512),
+        "EC": _field(0x30, _field(2, b"\1"), _field(4, _noise("ec", 32)), _EC_CURVE, _EC_POINT),
+        "PKCS#8 RSA": _pkcs8(_RSA_NAME, _rsa()),
+        "PKCS#8 EC": _pkcs8(
+            _EC_NAME, _field(0x30, _field(2, b"\1"), _field(4, _noise("ec", 32)), _EC_POINT)
+        ),
+        "PKCS#8 Ed25519": _pkcs8(_ED25519_NAME, _field(4, _noise("ed", 32))),
+    }.items()
+}
+
+
+def _certificate(serial: int = 9) -> bytes:
+    """Fields in the order of a real one, with an RSA key in it."""
+    signed = _field(0x30, bytes.fromhex("06092a864886f70d01010b0500"))
+    name = _field(0x30, _field(0x31, _field(0x30, bytes.fromhex("0603550403"), _field(12, b"ca"))))
+    dates = _field(0x30, _field(23, b"260101000000Z"), _field(23, b"360101000000Z"))
+    content = _field(
+        0x30,
+        _field(0xA0, _field(2, b"\2")),
+        _field(2, _noise("serial", serial)),
+        *(signed, name, dates, name, _public(_rsa_public())),
+    )
+    return _field(0x30, content, signed, _field(3, b"\0", _noise("signature", 256)))
+
+
+def _rsa_public() -> bytes:
+    return _field(0x30, _field(2, _noise("n", 256)), _field(2, b"\1\0\1"))
+
+
+def _public(key: bytes) -> bytes:
+    return _field(0x30, _RSA_NAME, _field(3, b"\0", key))
+
+
 def _wrap(body: str, width: int, end: str = "\n") -> str:
     return end.join(body[i : i + width] for i in range(0, len(body), width))
 
@@ -232,11 +303,7 @@ async def test_a_private_key_is_found_to_its_end(text: str) -> None:
 
 
 _COMMENTS = ["", "me@host", "deploy-user@build-host.example.com"]
-
-
-@pytest.mark.parametrize("comment", _COMMENTS)
-@pytest.mark.parametrize("kind", ["ed25519", "rsa"])
-@pytest.mark.parametrize(
+_FORMS = pytest.mark.parametrize(
     "form",
     [
         lambda body: body,
@@ -265,6 +332,11 @@ _COMMENTS = ["", "me@host", "deploy-user@build-host.example.com"]
         "footer only",
     ],
 )
+
+
+@pytest.mark.parametrize("comment", _COMMENTS)
+@pytest.mark.parametrize("kind", ["ed25519", "rsa"])
+@_FORMS
 @pytest.mark.parametrize("direction", ["inbound", "outbound"])
 async def test_an_openssh_key_without_its_header_is_found_to_its_end(
     form: Callable[[str], str], kind: str, comment: str, direction: str
@@ -288,6 +360,86 @@ async def test_an_openssh_key_is_reported_once_and_a_second_one_too() -> None:
     other = _openssh("b", seed="another")
     text = f"{block}\nand without the header:\n{other}\nand again\n{_openssh('c', seed='third')}"
     assert [f.rule_id for f in await _found(text)] == [_KEY] * 3
+
+
+@pytest.mark.parametrize("kind", _LISTED)
+@_FORMS
+@pytest.mark.parametrize("direction", ["inbound", "outbound"])
+async def test_another_key_without_its_header_is_found_to_its_end(
+    form: Callable[[str], str], kind: str, direction: str
+) -> None:
+    body = _LISTED[kind]
+    text = f"Here it is: {form(body)}"
+    (finding,) = await _found(text, direction)
+    assert (finding.rule_id, finding.severity) == (_KEY, Severity.LOW)
+    assert finding.message == "What looks like a private key"
+    assert finding.position is not None and finding.matched_text is None
+    start, end = finding.position.start, finding.position.end
+    assert text[start:].startswith(body[:16])
+    assert body[-4:] in text[start:end]
+    assert body[-4:] not in text[end:]
+
+
+async def test_a_key_among_certificates_is_found_alone() -> None:
+    certificates = [base64.b64encode(_certificate(size)).decode() for size in (8, 9, 16)]
+    for key in _LISTED.values():
+        for text in (
+            json.dumps({"x5c": [*certificates, key, *certificates]}),
+            "\n".join(_wrap(body, 64) for body in (*certificates, key, *certificates)),
+        ):
+            (finding,) = await _found(text)
+            assert finding.position is not None
+            held = text[finding.position.start : finding.position.end]
+            assert "".join(held.split()) == key
+
+
+async def test_a_beginning_that_leads_nowhere_does_not_hide_a_key() -> None:
+    for key in _LISTED.values():
+        assert len(await _found("MIIEpAIBAAKCAQEA\n" * 3 + key)) == 1
+        block = f"-----BEGIN PRIVATE KEY-----\n{_wrap(key, 64)}\n-----END PRIVATE KEY-----"
+        assert len(await _found(block)) == 1
+        assert len(await _found(f"{block}\nand again\n{key}")) == 2
+
+
+@pytest.mark.parametrize("kind", ["RSA 2048", "PKCS#8 RSA"])
+@pytest.mark.parametrize("size", [16, 64, 200, 360])
+async def test_another_key_cut_before_its_secret_is_left_alone(kind: str, size: int) -> None:
+    body = _wrap(_LISTED[kind][:size], 64)
+    assert await _found(f"The file starts like this:\n{body}...\nand goes on.") == []
+
+
+_PUBLIC = {
+    "a certificate": _certificate(),
+    "a certificate with a short serial": _certificate(serial=2),
+    "what a certificate signs": _field(
+        0x30, _field(2, b"\1"), _RSA_NAME, _field(0x30, _noise("name", 40)), _RSA_NAME
+    ),
+    "a request": _field(
+        0x30,
+        _field(0x30, _field(2, b"\0"), _field(0x30), _public(_rsa_public()), _field(0xA0)),
+        _RSA_NAME,
+        _field(3, b"\0", _noise("signature", 256)),
+    ),
+    "a public key": _public(_rsa_public()),
+    "an RSA public key": _rsa_public(),
+    "a signature": _field(0x30, _field(2, _noise("r", 32)), _field(2, _noise("s", 32))),
+    "a signature of one": _field(0x30, _field(2, b"\1"), _field(2, _noise("s", 32))),
+    "parameters": _field(0x30, _field(2, _noise("p", 256)), _field(2, b"\2")),
+    "an encrypted key": _field(0x30, _RSA_NAME, _field(4, _noise("sealed", 1200))),
+    "signed data": _field(
+        0x30, bytes.fromhex("06092a864886f70d010702"), _field(0xA0, _certificate())
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", _PUBLIC)
+@_FORMS
+async def test_what_anyone_may_see_is_not_taken_for_a_key(
+    form: Callable[[str], str], kind: str
+) -> None:
+    body = base64.b64encode(_PUBLIC[kind]).decode()
+    for text in (form(body), json.dumps({"x5c": [body, body]}), f"<X509Data>{body}</X509Data>"):
+        assert await _found(text) == []
 
 
 @pytest.mark.parametrize("size", [24, 70, 140, 212])
@@ -410,6 +562,7 @@ _EVERY_KIND = {
     "unlisted token": "api_key=acme_live_" + _body(120),
     "private key": _pem(),
     "private key without a header": _wrap(_openssh("me@host"), 70),
+    "RSA key without a header": _wrap(_LISTED["RSA 2048"], 64),
     "database password": f"postgres://svc:{_body(40)}@db.internal/app",
 }
 
@@ -848,6 +1001,9 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
         "b3BlbnNzaC1rZXktdjEAAAAA\n" * 16_000,
         "b3BlbnNzaC1rZXktdjEAAAAA words " * 13_000,
         ("-----BEGIN PRIVATE KEY-----\n" + _wrap(_openssh(), 70) + "\n\nwords and words\n") * 800,
+        "MIIEpAIBA" * 44_000,
+        "MHcCAQEE" * 50_000,
+        "MIIEpAIBAAKCAQEA\nab\n" * 20_000,
     ],
     ids=[
         "seps",
@@ -863,6 +1019,9 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
         "openssh",
         "openssh apart",
         "openssh blocks",
+        "beginnings",
+        "short beginnings",
+        "beginnings apart",
     ],
 )
 def test_hostile_text_costs_no_more_than_its_length(text: str) -> None:
