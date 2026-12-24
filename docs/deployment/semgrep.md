@@ -20,6 +20,8 @@ The packaged rules are local, small and MIT licensed. In Python they report `eva
 
 They follow imports and plain renames, not indirection. A function fetched with `getattr`, assigned to another variable or looked up by a computed name is not reported.
 
+On 2026-12-23 the rules flagged 29 of 1,467 ordinary Python, JavaScript and TypeScript files, drawn from the Python standard library and published packages, three of them chosen because they run commands. Most of those findings were code run from a string. A finding says what the code does, not that it is harmful. It has medium severity, so it does not block by itself, but it adds to the conversation's risk.
+
 ## Read the evidence
 
 The [component evidence](../acceptance/semgrep/README.md) records bounded native runs and their limits. Those measurements do not qualify a different machine or establish a live Hermes integration. See [scanner setup](../usage/scanners.md) for the available Hermes checks and [library use](../usage/library.md) for the application boundary.
