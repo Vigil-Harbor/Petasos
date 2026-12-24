@@ -165,7 +165,8 @@ def held_consequence(
             "title": "Tool calls that change things wait for a person",
             "sentence": (
                 "Until it is added or turned off, a person is asked before a tool call "
-                "that can change things runs. Read-only tool calls still run."
+                "that can change things runs, unless they already allowed these for the "
+                "session. Read-only tool calls still run."
             ),
         }
     return {
