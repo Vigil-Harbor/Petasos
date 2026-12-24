@@ -80,24 +80,27 @@ def _on_the_reading_thread(command: str) -> str:
 
 
 def _took(length: int, mark: str) -> float:
-    """The best of three times for one unbroken word, each with new text."""
+    """The time for one unbroken word. ``mark`` makes the text new to Hermes."""
     from petasos.hermes.host import command_judge
 
-    best = 60.0
-    for turn in range(3):
-        word = f"{mark}{turn}x" * (length // len(f"{mark}{turn}x"))
-        begun = time.perf_counter()
-        command_judge(f"echo {word}; {DANGEROUS}")
-        best = min(best, time.perf_counter() - begun)
-    return best
+    word = mark * (length // len(mark))
+    begun = time.perf_counter()
+    command_judge(f"echo {word}; {DANGEROUS}")
+    return time.perf_counter() - begun
 
 
 def _times() -> dict[str, float]:
     _reset()
     _approvals()
     os.environ["HERMES_INTERACTIVE"] = "1"
-    _took(1_000, "w")  # Loads what Hermes loads once.
-    return {"half": _took(4_900, "a"), "whole": _took(9_800, "b"), "long": _took(100_000, "c")}
+    _took(1_000, "w0x")  # Loads what Hermes loads once.
+    lengths = {"half": 4_900, "whole": 9_800, "long": 100_000}
+    best = dict.fromkeys(lengths, 60.0)
+    # In turn, so that a busy moment does not fall on one length only.
+    for turn in range(5):
+        for name, length in lengths.items():
+            best[name] = min(best[name], _took(length, f"{name[0]}{turn}x"))
+    return best
 
 
 def _gate(command: str) -> dict[str, Any]:

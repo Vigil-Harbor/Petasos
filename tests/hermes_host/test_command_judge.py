@@ -105,7 +105,11 @@ def test_the_thread_that_reads_commands_gets_the_same_answer(
 
 
 def test_a_long_command_is_judged_in_time(result: dict[str, Any]) -> None:
-    """Hermes still asks about one. Petasos does not wait to hear that it will."""
+    """Hermes still asks about one. Petasos does not wait to hear that it will.
+
+    The times show it on real Hermes. What holds that the slow search is left out is
+    ``test_the_slow_search_runs_only_after_an_earlier_yes`` in ``tests/hermes``.
+    """
     row = next(row for row in result["cases"] if row["name"] == "long")
     assert row["prompted"] is True
     assert row["judge"] == "nobody"

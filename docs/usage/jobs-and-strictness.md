@@ -14,8 +14,9 @@ once a conversation's warning signs reach the first limit, Petasos asks a person
 itself. Hermes still makes its own check afterwards, so one command can bring
 two prompts. For a prompt on every command Hermes flags, set Hermes's
 `approvals.mode` to `manual`. Hermes then asks a person about each of them, and
-Petasos keeps leaving that prompt to Hermes. For a flagged command over 10,000
-characters Petasos asks a person itself, and Hermes may ask again.
+Petasos keeps leaving that prompt to Hermes. When Petasos itself has a finding on
+a command over 10,000 characters, counted as the agent wrote it, it asks a person
+itself, and Hermes may ask again.
 
 If Tirith is loaded too, Petasos leaves pipes to a shell, decoded
 execution and fetched scripts to Tirith. Activity names who checks the
