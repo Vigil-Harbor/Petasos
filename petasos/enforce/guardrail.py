@@ -530,6 +530,7 @@ def hit_for(
             call.args,
             protected=protected,
             surface=surface,
+            cwd=call.folder,
             also=also,
         )
 

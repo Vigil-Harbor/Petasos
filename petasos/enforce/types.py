@@ -231,7 +231,9 @@ class ToolCall:
     ``session`` is the conversation: risk, a stop and approvals are kept under
     it, so it must not change while the conversation lasts. An empty session
     with no ``agent`` cannot be correlated across calls. ``host_session`` is
-    the host's own session id, which its approval notices carry.
+    the host's own session id, which its approval notices carry. ``folder`` is
+    where a relative path in the call counts from: ``None`` for the folder of this
+    process, and ``""`` when the host cannot say.
     """
 
     tool: str
@@ -241,6 +243,7 @@ class ToolCall:
     tool_call_id: str | None = None
     host_session: str | None = None
     agent: object | None = None
+    folder: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

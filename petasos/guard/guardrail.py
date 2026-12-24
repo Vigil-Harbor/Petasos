@@ -190,6 +190,9 @@ def recognize(
     that met a path the system could not work out is reported as such,
     whatever the tool.
 
+    ``cwd`` is the folder the call starts in: this process's own when it is ``None``,
+    and ``""`` when the host cannot say. A relative path is then judged by its name.
+
     When ``also`` is given, the first change of each other kind is added to it, so
     that a person who allowed one kind is still asked about another in the same call.
     """
@@ -197,11 +200,11 @@ def recognize(
         return None
     typed = typed_text(tool, params)
     if typed is not None:
-        tool, params, cwd = "terminal", {"command": typed}, UNSEEN
+        tool, params, cwd = "terminal", {"command": typed}, ""
     host = surface if surface is not None else GuardrailSurface()
     env = os.environ if environ is None else environ
     try:
-        work = _named_folder(params, env, os.getcwd() if cwd is None else cwd)
+        work = _named_folder(params, env, os.getcwd() if cwd is None else cwd or UNSEEN)
     except _Unreadable:
         return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())

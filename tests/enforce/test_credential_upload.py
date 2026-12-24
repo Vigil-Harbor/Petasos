@@ -414,3 +414,25 @@ def test_the_first_seconds_after_start(tmp_path: Path, suppress: tuple[str, ...]
     assert "to another machine: id_ed25519 (scp)" in decision.message
     (event,) = [e for e in _events(tmp_path) if e.get("rule_id") == RULE_ID]
     assert "id_ed25519" in describe_event(event)
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_a_relative_path_counts_from_the_folder_the_call_starts_in(
+    tmp_path: Path, ready: bool
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    init = None if ready else InitGate.held(skip_wait=True)
+    own = frozenset({str(home / "kept.txt")})
+    enforcer = _enforcer(tmp_path, init=init, own=own, fail_mode="open")
+    enforcer.start()
+    try:
+        if ready:
+            assert enforcer.settle(10)
+        call = ToolCall("terminal", {"command": "echo x > kept.txt"}, session="s1")
+        assert isinstance(enforcer.tool_call(call), Allow)
+        assert isinstance(enforcer.tool_call(replace(call, folder=str(tmp_path))), Allow)
+        for folder in (str(home), ""):
+            assert not isinstance(enforcer.tool_call(replace(call, folder=folder)), Allow), folder
+    finally:
+        enforcer.close()
