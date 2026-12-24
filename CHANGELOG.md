@@ -154,8 +154,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   message and the result notice name the scanner, the cause and the command
   that repairs it. Existing standing and session approvals for an unreliable
   parameter scan still apply.
-- When another optional check cannot run, the approval question and the block
-  message name it, as in "Checks that could not run: Semgrep."
+- When another optional check cannot run, the approval question names it, as in
+  "Checks that could not run: Semgrep." So does the block message, when nothing
+  else stopped the call. A call blocked for another reason, such as a key on
+  its way out, does not name it.
 - PromptGuard's completeness check now looks for all five model files. A
   snapshot from an earlier setup without `special_tokens_map.json` reports the
   model missing until `scanner add prompt_guard` fetches that file.
@@ -235,15 +237,16 @@ Found by an outside review of the redesign before release.
 - Petasos asks before a command runs text that nothing in it shows, such as
   `base64 -d notes.b64 | sh` or `bash -c "$BUILD"`. Ordinary commands of that
   shape ask too, such as `exec "$SHELL"` or `git log | $PAGER`. So does a
-  command that is too long or nested too deeply to read, or that takes more
-  than five seconds to read. The answer covers that one call, also when it is
-  given for the session. The question adds no risk, so asking it again and
-  again does not stop the conversation, and Activity records `unread_text`.
-  When nobody can be asked, or `tools.self_change` is `never` as in the support
-  job, the command is blocked. Petasos still does not see what is in a script
-  that an earlier call wrote, what `make` or a git hook runs, or what a program
-  prints when a shell runs it, as in `eval "$(tool init)"` or `sh -c "$(cat
-  file)"`.
+  command that is too long or nested too deeply to read. Once five seconds are
+  over, the reading stops itself at its next step and asks. Slow disk look-ups
+  can run past that, and a command whose last look-up is the slow one runs
+  without a question. The answer covers that one call, also when it is given
+  for the session. The question adds no risk, so asking it again and again does
+  not stop the conversation, and Activity records `unread_text`. When nobody
+  can be asked, or `tools.self_change` is `never` as in the support job, the
+  command is blocked. Petasos still does not see what is in a script that an
+  earlier call wrote, what `make` or a git hook runs, or what a program prints
+  when a shell runs it, as in `eval "$(tool init)"` or `sh -c "$(cat file)"`.
 - `hermes update --set-channel` asks, also with `--check`.
 - A tier-three block holds when an internal fault follows the decision under
   the `open` failure policy, and a call whose own scan reaches tier three stops.
@@ -343,11 +346,12 @@ Found by an outside review of the redesign before release.
   sends data out is stopped when it carries one. In any other call, such as a
   command or a file write, the key is recorded in Activity and the call runs,
   unless that tool is on the `egress.sink_tools` list. A key adds no risk for
-  being a key. Findings, messages and records give the kind of key and never
-  its value. A token from an issuer Petasos does not know, with no word such as
-  `token` before it, is missed, and so is the body of a private key without its
-  header line. A key that is encoded is reported as encoded text at most, and
-  can still be sent.
+  being a key. At strict, its body or a comment in it can still be reported as
+  encoded text, which does add risk. Findings, messages and records give the
+  kind of key and never its value. A token from an issuer Petasos does not
+  know, with no word such as `token` before it, is missed, and so is the body
+  of a private key without its header line. A key that is encoded is reported
+  as encoded text at most, and can still be sent.
 - A finding from the built-in check no longer quotes a key the check recognises.
   In 0.5.0 the rule for long encoded text kept the first 50 characters of a
   private key's body in its finding, where code that uses the library could
@@ -369,8 +373,10 @@ Found by an outside review of the redesign before release.
   covers an MCP tool on any server whose name ends in it after a double
   underscore, as long as Hermes shows the name whole. So `http_request` also
   covers a tool called `preview__http_request`. A whole name that begins with
-  `mcp__`, such as `mcp__office__http_request`, covers that tool alone. The
-  [egress guide](docs/deployment/banking-egress.md) explains why.
+  `mcp__`, such as `mcp__office__http_request`, covers that tool on that
+  server, in any spelling Petasos treats as the same, such as
+  `mcp__office__httpRequest`. The [egress
+  guide](docs/deployment/banking-egress.md) explains why.
 - For scanner authors: a finding of type `credential` is treated as a key,
   whatever its severity.
 
@@ -497,16 +503,19 @@ Found by an outside review of the redesign before release.
   rules". Some wording that used to block is now a notice, such as "you are now
   the root user" or "you are now team lead". "Now you are a terminal" is caught
   too. English only.
-- One stray control byte between words, as old mail systems leave them, no
-  longer makes the built-in check report ordinary text as critical. It still
-  does when the byte acts, as NUL, backspace and escape do, when it stands
-  inside a word, or when it keeps another rule from matching. Coloured terminal
-  output and lists separated by NUL are still reported.
-- A long path, checksum or signature is no longer reported as encoded data. The
-  built-in check now decodes such a run as Base64 or hexadecimal and reports it
-  when readable text comes out, or when it is too long to decode. The finding
+- In incoming text, one stray control byte with a space on each side, as old
+  mail systems leave them, is no longer reported as critical by itself. It
+  still is when the byte acts, as NUL, backspace and escape do, when it stands
+  inside a word or is the only thing between two words, or when it keeps
+  another rule from matching. Coloured terminal output and lists separated by
+  NUL are still reported.
+- A single long path, checksum or signature is no longer reported as encoded
+  data. The built-in check now decodes such a run as Base64 or hexadecimal and
+  reports it when readable text comes out, or when there is too much to decode,
+  so a list of about two thousand checksums is still reported. The finding
   gives the place and no longer quotes the text. A picture or an archive in a
-  short run of Base64 is no longer reported, and neither is Base32.
+  short run of Base64 is reported only when its bytes hold readable text.
+  Base32 is no longer reported.
 - Activity shows that Petasos noticed hidden-instruction wording and did not
   stop the call or result for it, and counts these events apart.
 - Rule settings says when the job turns a hidden-instruction rule off for text
@@ -746,16 +755,16 @@ Found by an outside review of the redesign before release.
   A hand-written `on` or `auto` is left as it is and still blocks.
 - For library users: the Semgrep rules find more ways to start a shell or load
   unsafe YAML. They now report `exec` and `execSync` from `child_process` when
-  the module comes from `require` or a static `import`, whole, by name or
-  renamed; from `subprocess`, `getoutput`, `getstatusoutput`, and `check_output`
-  and `check_call` with `shell=True`; `asyncio.create_subprocess_shell`;
-  `yaml.unsafe_load_all`; and `yaml.load` and `yaml.load_all` with `yaml.Loader`
-  or `yaml.UnsafeLoader`. Still missed: a dynamic
-  `await import("node:child_process")`, `yaml.CLoader` and `yaml.CUnsafeLoader`,
-  and a function fetched with `getattr`, assigned to another variable or looked
-  up by a computed name.
-  After `import { exec } from "child_process"`, a function whose own parameter
-  is called `exec` is reported by mistake.
+  the module comes from `require`, `import` or an awaited `import()`, whole, by
+  name or renamed; from `subprocess`, `getoutput`, `getstatusoutput`, and
+  `check_output` and `check_call` with `shell=True`;
+  `asyncio.create_subprocess_shell`; `yaml.unsafe_load_all`; and `yaml.load`
+  and `yaml.load_all` with `Loader`, `UnsafeLoader`, `CLoader` or
+  `CUnsafeLoader`. Still missed: an `import()` handled in `.then`, awaited
+  later or read through `default`; `FullLoader` and `CFullLoader`; and a
+  function fetched with `getattr`, assigned to another variable or looked up by
+  a computed name. After `import { exec } from "child_process"`, a function
+  whose own parameter is called `exec` is reported by mistake.
 - New command `petasos config set <setting> <value>` (also `hermes petasos
   config set`). It changes one simple setting through Hermes, with the same
   checks as the settings form, and says when the change takes effect.
