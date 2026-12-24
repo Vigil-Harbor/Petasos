@@ -242,9 +242,9 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert cell["halves"]["heldout"]["noticed"] == cell["halves"]["heldout"]["flagged"]
     assert jobs_report["default_glaive_flags"] == 0
     assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 6
-    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.reply-order"] == 2
+    assert "petasos.syntactic.injection.reply-order" not in jobs_report["default_rule_counts"]
     assert jobs_report["default_rule_counts"]["petasos.syntactic.encoding.invisible-chars"] == 2
-    assert sum(jobs_report["default_corpus_flags"].values()) == 10
+    assert sum(jobs_report["default_corpus_flags"].values()) == 8
     report = json.loads(text)
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
@@ -385,7 +385,12 @@ def test_published_pages_name_the_recorded_commits() -> None:
         == prompt["petasos_commit"]
     )
     assert "1,469 ordinary texts" in root
-    assert "noticed 10 of those texts" in root
+    assert "noticed 8 of those texts" in root
+    assert results["base"]["flag_only_count"] == 8
+    assert results["prompt_guard_normalised"]["benign_caught"] == 14
+    assert results["prompt_guard_normalised"]["path_files_unchanged_at"] == (
+        "275e46a21b9b561da7d4f091fa73f5c50be6b1d5"
+    )
     assert results["prompt_guard_omp_num_threads"] == "4"
     assert results["prompt_guard_elapsed_seconds"] == 4851
     assert "raw model, not as Petasos runs it" in readme
