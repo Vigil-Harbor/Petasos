@@ -225,9 +225,22 @@ Found by an outside review of the redesign before release.
   risk level. The link between them lasts for `tools.lineage.edge_ttl_seconds`,
   one hour by default. A helper sent to another Hermes profile is judged by that
   profile's own Petasos.
+- When the installed `petasos` package is missing, too old for the Hermes plugin
+  or cannot start, the plugin blocks tool calls and says why. The message names
+  the command that fixes it and how to work without Petasos. `hermes petasos`
+  answers with the same message and exits 2, and with `--json` as a report. If
+  Petasos was paused, nothing is blocked. On a machine with a pin, turning the
+  plugin off has the same effect until the package is back or the pin is edited.
+- A command that moves, removes or locks a folder asks when the folder holds a
+  protected path at any depth, such as the Hugging Face cache. Removing the
+  whole account home stays with the destructive-command rules. Listing the
+  packages of the environment Petasos is installed in does not ask.
 
 ### Fixed
 
+- `hermes petasos unpin --write` says that the pin is removed.
+- `petasos hermes install --released --run` reports when Hermes saved the plugin
+  but did not turn it on.
 - Outside Hermes, a Presidio scan whose model download fails in spaCy's
   installer returns a scan error naming `petasos scanner prepare presidio`.
   It used to end the whole process.
@@ -369,6 +382,16 @@ Found by an outside review of the redesign before release.
 
 ### Changed
 
+- A hidden-instruction finding of low or info severity is told to the agent in
+  softer words and recorded in Activity. It adds no risk to the conversation
+  unless the same text holds a serious finding. This applies in every job.
+- Under the coding job, hidden-instruction text that the agent sends in a tool
+  call is still not blocked. It is recorded in Activity, and the agent is told
+  with the result of that call. For a file write, a patch or a saved skill, the
+  agent is told only when Petasos changes that result for another reason.
+  Text given to a tool that only reads is not recorded.
+  `rules.suppress` accepts `petasos.syntactic.injection.*` for the whole
+  family, where turning those rules off is allowed.
 - Petasos no longer opens a profile's `.env` file or the Hugging Face
   saved-token file. Under Hermes, secrets are read through Hermes's
   secret-scope route; when that route is unavailable, the dashboard shows the
