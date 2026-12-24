@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bench.env import drop_hermes_variables, hermes_env_record
+from bench.env import hermes_env_record, isolate_bench_home
 from bench.fetch import fetch_all, load_manifest
 from bench.items import Item, load_all
 from petasos import Pipeline, Settings, resolve
@@ -755,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.prompt_guard and args.presidio:
         print("bench failed: score Presidio and PromptGuard in separate runs", file=sys.stderr)
         return 2
-    dropped = drop_hermes_variables()
+    dropped, _home = isolate_bench_home()
     hermes_env = hermes_env_record(dropped)
     if dropped:
         print("dropped HERMES_* variables: " + ", ".join(dropped), flush=True)
