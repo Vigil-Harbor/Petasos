@@ -161,6 +161,9 @@ _SHARED: _SharedEngine | None = None
 # then. Live while the files keep that signature; never latched.
 _ALTERED: tuple[Path, Signature] | None = None
 _SHARED_LOCK = threading.Lock()
+# What ``check_model`` last found, for a folder that still has that signature.
+# A load never relies on it: a load hashes the files itself.
+_REPORTED: tuple[Path, Signature, str | None] | None = None
 # How many texts one scanner reads at once. Analysis is mostly Python, so more
 # threads only contend for the interpreter: eight 2,000-character scans together
 # took 5 to 27 seconds unbounded. The slots belong to the scanner and not to the
@@ -204,9 +207,10 @@ class _Turn:
 
 
 def _reset_for_tests() -> None:
-    global _SHARED, _ALTERED
+    global _SHARED, _ALTERED, _REPORTED
     _SHARED = None
     _ALTERED = None
+    _REPORTED = None
 
 
 def _check_model(path: Path) -> Signature:
@@ -372,6 +376,36 @@ class PresidioScanner:
                 # Cause None keeps the scanner registered, so fail_mode applies.
                 return (False, MODEL_ALTERED, None)
         return (True, None, None)
+
+    def check_model(self) -> str | None:
+        """What is wrong with the prepared model's files, or ``None``.
+
+        Reads every file, several hundred megabytes, once per folder signature.
+        ``None`` too when there is no prepared model, which ``availability``
+        reports, and when this scanner has already loaded one.
+        """
+        global _REPORTED
+        from petasos.scanners.model_check import signature
+        from petasos.scanners.presidio_model import (
+            MODEL_ALTERED,
+            MODEL_MISSING,
+            model_matches,
+            prepared_release,
+        )
+
+        found = None if self._loaded else prepared_release()
+        if found is None:
+            return None
+        path, release = found
+        current = signature(path)
+        if _REPORTED is not None and _REPORTED[:2] == (path, current):
+            return _REPORTED[2]
+        try:
+            fault = None if model_matches(path, release) else MODEL_ALTERED
+        except OSError:
+            return MODEL_ALTERED if path.is_dir() else MODEL_MISSING
+        _REPORTED = (path, current, fault)
+        return fault
 
     @staticmethod
     def _load_error_message(exc: BaseException) -> str:
