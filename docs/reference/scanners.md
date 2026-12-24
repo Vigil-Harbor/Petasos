@@ -48,10 +48,10 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.command.alias-escape` | A command is written so that shell safeguards miss it. |
 | `petasos.syntactic.command.destructive-recursive` | A command erases a whole folder or disk. |
 | `petasos.syntactic.credential.access-token` | The text holds what looks like an access token or API key. A notice, which never repeats the value. |
-| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. Without its header line, only a key in the OpenSSH format is recognized. An RSA, EC or PKCS#8 key then begins like a public certificate and is not reported. |
+| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key, with or without its header line. A notice, which never repeats it. |
 | `petasos.syntactic.credential.database-password` | The text holds a database address with what looks like a real password. A notice, which never repeats the password. |
 
-These rules look for wording that gives an attack away. A plain request placed in a tool result, with nothing in its wording to mark it as addressed to the agent, is not found by the built-in check. Encoded text is read as Base64, hexadecimal and ROT13. Other encodings, such as Base32, are not decoded. The body of a private key is reported when its header line stands before it, and not without one.
+These rules look for wording that gives an attack away. A plain request placed in a tool result, with nothing in its wording to mark it as addressed to the agent, is not found by the built-in check. Encoded text is read as Base64, hexadecimal and ROT13. Other encodings, such as Base32, are not decoded. The body of a private key is reported with or without its header line. A key locked with a password and one in the old DSA format need the line.
 
 ## Sending a key or credential file
 
