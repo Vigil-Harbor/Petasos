@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import re
 from typing import TYPE_CHECKING, Any
@@ -74,6 +73,8 @@ def test_a_command_from_one_profile_works_where_another_is_the_default(
 def test_a_command_for_later_works_after_a_move_to_a_profile_without_petasos(
     petasos_wheel: Path, root: Path
 ) -> None:
+    import fcntl  # Windows has none, and still collects this file.
+
     remove = ["-p", "work", "petasos", "scanner", "remove", "presidio"]
     with (root / "petasos-scanners.lock").open("a+") as other_change:
         fcntl.flock(other_change, fcntl.LOCK_EX)
