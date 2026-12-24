@@ -779,7 +779,7 @@ An answer to Petasos's question covers that one call, whichever choice the
 person takes: each question has a key of its own, so Hermes remembers nothing
 for the next command, which may send another file or this one somewhere else.
 Under posture `block` Petasos blocks. The prompt, the refusal and the Activity
-page name the file and never show what is in it.
+page name every file that leaves, up to eight, and never show what is in one.
 
 **Observed** on Hermes v0.23.1, v1.0.7 and v1.1.0, the same on all three
 (`tests/hermes_host/test_credential_upload.py`). Each command was dispatched
