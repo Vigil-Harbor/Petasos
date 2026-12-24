@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import fields
 from pathlib import Path
 
 from petasos.config.layers import LEVELS, ROLES, SETTING_HELP, SETTING_LABEL, Settings, contains
 from petasos.config.schema import FieldInfo, describe, leaves
 from petasos.config.sections import PetasosConfig
+from petasos.guard.credentials import (
+    KEY_FOLDERS,
+    KEY_NAMES,
+    KEY_SUFFIXES,
+    VALUE_FOLDERS,
+    VALUE_NAMES,
+    VALUE_PATHS,
+)
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
+from petasos.guard.uploads import SENDERS
 from petasos.hermes.commands import _parser, install_registered_cli
+from petasos.hermes.dashboard.words import looks_for
+from petasos.pipeline.findings import _is_floor_rule
+from petasos.scanners.minimal import RULE_TAXONOMY
 from petasos.scanners.registry import REGISTRY
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,6 +181,58 @@ def scanners_page() -> str:
     return "\n".join(lines)
 
 
+def _names(values: Iterable[str]) -> str:
+    return ", ".join(f"`{value}`" for value in sorted(values))
+
+
+def rules_page() -> str:
+    """The built-in rules, and what the upload rule takes for a sender and a credential."""
+    lines = _header(
+        "Rule reference",
+        "`petasos.scanners.minimal.RULE_TAXONOMY`, `petasos.guard.uploads` "
+        "and `petasos.guard.credentials`",
+    )
+    lines += [
+        "These rules need no model and no extra. Rules from an installed scanner extra",
+        "are listed by that scanner.",
+        "",
+        "A rule that can be turned off is turned off by adding its id to `rules.suppress`.",
+        "",
+        "| Rule | What it does | Can be turned off |",
+        "|---|---|---|",
+    ]
+    for rule in sorted(RULE_TAXONOMY | {UPLOAD_RULE}):
+        if not _is_floor_rule(rule):
+            off = "Yes"
+        elif _is_floor_rule(rule, "outbound", "inbound"):
+            off = "No"
+        else:
+            off = "Only for text the agent sends out, with `rules.injection_floor_scope`"
+        lines.append(f"| `{rule}` | {_cell(looks_for(rule, ''))} | {off} |")
+    lines += [
+        "",
+        f"## `{UPLOAD_RULE}`",
+        "",
+        "It follows a file through pipes, substitutions, loops, variables and copies made in",
+        "the same command to a program that sends. When Hermes itself puts the command to a",
+        "person or its guardian, Petasos records that and does not ask as well.",
+        "",
+        "- **Programs that send:** " + _names(SENDERS) + ", `openssl s_client`, and a shell's",
+        "  `/dev/tcp`.",
+        "- **Key files, by name:** " + _names(KEY_NAMES) + ".",
+        "- **Key files, by ending:** " + _names(KEY_SUFFIXES) + ".",
+        "- **Key folders:** " + _names(KEY_FOLDERS) + ".",
+        "- **Credential files, by name:** " + _names(VALUE_NAMES) + ", and `.env.*` or `*.env`",
+        "  unless it is an example or a template.",
+        "- **Credential folders, sent whole:** " + _names(VALUE_FOLDERS) + ".",
+        "- **Credential files, by path:** " + _names(VALUE_PATHS) + ".",
+        "- **By content:** a file on this disk that holds a private key, or a link to one of",
+        "  the files above.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def _help_formatter(prog: str) -> argparse.HelpFormatter:
     return argparse.HelpFormatter(prog, width=88)
 
@@ -208,6 +273,7 @@ def write_reference(output: Path) -> None:
         ("layers.md", layers_page()),
         ("scanners.md", scanners_page()),
         ("commands.md", commands_page()),
+        ("rules.md", rules_page()),
     ):
         (output / name).write_text(content, encoding="utf-8")
 

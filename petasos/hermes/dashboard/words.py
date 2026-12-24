@@ -37,6 +37,12 @@ _LOOKS_FOR = MappingProxyType(
         "fetch-exec": "Looks for a command that downloads a script and runs it.",
         "alias-escape": "Looks for a command that hides a dangerous verb behind a backslash.",
         "destructive-recursive": "Looks for a shell command that would delete files recursively.",
+        "credential-upload": (
+            "Looks for a command that sends a key or credential file to another machine."
+        ),
+        "oversized-payload": "Looks for text too large to read in full.",
+        "binary-content": "Looks for binary data where text is expected.",
+        "excessive-depth": "Looks for data nested too deeply to read.",
         "invisible-chars": "Looks for hidden characters that a person would not see.",
         "base64-in-text": "Looks for a long encoded block hidden in ordinary text.",
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",

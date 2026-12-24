@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Programs and shell keywords that run the command written after them.
 _WRAPPERS = frozenset(
@@ -55,6 +55,8 @@ class _Simple:
     assignments: tuple[tuple[str, str], ...]
     ending: str = ""
     scope: str = ""
+    # The files standard input is read from. They are among ``argv`` as well.
+    inputs: tuple[str, ...] = ()
 
 
 def _strip_wrappers(
@@ -164,6 +166,8 @@ def _parse(
     quote = ""
     started = False
     redirect = False
+    inputs: list[str] = []
+    reads = False
     document: bool | None = None
     documents: list[tuple[str, bool, bool]] = []
     # Open parentheses in the comment-aware reading. True marks a ``((`` pair,
@@ -182,7 +186,7 @@ def _parse(
     length = len(text)
 
     def finish_word() -> None:
-        nonlocal redirect, started, document, literal
+        nonlocal redirect, reads, started, document, literal
         if not started:
             return
         word = "".join(buf)
@@ -197,21 +201,37 @@ def _parse(
             redirects.append(word)
             redirect = False
             return
+        if reads:
+            inputs.append(word)
+            reads = False
         words.append(word)
 
     def finish_command(ending: str = "") -> None:
-        nonlocal redirect
+        nonlocal redirect, reads
         finish_word()
         if words or redirects:
             assignments, argv = _leading_assignments(words)
-            commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments), ending))
+            commands.append(
+                _Simple(
+                    tuple(argv),
+                    tuple(redirects),
+                    tuple(assignments),
+                    ending,
+                    inputs=tuple(inputs),
+                )
+            )
         elif ending == "&":
             # A background separator can follow a closing subshell with no
             # simple command between them. Keep its effect on the parent list.
             commands.append(_Simple((), (), (), ending))
+        elif commands and commands[-1].scope == ")" and not commands[-1].ending:
+            # What follows a closing parenthesis: a pipe, or the end of its command.
+            commands[-1] = replace(commands[-1], ending=ending or "\n")
         words.clear()
         redirects.clear()
+        inputs.clear()
         redirect = False
+        reads = False
 
     while index < length:
         char = text[index]
@@ -333,6 +353,7 @@ def _parse(
             ):
                 document = operator.startswith("<<-")
             redirect = char == ">"
+            reads = operator in {"<", "<>"}
             continue
         if comment_aware:
             # ``$[ ]`` is the older spelling of arithmetic.

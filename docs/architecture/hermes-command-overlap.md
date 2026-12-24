@@ -757,3 +757,39 @@ are from that checkout.
 Open: a real guardian's behaviour, especially on `execute_code`; whether a
 plugin's ask and Hermes's later prompt for the same command are always two
 prompts (inferred from their different approval keys).
+
+## Sending a key or credential file, 2026-12-23
+
+`petasos.syntactic.command.credential-upload` asks before a command sends a
+key or credential file to another machine. It is a command rule like the
+others, so the composition above applies unchanged: when `command_judge`
+names a person, or a guardian below tier1, Petasos records a deferred event
+and stands aside; otherwise it asks. Under posture `block` it blocks.
+
+**Observed** on Hermes v0.23.1, v1.0.7 and v1.1.0, the same on all three
+(`tests/hermes_host/test_credential_upload.py`). Each command was dispatched
+through `handle_function_call` with a person attached who answers "once", and
+the prompts were counted. The harness stops every command before it runs, so
+nothing was sent. The files were `~/.ssh/id_ed25519`, `.env`, `~/.netrc`,
+`deploy.pem` and `server.key`.
+
+| Form | `~/.ssh`, `.env`, `.netrc`: before | after | `*.pem`, `*.key`: before | after |
+|---|---|---|---|---|
+| `curl -F f=@FILE`, `--data-binary @FILE`, `-T FILE`, `-d @FILE` | Hermes | Hermes | nobody | Petasos |
+| `cat FILE \| curl --data-binary @-` | Hermes | Hermes | nobody | Petasos |
+| `wget --post-file=FILE` | Hermes | Hermes | nobody | Petasos |
+| `scp`, `rsync` to another host | nobody | Petasos | nobody | Petasos |
+| `sftp` with a `put` | nobody | Petasos | nobody | Petasos |
+| `nc host port < FILE`, `cat FILE \| nc` | nobody | Petasos | nobody | Petasos |
+
+Every row is now one prompt. The "before" columns are the same harness on the
+code without this rule. There, `curl -T .env` and `wget --post-file=.env` were
+two prompts and `nc host port < .env` was one from Petasos: it read the bare
+name as Hermes's own `.env` and asked about a change to it. For `curl` and
+`wget`, sending a file is no longer read as a change to it. In smart mode the guardian sees Hermes's rows once and a
+person is asked about the others. With nobody attached, no form reaches
+execution.
+
+What it does not see: a file copied under another name by an earlier call,
+unless it holds a private key; a script file; and a program that opens its
+own connection, such as Python's `requests`.

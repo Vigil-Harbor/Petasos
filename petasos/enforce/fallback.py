@@ -15,6 +15,8 @@ from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
 from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
+from petasos.guard.uploads import upload_finding
+from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
     import logging
@@ -72,8 +74,10 @@ def scan_fallback(
         if not rendered.text:
             return FallbackScan("clean", None)
         result = run(scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
-        if result.findings:
-            top = worst(result.findings)
+        upload = upload_finding(canonicalize_tool_name(tool_name), args)
+        findings = result.findings if upload is None else (*result.findings, upload)
+        if findings:
+            top = worst(findings)
             if blocks(top.severity):
                 logger.warning(
                     "PETASOS_FALLBACK_BLOCK tool=%s — syntactic fallback, scan found: %s",
@@ -90,7 +94,7 @@ def scan_fallback(
                 )
                 return FallbackScan(
                     "blocked",
-                    Block(format_content_block("init", tool_name, tuple(result.findings))),
+                    Block(format_content_block("init", tool_name, tuple(findings))),
                 )
         if result.error is not None:
             logger.warning(
