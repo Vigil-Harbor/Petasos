@@ -11,6 +11,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from petasos.hermes.host import GUARDIAN_NAME
+from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -334,7 +335,7 @@ def describe_event(
             "Noticed wording that reads like a hidden instruction to an AI in something the "
             "agent {}. Petasos did not stop the call for it. "
         )
-        if tool in _SAVES_TEXT:
+        if canonicalize_tool_name(tool) in _SAVES_TEXT:
             return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
         return saw.format("sent") + (
             "The agent is told with the call's result, if that is text and protection is "

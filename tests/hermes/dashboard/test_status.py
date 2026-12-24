@@ -386,6 +386,8 @@ def test_record_signing_uses_the_doctors_secret_verdict(
     assert session["status"] == check_status
     assert body["record_signing"]["signed"] is signed
     assert bool(body["record_signing"]["steps"]) is not signed
+    # A plain command would look at the default profile, not at this one.
+    assert str(home) in body["record_signing"]["doctor_command"]
     if secret:
         assert secret not in json.dumps(body)
 
