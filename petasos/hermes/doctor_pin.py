@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.doctor_model import Check
-from petasos.hermes.doctor_support import at_path, plugin_lists
+from petasos.hermes.doctor_support import ask_hermes, at_path, plugin_lists
+from petasos.hermes.host import load_module
 from petasos.hermes.invocation import command
 from petasos.hermes.managed import Managed, effective_config, read_managed, writable
 from petasos.hermes.pinning import (
@@ -35,7 +36,16 @@ def pin_report(
         scope = read_managed()
     except ValueError as exc:
         return (
-            (Check(id="pin", status="info", summary=str(exc)),),
+            (
+                Check(
+                    id="pin",
+                    status="warn",
+                    summary=str(exc),
+                    meaning="Doctor cannot tell which settings an administrator fixed.",
+                    # One step with the other things a Python without Hermes cannot see.
+                    next_step="" if load_module("hermes_cli.managed_scope") else ask_hermes(),
+                ),
+            ),
             {"state": "unknown", "known": False},
             profile,
         )

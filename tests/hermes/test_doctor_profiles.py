@@ -132,21 +132,35 @@ def test_plain_doctor_is_no_all_clear_while_another_profile_goes_unchecked(
     code, text = _plain(home, capsys)
     assert code == before and "Petasos is not turned on in profile work" in text
 
-    # Doctor cannot say anything about a profile it does not read.
+
+@pytest.mark.parametrize("protected", [True, False])
+def test_plain_doctor_names_a_linked_profile_without_calling_it_a_fault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    protected: bool,
+) -> None:
+    home = healthy_home(tmp_path / "separate", monkeypatch)
+    if not protected:
+        write_config(home, enabled_config().replace("enabled: true", "enabled: false"))
+    before, text = _plain(home, capsys)
+    first = text.splitlines()[0]
     own = tmp_path / "own" / "profiles" / "side"
     write_plugin(own)
     write_config(own, enabled_config())
     link_directory(home / "profiles" / "side", own)
     code, text = _plain(home, capsys)
-    assert "Profile side is a link to a folder outside this Hermes home" in text
-    assert "cannot say whether anything checks it" in text
-    assert code == (1 if protected else 2)
-    step = next(row for row in text.splitlines() if "Next: petasos doctor" in row)
+    lines = text.splitlines()
+    assert (code, lines[0]) == (before, first) and before == (0 if protected else 2)
+    told = next(row for row in lines if row.startswith("Profile side is a link"))
+    assert "it was not checked" in told
+    step = lines[lines.index(told) + 1]
+    assert step.startswith("Next: petasos doctor --home ")
     code, text = _plain(Path(step.rpartition("--home ")[2].strip("'\"")), capsys)
     assert "Profile: side" in text and code == 0
 
 
-def test_plain_doctor_says_when_the_administrator_s_settings_cannot_be_read(
+def test_plain_doctor_warns_when_the_administrator_s_settings_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = healthy_home(tmp_path, monkeypatch)
@@ -155,7 +169,9 @@ def test_plain_doctor_says_when_the_administrator_s_settings_cannot_be_read(
         raise ValueError("The managed file is damaged or unreadable.")
 
     monkeypatch.setattr("petasos.hermes.doctor_pin.read_managed", damaged)
-    assert "The managed file is damaged or unreadable." in _plain(home, capsys)[1]
+    code, text = _plain(home, capsys)
+    assert code == 1 and text.startswith("Protected, with warnings.")
+    assert "The managed file is damaged or unreadable." in text
 
 
 def test_a_linked_profile_is_named_and_not_read(
@@ -176,9 +192,8 @@ def test_a_linked_profile_is_named_and_not_read(
     # An audit hook cannot be removed, so it only records during this run.
     watching = True
     sys.addaudithook(watch)
-    code = main(["doctor"])
+    main(["doctor"])
     watching = False
     link = str(home / "profiles" / "work")
     assert opened and not [path for path in opened if path.startswith((str(own), link))]
     assert "Profile work is a link to a folder outside this Hermes home" in capsys.readouterr().out
-    assert code == 1

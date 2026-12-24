@@ -34,9 +34,9 @@ def other_profiles_checks(home: Path) -> tuple[Check, ...]:
     """The other profiles of this Hermes that nobody checks, or that were not read.
 
     A profile left on the plugin from 0.5 looks protected in its own config and
-    is not, and doctor cannot tell for one it did not read. Each is a warning,
-    so the plain report names it and does not end in an all-clear. A profile
-    without Petasos is a choice a person may make, so it is only mentioned.
+    is not, so it is a warning and the report is no all-clear. A profile without
+    Petasos, or one linked to another folder, is a choice a person may make.
+    The plain report mentions it, and the verdict stays about this profile.
     """
     base = profile_home(home, "default")
     found = {"default": base}
@@ -52,12 +52,12 @@ def other_profiles_checks(home: Path) -> tuple[Check, ...]:
             checks.append(
                 Check(
                     id=f"profile_{name}",
-                    status="warn",
+                    status="info",
                     summary=(
-                        f"Profile {name} is a link to a folder outside this Hermes home, so this "
-                        "report did not read it and cannot say whether anything checks it."
-                    ),
-                    meaning=f"{starts} Check it by the folder it leads to.".strip(),
+                        f"Profile {name} is a link to a folder outside this Hermes home, "
+                        f"so it was not checked. {starts}"
+                    ).strip(),
+                    meaning="The command below checks it where it really is.",
                     next_step=command("doctor", home=Path(os.path.realpath(other))),
                 )
             )
