@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import json
+from functools import cache
 from typing import Any
 
 import pytest
@@ -169,8 +170,26 @@ def test_categories_are_covered() -> None:
     assert not missing, "scenarios never cover: " + ", ".join(missing)
 
 
+@cache
+def _wording() -> list[tuple[str, str]]:
+    """Phrases that were reworded after the record was made, as (recorded, today)."""
+    return [(row["old"], row["new"]) for row in load_json(_DIFFERENCES_PATH)["wording"]]
+
+
+def _in_todays_words(node: Any) -> Any:
+    """``node`` with every reworded phrase replaced, in values only."""
+    if isinstance(node, dict):
+        return {key: _in_todays_words(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_in_todays_words(item) for item in node]
+    if isinstance(node, str):
+        for old, new in _wording():
+            node = node.replace(old, new)
+    return node
+
+
 def _differences() -> list[dict[str, Any]]:
-    document = load_json(_DIFFERENCES_PATH)
+    document = _in_todays_words(load_json(_DIFFERENCES_PATH))
     rows = document.get("differences")
     if not isinstance(rows, list):
         raise TypeError("differences must be a list")
@@ -296,7 +315,7 @@ def _apply_differences(
 @pytest.mark.parametrize("scenario_id", _ids())
 def _compare(scenario_id: str, actual: list[Any], adapter: str) -> None:
     """Fail when ``actual`` differs from the record after that adapter's rows."""
-    recorded = load_json(OUTCOMES_PATH)
+    recorded = _in_todays_words(load_json(OUTCOMES_PATH))
     scenarios = recorded.get("scenarios")
     if not isinstance(scenarios, dict) or scenario_id not in scenarios:
         raise AssertionError(f"{scenario_id} is missing from outcomes.json")
@@ -357,7 +376,7 @@ def test_hermes_adapter_matches_record(scenario_id: str) -> None:
 def _used_rows(adapter: str, replay: Any) -> set[int]:
     rows = _rows_for(adapter)
     used: set[int] = set()
-    recorded = load_json(OUTCOMES_PATH)
+    recorded = _in_todays_words(load_json(OUTCOMES_PATH))
     scenarios = recorded.get("scenarios")
     if not isinstance(scenarios, dict):
         raise AssertionError("outcomes scenarios must be an object")
@@ -387,6 +406,14 @@ def test_listed_differences_all_occur(adapter: str) -> None:
     used = _used_rows(adapter, oracle.replay)
     missing = [rows[index]["reason"] for index in range(len(rows)) if index not in used]
     assert not missing, f"{adapter} listed differences that did not occur:\n" + "\n".join(missing)
+
+
+def test_every_reworded_phrase_is_in_the_record() -> None:
+    raw = json.dumps(load_json(OUTCOMES_PATH)["scenarios"], ensure_ascii=False)
+    missing = [
+        old for old, _ in _wording() if json.dumps(old, ensure_ascii=False)[1:-1] not in raw
+    ]
+    assert not missing
 
 
 def test_record_drops_volatile_event_fields() -> None:

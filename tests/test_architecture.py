@@ -1062,3 +1062,60 @@ def test_the_installed_dashboard_folder_holds_only_what_hermes_loads() -> None:
         if path.name != "__pycache__" and not path.name.startswith(".")
     )
     assert shipped == ["index.js", "manifest.json", "plugin_api.py"]
+
+
+# --- No em dash in the words Petasos shows -----------------------------------
+
+_EM_DASH = "\u2014"
+# PowerShell reads each of these as the dash before an option.
+_DASH_DATA = {("petasos/guard/native_shell.py", "-/\u2013\u2014\u2015")}
+
+
+def _shown_em_dashes(source: str, path: str) -> list[int]:
+    """Lines of the string literals that hold an em dash. Docstrings do not count."""
+    tree = ast.parse(source)
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+    }
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _EM_DASH in node.value
+        and id(node) not in docstrings
+        and (path, node.value) not in _DASH_DATA
+    ]
+
+
+def test_no_em_dash_in_the_words_petasos_shows() -> None:
+    found: list[str] = []
+    for root in ("petasos", "hermes-plugin"):
+        for file in sorted((_REPO_ROOT / root).rglob("*.py")):
+            path = file.relative_to(_REPO_ROOT).as_posix()
+            text = file.read_text(encoding="utf-8")
+            found += [f"{path}:{line}" for line in _shown_em_dashes(text, path)]
+    scripts = sorted((_REPO_ROOT / "hermes-plugin" / "dashboard-src").glob("*.*"))
+    assert scripts, "the dashboard source was not found"
+    for file in scripts:
+        text = file.read_text(encoding="utf-8")
+        if any(form in text for form in (_EM_DASH, "\\u2014", "&mdash;")):
+            found.append(file.relative_to(_REPO_ROOT).as_posix())
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        ('x = "blocked \u2014 not sent"', [1]),
+        (r'x = "blocked — not sent"', [1]),
+        ('x = f"{y} \u2014 {z}"', [1]),
+        ('def f():\n    """Reads \u2014 once."""\n    # a \u2014 b\n    return "ok"', []),
+    ],
+)
+def test_the_em_dash_check_reads_literals_only(source: str, lines: list[int]) -> None:
+    assert _shown_em_dashes(source, "x.py") == lines

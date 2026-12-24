@@ -927,7 +927,7 @@ class TestScanWeightCap:
         with caplog.at_level(_logging.WARNING, logger="petasos.session.guard"):
             for _ in range(3):
                 assert g.scan_weight_cap == 0.0
-        warned = [r for r in caplog.records if "non-positive tier1" in r.getMessage()]
+        warned = [r for r in caplog.records if "tier 1 threshold is" in r.getMessage()]
         assert len(warned) == 1
 
     @pytest.mark.parametrize(
