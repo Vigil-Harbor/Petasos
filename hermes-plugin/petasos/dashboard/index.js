@@ -3873,20 +3873,19 @@
 
   // The first check after Hermes starts loads the extra checks, which can take a minute.
   // Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
-  var START_ATTEMPTS = 24;
+  // It says so only while the load is running, so there is no point at which to give up.
+  var LONG_START_S = 180;
 
   function isStarting(answer) {
     return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
   }
 
   function askTrial(request, wanted, onStarting) {
-    var left = START_ATTEMPTS;
+    var began = Date.now();
     function ask() {
       return call("/playground", { method: "POST", body: request }).then(function (answer) {
-        left -= 1;
         if (!isStarting(answer) || !wanted()) return answer;
-        onStarting();
-        if (left <= 0) return answer;
+        onStarting(Math.round((Date.now() - began) / 1000));
         return new Promise(function (resolve) {
           window.setTimeout(resolve, 500);
         }).then(function () {
@@ -3897,6 +3896,12 @@
     return ask();
   }
 
+  function spanWords(seconds) {
+    if (seconds < 60) return plural(seconds, "second");
+    var rest = seconds % 60;
+    return plural(Math.floor(seconds / 60), "minute") + (rest ? " " + plural(rest, "second") : "");
+  }
+
   function OutcomeHead(props) {
     var outcome = props.outcome || {};
     return h(
@@ -3904,6 +3909,17 @@
       { className: "petasos-decision" },
       h(Status, { tone: outcomeTone(outcome.code), large: true, state: outcome.code }, (props.prefix || "") + (outcome.label || "")),
       h("p", { className: "petasos-decision-text" }, outcome.sentence)
+    );
+  }
+
+  // A live check loads inside its time limit; this page loads first. Say where that changes the answer.
+  function ColdStart(props) {
+    var cold = props.answer && props.answer.cold_start;
+    if (!cold) return null;
+    return h(
+      "p",
+      { className: cold.expected ? "petasos-strong" : "petasos-secondary", "data-petasos-cold": cold.expected ? "expected" : "possible" },
+      (props.prefix || "") + cold.sentence
     );
   }
 
@@ -3952,7 +3968,8 @@
     var resultState = useState(null);
     var baselineState = useState(null);
     var runningState = useState(false);
-    var startingState = useState(false); // the last request found the checks still loading
+    // While the checks load: how long so far, and in a comparison the side that has finished.
+    var startingState = useState(null);
     var failureState = useState(null);
     var inputErrorState = useState("");
     var ranState = useState(null); // what was checked, for marking and staleness
@@ -4066,7 +4083,7 @@
       if ((using && (trialKeyProblem(using) || trialProblem(using.overrides || {}, knownPaths(catalog && catalog.settings)))) || (trialOpenState[0] && advancedError && nextCandidate === undefined)) {
         beginRun();
         runningState[1](false);
-        startingState[1](false);
+        startingState[1](null);
         resultState[1](null);
         baselineState[1](null);
         failureState[1](null);
@@ -4083,27 +4100,38 @@
       inputErrorState[1]("");
       failureState[1](null);
       runningState[1](true);
+      // Another input can take the place of a waiting one. What the old one had finished goes with it.
+      startingState[1](running && startingState[0] ? { seconds: startingState[0].seconds, half: null } : null);
       var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
       var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
       var stamp = signature(input, using);
       var latest = beginRun();
-      function waiting() {
+      var asked = using ? [withSettings, request] : [request];
+      var done = []; // the answers so far, by place in ``asked``
+      var seconds = null;
+      // One side of a comparison can finish long before the other. It is shown, never dropped.
+      function progress() {
         if (!latest()) return;
-        startingState[1](true);
-        announceState[1]("The checks are still starting. This page keeps trying.");
+        var side = done[0] ? 0 : 1;
+        var half = asked.length > 1 && done[side] ? { trial: side === 0, answer: done[side] } : null;
+        startingState[1]({ seconds: seconds, half: half });
       }
-      var jobs = [askTrial(withSettings, latest, waiting)];
-      if (using) jobs.push(askTrial(request, latest, waiting));
+      var jobs = asked.map(function (one, place) {
+        return askTrial(one, latest, function (soFar) {
+          if (!latest()) return;
+          seconds = soFar;
+          progress();
+          announceState[1]("The checks are still starting. This page keeps waiting for them.");
+        }).then(function (answer) {
+          done[place] = answer;
+          if (seconds !== null) progress();
+          return answer;
+        });
+      });
       Promise.all(jobs)
         .then(function (answers) {
           if (!latest()) return;
-          if (answers.some(isStarting)) {
-            resultState[1](null);
-            baselineState[1](null);
-            announceState[1]("The checks did not finish starting. Nothing was checked.");
-            return;
-          }
-          startingState[1](false);
+          startingState[1](null);
           resultState[1](answers[0]);
           baselineState[1](answers[1] || null);
           ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
@@ -4113,7 +4141,8 @@
         })
         .catch(function (failure) {
           if (!latest()) return;
-          startingState[1](false);
+          if (done[0] || done[1]) progress();
+          else startingState[1](null);
           failureState[1](failure);
           resultState[1](null);
           baselineState[1](null);
@@ -4405,7 +4434,7 @@
             if (!candidate) return;
             beginRun();
             runningState[1](false);
-            startingState[1](false);
+            startingState[1](null);
             // The live result for the same input was already computed beside the trial.
             var live = baselineState[0];
             var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
@@ -4424,6 +4453,17 @@
     );
 
     var output;
+    var half = startingState[0] && startingState[0].half;
+    var halfDone = half
+      ? h(
+          Fragment,
+          null,
+          h("p", { className: "petasos-label" }, half.trial ? "With trial settings (not saved)" : "With your live settings"),
+          h(OutcomeHead, { outcome: half.answer.outcome }),
+          h("p", { className: "petasos-secondary" }, sentenceCase(matchWords(half.answer)) + "."),
+          h(ColdStart, { answer: half.answer })
+        )
+      : null;
     var live = h("p", { className: "sr-only", role: "status", "aria-live": "polite" }, announceState[0]);
     if (failureState[0]) {
       var failure = failureState[0];
@@ -4441,28 +4481,30 @@
           },
           h("p", null, failure.message),
           failedPath ? h("p", null, "Setting: ", rowLabel(byPath[failedPath] || { path: failedPath }), " ", h(Mono, { className: "petasos-faint" }, failedPath)) : null
-        )
+        ),
+        halfDone
       );
-    } else if (startingState[0] && (running || !result)) {
+    } else if (startingState[0] && running) {
       output = h(
         Panel,
         { title: "Result", id: "petasos-try-result" },
         live,
-        running
-          ? h(
-              Notice,
-              { tone: "info", title: "The checks are starting" },
-              "The first check after Hermes starts loads the extra checks, which can take a minute or two. This page keeps trying and shows the result when it is ready."
-            )
-          : h(
-              Notice,
-              {
-                tone: "warning",
-                title: "The checks did not finish starting",
-                action: h(Btn, { onClick: check, disabled: trialInvalid }, "Try again"),
-              },
-              "Nothing was checked. This is about Try it only: Overview shows whether protection is on."
-            )
+        h(
+          Notice,
+          {
+            tone: "info",
+            title: half ? "The run with " + (half.trial ? "your live" : "trial") + " settings is still starting" : "The checks are starting",
+          },
+          h(
+            "p",
+            null,
+            startingState[0].seconds < LONG_START_S
+              ? "The first check after Hermes starts loads the extra checks, which can take a minute or two. The result appears here when it is ready."
+              : "Petasos is still loading the extra checks, which is taking longer than it usually does. The result appears here when they are ready. This is about Try it only: Overview shows whether protection is on."
+          ),
+          startingState[0].seconds >= 5 ? h("p", { className: "petasos-secondary" }, "Loading for " + spanWords(startingState[0].seconds) + " so far.") : null
+        ),
+        halfDone
       );
     } else if (!result) {
       output = h(
@@ -4544,6 +4586,8 @@
               )
             )
           : h(OutcomeHead, { outcome: result.outcome }),
+        h(ColdStart, { answer: result, prefix: baseline ? "With trial settings: " : "" }),
+        baseline ? h(ColdStart, { answer: baseline, prefix: "With your live settings: " }) : null,
         baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
         incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
           ? h(
@@ -4636,7 +4680,7 @@
                     onClick: function () {
                       beginRun();
                       runningState[1](false);
-                      startingState[1](false);
+                      startingState[1](null);
                       setCandidate(null);
                       advancedState[1]("");
                       advancedErrorState[1]("");
