@@ -35,6 +35,11 @@ function heldChecks(status) {
   });
 }
 
+// A pin is applied when the settings are read, so a pause does not lift it. One this account can write holds nothing.
+function pinHolds(status) {
+  return ["pinned", "partly_pinned"].indexOf((status.pin || {}).state) >= 0;
+}
+
 function verdictOf(status) {
   var switches = status.switches || {};
   var doctor = status.doctor || {};
@@ -76,7 +81,9 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action.",
+      reason: (pinHolds(status)
+        ? "Petasos does not check what the agent does. The administrator's pin still holds the settings it fixes. "
+        : "Petasos does not check what the agent does, including changes to Petasos's own settings. ") + "Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {
@@ -792,8 +799,7 @@ function WhoPanel(props) {
     { title: "Who can change these settings", description: "An agent should not be able to switch off its own guardrails." },
     h(KeyValues, {
       rows: [
-        // Paused, a tool call is let through before anything looks at what it changes.
-        ["The agent", props.status.paused ? "While protection is paused, Petasos does not stop the agent from changing these settings. Once you resume: " + who.agent : who.agent],
+        ["The agent", who.agent],
         ["You", who.you],
         ["Administrator", who.administrator || admin],
         ["Two switches", who.switches],
