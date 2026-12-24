@@ -1,3 +1,4 @@
+# One module: every rule here reads the same text, its marks, and the files and aliases met so far.
 """Ask when a command runs text this reading cannot see whole.
 
 The rest of the guard judges the words it can read. A shell can also run text
