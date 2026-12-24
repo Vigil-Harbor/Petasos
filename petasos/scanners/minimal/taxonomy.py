@@ -166,7 +166,9 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "credential.private-key",
-                "The text holds what looks like a private key. A notice, which never repeats it.",
+                "The text holds what looks like a private key. A notice, which never repeats it. "
+                "Without its header line, only a key in the OpenSSH format is recognized. An RSA, "
+                "EC or PKCS#8 key then begins like a public certificate and is not reported.",
             ),
             (
                 "credential.database-password",
