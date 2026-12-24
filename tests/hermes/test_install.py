@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import types
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,7 +18,7 @@ from petasos.hermes.dashboard.manifest import render_dashboard_manifest
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.install import dashboard_texts, render_project
 from petasos.hermes.invocation import RELEASED_COMMAND
-from petasos.hermes.manifest import render_manifest
+from petasos.hermes.manifest import ENTRY_PATH, render_manifest
 from petasos.hermes.wheel import wheel_source
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ def test_install_is_idempotent(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert f"Next: {_enable_hint(tmp_path)}" in out
     written = _files(tmp_path)
     assert written["plugin.yaml"] == render_manifest()
-    assert written["__init__.py"] == "from petasos.hermes.plugin import register\n"
+    assert written["__init__.py"] == ENTRY_PATH.read_text(encoding="utf-8")
     target = tmp_path / "plugins" / "petasos"
     wheel = wheel_source(target / "pyproject.toml")
     assert wheel is not None and wheel.is_file()
@@ -137,6 +138,21 @@ def test_released_route_prints_hermes_command(
     assert RELEASED_COMMAND in out
     assert "Nothing was run" in out
     assert not (tmp_path / "plugins").exists()
+
+
+def test_a_released_install_that_hermes_did_not_turn_on_does_not_say_it_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hermes's installer returns normally when the package it needs cannot be installed."""
+    installer = types.SimpleNamespace(cmd_install=lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        "petasos.hermes.host.load_module",
+        lambda name: installer if name == "hermes_cli.plugins_cmd" else None,
+    )
+    code, out = _run(["hermes", "install", "--home", str(tmp_path), "--released", "--run"], capsys)
+    assert code == 2
+    assert "did not turn the plugin on" in out
+    assert "finished the install" not in out
 
 
 def test_run_without_released_is_rejected(

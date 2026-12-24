@@ -30,11 +30,12 @@ if __name__ == "__main__" and __package__ in {None, ""}:
 
 import contextlib
 
+from tests.hermes_host import homes
 from tests.hermes_host.client import remember_pid, sandbox_env
 
 TOKEN = "petasos-dashboard-demo"
 
-_STARTED: dict[int, subprocess.Popen[bytes]] = {}
+_STARTED: dict[int, tuple[subprocess.Popen[bytes], Path, Path]] = {}
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,7 @@ def start(sandbox: Path, home: Path, *, timeout: float = 60) -> Dashboard:
             env=sandbox_env(home),
         )
     remember_pid(sandbox, process.pid)
-    _STARTED[process.pid] = process
+    _STARTED[process.pid] = (process, sandbox, home)
     deadline = time.time() + timeout
     try:
         while time.time() < deadline:
@@ -136,8 +137,18 @@ def _signal(pgid: int, sig: int) -> None:
 
 
 def stop(pid: int, *, wait: float = 10) -> bool:
-    """Stop the dashboard's process group. True when nothing is left running."""
-    process = _STARTED.pop(pid, None)
+    """Stop the dashboard's process group. True when nothing is left running.
+
+    Raises when a gateway was running on the dashboard's home, after stopping it.
+    """
+    process, sandbox, home = _STARTED.pop(pid, (None, None, None))
+    stopped = _stop_group(pid, process, wait)
+    if sandbox and home and (gateways := homes.stop_gateways(sandbox, [home])):
+        raise RuntimeError(f"a gateway ran beside dashboard {pid}; stopped {gateways}")
+    return stopped
+
+
+def _stop_group(pid: int, process: subprocess.Popen[bytes] | None, wait: float) -> bool:
     _signal(pid, signal.SIGTERM)
     deadline = time.time() + wait
     while time.time() < deadline:
@@ -168,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dump({"url": board.url, "pid": board.pid, "log": str(board.log)}, sys.stdout)
         sys.stdout.write("\n")
         return 0
+    if _group_alive(args.pid) and args.pid not in dict(homes.scan(args.sandbox)):
+        parser.error(f"{args.pid} is not a process of {args.sandbox}")
     stopped = stop(args.pid)
     json.dump({"stopped": stopped}, sys.stdout)
     sys.stdout.write("\n")
