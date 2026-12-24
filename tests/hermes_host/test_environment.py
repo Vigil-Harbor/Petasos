@@ -140,6 +140,26 @@ def _enforcing(sandbox: Path, home: Path) -> dict[str, Any]:
     return _process(sandbox, home, code)
 
 
+def _config(sandbox: Path, home: Path) -> dict[str, Any]:
+    """The home's config, without the default plugins Hermes adds in the background.
+
+    Hermes v1.0 installs its own default plugins from a detached process and
+    lists them under ``_default_plugins_installed``. Only those names are left out.
+    """
+    config = _process(
+        sandbox,
+        home,
+        "import json\n"
+        "from pathlib import Path\n"
+        "from utils import fast_safe_load\n"
+        f"print(json.dumps(fast_safe_load(Path({str(home / 'config.yaml')!r}).read_text())))\n",
+    )
+    defaults = config.pop("_default_plugins_installed", [])
+    plugins = config["plugins"]
+    plugins["enabled"] = [name for name in plugins["enabled"] if name not in defaults]
+    return config
+
+
 def test_development_install_enforces_in_a_new_process(
     petasos_wheel: Path, request: pytest.FixtureRequest
 ) -> None:
@@ -273,7 +293,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     home = fresh_home(sandbox, request.node.name)
     installed = _petasos(sandbox, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
-    before_config = (home / "config.yaml").read_bytes()
+    before_config = _config(sandbox, home)
     before = _enforcing(sandbox, home)
     assert before["error"] is None and before["block"]
     second = _second_wheel(sandbox, home)
@@ -306,7 +326,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     assert "not importable" in saved.stdout
     assert "still checking tool calls" in saved.stdout
     assert f"HERMES_HOME={home} hermes petasos refresh" in saved.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
     build_code = (
         "import json, hermes_cli.main, petasos\n"
         "print(json.dumps({'build': getattr(petasos, 'PET265_BUILD', None)}))\n"
@@ -324,7 +344,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     refreshed = _hermes(sandbox, home, ["petasos", "refresh"])
     assert refreshed.returncode == 0, refreshed.stdout[-3000:] + refreshed.stderr[-2000:]
     assert "next time it starts" in refreshed.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
     assert all(path.read_bytes() == data for path, data in files.items())
     assert _process(sandbox, home, build_code) == {"build": "second"}
     after = _enforcing(sandbox, home)
@@ -333,7 +353,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     again = _hermes(sandbox, home, ["petasos", "refresh"])
     assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
     assert "already" in again.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
     # The outside installer now finds its build running and has nothing to offer.
     settled = _run(
         sandbox, home, [python, "-m", "petasos", "hermes", "install", "--home", str(home)]
@@ -342,7 +362,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     assert settled.returncode != 2, settled.stdout[-3000:] + settled.stderr[-2000:]
     assert "hermes petasos refresh" not in settled.stdout
     assert "not checked yet" not in settled.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
 
 
 def test_doctor_catches_a_stale_environment_and_names_the_fix(
@@ -481,9 +501,10 @@ def test_scanner_add_and_remove_change_the_next_process(
             shlex.split(fix),
             extra_env=env,
         )
-        assert added.returncode == 0, added.stdout[-2000:] + added.stderr[-2000:]
-        assert "Restart Hermes" in added.stdout
-        assert "1.1 GB" in added.stdout
+        # The packages are in, and the model still needs a token.
+        assert added.returncode == 2, added.stdout[-2000:] + added.stderr[-2000:]
+        assert "PromptGuard was added" in added.stdout
+        assert "needs a Hugging Face read token" in added.stdout
         seen = _process(
             petasos_wheel,
             home,
@@ -496,7 +517,7 @@ def test_scanner_add_and_remove_change_the_next_process(
         report = json.loads(doctor.stdout)
         row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
         reason = str(row["reason"] or "")
-        assert "model unavailable" in reason.lower()
+        assert "model is missing" in reason
         removed = _petasos(
             petasos_wheel, home, ["scanner", "remove", "prompt_guard"], extra_env=env
         )
