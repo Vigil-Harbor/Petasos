@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 from petasos.config.schema import apply_live
 from petasos.config.secrets import require_hash_key
 from petasos.config.sections import PetasosConfig
+from petasos.enforce.sending import SendingTools, canonical_names, sending_tools
 from petasos.guard.guard import ToolCallGuard
-from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline import Pipeline
 from petasos.scanners.registry import REGISTRY, BuildContext, ScannerSpec, compose
 from petasos.session.frequency import FrequencyTracker
@@ -56,10 +56,6 @@ def syntactic_scanner() -> Scanner:
     return composed.scanners[0]
 
 
-def _names(values: Sequence[str]) -> frozenset[str]:
-    return frozenset(canon for canon in (canonicalize_tool_name(item) for item in values) if canon)
-
-
 @dataclass
 class Engine:
     """The live pipeline and the state that sits beside it."""
@@ -69,7 +65,7 @@ class Engine:
     tracker: FrequencyTracker
     lineage: LineageRegistry | None
     taint: SessionTaintStore
-    egress: frozenset[str]
+    egress: SendingTools
     namespaces: frozenset[str]
     config: PetasosConfig
     secrets: Secrets
@@ -222,9 +218,9 @@ def build_engine(
         guardrail_surface=host.guardrail_surface,
         check_failures=check_failures,
     )
-    egress = _names(config.egress.sink_tools)
-    namespaces = _names(config.egress.taint_namespaces)
-    if not egress:
+    egress = sending_tools(config.egress, host.sends)
+    namespaces = canonical_names(config.egress.taint_namespaces)
+    if not egress.names:
         logger.warning(
             "egress_sink_tools is empty (or all names canonicalized away) — "
             "PII will not be blocked on any egress tool"
@@ -281,8 +277,8 @@ def apply_snapshot(
     """
     validate_snapshot(engine, proposed)
     live, result = apply_live(engine.config, proposed)
-    egress = _names(live.egress.sink_tools)
-    namespaces = _names(live.egress.taint_namespaces)
+    egress = sending_tools(live.egress, engine.egress.host_sends)
+    namespaces = canonical_names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
     # tombstones it trims in place, so even a failure after validation can

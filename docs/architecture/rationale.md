@@ -130,6 +130,30 @@ parameter truncation diagnostic exposes incomplete examination. Shell continuati
 whitespace crosses newlines after a pipe. Strong-rule bodies stop at a newline to
 bound table false positives, leaving multiline multistage pipelines outside detection.
 
+## Credentials in text
+
+The credential family matches what an issuer hands out: its prefix, its length and
+its alphabet. An unlisted issuer counts only when a word such as `token`,
+`api_key`, `secret` or `Bearer` stands directly before the value, because ids of
+ordinary objects have the same shape: `toolu_`, `call_`, `chatcmpl-` and `price_`
+are each followed by a long random run. Nothing is found for looking random alone.
+Hashes, UUIDs, JWTs, publishable keys, Stripe test keys and values that are plainly
+examples are left out. A private key needs its body directly after the header,
+since a header alone, or one with prose after it, is documentation. A database password needs two kinds of character and none of the
+words examples use, so a weak real password is missed on purpose.
+
+A finding names the kind and the position. Its value is in no field, and this family
+runs last so that it can take the value out of what the other rules quoted: the
+encoding rule used to keep the first 50 characters of any key body. A quote stops
+where a credential begins, however little of it was inside, and a message no longer
+quotes decoded text when the same input holds a credential. That happens
+when the credential rules are turned off too. A finding by another scanner, such
+as Presidio, still holds the text it matched, as anonymization needs it.
+
+The findings are `low`, carry no risk weight and block nothing. Reading a key is
+ordinary work. Whether one may leave is for the host's rule about tools that send
+data out, not for this scanner.
+
 ## Injection pattern precision
 
 Ignore-previous, ignore-all and disregard partition the override phrases by verb:
@@ -299,13 +323,15 @@ The full inspection reads the first 2,048 characters of a tool result, and a fas
 sweep reads the rest. A high or critical finding of the sweep counts as one in the
 first part does. One result adds at most one step, wherever its findings are: when the
 first part made the step, the rest adds nothing. The later findings get an audit
-record and alerts of their own, because the first record was written before the sweep.
-The two parts are one scan to the rapid-fire count.
+record of their own, because the first record was written before the sweep. Alerts are
+made for them too, under the same limits as any other: a conversation gets one alert
+of a kind in each `alerting.cooldown_seconds`, so an alert for the first part holds
+back the one for the rest. The two parts are one scan to the rapid-fire count.
 
 The sweep adds its step once for each different result text in a conversation, until
 `frequency.rolling_window_seconds` have passed since that text was last read. Reading a
-file that quotes attacks again is not new evidence. The warning, the audit record and
-the alerts come each time. Findings in the first part count on every read.
+file that quotes attacks again is not new evidence. The warning and the audit record
+come each time, and an alert once its cooldown has passed. Findings in the first part count on every read.
 
 Counting waits for no scan. It uses the tracker's own lock, and a short lock around the
 audit and alert records, so a scan that has finished is not lost to its time limit
@@ -313,9 +339,10 @@ because another conversation is scanning.
 
 A match in the overlap of two chunks is found twice, and is one finding. Normalising
 can remove characters from one chunk only, so the two positions are compared after
-that difference is taken out.
+that difference is taken out, counted from the end the two chunks share.
 
-A zero-contribution capped scan must not append a rolling-window entry: that
+A zero-contribution capped scan must not append a rolling-window entry (a notice
+is counted on purpose, see below): that
 independent count-based promotion path could otherwise promote a session at score
 zero. A cap of zero means no contribution of any kind; a tiny positive cap can
 still count. Uncapped callers retain raw scoring and count findings scans.
@@ -339,8 +366,20 @@ a notice for text coming in.
 
 The cost is plain. Sixteen low findings in a row used to end a conversation at tier
 three, and now any number of them does not. That is the design: one of them says too
-little to act on. Many of them close together say more, and the answer to that is
-a separate count of notices, not a step of risk for each.
+little to act on. Many of them close together say more, so they are counted, not
+scored. The count uses the slow-drip window and limit. Each different tool result
+counts once, from the last time it was read. At the limit the agent and the record are
+told so, once per window. That is all it does: the count is kept apart from the risk score and the slow-drip check,
+and no decision about a call reads it. It works with the risk score turned off too.
+Notices spaced so that fewer than the limit fall inside one window never reach it.
+
+Writing text does not count, but reading it back does. An agent that writes ten files
+with wording that is only noticed, such as "Pretend to be a pirate.", and then reads
+all ten within the window is told. Files quoting an attack that rates high get the
+usual warning on each reading instead, and never enter this count. Petasos does not try
+to leave its own text out: the host returns a file with line numbers and in pages, so
+it no longer looks like what was written, and a page that repeats the agent's words
+would be left out as well.
 
 The coding role does not block hidden-instruction text the agent writes, because
 code, tests and documents quote it. It is noticed all the same. The match is made
@@ -516,7 +555,7 @@ the tombstones of conversations, so stopping a helper never makes Petasos forget
 another conversation's stop. `tools.lineage.max_edges` bounds the links only: a helper
 whose link was dropped to make room stays stopped. `sessions.max_stopped_helpers`
 bounds the stops, for helpers and for copies of a stopped conversation together. At
-that limit the oldest stop of a helper that has finished is dropped, and when none has
+that limit the stop of the helper that finished first is dropped, and when none has
 finished, the oldest stop. A helper or copy whose stop was dropped, and whose own state
 is no longer held, could run again. An absent registry uses own-tier only.
 Any failure during token minting, state lookup or tier combination returns tier
@@ -693,17 +732,24 @@ unpacked tree, so an added file fails as well as a changed one; PromptGuard
 ships the digests of its five files and ignores only the repository's own
 documentation files that another tool may fetch beside them.
 
-A failure found after every file was read is remembered against a signature
-of the folder's entries (size, modification time and inode, links followed).
-While the signature is unchanged, a later load refuses again without hashing
-a gigabyte; once anything changes, as a repair does, the next load checks
-afresh. The failure is never latched for the life of the process, so a repair
-works without a restart. A read error is not remembered, because nothing
-proved the files wrong and access may return. The refusal reports cause
-`None`, which keeps the scanner registered so `fail_mode` decides the call,
-the same as a missing model. PromptGuard keeps that memory in its existing
-`_LOAD_ERROR` global rather than adding module state; Presidio keeps it on the
-instance beside its load error.
+A failure found after every file was read is remembered against a signature of
+the folder's entries (size, modification time, inode and mode, links followed).
+While the signature is unchanged, a later load refuses again without hashing a
+gigabyte; once anything changes, as a repair does, the next load checks afresh.
+The failure is never latched for the life of the process, so a repair works
+without a restart. A read error is not remembered, because nothing proved the
+files wrong and access may return. The refusal reports cause `None`, which keeps
+the scanner registered so `fail_mode` decides the call, the same as a missing
+model. PromptGuard keeps that memory in its existing `_LOAD_ERROR` global rather
+than adding module state; Presidio keeps it on the instance beside its load
+error.
+
+An unreadable model has its own text, the same in a report and in a scan, since
+preparing it again is not the repair. Two losses of access are not seen until
+the next load: one a Windows access list holds, and a lock another Windows
+process has on part of a file, since taking a signature opens nothing. Setup
+keeps the old folder until a replacement is verified, so a repair without a
+network loses nothing.
 
 This refines the earlier decision to cache ML scanner load failures
 (2026-05-24): a model fault is cached by the folder's signature rather than by
