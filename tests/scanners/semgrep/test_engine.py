@@ -2,7 +2,6 @@
 
 import json
 import os
-import sys
 import tempfile
 import threading
 import time
@@ -16,29 +15,6 @@ import pytest
 from petasos.scanners.semgrep.engine import scan_selected
 from petasos.scanners.semgrep.source import select_sources
 from tests.scanners.semgrep.helpers import require
-
-
-@pytest.fixture(autouse=True)
-def job_totals(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[int]]:
-    """How many processes each job on Windows ever held. More than one fails the test.
-
-    The engine has no console, so a console program it started would open a window.
-    """
-    totals: list[int] = []
-    if sys.platform == "win32":
-        from petasos.scanners.semgrep.process import _WindowsChild
-
-        original = _WindowsChild.cleaned
-
-        def cleaned(child: Any) -> bool:
-            result = original(child)
-            if result:
-                totals.append(child._last_cleanup_state["total"])
-            return result
-
-        monkeypatch.setattr(_WindowsChild, "cleaned", cleaned)
-    yield totals
-    assert all(total == 1 for total in totals), totals
 
 
 @pytest.fixture
@@ -378,7 +354,7 @@ class TestSemgrepWindowsEngine:
         self,
         engine_root: Path,
         monkeypatch: pytest.MonkeyPatch,
-        job_totals: list[int],
+        engine_job_totals: list[object],
     ) -> None:
         import psutil
 
@@ -409,7 +385,7 @@ class TestSemgrepWindowsEngine:
         assert result.error is None, result
         assert result.findings
         assert not names, names
-        assert job_totals
+        assert 1 in engine_job_totals
 
 
 @pytest.mark.skipif(not os.environ.get("SEMGREP_ENGINE_PATH"), reason="isolated engine required")
