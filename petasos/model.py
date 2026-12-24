@@ -109,7 +109,13 @@ class Position:
 
 @dataclass(frozen=True)
 class ScanFinding:
-    """Hold immutable finding fields with validated confidence and position basis."""
+    """Hold immutable finding fields with validated confidence and position basis.
+
+    ``position`` counts characters in the text the scanner read. A pipeline
+    gives most scanners the normalised text, so it is not an offset in the text
+    passed to ``inspect`` unless ``position_basis`` is ``"original"``. Use
+    ``matched_text`` to show what was found.
+    """
 
     rule_id: str
     finding_type: str

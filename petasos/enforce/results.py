@@ -40,12 +40,57 @@ _NON_INGESTING = frozenset(
 )
 _DEFAULT_TIMEOUT = 10.0
 _JSON_START = re.compile(r'\s*[{\["]')
+_JSON_STRING = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"', re.DOTALL)
+# The start of a string that holds an object or a list, as the string is written.
+_JSON_INSIDE = re.compile(r"(?:\s|\\[nrt])*[{\[]")
+_JSON_UNIT = re.compile(r"\\u[0-9a-fA-F]{4}|\\.|[^\\]", re.DOTALL)
 _ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 _LINE_BREAKS = {"n": " \n", "r": " \r"}
+_SHORT_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+# How many documents inside one another have their line breaks read.
+_MAX_JSON_LEVELS = 3
 
 
 def _line_break(escape: re.Match[str]) -> str:
     return _LINE_BREAKS.get(escape.group(1), escape.group(0))
+
+
+def _is_json(text: str) -> bool:
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _decoded(unit: str) -> str:
+    """The one character that ``unit`` of a JSON string stands for."""
+    if len(unit) == 1:
+        return unit
+    if len(unit) == 6:
+        return chr(int(unit[2:], 16))
+    return _SHORT_ESCAPES.get(unit[1], unit[1])
+
+
+def _breaks_in_document(document: str, level: int) -> str:
+    """``document``, which is valid JSON, with its line breaks made real."""
+
+    def string(found: re.Match[str]) -> str:
+        body = found.group(1)
+        # An inner line break needs an escaped backslash, and an inner document
+        # is an object or a list. Any other string has only its own escapes.
+        if level < _MAX_JSON_LEVELS and "\\\\" in body and _JSON_INSIDE.match(body):
+            units = _JSON_UNIT.findall(body)
+            inner = "".join(map(_decoded, units))
+            if _is_json(inner):
+                read = _breaks_in_document(inner, level + 1)
+                body = "".join(
+                    unit if was == now else now.rjust(len(unit))
+                    for unit, was, now in zip(units, inner, read, strict=True)
+                )
+        return '"' + _ESCAPE.sub(_line_break, body) + '"'
+
+    return _JSON_STRING.sub(string, document)
 
 
 def _with_line_breaks(result: str) -> str:
@@ -54,20 +99,17 @@ def _with_line_breaks(result: str) -> str:
     A host may hand a result over as a JSON document. A line break inside one
     of its strings is then the two characters backslash and ``n``, and a rule
     that asks whether things share a line sees the whole result as one line.
-    Each such escape becomes a space and the line break, so the length and
-    every other character stay as they were. Text that is not a JSON document
-    comes back unchanged, because there a backslash is only a backslash. So
-    does a result longer than the scan reads.
+    Each such escape becomes spaces and the line break, so the length and
+    every other character stay as they were. A string that is itself a JSON
+    object or list is read the same way, to a fixed depth. Text that is not a
+    JSON document comes back unchanged, because there a backslash is only a
+    backslash. So does a result longer than the scan reads.
     """
     if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
         return result
-    if _JSON_START.match(result) is None:
+    if _JSON_START.match(result) is None or not _is_json(result):
         return result
-    try:
-        json.loads(result)
-    except (ValueError, RecursionError):
-        return result
-    return _ESCAPE.sub(_line_break, result)
+    return _breaks_in_document(result, 1)
 
 
 def _ingestion(tool_name: str) -> bool:
