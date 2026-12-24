@@ -62,14 +62,12 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     assert _NOTE not in kept
     assert (first["session"] in kept) and (key != first["session"]) == bool(compact)
 
-    # The guard stops an agent that lifts a stop. With the guard paused, the command does.
-    lift = f"hermes petasos stops lift {key}"
-    for paused in (False, True):
-        request = {"write": "tried", "command": lift, "paused": paused}
-        tried = call(installed, request, harness=_HARNESS)
-        print("tried", paused, tried)
-        assert ("Not lifted." in tried["told"]) == paused, tried
-        assert key in _command(installed, "stops")
+    # The guard asks when an agent lifts a stop, and nobody is there to answer.
+    request = {"write": "tried", "command": f"hermes petasos stops lift {key}"}
+    tried = call(installed, request, harness=_HARNESS)
+    print("tried", tried)
+    assert "requires approval" in tried["told"]
+    assert key in _command(installed, "stops")
 
     _command(installed, "stops", "lift", key)
     lifted = call(installed, {"resume": first["session"], "write": "lifted"}, harness=_HARNESS)
@@ -81,3 +79,11 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     ]
     (row,) = [row for row in rows if row["event_type"] == "stop_lifted"]
     assert row["session_id"] == key and row["by"]
+
+    # With the guard paused, the command itself refuses an agent. This comes last: the
+    # agent's shell does not know this test's wheel, so Hermes installs the published one.
+    kept = (installed.home / "petasos-stops.jsonl").read_bytes()
+    tried = call(installed, {**request, "paused": True}, harness=_HARNESS)
+    print("tried while paused", tried)
+    assert "Not lifted." in tried["told"]
+    assert (installed.home / "petasos-stops.jsonl").read_bytes() == kept
