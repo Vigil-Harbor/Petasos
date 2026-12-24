@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
+from contextvars import ContextVar
 from dataclasses import fields, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -24,6 +26,7 @@ from petasos.enforce import (
     ToolCall,
 )
 from petasos.enforce.guardrail import _KIND_WORDS
+from petasos.hermes.dashboard.catalog import setting_rows
 from petasos.hermes.dashboard.playground import (
     _host,
     _name_the_notice,
@@ -32,10 +35,12 @@ from petasos.hermes.dashboard.playground import (
     try_input,
 )
 from petasos.hermes.dashboard.words import _CHANGES
+from petasos.hermes.host import command_judge
 from petasos.hermes.plugin import host_info, sends
 from petasos.model import Direction, ScanResult
 from petasos.scanners.prompt_guard import _prerequisite_message
 from petasos.scanners.registry import REGISTRY, ScannerSpec
+from tests.hermes.test_command_judge import _install
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -160,7 +165,7 @@ def test_text_the_agent_writes_gets_the_decision_a_file_write_gets(role: str, te
 )
 def test_a_noticed_call_is_not_called_unchanged(use: dict[str, Any], told: bool) -> None:
     """A Coding agent's own text goes through and is recorded. Only some results tell it."""
-    answer = asyncio.run(try_input({"role": "coding"}, redactor=_as_is, **use))
+    answer = asyncio.run(try_input({"role": "coding"}, registry=(), redactor=_as_is, **use))
     assert answer["outcome"]["code"] == "noticed"
     assert "would not stop this" in answer["outcome"]["sentence"]
     assert ("tell the agent" in answer["outcome"]["sentence"]) is told
@@ -171,7 +176,7 @@ def test_a_key_in_a_call_is_not_described_as_wording() -> None:
     rule = "petasos.syntactic.credential.access-token"
     noticed = _noticed([{"event_type": "noticed_in_call", "rule_id": rule}])
     body = {"outcome": {"code": "allow", "label": "Allowed", "sentence": ""}}
-    _name_the_notice(body, "terminal", noticed)
+    _name_the_notice(body, "terminal", noticed, resolve({}).config)
     assert body["outcome"]["code"] == "noticed"
     assert "a key, token or password" in body["outcome"]["sentence"]
     assert "a sending tool carries" in body["outcome"]["sentence"]
@@ -347,9 +352,14 @@ def test_a_trial_leaves_no_line_in_the_log(caplog: pytest.LogCaptureFixture) -> 
     assert "outside a trial" in caplog.text
 
 
-def _live(tool: str, arguments: Mapping[str, Any], **facts: Any) -> Any:
+def _live(
+    tool: str,
+    arguments: Mapping[str, Any],
+    document: Mapping[str, Any] | None = None,
+    **facts: Any,
+) -> Any:
     """What the enforcer the plugin builds says to one call, with the basic checks only."""
-    resolved = resolve({})
+    resolved = resolve(document or {})
     enforcer = Enforcer(
         lambda: SettingsSnapshot(True, resolved.config, Secrets(), 0, origin=resolved.origin),
         host=replace(host_info(), approve_directive=True, redactor=_as_is, **facts),
@@ -411,25 +421,99 @@ def test_a_key_in_a_web_address_is_not_said_to_be_stopped(tool: str) -> None:
     assert "It stops" not in answer["outcome"]["sentence"]
 
 
+@pytest.mark.parametrize("deliver", [None, "origin", "local", "telegram"])
+def test_the_page_itself_answers_a_scheduled_job_as_a_chat_does(
+    monkeypatch: pytest.MonkeyPatch, deliver: str | None
+) -> None:
+    """The comparison above, through the question the page asks."""
+    job = {"action": "create", "schedule": "every day at 9", "prompt": _KEY, "deliver": deliver}
+    answer = _ask("cronjob_manage", **job)
+    monkeypatch.setattr("petasos.hermes.plugin.in_a_chat", lambda: True)
+    live = _live("cronjob_manage", job)
+    assert isinstance(live, Allow) is (deliver == "local")
+    assert answer["outcome"]["code"] == ("block" if isinstance(live, Block) else "noticed")
+
+
+_LIST = '"Tools that send data out" is empty'
+_CHECKS = '"Check tool calls" is off'
+
+
+@pytest.mark.parametrize("tool", ["send_message", "slack_post_message", "terminal", "web_extract"])
 @pytest.mark.parametrize(
-    ("mode", "judge", "said"),
+    ("overrides", "why"),
     [
-        ("smart", CommandJudge.NOBODY, "can let it run without asking"),
-        ("manual", CommandJudge.NOBODY, None),
-        ("manual", CommandJudge.REFUSED, "A person in the conversation is asked"),
-        ("off", CommandJudge.REFUSED, None),
+        ({}, "sending tool carries"),
+        ({"egress": {"recognise_tools": False}}, 'on the list "Tools that send data out"'),
+        ({"egress": {"sink_tools": []}}, _LIST),
+        ({"egress": {"sink_tools": [], "recognise_tools": False}}, _LIST),
+        ({"tools": {"enabled": False}}, _CHECKS),
+        ({"tools": {"enabled": False}, "egress": {"sink_tools": []}}, _CHECKS),
     ],
 )
-def test_a_command_says_how_a_person_in_the_conversation_changes_the_answer(
-    monkeypatch: pytest.MonkeyPatch, mode: str, judge: CommandJudge, said: str | None
+def test_what_is_said_of_a_key_holds_for_the_settings_in_force(
+    tool: str, overrides: dict[str, Any], why: str
 ) -> None:
-    """Nobody is there to ask in the dashboard's own process, and the page says so."""
-    where = "petasos.hermes.dashboard.playground."
-    monkeypatch.setattr(where + "approval_mode", lambda: mode)
-    monkeypatch.setattr(where + "command_judge", lambda _command: judge)
-    sentence = _ask("terminal", command="rm -rf ~/projects")["outcome"]["sentence"]
-    assert ("conversation" in sentence) is (said is not None)
-    assert said is None or said in sentence
+    """Regression: with the list empty, the page still said that a message is stopped."""
+    document = {"overrides": overrides}
+    arguments = {"command" if tool == "terminal" else "text": _KEY}
+    live = {name: _live(name, {"text": _KEY}, document) for name in ("send_message", "notify")}
+    answer = asyncio.run(
+        try_input(document, tool=tool, arguments=arguments, registry=(), redactor=_as_is)
+    )
+    said = answer["outcome"]["sentence"].replace("“", '"').replace("”", '"')
+    stopped = isinstance(_live(tool, arguments, document), Block)
+    assert (answer["outcome"]["code"] == "block") is stopped
+    if stopped:
+        return
+    nothing_stops = not any(isinstance(decision, Block) for decision in live.values())
+    assert nothing_stops is (why in (_LIST, _CHECKS))
+    assert ("would stop one" in said) is (not nothing_stops and tool != "web_extract")
+    assert why in said or (tool == "web_extract" and not nothing_stops)
+
+
+def test_the_settings_named_beside_a_key_have_those_names() -> None:
+    labels = {row["path"]: row["label"] for row in setting_rows(resolve({}))}
+    assert f'"{labels["egress.sink_tools"]}"' in _LIST
+    assert f'"{labels["tools.enabled"]}"' in _CHECKS
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+@pytest.mark.parametrize("mode", ["manual", "smart", "off"])
+@pytest.mark.parametrize("unread", [False, True])
+def test_who_is_asked_is_the_adapters_own_answer(
+    monkeypatch: pytest.MonkeyPatch, unread: bool, mode: str, yolo: bool
+) -> None:
+    """Regression: in YOLO mode the page said a person is asked, and Hermes refuses."""
+    there: ContextVar[bool] = ContextVar("there", default=False)
+    _install(
+        monkeypatch,
+        mode=lambda: mode,
+        yolo=lambda: yolo,
+        presence=lambda _callback=None: (None, there.get(), False, False),
+    )
+    monkeypatch.setattr(
+        sys.modules["tools.approval_detection"],
+        "hardline_scan_incomplete",
+        lambda _command: unread,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        sys.modules["tools.approval_context"],
+        "set_hermes_interactive_context",
+        there.set,
+        raising=False,
+    )
+    command = "rm -rf ~/projects"
+    sentence = _ask("terminal", command=command)["outcome"]["sentence"]
+    assert there.get() is False
+    there.set(True)
+    judge = command_judge(command)
+    assert ("A person in the conversation is asked" in sentence) is (
+        unread and judge is CommandJudge.PERSON
+    )
+    assert ("can let it run without asking" in sentence) is (judge is CommandJudge.GUARDIAN)
+    if yolo or mode == "off":
+        assert "conversation" not in sentence
 
 
 @pytest.mark.parametrize("mode", ["approve", "never"])
