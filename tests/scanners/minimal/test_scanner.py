@@ -429,8 +429,8 @@ class TestJsonDepth:
 
 
 class TestRuleTaxonomy:
-    def test_23_rules(self) -> None:
-        assert len(RULE_TAXONOMY) == 23
+    def test_24_rules(self) -> None:
+        assert len(RULE_TAXONOMY) == 24
 
     def test_all_prefixed(self) -> None:
         for rule_id in RULE_TAXONOMY:

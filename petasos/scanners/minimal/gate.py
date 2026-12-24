@@ -79,9 +79,9 @@ class PhraseRule:
         return tuple(stem for phrase in self.phrases for stem in phrase.needs or phrase.stems)
 
 
-def holds(*stems: str, pattern: str, flags: int = 0) -> Phrase:
-    """A phrase with one of ``stems`` somewhere in it."""
-    return Phrase(stems, re.compile(pattern, flags | re.IGNORECASE), leading=False)
+def holds(*stems: str, pattern: str, flags: int = 0, needs: tuple[str, ...] = ()) -> Phrase:
+    """A phrase with one of ``stems`` somewhere in it, and one of ``needs`` if given."""
+    return Phrase(stems, re.compile(pattern, flags | re.IGNORECASE), leading=False, needs=needs)
 
 
 def opens(*stems: str, pattern: str, flags: int = 0, needs: tuple[str, ...] = ()) -> Phrase:

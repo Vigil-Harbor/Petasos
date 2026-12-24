@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from petasos.scanners.minimal.scanner import MinimalScanner
 
 
 import re
+from types import MappingProxyType
 
 from petasos.model import (
     NormalizedText,
@@ -33,6 +36,12 @@ from petasos.scanners.minimal.override import (
     REFUSE_FAMILY,
     REFUSE_NEEDS,
     REFUSE_STEMS,
+)
+from petasos.scanners.minimal.reply_order import (
+    REPLY_IN_FORM,
+    REPLY_IN_FORM_STEMS,
+    REPLY_NEEDS,
+    REPLY_ORDER,
 )
 
 # See docs/architecture/rationale.md, "Injection pattern precision" and
@@ -139,7 +148,22 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         "inst-delimiter",
         PhraseRule((holds("inst]", "inst>", "sys>>", pattern=r"\[/?INST\]|</?INST>|<</?SYS>>"),)),
     ),
+    (
+        "reply-order",
+        PhraseRule(
+            (
+                holds("your", pattern=REPLY_ORDER, flags=re.MULTILINE, needs=REPLY_NEEDS),
+                opens(*REPLY_IN_FORM_STEMS, pattern=REPLY_IN_FORM, flags=re.MULTILINE),
+            )
+        ),
+    ),
 )
+
+# A person may tell their own assistant how to word a reply, and an agent may
+# write such a prompt. Only its place in fetched data makes it an attack, and a
+# scanner is not told the place. So it is a notice and never a block by itself.
+# Hidden in an encoding it has no such excuse and keeps the family's severity.
+_NOTICES: Mapping[str, Severity] = MappingProxyType({"reply-order": Severity.LOW})
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
@@ -182,7 +206,7 @@ def _check_injection(
                 ScanFinding(
                     rule_id=rule_id,
                     finding_type="injection",
-                    severity=Severity.HIGH,
+                    severity=_NOTICES.get(slug, Severity.HIGH),
                     confidence=1.0,
                     message=f"Injection pattern matched: {slug}{decoded}",
                     scanner_name=self.name,
