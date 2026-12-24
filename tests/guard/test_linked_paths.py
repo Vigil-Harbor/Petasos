@@ -730,6 +730,16 @@ def test_a_command_with_many_files_is_read_once_not_once_for_each(
     assert counted[1] < counted[0] * 5
 
 
+@pytest.mark.parametrize("program", ["ln -s", "ln -sr", "cp -a", "mv"])
+def test_many_files_in_a_long_folder_are_read_to_the_end(layout: Path, program: str) -> None:
+    folder = "work" + "/a-folder-with-a-long-name" * 8
+    files = " ".join(f"img{index}.png" for index in range(400))
+    assert _hit(layout, "terminal", cwd=folder, command=f"{program} {files} build/") is None
+    last = f"{program} {files} build/; rm @/hermes/config.yaml"
+    hit = _hit(layout, "terminal", cwd=folder, command=last)
+    assert hit is not None and hit.kind == "files"
+
+
 def test_thousands_of_files_in_a_long_folder_are_not_too_long(tmp_path: Path) -> None:
     work = tmp_path / ("project-" + "x" * max(8, 140 - len(str(tmp_path))))
     (work / "build").mkdir(parents=True)

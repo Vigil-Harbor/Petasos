@@ -1262,7 +1262,8 @@ def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -
             # A native program and the shell read ``..`` differently, so both
             # readings are candidates.
             bases.extend(_bash_join(root, text) for root in roots)
-    return [_clean(item) for item in bases]
+    # Both readings are usually the same path. It is worked out, and charged for, once.
+    return list(dict.fromkeys(map(_clean, bases)))
 
 
 class _Unreadable(Exception):
