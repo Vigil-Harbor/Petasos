@@ -82,9 +82,25 @@ def _percent_pieces(text: str, inserted: list[str], named: Mapping[str, str]) ->
 
 
 _IMPORTERS = frozenset({"__import__", "importlib.import_module", "import_module"})
+# The file calls followed for ``file_calls``.
+_FILE_CALLS: Mapping[str, tuple[str, ...]] = {
+    "glob": ("glob", "iglob"),
+    "os": (
+        *("chdir", "chmod", "chown", "environ", "fspath", "getenv", "link", "listdir"),
+        *("remove", "removedirs", "rename", "renames", "replace", "rmdir", "scandir"),
+        *("symlink", "truncate", "unlink"),
+    ),
+    "os.path": ("abspath", "expanduser", "join", "normpath", "realpath"),
+    "pathlib": ("Path", "PosixPath", "PurePath", "WindowsPath"),
+    "shutil": ("chown", "copy", "copy2", "copyfile", "copytree", "move", "rmtree"),
+}
 # What ``from module import *`` brings in that is read here. The exec and
 # spawn families are read under a bare name already.
-_STAR_CALLS = {"os": ("system", "popen"), "subprocess": tuple(sorted(_SUBPROCESS_CALLS))}
+_STAR_CALLS: Mapping[str, tuple[str, ...]] = {
+    **_FILE_CALLS,
+    "os": ("system", "popen", *_FILE_CALLS["os"]),
+    "subprocess": tuple(sorted(_SUBPROCESS_CALLS)),
+}
 
 
 # Every imported module or call this reading follows. Any other import is
@@ -102,6 +118,8 @@ _FOLLOWED = frozenset(
         "importlib.import_module",
     }
     | {"subprocess." + function for function in _SUBPROCESS_CALLS}
+    | set(_FILE_CALLS)
+    | {f"{module}.{function}" for module, names in _FILE_CALLS.items() for function in names}
     | {"os." + kind + suffix for kind in ("exec", "spawn") for suffix in _OS_PROCESS_SUFFIXES}
 )
 _OTHER = "?"
@@ -171,7 +189,12 @@ def _call_names(node: ast.expr, names: Mapping[str, tuple[str, ...]]) -> tuple[s
 
 
 def _bindings(tree: ast.AST) -> dict[str, ast.expr]:
-    """Only literal assignments with exactly one binding anywhere in the text.
+    """Only literal assignments with exactly one binding anywhere in the text."""
+    return {name: value for name, value in _single_values(tree).items() if _literal_binding(value)}
+
+
+def _single_values(tree: ast.AST) -> dict[str, ast.expr]:
+    """What each name bound exactly once in the text is assigned.
 
     Parameters, imports, deletion and other binding forms invalidate an
     assignment too. This deliberately does not infer values across scopes.
@@ -201,12 +224,7 @@ def _bindings(tree: ast.AST) -> dict[str, ast.expr]:
                     values[target.id] = node.value
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
             values[node.target.id] = node.value
-    literal_nodes = {value for value in set(values.values()) if _literal_binding(value)}
-    return {
-        name: value
-        for name, value in values.items()
-        if counts[name] == 1 and value in literal_nodes
-    }
+    return {name: value for name, value in values.items() if counts[name] == 1}
 
 
 def _literal_binding(node: ast.expr) -> bool:
@@ -269,6 +287,15 @@ class _CommandLiterals:
             value = self.fold(node)
             self.values[node] = self.keep(value) if value is not None else None
         return self.values.get(self.resolve(expression))
+
+    def filled(self, node: ast.expr, parts: dict[ast.expr, str]) -> str | None:
+        """The text of ``node`` with its ``parts`` as given. Nothing of it is kept."""
+        before = self.values
+        self.values = {self.resolve(part): text for part, text in parts.items()}
+        try:
+            return self.text(node)
+        finally:
+            self.values = before
 
     def parts(self, node: ast.expr) -> list[ast.expr]:
         """The expressions whose text ``node`` is built from."""

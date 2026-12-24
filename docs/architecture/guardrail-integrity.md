@@ -686,10 +686,8 @@ last name, however the path to it is spelled.
     more.
   - Package managers other than `pip`, `pipx` and `uv` (`poetry`, `conda`),
     and an install from a requirements file or from the current directory.
-  - A Python path built in a variable and used later
-    (`root = os.environ["HERMES_HOME"]` then `open(root + "/config.yaml")`).
-    A path written next to `Path.home()`, `expanduser`, or a lookup of
-    `HERMES_HOME` is recognised. A bare relative name in program text is
+  - A Python path the program does not build itself (see the rule for file calls
+    above). A bare relative name in program text is
     recognised only when it resolves against the working directory, `HOME`,
     or `HERMES_HOME` the same way a shell word does.
   - The body of a script file the command only names (`python write.py`).
@@ -860,8 +858,25 @@ A path is compared by where it leads and by the links it crosses:
   one along) is followed for the rest of that call, before it is on the disk.
   Making it is quiet. When the call has a loop, a function or a background job,
   its commands are read a second time, because one written before the link may
-  run after it. A link made inside program text is not followed until the next
-  call.
+  run after it.
+- The file calls of a Python program (`os`, `shutil`, `pathlib`) are read as the
+  commands they stand for, in the order they are written: `os.rename(a, b)` as
+  `mv a b`, `os.symlink(a, b)` as `ln -s a b`, `os.chdir(a)` as `cd a`. So moving
+  or removing a folder above a protected one asks, and a link the program makes
+  is followed. Paths are read from literals, names bound once, `os.path.join`,
+  `Path(...) / ...`, home expressions, `os.environ` and loops over a folder.
+- One rule holds for a Python call that changes files and whose path cannot be
+  read: a function's argument, a name set twice, an entry of a list, a template
+  with a value that is not known. It may be given any path the program builds,
+  so it is judged against all of them, and asks when one is protected or stands
+  above a protected one. When there is none it is quiet: what comes from outside
+  the program, such as `sys.argv`, is not known here, as in `rm -rf "$1"`. A
+  program that is too long or nested too deep to read asks.
+- Not read, and quiet unless the text names a protected path: program text given
+  to `exec` or `eval`, a function whose name is worked out from an unknown value
+  (`getattr(shutil, name)`), and languages other than Python. A program is read
+  with the parser of the Python that runs the guard. One it cannot parse, such as
+  Python 2 or a missing bracket, is read only for the protected paths it names.
 - A link that leads through itself (`ln -s l/x l`, or two that lead through each
   other) opens nothing. Its text is kept as written and does not grow when the
   command is read again, so such a command stays quiet. One that would lead

@@ -463,10 +463,11 @@ def test_other_uses_of_the_config_in_code_are_changes(tmp_path: Path) -> None:
         assert hit is not None and hit.kind == "files", code
 
 
-def test_a_path_assembled_in_a_variable_is_not_seen(tmp_path: Path) -> None:
-    """The pieces are not written next to the lookup. That stays a gap."""
+def test_a_path_assembled_in_a_variable_is_seen(tmp_path: Path) -> None:
+    """The pieces need not be written next to the lookup."""
     code = 'root = os.environ["HERMES_HOME"]\nopen(root + "/config.yaml", "w").write("x")'
-    assert _hit(tmp_path, "execute_code", {"code": code}) is None
+    hit = _hit(tmp_path, "execute_code", {"code": code})
+    assert hit is not None and hit.kind == "files"
 
 
 @pytest.mark.parametrize(
