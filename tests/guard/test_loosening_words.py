@@ -35,6 +35,11 @@ def _hit(tmp_path: Path, command: str | list[str]) -> GuardrailHit | None:
         "hermes update -y${X# --check }",
         "hermes update --yes${X# --check }",
         "hermes update -y",
+        "hermes update -f",
+        "hermes update $X --check",
+        "hermes update --branch ${X# --check }",
+        "hermes update --branch $(printf x) --check",
+        "hermes update --branch -- --check",
         "hermes update -y -- --check",
         "hermes update -y # --check",
         r"find . -maxdepth 0 -exec hermes update -y \; -name --check",
@@ -99,6 +104,11 @@ def test_a_target_hermes_may_not_receive_does_not_clear_an_update_of_everything(
         "hermes update --yes --check",
         "hermes update -y --check",
         "hermes update --check -y",
+        'branch=main; hermes update --branch "$branch" --check',
+        "hermes update --branch=${branch} --check",
+        "hermes update -f --plan",
+        "hermes plugins update -f notes",
+        "hermes plugins update -y -f notes",
         "timeout 60 hermes update -y --plan",
         "hermes plugins update -y notes",
         "hermes plugins update -y owner/notes@main",
@@ -137,6 +147,7 @@ def test_the_ordinary_read_only_forms_do_not_ask(tmp_path: Path, command: str | 
         r"find . -exec find . -exec hermes update \; \;",
         r"find . -exec env hermes update \;",
         r"find . -exec xargs hermes update \;",
+        r"find . -exec git -C x hermes update \;",
         "find . -exec sh -c 'hermes gateway restart' {} +",
         r"timeout 5 find . -exec env HERMES_HOME=/tmp/x hermes chat \;",
     ],
@@ -155,6 +166,8 @@ def test_a_command_find_starts_is_judged(tmp_path: Path, command: str) -> None:
         r"find . -execdir grep -e hermes -e gateway -e restart {} \;",
         r"find . -ok env grep -e hermes -e update {} \;",
         r"find . -exec echo hermes update {} \;",
+        r"find . -type d -name .git -execdir git grep -l -e hermes -e update \;",
+        r"find . -exec git -C {} grep -e hermes -e plugins -e update \;",
         r"find . -exec sh -c 'echo hermes update' \;",
         r"find . -maxdepth 0 -exec hermes update --check \;",
         r"find . -maxdepth 0 -exec hermes plugins list \;",
@@ -163,3 +176,33 @@ def test_a_command_find_starts_is_judged(tmp_path: Path, command: str) -> None:
 )
 def test_ordinary_find_commands_do_not_ask(tmp_path: Path, command: str) -> None:
     assert _hit(tmp_path, command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git grep -l -e hermes -e update",
+        "git -C repo grep -n -e hermes -e plugins -e update -- src",
+        "ag -e hermes -e update",
+        "find . -type f -print0 | xargs -0 grep -l -e hermes -e update",
+        "ls | xargs -n 1 grep -e hermes -e gateway -e restart",
+    ],
+)
+def test_search_patterns_are_not_a_command(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git grep --open-files-in-pager hermes update",
+        "ag --pager hermes update",
+        "xargs -0 hermes update",
+        "xargs -n 1 env hermes update",
+        "echo env | xargs -I grep grep hermes update",
+        "echo env | xargs --replace=grep grep hermes update",
+        "git hermes update",
+    ],
+)
+def test_a_search_that_may_start_a_command_is_judged(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, command) is not None
