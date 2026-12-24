@@ -132,11 +132,6 @@ def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
     return not canon or canon not in non_ingesting
 
 
-def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
-    """True when the canonical tool name is a member of ``sinks``."""
-    return canonicalize_tool_name(tool_name) in sinks
-
-
 def match_source_namespace(tool_name: str, namespaces: frozenset[str]) -> str | None:
     """Return the longest declared source-namespace prefix, or ``None``.
 

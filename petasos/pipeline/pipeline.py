@@ -40,6 +40,7 @@ from petasos.pipeline.findings import (
     suppressed_matches,
 )
 from petasos.pipeline.health import _normalize_gather_result, _scan_with_breaker, scanner_health
+from petasos.pipeline.late import _count_late_findings
 from petasos.scanners.minimal import (
     MinimalScanner,
 )
@@ -131,6 +132,8 @@ class Pipeline:
             None,
         )
         self._semgrep_lock = threading.Lock()
+        # Held while an audit record or alert is made, never while a scanner runs.
+        self._records_lock = threading.RLock()
 
     @property
     def config(self) -> PetasosConfig:
@@ -146,8 +149,9 @@ class Pipeline:
         updated, result = apply_live(self._config, new_config)
         require_hash_key(updated, self._secrets)
         self._frequency_tracker.apply_config(updated)
-        self._audit_emitter.apply_config(updated)
-        self._alert_manager.apply_config(updated)
+        with self._records_lock:
+            self._audit_emitter.apply_config(updated)
+            self._alert_manager.apply_config(updated)
         assert self._minimal_scanner is not None
         self._minimal_scanner.set_decode_encoded_payloads(updated.normalization.decode_payloads)
         self._config = updated
@@ -183,7 +187,8 @@ class Pipeline:
 
         The guard owns the associated risk update."""
         try:
-            self._alert_manager.evaluate_selfmod(finding, session_id)
+            with self._records_lock:
+                self._alert_manager.evaluate_selfmod(finding, session_id)
         except Exception:
             _logger.exception("record_selfmod: alert delivery failed")
         if self._is_enabled("audit"):
@@ -193,7 +198,8 @@ class Pipeline:
                     findings=(finding,),
                     errors=(),
                 )
-                self._audit_emitter.emit(synthetic, session_id, None, direction="outbound")
+                with self._records_lock:
+                    self._audit_emitter.emit(synthetic, session_id, None, direction="outbound")
             except Exception:
                 _logger.exception("record_selfmod: audit emit failed")
 
@@ -623,6 +629,8 @@ class Pipeline:
 
     _scan_with_breaker = _scan_with_breaker
 
+    _count_late_findings = _count_late_findings
+
     async def _frequency_hook(
         self,
         findings: tuple[ScanFinding, ...],
@@ -683,16 +691,20 @@ class Pipeline:
     ) -> str | None:
         if not self._is_enabled("audit"):
             return None
-        self._audit_emitter.emit(result, session_id, freq_result, direction=direction)
-        return self._audit_emitter.last_callback_error
+        with self._records_lock:
+            self._audit_emitter.emit(result, session_id, freq_result, direction=direction)
+            return self._audit_emitter.last_callback_error
 
     async def _alert_hook(
         self,
         result: PipelineResult,
         session_id: str | None,
         freq_result: FrequencyUpdateResult | None,
+        *,
+        rest_of: PipelineResult | None = None,
     ) -> tuple[str, ...]:
         if not self._is_enabled("alerting"):
             return ()
-        self._alert_manager.evaluate(result, session_id, freq_result)
-        return self._alert_manager.callback_errors
+        with self._records_lock:
+            self._alert_manager.evaluate(result, session_id, freq_result, rest_of=rest_of)
+            return self._alert_manager.callback_errors
