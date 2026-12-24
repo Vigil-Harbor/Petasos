@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -19,10 +20,14 @@ from petasos.enforce import (
     ManualClock,
     SettingsSnapshot,
     ToolCall,
+    verify_event,
 )
+from petasos.enforce.events import verification_key
+from petasos.model import ScanResult
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
+    from pathlib import Path
 
 _CALL = ToolCall("write_file", {"content": "hello"}, session="s")
 
@@ -221,3 +226,57 @@ def test_settings_that_stop_petasos_starting_are_recorded(
         assert "hash_key is required" in row["reason"]
     finally:
         built.close()
+
+
+class _Slow:
+    """An optional scanner that gave up, as one does at its own time limit."""
+
+    name = "slow"
+
+    async def scan(self, text: str, **_options: Any) -> ScanResult:
+        return ScanResult("slow", (), 0.0, error="timed out after 10 s")
+
+
+@pytest.mark.parametrize("mode", ["degraded", "closed"])
+def test_a_read_is_recorded_when_a_scanner_failed_inside_the_check(
+    events: _Events, settings: _Settings, mode: str
+) -> None:
+    settings.good(replace(PetasosConfig(), fail_mode=mode))  # type: ignore[arg-type]
+    built = _starting(settings, events, scanners=(_Slow(),))
+    built.start()
+    assert built.settle(10)
+    try:
+        for session in ("s", "s", "other"):
+            assert isinstance(built.tool_call(replace(_READ, session=session)), Allow)
+        rows = events.of("passed_unchecked")
+        assert [row["session_id"] for row in rows] == ["s", "other"]
+        assert "not fully scanned" in rows[0]["reason"]
+        assert rows[0]["param_scan_degraded"] is True
+    finally:
+        built.close()
+
+
+def test_a_read_whose_checks_all_ran_leaves_no_record(enforcer: Enforcer, events: _Events) -> None:
+    assert isinstance(enforcer.tool_call(_READ), Allow)
+    assert not events.of("passed_unchecked")
+
+
+def test_a_startup_refusal_is_signed(settings: _Settings, tmp_path: Path) -> None:
+    config = PetasosConfig()
+    hidden = replace(config.anonymization, enabled=True, mode="hash")
+    settings.good(replace(config, anonymization=hidden))
+    secret = b"k" * 32
+    settings.now = replace(settings.now, secrets=Secrets(session_secret=secret))
+    log = tmp_path / "events.jsonl"
+    built = Enforcer(
+        settings,
+        host=HostInfo(host_id="host", redactor=lambda text, **_options: text),
+        clock=ManualClock(monotonic=1_000.0),
+        spool_path=str(log),
+    )
+    built.start()
+    built.settle(10)
+    built.close()
+    (row,) = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert row["event_type"] == "settings_rejected"
+    assert verify_event(row, verification_key(secret))

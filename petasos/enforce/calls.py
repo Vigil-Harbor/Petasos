@@ -95,8 +95,10 @@ def _marker(
     tool: str,
     event_type: str,
     reason: str,
+    cause: str = "",
 ) -> None:
-    if not core.book.claim_cold(latch, event_type):
+    claim = event_type + cause
+    if not core.book.claim_cold(latch, claim):
         return
     wrote = core.emit(
         session_id=session_id,
@@ -107,7 +109,7 @@ def _marker(
     )
     if wrote:
         return
-    core.book.release_cold(latch, event_type)
+    core.book.release_cold(latch, claim)
     if core.book.cold_fail.due():
         logger.warning(
             "PETASOS_COLD_START_UNRECORDED type=%s session=%s: enforcement spool write failed; %s",
@@ -126,6 +128,10 @@ def _read_only(tool_name: str) -> bool:
 
 def _unchecked_reason(why: str) -> str:
     return f"read-only tool; arguments not scanned: {why}"
+
+
+def _partly_checked_reason(why: str) -> str:
+    return f"read-only tool; arguments not fully scanned: {why}"
 
 
 def _noting_unchecked(
@@ -406,7 +412,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 tool=call.tool,
                 event_type="passed_unchecked",
                 param_scan_degraded=True,
-                reason=_unchecked_reason(reason),
+                reason=_partly_checked_reason(reason),
             )
         return decision
 
@@ -514,6 +520,17 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
     if not _dangerous(call.tool):
+        if getattr(result, "param_scan_degraded", False) is True:
+            # A scanner that stays down fails every read, so once a session is enough.
+            _marker(
+                core,
+                latch=_latch_key(call, session_id),
+                session_id=session_id,
+                tool=call.tool,
+                event_type="passed_unchecked",
+                reason=_partly_checked_reason("a scanner failed"),
+                cause=":scanner",
+            )
         return Allow()
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()

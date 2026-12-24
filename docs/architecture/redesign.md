@@ -763,7 +763,7 @@ finding (PET-299). A block always has a message. The event for a call that
 `open` let through this way is `passed_unchecked`. So is the event for a
 read-only call that runs with no scan, which every mode allows: on each failed
 check, and once per session while the scanners are starting or after they
-failed to. `cold_start_degraded` and `init_failed` mark only calls that had the
+failed to, or when a scanner failed inside the check. `cold_start_degraded` and `init_failed` mark only calls that had the
 syntactic scan. Settings that are read but not applied are a
 `settings_rejected` event, once per distinct failure, beside the rate-limited
 `PETASOS_RELOAD_FAILED` line. Settings that stop the pipeline from being built
