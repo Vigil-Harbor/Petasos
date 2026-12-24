@@ -648,9 +648,16 @@ def unread_why(reason: object) -> str:
     return _UNREAD_WHY.get(_text(reason), "")
 
 
-def guardrail_why(decision: Mapping[str, object]) -> str:
-    """Why Petasos asked about a call or refused it, when no rule matched the call's text."""
+def guardrail_why(decision: Mapping[str, object], kinds: tuple[str, ...] = ()) -> str:
+    """Why Petasos asked about a call or refused it, when no rule matched the call's text.
+
+    ``kinds`` is every kind of change the call makes; the decision names the first.
+    """
     kind = _text(decision.get("kind"))
+    changes = [_CHANGES[name][0] for name in kinds or (kind,) if name in _CHANGES]
+    if len(changes) > 1 or (changes and "unread" in kinds):
+        why = f"This would {', and also '.join(changes)}."
+        return why + (" Petasos could not read the rest of it." if "unread" in kinds else "")
     if kind == "unread":
         why = unread_why(decision.get("target"))
         return f"Petasos could not read this command in full. {why}".strip()

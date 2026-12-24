@@ -639,7 +639,7 @@ def _answer(
         body["outcome"]["sentence"] += _AND_A_KEY
     asked = kinds.get("guardrail", {})
     body["guardrail"] = asked.get("kind")
-    if decision != "allow" and (why := guardrail_why(asked)):
+    if decision != "allow" and (why := guardrail_why(asked, seen.kinds)):
         body["outcome"]["sentence"] = f"{why} {body['outcome']['sentence']}"
     if seen.timed_out and output is None:
         spent = Limits().eval_timeout_s if deadline is None else deadline

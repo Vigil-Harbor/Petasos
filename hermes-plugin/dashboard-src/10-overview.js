@@ -635,7 +635,7 @@ function ChoicePreview(props) {
             " is often used with " +
             levelLabel(catalog, suggestion) +
             ". " +
-            (suggestedLevel && suggestedLevel.description ? suggestedLevel.description + " " : "") +
+            (suggestedLevel && suggestedLevel.description ? "With " + levelLabel(catalog, suggestion) + ": " + suggestedLevel.description.charAt(0).toLowerCase() + suggestedLevel.description.slice(1) + " " : "") +
             "Choose it under Strictness first if you want it."
         )
       : null,

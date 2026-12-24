@@ -23,6 +23,7 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
+from petasos.enforce.guardrail import _KIND_WORDS
 from petasos.hermes.dashboard.playground import (
     _host,
     _name_the_notice,
@@ -30,6 +31,7 @@ from petasos.hermes.dashboard.playground import (
     _sends_from_a_chat,
     try_input,
 )
+from petasos.hermes.dashboard.words import _CHANGES
 from petasos.hermes.plugin import host_info, sends
 from petasos.model import Direction, ScanResult
 from petasos.scanners.prompt_guard import _prerequisite_message
@@ -428,6 +430,38 @@ def test_a_command_says_how_a_person_in_the_conversation_changes_the_answer(
     sentence = _ask("terminal", command="rm -rf ~/projects")["outcome"]["sentence"]
     assert ("conversation" in sentence) is (said is not None)
     assert said is None or said in sentence
+
+
+@pytest.mark.parametrize("mode", ["approve", "never"])
+@pytest.mark.parametrize(
+    ("command", "count"),
+    [
+        ("hermes gateway restart", 1),
+        ("hermes gateway restart; pip uninstall petasos", 2),
+        ("hermes gateway restart; pip uninstall petasos; hermes plugins disable petasos", 3),
+        ('hermes gateway restart; eval "$NEXT"', 1),
+        ('hermes gateway restart; pip uninstall petasos; eval "$NEXT"', 2),
+    ],
+)
+def test_the_sentence_names_every_kind_the_live_question_lists(
+    command: str, count: int, mode: str
+) -> None:
+    live = _live("terminal", {"command": command})
+    assert isinstance(live, Approve)
+    listed = [kind for kind, text in _KIND_WORDS.items() if text in live.message]
+    assert len(listed) == count
+    answer = asyncio.run(
+        try_input(
+            {"overrides": {"tools": {"self_change": mode}}},
+            tool="terminal",
+            arguments={"command": command},
+            registry=(),
+            redactor=_as_is,
+        )
+    )
+    sentence = answer["outcome"]["sentence"]
+    assert [kind for kind in listed if _CHANGES[kind][0] not in sentence] == []
+    assert ("could not read" in sentence) is ("could not read" in live.message)
 
 
 def test_the_whole_message_is_shown_after_a_long_repair_note() -> None:
