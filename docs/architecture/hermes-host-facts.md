@@ -1083,7 +1083,16 @@ running instance). `hermes update` (subcommands/update.py) replaces the
 install and restarts gateways unless `--no-gateway-restart` (111–114); a
 restart is the normal end of the command, so the command is a change.
 `--check` (19), `--plan` (22), `--list-venv-holders` (28), and
-`--install-id` (91) are read-only and are not. `gateway stop` (159) stops
+`--install-id` (91) are read-only and are not. Hermes 1.1.0 has a fifth,
+`--check-state-compat` (34 there; 1.0.7 and earlier refuse the flag). It
+prints whether each profile's `state.db` fits the running build and exits
+0, or 4 when it does not. It is answered before every other `update` flag
+(`main.py` 1955), opens the database read-only, and, unlike the others,
+does not first finish an earlier update that was left half done
+(`venv_sync.py` 167). Run in a throwaway home it left `config.yaml` and
+`state.db` as they were; the only new files were SQLite's own `-shm` and
+empty `-wal`. In a new home any `hermes` command, this one too, first
+makes the usual folders. `gateway stop` (159) stops
 the service and does not reload it. `gateway status` and `gateway run`
 without `--replace` do not either.
 
