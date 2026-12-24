@@ -86,6 +86,8 @@ def test_the_plugin_doctor_repairs_the_profile_it_was_asked_about(
     (broken / "__init__.py").write_text("raise ImportError('broken here')\n", encoding="utf-8")
     asked = ["env", f"PYTHONPATH={tmp_path}", "hermes", "-p", "work", "plugins", "doctor"]
     shown = _run(sdk.root, sdk.home, [*asked, "petasos"])
-    said = " ".join((shown.stdout + shown.stderr).split())
+    assert shown.returncode == 0, shown.stdout + shown.stderr
+    # Hermes's doctor only sees that the plugin loaded. The reason is in the log.
+    said = (work / "logs" / "errors.log").read_text(encoding="utf-8")
     assert "broken here" in said, said
     assert "Run hermes -p work plugins install" in said, said
