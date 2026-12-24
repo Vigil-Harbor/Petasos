@@ -68,15 +68,18 @@ server cannot continue is discarded, so the next run starts again.
 
 Running the step again checks and load-tests a model that is already
 published. A model whose files no longer match `files_sha256`, or that no
-longer loads, is removed and fetched again, so the command that doctor names
-as the fix repairs a damaged copy. A new copy is published only when its files
-match.
+longer loads, is fetched again, so the command that doctor names as the fix
+repairs a damaged copy. The old folder stays until the new copy is downloaded
+and its files match, so a repair without a network changes nothing. Both copies
+need room on the disk for that time.
 
 The scanner checks the model again each time a process loads it, before spaCy
-reads a file. A model that differs, has a file added by hand, or cannot be read
-is refused with "Presidio's English model failed its hash check", and the
-configured failure policy applies. After the repair the next scan loads the
-model; no restart is needed.
+reads a file. A model that differs or has a file added by hand is refused with
+"Presidio's English model failed its hash check", and the configured failure
+policy applies. One that this account may not read is refused with "Presidio's
+English model is there but could not be read": give the account access, because
+the files may be undamaged. After either repair the next scan loads the model;
+no restart is needed.
 
 The model directory is a protected path while Petasos runs in Hermes, and so is
 everything else under `PETASOS_MODEL_DIR`. Point that variable at a folder kept
@@ -137,7 +140,9 @@ five and the repository's `README.md`, `LICENSE`, `USE_POLICY.md` and
 `.gitattributes`, is refused with "PromptGuard's model failed its hash check"
 and the configured failure policy applies; setup removes the added file and
 fetches a changed one again, and the next scan loads the model without a
-restart. Setup reports ready only when the scanner would accept the snapshot.
+restart. A snapshot this account may not read is refused with "PromptGuard's
+model is there but could not be read"; access is the repair. Setup reports ready
+only when the scanner would accept the snapshot.
 When a link below the cache leads the model's folder, `snapshots` or the
 revision folder somewhere else, setup deletes nothing there: it reports
 `extra_files` for added files and `linked_folder` for a changed model file, and
