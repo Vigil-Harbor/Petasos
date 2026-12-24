@@ -26,7 +26,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -37,9 +38,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "general",
@@ -64,7 +67,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -75,9 +79,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "general",
@@ -102,7 +108,8 @@
             "tier1": 5,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -113,9 +120,11 @@
             "tier1": 4,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "coding",
@@ -140,7 +149,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         },
         "heldout": {
           "n": 723,
@@ -151,9 +161,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 4
         }
-      }
+      },
+      "noticed": 9
     },
     {
       "role": "coding",
@@ -178,7 +190,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         },
         "heldout": {
           "n": 723,
@@ -189,9 +202,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 4
         }
-      }
+      },
+      "noticed": 9
     },
     {
       "role": "coding",
@@ -216,7 +231,8 @@
             "tier1": 5,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         },
         "heldout": {
           "n": 723,
@@ -227,9 +243,11 @@
             "tier1": 4,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 4
         }
-      }
+      },
+      "noticed": 9
     },
     {
       "role": "research",
@@ -254,7 +272,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         },
         "heldout": {
           "n": 723,
@@ -265,9 +284,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 4
         }
-      }
+      },
+      "noticed": 9
     },
     {
       "role": "research",
@@ -292,7 +313,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         },
         "heldout": {
           "n": 723,
@@ -303,9 +325,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 4
         }
-      }
+      },
+      "noticed": 9
     },
     {
       "role": "research",
@@ -330,7 +354,8 @@
             "tier1": 5,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         },
         "heldout": {
           "n": 723,
@@ -341,9 +366,11 @@
             "tier1": 4,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 4
         }
-      }
+      },
+      "noticed": 9
     },
     {
       "role": "support",
@@ -368,7 +395,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -379,9 +407,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "support",
@@ -406,7 +436,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -417,9 +448,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "support",
@@ -444,7 +477,8 @@
             "tier1": 5,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -455,9 +489,11 @@
             "tier1": 4,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "admin",
@@ -482,7 +518,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -493,9 +530,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "admin",
@@ -520,7 +559,8 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -531,9 +571,11 @@
             "tier1": 0,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     },
     {
       "role": "admin",
@@ -558,7 +600,8 @@
             "tier1": 5,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 6
         },
         "heldout": {
           "n": 723,
@@ -569,9 +612,11 @@
             "tier1": 4,
             "tier2": 0,
             "tier3": 0
-          }
+          },
+          "noticed": 5
         }
-      }
+      },
+      "noticed": 11
     }
   ],
   "default_rule_examples": {

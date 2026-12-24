@@ -380,6 +380,11 @@ as too deep to inspect. The work is paid from the same budgets as every other
 reading. Should some other nesting ever outrun the reader, `recognize` reports
 that as too deep as well, so it is a question under every failure policy.
 
+Names a listing prints and another command is given (`ls ~/.hermes | xargs rm`,
+`mv $(find ~ -maxdepth 1) old`) are judged as the same `find -exec` is. A name
+that is not known, in a folder that is, may be any name there: `rm
+~/.hermes/$f` asks and `rm ~/.hermes/logs/$f` does not.
+
 A shell that is given a script file runs the file, so what is piped to it is
 read as data (`printf '%s' "$msg" | bash format.sh`). A file is known by its
 last name, however the path to it is spelled.

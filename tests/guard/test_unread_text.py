@@ -312,6 +312,52 @@ def test_a_harmless_part_does_not_clear_the_rest(tmp_path: Path, command: str) -
     assert _hit(tmp_path, command) is not None
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find @/.. -mindepth 1 -maxdepth 1 | xargs mv -t archive",
+        "find @/.. -mindepth 1 -maxdepth 1 -print0 | xargs -0 rm -rf",
+        "mv $(find @/.. -mindepth 1 -maxdepth 1) archive",
+        "cd @ && ls | xargs rm",
+        "cd @ && find . -type f | sort | xargs rm",
+        "pushd @; ls | xargs rm",
+        "cd @; rm $(ls)",
+        "ls @ | xargs -I{} rm @/{}",
+        "ls @ | grep config | xargs -I{} rm @/{}",
+        "find @ | xargs sh -c 'rm \"$@\"' _",
+        "find @ -type f | parallel rm",
+        "ls @ | parallel 'rm @/{}'",
+        "ls @ | while read -r f; do rm @/$f; done",
+        "rm -rf $(ls -d @/../*)",
+    ],
+)
+def test_names_a_listing_prints_are_what_the_program_is_given(
+    tmp_path: Path, command: str
+) -> None:
+    assert _hit(tmp_path, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find @ -type f | xargs grep hermes",
+        "find @ -type f | xargs -I{} cp {} /tmp/backup",
+        "find @/logs -type f | xargs rm",
+        "find @/.. -name '*.pyc' | xargs rm",
+        "ls @/logs | xargs -I{} rm @/logs/{}",
+        "ls @/.. | grep '\\.log$' | xargs rm",
+        "cd @/logs && ls | xargs rm",
+        "ls -t backups | tail -n +5 | xargs -I{} rm backups/{}",
+        "find . -name '*.pyc' | xargs rm -f",
+        "wc -l $(find @ -type f)",
+        "rm @/logs/$f",
+        "ls *.wav | parallel ffmpeg -i {} {.}.mp3",
+    ],
+)
+def test_a_listing_of_other_places_stays_quiet(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, command) is None
+
+
 async def test_a_question_does_not_move_a_session_toward_a_stop(tmp_path: Path) -> None:
     config = PetasosConfig()
     tracker = FrequencyTracker(config)

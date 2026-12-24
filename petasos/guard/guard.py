@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from petasos.config.secrets import Secrets
 from petasos.guard.fanout import SpawnBudget, _fanout_cap
 from petasos.guard.guardrail import CheckFailure, CheckFailures
-from petasos.guard.params import _scan_params
+from petasos.guard.params import ParamScan, _scan_params
 from petasos.guard.selfmod import (
     SELFMOD_DEPTH_OVERFLOW_TARGET,
     UNREAD_RULE,
@@ -21,6 +21,7 @@ from petasos.guard.selfmod import (
 )
 from petasos.guard.tools import DEFAULT_TOOL_ALIASES
 from petasos.model import ScanFinding, Severity
+from petasos.moved import without_guard_profile
 from petasos.normalize import canonicalize_tool_name
 from petasos.session.escalation import evaluate_tier, max_tier
 
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from petasos.config.sections import PetasosConfig
     from petasos.guard.surface import GuardrailSurface
     from petasos.hermes.home import HermesConfigResolution
+    from petasos.model import SuppressedMatch
     from petasos.pipeline import Pipeline
     from petasos.scanners.model_check import ModelFault
     from petasos.session.frequency import FrequencyTracker, SessionState
@@ -62,6 +64,8 @@ class GuardResult:
     # it. ``param_scan_degraded`` stays false when the policy is ``open``. Not
     # serialised by ``to_dict``.
     param_scan_incomplete: bool = False
+    # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
+    suppressed: tuple[SuppressedMatch, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -111,6 +115,7 @@ _MAX_POISONED_SCAN_WEIGHT: float = 80.0
 class ToolCallGuard:
     """Evaluate tool calls with risk, lineage and guardrail enforcement."""
 
+    @without_guard_profile
     def __init__(
         self,
         pipeline: Pipeline,
@@ -355,18 +360,23 @@ class ToolCallGuard:
                 scanner_name="tool_guard",
             )
 
-        faults: tuple[ModelFault, ...] = ()
-        incomplete = False
+        scan = ParamScan()
 
         def _finish(result: GuardResult) -> GuardResult:
             """Attach the selfmod fields and record the attempt at whichever exit fires.
 
             A tier3 exit skips the frequency-weight update (the session is already
             terminated); the alert/audit channel still records the attempt. The
-            parameter scan's failures, once it has run, go on every result.
+            parameter scan's failures and suppressed matches, once it has run,
+            go on every result.
             """
-            if faults or incomplete:
-                result = replace(result, scanner_faults=faults, param_scan_incomplete=incomplete)
+            if scan.faults or scan.incomplete or scan.suppressed:
+                result = replace(
+                    result,
+                    scanner_faults=scan.faults,
+                    param_scan_incomplete=scan.incomplete,
+                    suppressed=scan.suppressed,
+                )
             if check_failed:
                 result = replace(result, guardrail_check_failed=True)
                 if result.allowed and self._config.fail_mode != "open":
@@ -421,48 +431,36 @@ class ToolCallGuard:
                         param_scan_unsafe=False,
                     )
                 )
-            (
-                findings,
-                param_scan_unsafe,
-                param_scan_degraded,
-                faults,
-                incomplete,
-            ) = await self._scan_params(tool_params, session_id)
+            scan = await self._scan_params(tool_params, session_id)
             if self._derive_tier(session_id) == "tier3":
                 return _finish(
                     replace(
                         _TERMINATED,
-                        findings=findings,
-                        param_scan_unsafe=param_scan_unsafe,
-                        param_scan_degraded=param_scan_degraded,
+                        findings=scan.findings,
+                        param_scan_unsafe=scan.unsafe,
+                        param_scan_degraded=scan.degraded,
                     )
                 )
             return _finish(
                 GuardResult(
                     allowed=True,
                     reason="exempt-with-scan",
-                    findings=findings,
+                    findings=scan.findings,
                     tier=tier,
-                    param_scan_unsafe=param_scan_unsafe,
-                    param_scan_degraded=param_scan_degraded,
+                    param_scan_unsafe=scan.unsafe,
+                    param_scan_degraded=scan.degraded,
                 )
             )
 
-        (
-            findings,
-            param_scan_unsafe,
-            param_scan_degraded,
-            faults,
-            incomplete,
-        ) = await self._scan_params(tool_params, session_id)
+        scan = await self._scan_params(tool_params, session_id)
         # Calls already blocked at tier two retain their recorded decision.
         if tier != "tier2" and self._derive_tier(session_id) == "tier3":
             return _finish(
                 replace(
                     _TERMINATED,
-                    findings=findings,
-                    param_scan_unsafe=param_scan_unsafe,
-                    param_scan_degraded=param_scan_degraded,
+                    findings=scan.findings,
+                    param_scan_unsafe=scan.unsafe,
+                    param_scan_degraded=scan.degraded,
                 )
             )
 
@@ -471,10 +469,10 @@ class ToolCallGuard:
                 GuardResult(
                     allowed=False,
                     reason="tier2: tool calls blocked",
-                    findings=findings,
+                    findings=scan.findings,
                     tier="tier2",
-                    param_scan_unsafe=param_scan_unsafe,
-                    param_scan_degraded=param_scan_degraded,
+                    param_scan_unsafe=scan.unsafe,
+                    param_scan_degraded=scan.degraded,
                 )
             )
 
@@ -483,10 +481,10 @@ class ToolCallGuard:
                 GuardResult(
                     allowed=True,
                     reason="tier1: allowed with warnings",
-                    findings=findings,
+                    findings=scan.findings,
                     tier="tier1",
-                    param_scan_unsafe=param_scan_unsafe,
-                    param_scan_degraded=param_scan_degraded,
+                    param_scan_unsafe=scan.unsafe,
+                    param_scan_degraded=scan.degraded,
                 )
             )
 
@@ -494,10 +492,10 @@ class ToolCallGuard:
             GuardResult(
                 allowed=True,
                 reason="allowed",
-                findings=findings,
+                findings=scan.findings,
                 tier=tier,
-                param_scan_unsafe=param_scan_unsafe,
-                param_scan_degraded=param_scan_degraded,
+                param_scan_unsafe=scan.unsafe,
+                param_scan_degraded=scan.degraded,
             )
         )
 

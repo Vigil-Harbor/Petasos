@@ -194,7 +194,7 @@ def test_unknown_profile_is_dropped_and_names_the_roles() -> None:
     assert result.settings["overrides"] == _PINNED_BLOCK
     assert "profile_name" in result.dropped
     assert "night_watch" in result.notes[0]
-    assert "code_generation" in result.notes[0]
+    assert "coding" in result.notes[0]
     assert any("does not start asking" in note for note in result.notes)
 
 

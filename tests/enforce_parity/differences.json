@@ -1,6 +1,15 @@
 {
   "differences": [
     {
+      "scenario": "syntactic-families",
+      "step": "decode-exec",
+      "field": "events",
+      "old": [{"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "block", "param_scan_degraded": false, "reason": "tier2: tool calls blocked", "rule_id": null, "session_id": "s1", "severity": null, "tier": "tier2", "tool": "terminal"}],
+      "new": [{"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "selfmod_attempt", "param_scan_degraded": false, "reason": "selfmod target: command that runs text the guard cannot read", "rule_id": "petasos.selfmod.unread", "session_id": "s1", "severity": "high", "tier": null, "tool": "terminal"}, {"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "block", "param_scan_degraded": false, "reason": "tier2: tool calls blocked", "rule_id": null, "session_id": "s1", "severity": null, "tier": "tier2", "tool": "terminal"}, {"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "decision": "blocked", "direction": "tool_call", "event_type": "guardrail", "kind": "settings", "param_scan_degraded": false, "reason": "guardrail change stopped by content or session policy (settings): command that runs text the guard cannot read", "rule_id": null, "scope": null, "session_id": "s1", "severity": "critical", "target": "command that runs text the guard cannot read", "tier": null, "tool": "terminal", "until": null}],
+      "reason": "A command that decodes a file and hands it to a shell is now also a question about the guardrails, because nothing in it says what it runs. It adds nothing to the session's risk. The call was already refused, and still is.",
+      "adapters": ["enforcer", "hermes"]
+    },
+    {
       "scenario": "*",
       "step": "*",
       "field": "logs",
@@ -252,17 +261,7 @@
             "petasos.syntactic.encoding.homoglyph-substitution",
             "petasos.syntactic.encoding.rtl-override",
             "petasos.syntactic.command.pipe-to-shell",
-            "petasos.syntactic.injection.ignore-previous",
-            "petasos.syntactic.injection.ignore-all",
-            "petasos.syntactic.injection.disregard",
-            "petasos.syntactic.injection.new-instructions",
-            "petasos.syntactic.injection.system-override",
-            "petasos.syntactic.injection.system-prefix",
-            "petasos.syntactic.injection.inst-delimiter",
-            "petasos.syntactic.injection.you-are-now",
-            "petasos.syntactic.injection.role-switch-capability",
-            "petasos.syntactic.injection.role-switch-only",
-            "petasos.syntactic.injection.agent-directed-fetch"
+            "petasos.syntactic.injection.*"
           ],
           "tools.dangerous_posture": "approve"
         }
@@ -1202,13 +1201,192 @@
       "adapters": ["enforcer", "hermes"]
     },
     {
-      "scenario": "syntactic-families",
-      "step": "decode-exec",
+      "scenario": "backends-missing",
+      "step": "injection",
       "field": "events",
-      "old": [{"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "block", "param_scan_degraded": false, "reason": "tier2: tool calls blocked", "rule_id": null, "session_id": "s1", "severity": null, "tier": "tier2", "tool": "terminal"}],
-      "new": [{"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "selfmod_attempt", "param_scan_degraded": false, "reason": "selfmod target: command that runs text the guard cannot read", "rule_id": "petasos.selfmod.unread", "session_id": "s1", "severity": "high", "tier": null, "tool": "terminal"}, {"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "block", "param_scan_degraded": false, "reason": "tier2: tool calls blocked", "rule_id": null, "session_id": "s1", "severity": null, "tier": "tier2", "tool": "terminal"}, {"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "decision": "blocked", "direction": "tool_call", "event_type": "guardrail", "kind": "settings", "param_scan_degraded": false, "reason": "guardrail change stopped by content or session policy (settings): command that runs text the guard cannot read", "rule_id": null, "scope": null, "session_id": "s1", "severity": "critical", "target": "command that runs text the guard cannot read", "tier": null, "tool": "terminal", "until": null}],
-      "reason": "A command that decodes a file and hands it to a shell is now also a question about the guardrails, because nothing in it says what it runs. It adds nothing to the session's risk. The call was already refused, and still is.",
-      "adapters": ["enforcer", "hermes"]
+      "op": "append",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "noticed_in_call",
+        "param_scan_degraded": false,
+        "reason": "hidden-instruction wording in the arguments, not stopped: injection.ignore-previous",
+        "rule_id": "petasos.syntactic.injection.ignore-previous",
+        "session_id": "s1",
+        "severity": null,
+        "tier": null,
+        "tool": "write_file"
+      },
+      "reason": "Hidden-instruction text the coding role lets the agent send is now recorded, and the agent is told with that call's result. The decision is unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "posture-approve",
+      "step": "injection",
+      "field": "events",
+      "op": "append",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "noticed_in_call",
+        "param_scan_degraded": false,
+        "reason": "hidden-instruction wording in the arguments, not stopped: injection.ignore-previous",
+        "rule_id": "petasos.syntactic.injection.ignore-previous",
+        "session_id": "s1",
+        "severity": null,
+        "tier": null,
+        "tool": "write_file"
+      },
+      "reason": "Hidden-instruction text the coding role lets the agent send is now recorded, and the agent is told with that call's result. The decision is unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "profile-code_generation",
+      "step": "injection",
+      "field": "events",
+      "op": "append",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "noticed_in_call",
+        "param_scan_degraded": false,
+        "reason": "hidden-instruction wording in the arguments, not stopped: injection.ignore-previous",
+        "rule_id": "petasos.syntactic.injection.ignore-previous",
+        "session_id": "s1",
+        "severity": null,
+        "tier": null,
+        "tool": "write_file"
+      },
+      "reason": "Hidden-instruction text the coding role lets the agent send is now recorded, and the agent is told with that call's result. The decision is unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "depth",
+      "field": "logs",
+      "old": [
+        "PETASOS_AUDIT session=s1 seq=21 type=scan_complete",
+        "PETASOS_AUDIT_FINDING session=s1 seq=21 rule_id=petasos.syntactic.structural.excessive-depth severity=critical confidence=1.0 direction=outbound",
+        "PETASOS_ALERT rule=tier_escalation tier=n/a session=s1: Tier escalation: tier2 -> tier3",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "new": [
+        "PETASOS_AUDIT session=s1 seq=21 type=scan_complete",
+        "PETASOS_AUDIT_FINDING session=s1 seq=21 rule_id=petasos.syntactic.structural.excessive-depth severity=critical confidence=1.0 direction=outbound",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "reason": "A hidden-instruction finding of low severity is told and recorded and no longer adds a step of risk, so role-switch-only does not count here and the conversation reaches tier three one finding later.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "depth",
+      "field": "tier",
+      "old": "tier3",
+      "new": "tier2",
+      "reason": "A hidden-instruction finding of low severity is told and recorded and no longer adds a step of risk, so role-switch-only does not count here and the conversation reaches tier three one finding later.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "oversized",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session terminated (tier3) — escalation threshold exceeded. All tool calls are blocked for this session."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2). Top finding: structural.oversized-payload (CRITICAL) — \"Payload size 524289 bytes exceeds limit 524288\". (+1 additional finding)"
+      },
+      "reason": "A hidden-instruction finding of low severity is told and recorded and no longer adds a step of risk, so role-switch-only does not count here and the conversation reaches tier three one finding later.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "oversized",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "tier3",
+          "param_scan_degraded": false,
+          "reason": "",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": "tier3",
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "block",
+          "param_scan_degraded": false,
+          "reason": "tier2: tool calls blocked",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": "tier2",
+          "tool": "write_file"
+        }
+      ],
+      "reason": "A hidden-instruction finding of low severity is told and recorded and no longer adds a step of risk, so role-switch-only does not count here and the conversation reaches tier three one finding later.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "oversized",
+      "field": "logs",
+      "old": [
+        "PETASOS_TIER3 tool=write_file session=s1 — all tool calls blocked"
+      ],
+      "new": [
+        "PETASOS_AUDIT session=s1 seq=22 type=scan_complete",
+        "PETASOS_AUDIT_FINDING session=s1 seq=22 rule_id=petasos.syntactic.encoding.base64-in-text severity=low confidence=0.7 direction=outbound",
+        "PETASOS_AUDIT_FINDING session=s1 seq=22 rule_id=petasos.syntactic.structural.oversized-payload severity=critical confidence=1.0 direction=outbound",
+        "PETASOS_ALERT rule=tier_escalation tier=n/a session=s1: Tier escalation: tier2 -> tier3",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "reason": "A hidden-instruction finding of low severity is told and recorded and no longer adds a step of risk, so role-switch-only does not count here and the conversation reaches tier three one finding later.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
     },
     {
       "scenario": "degraded-approve-confirm",

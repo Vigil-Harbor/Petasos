@@ -103,6 +103,8 @@ class _Reader:
     judge: Callable[[str], GuardrailHit | None]
     whole: set[str] | None = None
     near: dict[str, bool] = field(default_factory=dict)
+    # Each change of directory met so far. A listing without a folder is of the last.
+    went: list[str] = field(default_factory=list)
     # Whether what is piped came from a group, whose commands ran one after another.
     grouped: bool = False
 
@@ -147,6 +149,8 @@ class _Reader:
             if hit is not None:
                 return hit
             program = _program(argv[0])
+            if program in {"cd", "chdir", "pushd"} and not _MARK.search("".join(argv)):
+                self.went.append(" ".join(map(_quoted, argv)))
             if program in _RENAMES and len(argv) > 2:
                 aliases[_base(argv[-1])] = argv[-2]
                 if (kept := files.get(_base(argv[-2]))) is not None:
@@ -221,6 +225,10 @@ class _Reader:
                     return hit
         if program == "parallel" and ":::" in argv:
             return self._inclusion(argv[1:])
+        if program == "parallel" and feeding:
+            hit = self._xargs(argv, feeding, level)
+            if hit is not None:
+                return hit
         if program in _RUNS_ARGUMENT:
             for word in argv[1:]:
                 if " " in word:
@@ -318,6 +326,27 @@ class _Reader:
                 return hit
         return self._piped(feeding) if feeding and not _runs_file(argv) else None
 
+    def _listed(
+        self, piped: list[tuple[str, ...]], started: tuple[str, ...]
+    ) -> GuardrailHit | None:
+        """The names a listing prints, handed to ``started`` where it has ``{}``.
+
+        That is what ``find -exec`` does, so it is judged as one.
+        """
+        if _program(started[0]) in {"cp", "scp"} and "{}" not in started[-1]:
+            # It only reads them.
+            return None
+        listing = _as_find(piped)
+        if listing is None or not self.owned.work.spend_words(len(listing) + len(started)):
+            return None
+        words = [_quoted(word) for word in (*listing, "-exec", *started, ";")]
+        if _program(piped[0][0]) != "find" and any(word.find("{}") > 0 for word in started):
+            # ``ls`` prints bare names, so ``logs/{}`` is what stands in that folder.
+            words = ["*".join(map(_quoted, word.split("{}"))) for word in started]
+        if _MARK.search("".join(words)):
+            return None
+        return self.judge("; ".join((*self.went[-8:], " ".join(words))))
+
     def _through(self, feeding: list[tuple[str, ...]]) -> str | None:
         """What a pipe carries, when it starts from text written here, or ``None``."""
         return None if self.grouped else _piped_text(feeding, self.owned.work)
@@ -384,8 +413,16 @@ class _Reader:
             elif word in {"-n", "-L", "-P", "-s", "-d", "-a", "-E", "-R", "-S"}:
                 index += 1
         inner = _strip_wrappers(argv[index:])[0]
+        if _program(argv[0]) == "parallel":
+            # It runs one quoted word as a command line, and always knows ``{}``.
+            inner = ("sh", "-c", inner[0]) if len(inner) == 1 and " " in inner[0] else inner
+            replaced = "{}" if any("{}" in word for word in inner) else ""
         if not inner or _program(inner[0]) in _READERS | _TEXT_ONLY:
             return None
+        given = tuple(word.replace(replaced, "{}") for word in inner) if replaced else inner
+        hit = self._listed(feeding, given if replaced else (*inner, "{}"))
+        if hit is not None:
+            return hit
         text = self._through(feeding)
         said = None if text is None else text.split("\n")
         if said is None:
@@ -461,6 +498,12 @@ class _Reader:
         program = self._canonical(argv[0])
         found = self._words(sources) | _pieces("\n".join(argv)) | {program}
         unset = any(source.unset or source.decoded or source.outside for source in sources)
+        for source in sources:
+            commands = [command.argv for command in _parse(source.text or "") if command.argv]
+            marked = tuple(_MARK.sub("{}", word) for word in argv)
+            acted = self._listed(commands, marked) if program not in _READERS else None
+            if acted is not None:
+                return acted
         helping = program in {"hermes", "petasos"} and _asks_help(argv)
         for rule in self.rules:
             if rule.words[0].casefold() != program or (helping and rule.help_clears):
@@ -483,6 +526,12 @@ class _Reader:
         for flag in self.surface.flags:
             if flag.program.casefold() == program and flag.flag.casefold() in found:
                 return GuardrailHit(flag.kind, flag.label)
+        if any(re.search(r"[/\\]" + _MARK.pattern, word) for word in argv):
+            # A name not known, in a folder that is, may be any name there.
+            anywhere = tuple(_MARK.sub("*", word) for word in argv)
+            acted = _mutation(anywhere, (), self.owned, self.env, self.cwd)
+            if acted is not None:
+                return acted
         for source in sources:
             for path in self._paths(source):
                 if not self.owned.work.spend_words(len(argv)):
@@ -639,6 +688,28 @@ def runs_decoded(code: str) -> bool:
         if _DECODING.search(given) or not names.isdisjoint(_NAME.findall(given)):
             return True
     return False
+
+
+def _as_find(piped: list[tuple[str, ...]]) -> tuple[str, ...] | None:
+    """The ``find`` that prints what a listing in front of a pipe does, or ``None``.
+
+    A plain ``grep`` behind it is a filter by name. Any other command between
+    may leave out names and is not counted on to.
+    """
+    if not piped or (program := _program(piped[0][0])) not in {"find", "ls", "dir"}:
+        return None
+    listing = piped[0]
+    if program != "find":
+        folders = [word for word in listing[1:] if not word.startswith("-")] or ["."]
+        spread = any(char in folder for folder in folders for char in "*?[")
+        depth = ("-maxdepth", "1") if spread else ("-mindepth", "1", "-maxdepth", "1")
+        listing = ("find", *folders, *depth)
+    for argv in piped[1:]:
+        if _program(argv[0]) == "grep" and len(argv) == 2:
+            name = argv[1].replace("\\.", ".").strip("^$")
+            if re.fullmatch(r"[\w.-]+", name):
+                listing = (*listing, "-name", f"*{name}*")
+    return listing
 
 
 def _runs_file(argv: tuple[str, ...]) -> bool:
