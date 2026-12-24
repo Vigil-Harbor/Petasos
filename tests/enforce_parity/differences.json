@@ -1403,6 +1403,15 @@
         "enforcer",
         "hermes"
       ]
+    },
+    {
+      "scenario": "*",
+      "step": "*",
+      "field": "logs",
+      "old": null,
+      "new": "PETASOS_BRANCH_UNCHECKED conversation=s1 error=RuntimeError(\"Hermes's session store is not available\") (could not check whether it is a branch of a stopped conversation)",
+      "reason": "At a conversation's first call the Hermes adapter reads Hermes's session store, to see whether the conversation is a branch of a stopped one. The recorded host has no store, so the adapter logs that it could not check. The decision is unchanged.",
+      "adapters": ["hermes"]
     }
   ]
 }

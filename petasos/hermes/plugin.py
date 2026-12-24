@@ -39,6 +39,7 @@ from petasos.hermes.host import (
     approval_grant,
     approval_policy_command,
     approve_directive_available,
+    branched_from,
     command_judge,
     hermes_token,
     load_redactor,
@@ -166,6 +167,9 @@ class _Registration:
         # A helper's session maps to itself, any other id to its conversation.
         self._ids: dict[str, str] = {}
         self._ids_lock = threading.Lock()
+        # Conversations whose first call has been seen, oldest first.
+        self._seen: dict[str, None] = {}
+        self._seen_lock = threading.Lock()
 
     def conversation(
         self, session_id: str, *, root: str = "", task_id: str = "", helper: bool = False
@@ -204,6 +208,33 @@ class _Registration:
         spare = (n for n, k in self._ids.items() if not self._stopped(k))
         del self._ids[next(spare, next(iter(self._ids)))]
 
+    def inherit_stop(self, key: str) -> None:
+        """At a conversation's first call, stop it if it is a branch of a stopped one.
+
+        A branch copies the text that caused the stop. Never raises: a branch
+        that cannot be checked starts clean, and the log says so.
+        """
+        if not key or key in self._seen:
+            return
+        # Held over the read, so a call beside the first one waits for its answer.
+        with self._seen_lock:
+            if key in self._seen:
+                return
+            try:
+                parent = "" if self._is_helper(key) else branched_from(self.home_key, key)
+                if parent:
+                    self.enforcer.session_branched(key, self.conversation(parent))
+            except Exception as exc:
+                logger.warning(
+                    "PETASOS_BRANCH_UNCHECKED conversation=%s error=%r "
+                    "(could not check whether it is a branch of a stopped conversation)",
+                    key,
+                    exc,
+                )
+            self._seen[key] = None
+            if len(self._seen) > _MAX_IDS:
+                del self._seen[next(iter(self._seen))]
+
     def _is_helper(self, key: str) -> bool:
         return bool(key) and self._ids.get(key) == key
 
@@ -235,6 +266,8 @@ class _Registration:
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
             call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
+            if call.host_session:
+                reg.inherit_stop(call.session)
             return directive(reg.enforcer.tool_call(call))
         except Exception:
             logger.exception("Petasos pre_tool_call failed")

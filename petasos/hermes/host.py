@@ -10,12 +10,10 @@ import importlib
 import logging
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from pathlib import Path
+from typing import Any, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -300,6 +298,26 @@ def approval_policy_command(command: str) -> bool:
         return False
 
 
+def branched_from(home: str, session_id: str) -> str:
+    """The session ``session_id`` was branched from, or an empty string.
+
+    One read of the session store in ``home``, opened read-only. No hook names
+    the parent of a branch. Raises when the store cannot be read.
+    """
+    module = load_module("hermes_state")
+    if module is None:
+        raise RuntimeError("Hermes's session store is not available")
+    store = cast("Any", module).SessionDB(
+        Path(home) / "state.db" if home else None, read_only=True
+    )
+    try:
+        row = store.get_session(session_id) or {}
+    finally:
+        store.close()
+    parent = row.get("_branched_from")
+    return parent if isinstance(parent, str) else ""
+
+
 def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:
     """Unwrap Tool Search using Hermes's parser; unresolved wrappers stay closed.
 
@@ -558,6 +576,5 @@ def managed_config_path() -> str | None:
         directory = reader()
     except Exception:
         return None
-    from pathlib import Path
 
     return str(directory / "config.yaml") if isinstance(directory, Path) else None

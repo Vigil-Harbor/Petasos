@@ -746,6 +746,63 @@ def test_the_id_map_is_bounded_and_forgets_stopped_ids_last(
         close()
 
 
+def test_a_branch_is_reported_at_its_first_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Hermes's session store is read once for each conversation, and a failed read is logged."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    branched: list[tuple[str, str]] = []
+    read: list[str] = []
+    parents = {"b1": "s1", "b2": "s2"}
+
+    class _Record(Enforcer):
+        def tool_call(self, call: ToolCall) -> Allow:
+            return Allow()
+
+        def session_branched(self, child: str, parent: str) -> None:
+            branched.append((child, parent))
+
+    class _Store:
+        def __init__(self, path: object, *, read_only: bool) -> None:
+            assert read_only
+
+        def get_session(self, session_id: str) -> dict[str, object] | None:
+            read.append(session_id)
+            if session_id == "broken":
+                raise OSError("locked")
+            return {"_branched_from": parents[session_id]} if session_id in parents else None
+
+        def close(self) -> None:
+            read.append("closed")
+
+    store = types.ModuleType("hermes_state")
+    store.SessionDB = _Store  # type: ignore[attr-defined]
+    _install_host(monkeypatch, approve=True, subagent=True, yolo=False)
+    monkeypatch.setitem(sys.modules, "hermes_state", store)
+    monkeypatch.setattr(plugin_mod, "Enforcer", _Record)
+    ctx = _Ctx()
+    try:
+        register(ctx)
+
+        def call(session: str, root: str) -> object:
+            return ctx.hooks["pre_tool_call"][0](
+                tool_name="read_file", args={}, session_id=session, conversation_id=root
+            )
+
+        for session in ("s1", "s2", "b1", "b1", "b2", "broken", "broken"):
+            assert call(session, session) is None
+        # A helper is not a branch, so it is not looked up.
+        ctx.hooks["subagent_start"][0](parent_session_id="s2", child_session_id="c1")
+        call("c1", "s2")
+    finally:
+        close()
+    assert [name for name in read if name != "closed"] == ["s1", "s2", "b1", "b2", "broken"]
+    assert read.count("closed") == 5
+    assert branched == [("b1", "s1"), ("b2", "s2")]
+    unchecked = [r.getMessage() for r in caplog.records if "BRANCH_UNCHECKED" in r.getMessage()]
+    assert len(unchecked) == 1 and "broken" in unchecked[0]
+
+
 def test_an_approval_is_recorded_under_the_conversation_and_keeps_its_session(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
