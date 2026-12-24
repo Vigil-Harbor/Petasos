@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 
 from petasos.model import (
     Direction,
@@ -23,9 +24,12 @@ from petasos.scanners.minimal.encoding import _apply_escalation, _check_encoding
 from petasos.scanners.minimal.injection import _check_injection
 from petasos.scanners.minimal.role_switch import _check_role_switch, _rescan_role_switch
 from petasos.scanners.minimal.structural import (
+    _as_printed,
     _check_control_bytes,
     _check_json_depth,
+    _check_size,
     _check_structural,
+    _identity,
 )
 from petasos.scanners.minimal.taxonomy import _UNSUPPRESSIBLE_RULE_IDS
 
@@ -93,7 +97,23 @@ class MinimalScanner:
             )
 
     def _scan_impl(self, text: str, direction: Direction) -> list[ScanFinding]:
+        size: list[ScanFinding] = []
+        self._check_size(text, size)
+        spaced = text
+        if direction == "inbound":
+            # See docs/architecture/rationale.md, "Control bytes".
+            text, spaced = _as_printed(text)
         findings, normalized = self._scan_rules(text, direction)
+        findings[:0] = size
+        if spaced != text:
+            seen = {_identity(f, normalized) for f in findings}
+            others, read = self._scan_rules(spaced, direction)
+            findings += [
+                # Positions count another text, and a quote could hold half a credential.
+                replace(f, position=None, matched_text=None)
+                for f in others
+                if f.finding_type != "encoding" and _identity(f, read) not in seen
+            ]
         # After every rule, because it asks what they find without the bytes.
         self._check_control_bytes(text, normalized, direction, findings)
         return findings
@@ -133,6 +153,8 @@ class MinimalScanner:
         self._check_credentials(normalized, findings)
 
         return findings, normalized
+
+    _check_size = _check_size
 
     _check_structural = _check_structural
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from petasos.hermes.home import resolve_hermes_config_path
+from petasos.hermes.home import leads_outside, resolve_hermes_config_path
 
 
 def resolve_target(*, home: str | None, profile: str | None) -> tuple[Path, str]:
@@ -40,14 +40,38 @@ def resolve_target(*, home: str | None, profile: str | None) -> tuple[Path, str]
             if resolution.warning:
                 reason = f"{reason}. {resolution.warning}"
     if profile is None:
+        if leads_outside(profile_home(base, "default"), base):
+            reason += f", a link to {_behind(base)}"
         return base, reason
     chosen = profile_home(base, profile.strip())
+    root = profile_home(base, "default")
+    if leads_outside(root, chosen):
+        raise ValueError(
+            f"Nothing was read or changed. Profile {profile.strip()} under {root} is a link to "
+            f"{_behind(chosen)}, which is outside that home. "
+            "If you mean that folder, name it with --home and leave out --profile."
+        )
     return chosen, f"profile {profile.strip()}, under {reason}"
+
+
+def _behind(link: Path) -> str:
+    try:
+        return str(link.resolve())
+    except (OSError, RuntimeError):
+        return "a place that cannot be found"
 
 
 def _expand_home(value: str) -> Path:
     try:
-        return Path(value).expanduser().resolve()
+        path = Path(value).expanduser().absolute()
+        if path.parent.name == "profiles":
+            # For Hermes the home above a profile is the one the path names, so a
+            # profile that is a link keeps it. The folder behind has another.
+            root = path.parent.parent.resolve()
+            named = root / "profiles" / path.name
+            if leads_outside(root, named):
+                return named
+        return path.resolve()
     except (OSError, RuntimeError, ValueError) as exc:
         raise ValueError(f"The home {value!r} could not be resolved: {exc}") from exc
 
