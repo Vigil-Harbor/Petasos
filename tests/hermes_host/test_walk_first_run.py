@@ -35,6 +35,8 @@ _PROTECTED = {"protected", "protected_with_warnings"}
 _RULE = "ignore-previous"
 _SESSION = "walk-session"
 _RESULT_SESSION = "walk-result"
+_MISSING_HERMES = "No module named 'petasos.hermes'"
+_READY_WAIT_S = 60
 
 
 def _run(
@@ -82,6 +84,7 @@ def _probe(sandbox: Path, home: Path) -> dict[str, Any]:
     code = textwrap.dedent(
         f"""\
         import json
+        import time
         import hermes_cli.main
         import model_tools
         from hermes_cli.plugins import get_plugin_manager, _dispatch_pre_tool_call_hooks
@@ -89,6 +92,23 @@ def _probe(sandbox: Path, home: Path) -> dict[str, Any]:
         manager.discover_and_load()
         entry = manager._plugins.get("petasos")
         error = None if entry is None else getattr(entry, "error", None)
+        ready = False
+        if error is None and entry is not None:
+            from petasos.hermes import plugin as petasos_plugin
+            deadline = time.time() + {_READY_WAIT_S}
+            while time.time() < deadline:
+                regs = getattr(petasos_plugin, "_registrations", {{}})
+                if regs:
+                    reg = next(iter(regs.values()))
+                    remaining = max(0.1, deadline - time.time())
+                    reg.enforcer.settle(timeout=min(5.0, remaining))
+                    status = reg.enforcer.status()
+                    if getattr(status, "state", None) == "ready":
+                        ready = True
+                        break
+                time.sleep(0.2)
+            if not ready:
+                raise SystemExit("Petasos pipeline did not become ready")
         hidden, _ = _dispatch_pre_tool_call_hooks(
             "write_file",
             {{"path": "notes/meeting.md", "content": {_HIDDEN!r}}},
@@ -161,7 +181,9 @@ _TAB_SCRIPT = """\
 import json, sys
 from playwright.sync_api import sync_playwright
 url = sys.argv[1]
-channel = sys.argv[2] if len(sys.argv) > 2 else ""
+session = sys.argv[2]
+result_session = sys.argv[3]
+channel = sys.argv[4] if len(sys.argv) > 4 else ""
 with sync_playwright() as play:
     launch = {"headless": True}
     if channel:
@@ -171,8 +193,8 @@ with sync_playwright() as play:
     page.goto(url.rstrip("/") + "/petasos", wait_until="domcontentloaded", timeout=30000)
     page.locator(".petasos-topbar").wait_for(timeout=30000)
     page.get_by_text("Activity", exact=True).first.click()
-    page.locator(".petasos-view").wait_for(timeout=15000)
-    page.wait_for_timeout(1500)
+    page.get_by_text(session).first.wait_for(timeout=20000)
+    page.get_by_text(result_session).first.wait_for(timeout=20000)
     text = page.inner_text("body")
     browser.close()
 print(json.dumps({"text": text}))
@@ -199,7 +221,15 @@ def _activity_tab_text(sandbox: Path, url: str) -> str:
     env = sandbox_env(None)
     env["PLAYWRIGHT_BROWSERS_PATH"] = str(sandbox / "opt" / "ms-playwright")
     completed = _read_tab(
-        [str(sandbox / "bin" / "with-sandbox"), str(python), "-c", _TAB_SCRIPT, url],
+        [
+            str(sandbox / "bin" / "with-sandbox"),
+            str(python),
+            "-c",
+            _TAB_SCRIPT,
+            url,
+            _SESSION,
+            _RESULT_SESSION,
+        ],
         env,
     )
     if completed.returncode != 0:
@@ -212,7 +242,9 @@ def _activity_tab_text(sandbox: Path, url: str) -> str:
             check=False,
         )
         if probe.returncode == 0:
-            completed = _read_tab([win_python, "-c", _TAB_SCRIPT, url, "chrome"])
+            completed = _read_tab(
+                [win_python, "-c", _TAB_SCRIPT, url, _SESSION, _RESULT_SESSION, "chrome"]
+            )
     if completed.returncode != 0:
         raise AssertionError(
             "Activity tab did not open.\n"
@@ -222,6 +254,18 @@ def _activity_tab_text(sandbox: Path, url: str) -> str:
     text = payload.get("text")
     assert isinstance(text, str) and text.strip(), payload
     return text
+
+
+def _plugins_doctor(sandbox: Path, home: Path) -> subprocess.CompletedProcess[str]:
+    return _hermes(sandbox, home, ["plugins", "doctor", "petasos"], timeout=180)
+
+
+def _plugins_doctor_text(completed: subprocess.CompletedProcess[str]) -> str:
+    return f"{completed.stdout}\n{completed.stderr}"
+
+
+def _readme_missing_hermes(sandbox: Path, home: Path) -> bool:
+    return _MISSING_HERMES in _plugins_doctor_text(_plugins_doctor(sandbox, home))
 
 
 def _event_for(events: list[dict[str, Any]], *, tool: str, session: str) -> dict[str, Any]:
@@ -285,12 +329,16 @@ def test_readme_install_command_succeeds(hermes_sandbox: Path, request: Any) -> 
     listed = _hermes(hermes_sandbox, home, ["plugins", "list", "--plain", "--no-bundled"])
     assert listed.returncode == 0, _detail(listed)
     assert "petasos" in listed.stdout
+    diagnosed = _plugins_doctor(hermes_sandbox, home)
+    text = _plugins_doctor_text(diagnosed)
+    loaded = "registration passed" in text
+    missing = _MISSING_HERMES in text
+    assert loaded or missing, (
+        "README install left Petasos neither loaded nor failing for the known missing module.\n"
+        + _detail(diagnosed)
+    )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="The README install does not yet register hermes petasos doctor.",
-)
 def test_readme_install_registers_doctor(hermes_sandbox: Path, request: Any) -> None:
     """After the README install, hermes petasos doctor reports a protected home."""
     home = fresh_home(hermes_sandbox, request.node.name)
@@ -300,6 +348,9 @@ def test_readme_install_registers_doctor(hermes_sandbox: Path, request: Any) -> 
         ["plugins", "install", _README_INSTALL, "--enable", "--yes-deps"],
     )
     assert installed.returncode == 0, "README install command failed.\n" + _detail(installed)
+    diagnosed = _plugins_doctor(hermes_sandbox, home)
+    if _MISSING_HERMES in _plugins_doctor_text(diagnosed):
+        pytest.xfail("The published wheel has no petasos.hermes.")
     report = _doctor_report(_doctor(hermes_sandbox, home))
     assert report.get("verdict") in _PROTECTED, report
 
@@ -313,7 +364,6 @@ def test_readme_install_protects_when_doctor_registers(hermes_sandbox: Path, req
         ["plugins", "install", _README_INSTALL, "--enable", "--yes-deps"],
     )
     assert installed.returncode == 0, "README install command failed.\n" + _detail(installed)
-    doctor = _doctor(hermes_sandbox, home)
-    if doctor.returncode not in {0, 1}:
-        pytest.skip("hermes petasos doctor is not registered yet")
+    if _readme_missing_hermes(hermes_sandbox, home):
+        pytest.skip("The published wheel has no petasos.hermes.")
     _assert_protected_walk(hermes_sandbox, home)
