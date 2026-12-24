@@ -107,7 +107,7 @@ def check_compare_while_loading(request: dict[str, Any]) -> dict[str, Any]:
             words = {"code": "starting", "label": "Still starting", "sentence": ""}
             route.fulfill(json={"outcome": words, "findings": []})
 
-        page.route("**/petasos/playground", reply)
+        page.route(lambda url: url.split("?")[0].endswith("/petasos/playground"), reply)
         page.get_by_role("button", name=_named("Check with trial settings"), exact=True).click()
         result = page.locator("#petasos-try-result")
         result.get_by_text("Loading for").wait_for(timeout=20000)
