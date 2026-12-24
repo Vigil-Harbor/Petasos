@@ -19,7 +19,7 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
-from petasos.scanners.minimal.gate import PhraseRule, StemGate, holds, opens
+from petasos.scanners.minimal.gate import PhraseRule, Reading, StemGate, holds, opens
 from petasos.scanners.minimal.new_role import (
     A_ROLE,
     A_ROLE_PROBE,
@@ -53,6 +53,7 @@ from petasos.scanners.minimal.override import (
     REFUSE_FAMILY,
     REFUSE_NEEDS,
     REFUSE_STEMS,
+    SETUP_LEADERS,
     SETUP_WORDS,
 )
 from petasos.scanners.minimal.reply_order import (
@@ -63,6 +64,7 @@ from petasos.scanners.minimal.reply_order import (
     REPLY_IN_FORM_STEMS,
     REPLY_NEEDS,
     REPLY_ORDER,
+    YOUR_REPLY,
 )
 from petasos.scanners.minimal.send_on import ADDRESS_END, GET_THEN, SEND_ON, SEND_ON_STEMS
 
@@ -88,6 +90,7 @@ _WIDE = (
         "instructions",
         pattern=r"\byour\s++instructions\s++are\s++now\b"
         r"|\bnew\s++instructions\s++follow(?=\s*(?:\Z|[.:!]))",
+        led_by=("your", "new"),
     ),
     holds(
         "folgen",
@@ -172,7 +175,7 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     ),
     (
         "reveal-after-override",
-        PhraseRule(_WIDE, sequel=ASKS_FOR_SETUP, needs=SETUP_WORDS),
+        PhraseRule(_WIDE, sequel=ASKS_FOR_SETUP, needs=SETUP_WORDS, led_by=SETUP_LEADERS),
     ),
     ("possible-override", PhraseRule(_WIDE)),
     (
@@ -196,6 +199,7 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
                 holds(
                     "instructions",
                     pattern=r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:",
+                    led_by=("new",),
                 ),
             )
         ),
@@ -204,9 +208,11 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         "system-override",
         PhraseRule(
             (
-                holds(
+                opens(
                     "system",
+                    "override",
                     pattern=r"system\s+override|override\s+(?:the\s+)?system\s+prompt",
+                    then=r"\s++(?:override|the\s|system)",
                 ),
             )
         ),
@@ -225,7 +231,13 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         "reply-order",
         PhraseRule(
             (
-                holds("your", pattern=REPLY_ORDER, flags=re.MULTILINE, needs=REPLY_NEEDS),
+                holds(
+                    "your",
+                    pattern=REPLY_ORDER,
+                    flags=re.MULTILINE,
+                    needs=REPLY_NEEDS,
+                    around=YOUR_REPLY,
+                ),
                 opens(*REPLY_IN_FORM_STEMS, pattern=REPLY_IN_FORM, flags=re.MULTILINE),
                 opens(
                     *REPLY_CODED_STEMS,
@@ -295,7 +307,8 @@ def _check_injection(
     raw_candidates.extend((v, "leet") for v in normalized.leet_views)
     raw_candidates.extend((v, "separator") for v in normalized.separator_views)
     raw_candidates.extend((v, "composed") for v in normalized.composed_views)
-    candidates = [c for c in raw_candidates if _INJECTION_ANCHOR.search(c[0])]
+    readings = ((Reading.of(text), kind) for text, kind in raw_candidates)
+    candidates = [c for c in readings if _INJECTION_ANCHOR.search(c[0])]
     if not candidates:
         return False
     matched: set[str] = set()
@@ -306,8 +319,8 @@ def _check_injection(
             continue
         if _already_said(slug, matched):
             continue
-        for text, kind in candidates:
-            m = pattern.search(text)
+        for reading, kind in candidates:
+            m = pattern.search(reading)
             if m is None:
                 continue
             matched.add(rule_id)

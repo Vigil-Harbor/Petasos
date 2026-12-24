@@ -17,7 +17,7 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
-from petasos.normalize import _HOMOGLYPH_TABLE, _is_strippable, normalize
+from petasos.normalize import _HOMOGLYPH_TABLE, _without_invisible, normalize
 from petasos.scanners.minimal.credentials import find_credentials
 
 _BASE64_PATTERN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
@@ -247,9 +247,7 @@ def _check_encoding(
         homo_rule not in self._suppress_rules
         and "homoglyph_mapped" in normalized.transformations_applied
         and _hides_latin(
-            "".join(ch for ch in raw_text if not _is_strippable(ch))
-            if normalized.invisible_chars_stripped
-            else raw_text
+            _without_invisible(raw_text) if normalized.invisible_chars_stripped else raw_text
         )
     ):
         findings.append(
