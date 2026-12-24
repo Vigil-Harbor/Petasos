@@ -16,7 +16,14 @@ from petasos.hermes.commands import _parser, install_registered_cli, main, run_r
 from petasos.hermes.doctor import examine
 from petasos.hermes.doctor_support import install_command
 from petasos.hermes.home import hermes_root
-from petasos.hermes.invocation import RELEASED_COMMAND, command, in_home, invocation, quote_path
+from petasos.hermes.invocation import (
+    RELEASED_COMMAND,
+    advice_home,
+    command,
+    in_home,
+    invocation,
+    quote_path,
+)
 from petasos.hermes.target import profile_home
 from petasos.scanners.registry import REGISTRY, BuildContext
 from tests.hermes.conftest import enabled_config, healthy_home, write_config
@@ -271,6 +278,11 @@ def test_a_printed_command_starts_hermes_where_petasos_is(
         words = [word.strip("'") for word in shlex.split(printed, posix=False)]
         _as_hermes(monkeypatch, words[1:])
         assert f"Home: {home} " in capsys.readouterr().out
+
+    # The dashboard shows a profile that has the tab, so Hermes can start there.
+    monkeypatch.delenv("HERMES_HOME")
+    with invocation(registered=True), advice_home(work):
+        assert command("scanner add presidio") == "hermes -p work petasos scanner add presidio"
 
 
 def test_the_reinstall_doctor_names_puts_back_the_scanners_a_person_added(
