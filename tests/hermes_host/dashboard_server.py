@@ -88,12 +88,16 @@ def start(sandbox: Path, home: Path, *, timeout: float = 60) -> Dashboard:
     remember_pid(sandbox, process.pid)
     _STARTED[process.pid] = process
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        if process.poll() is not None:
-            break
-        if _ready(port):
-            return Dashboard(sandbox, home, port, process.pid, log)
-        time.sleep(0.25)
+    try:
+        while time.time() < deadline:
+            if process.poll() is not None:
+                break
+            if _ready(port):
+                return Dashboard(sandbox, home, port, process.pid, log)
+            time.sleep(0.25)
+    except BaseException:  # Ctrl-C does not reach the process: it has its own session
+        stop(process.pid)
+        raise
     stop(process.pid)
     tail = log.read_text(encoding="utf-8")[-3000:]
     raise RuntimeError(f"dashboard did not become ready\n{tail}")

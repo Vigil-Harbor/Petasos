@@ -501,9 +501,13 @@ def _convert_fields(
     known = {item.name for item in plan}
     names = [item.name for item in plan]
     errors: list[tuple[str, str]] = []
+    # A section that replaced older names may say where each one went.
+    advise = getattr(cls, "_old_setting_advice", None)
     for key in provided:
         if key not in known:
-            errors.append((str(key), _unknown(str(key), names)))
+            advice = advise(str(key)) if advise is not None else None
+            message = f'unknown setting "{key}". {advice}' if advice else None
+            errors.append((str(key), message or _unknown(str(key), names)))
     values: dict[str, object] = {}
     for item in plan:
         if item.name not in provided:
