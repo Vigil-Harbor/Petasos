@@ -259,7 +259,7 @@ Rules that do not block, are not recorded, and do not raise the risk score. One 
 
 ### `rules.severity_overrides` — Rules with a different severity
 
-Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding.
+Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding. A key or token never adds risk, and a tool that sends data out may not carry one whatever severity its rule has.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -269,7 +269,7 @@ Entry labels: Rule id; Severity.
 
 ### `rules.confidence_floor` — Ignore weak matches below
 
-Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored. 0 keeps everything.
+Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored, also when a key or personal details would leave. 0 keeps everything.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -561,11 +561,19 @@ Section. Audience: advanced. Restart: No.
 
 ### `egress.sink_tools` — Tools that send data out
 
-Tools that send content off the machine, such as email or a web request. One per line.
+Tools that send content off the machine, such as email or a web request. One per line. A call to one is stopped when a check finds what looks like a key, token or password in it, or a personal detail rated high or critical, such as an email address, phone number, card number or ID number. A name, place or date is rated medium and does not stop it. In a call to any other tool a key is only recorded in Activity. That includes a key in an address given to a browser or web tool, unless you add that tool here. An empty list turns this protection off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
 | `tuple[str, ...]` | `["send_email", "send_message", "post_social", "http_request", "send_webhook", "clipboard_write"]` | No | No | advanced | — |
+
+### `egress.recognise_tools` — Recognise sending tools by name
+
+Also cover a tool whose name says that it sends, such as slack_post_message, and the agent's own messaging tools. A tool whose name Hermes had to shorten counts as one that sends, because the name no longer says what it does. Turn this off to cover only the tools in the list. Terminal, browser and web tools are not recognised. Neither is a sending tool whose name does not say so.
+
+| Type | Default | Nullable | Restart | Audience | Bounds |
+|---|---|---|---|---|---|
+| `bool` | `true` | No | No | advanced | — |
 
 ### `egress.taint_namespaces` — Tools whose results must not leave
 

@@ -260,6 +260,62 @@ def test_host_info_hands_over_the_shared_guardrail_surface(
     assert any(rule.label == "hermes plugins disable" for rule in surface.commands)
 
 
+@pytest.mark.parametrize(
+    ("tool", "args", "expected"),
+    [
+        ("cronjob_manage", {"action": "create", "deliver": "local"}, False),
+        ("cronjob_manage", {"action": "create", "deliver": ["local"]}, False),
+        ("cronjob_manage", {"action": "create", "deliver": "local, Local"}, False),
+        ("cronjob_manage", {"action": "list"}, False),
+        # The job keeps the delivery it has.
+        ("cronjob_manage", {"action": "update", "prompt": "x"}, False),
+        ("cronjob_manage", {"action": "update", "deliver": ""}, False),
+        (
+            "cronjob_manage",
+            {"action": "update", "deliver": "local", "failure_deliver": ""},
+            False,
+        ),
+        ("cronjob_manage", {"action": "update", "deliver": "telegram"}, True),
+        ("cronjob_manage", {"action": "update", "failure_deliver": "slack:1"}, True),
+        ("cronjob_manage", {"action": "create", "deliver": "local,telegram"}, True),
+        ("cronjob_manage", {"action": "create", "deliver": ["local", "all"]}, True),
+        (
+            "cronjob_manage",
+            {"action": "create", "deliver": "local", "failure_deliver": "telegram:1"},
+            True,
+        ),
+        ("cronjob_manage", {"action": ["create"], "deliver": {"to": "x"}}, True),
+        ("discord", {"action": "create_thread", "name": "x"}, True),
+        ("discord", {"action": "fetch_messages"}, False),
+        ("discord", {"action": "search_members"}, False),
+        ("discord_admin", {"action": "pin_message"}, False),
+        ("discord_admin", {"action": "an_action_added_later"}, True),
+        ("message_agent", {}, True),
+        ("mcp__other__message_agent", {}, False),
+        ("terminal", {"command": "ls"}, False),
+    ],
+)
+def test_whether_hermes_s_own_tool_sends_can_depend_on_the_arguments(
+    tool: str, args: dict[str, object], expected: bool
+) -> None:
+    assert host_info().sends(tool, args) is expected
+
+
+@pytest.mark.parametrize("chat", [True, False, None])
+def test_a_new_job_without_a_target_sends_only_from_a_chat(
+    monkeypatch: pytest.MonkeyPatch, chat: bool | None
+) -> None:
+    context = types.ModuleType("gateway.session_context")
+    if chat is not None:
+        context.session_is_messaging_surface = lambda: chat  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "gateway.session_context", context)
+    sends = host_info().sends
+    for args in ({"action": "create"}, {"action": "create", "deliver": "origin"}, {}):
+        assert sends("cronjob_manage", args) is (chat is True)
+    assert not sends("cronjob_manage", {"action": "create", "deliver": "local"})
+    assert not sends("cronjob_manage", {"action": "update", "prompt": "x"})
+
+
 def test_host_info_reads_the_faked_modules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

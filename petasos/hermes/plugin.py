@@ -43,6 +43,7 @@ from petasos.hermes.host import (
     branch_ancestors,
     command_judge,
     hermes_token,
+    in_a_chat,
     load_redactor,
     managed_config_path,
     resolve_tool_call,
@@ -54,6 +55,7 @@ from petasos.hermes.managed import hook_timeout
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
 from petasos.hermes.wheel import shared_wheels
+from petasos.normalize import canonicalize_tool_name
 from petasos.scanners.credentials import install_token_reader
 
 if TYPE_CHECKING:
@@ -551,6 +553,58 @@ def command_checker() -> str | None:
         return None
 
 
+# Hermes's own tools that reach a person or another agent. The terminal, browser
+# and web tools are left to the guard and Hermes's approvals.
+_SENDERS = frozenset(
+    ["a2a_call", "a2a_orchestrate", "kanban_comment", "message_agent", "react_to_message"]
+)
+# Actions that carry no text to anyone. An action not named here counts as sending.
+_CRON_KEEPS = frozenset(["list", "pause", "resume", "remove", "run", "cancel"])
+_DISCORD_KEEPS = frozenset(
+    ["list_guilds", "server_info", "list_channels", "channel_info", "list_roles", "member_info"]
+    + ["search_members", "fetch_messages", "list_pins", "pin_message", "unpin_message"]
+    + ["delete_message", "add_role", "remove_role"]
+)
+
+
+def _places(target: object) -> set[str]:
+    """The places a cron delivery argument names. Blank is none, as in Hermes."""
+    if target is None:
+        return set()
+    parts = target.split(",") if isinstance(target, str) else target
+    named = parts if isinstance(parts, list | tuple) else [parts]
+    return {str(part).strip().lower() for part in named} - {""}
+
+
+def _job_sends(action: str, args: Mapping[str, object]) -> bool:
+    """True when this call itself gives a scheduled job somewhere to deliver.
+
+    A new job that names no place, or names its ``origin``, answers in the chat it
+    was made from. Outside a chat Hermes saves the output on the machine.
+    """
+    if action in _CRON_KEEPS:
+        return False
+    delivers = _places(args.get("deliver"))
+    away = (delivers | _places(args.get("failure_deliver"))) - {"local"}
+    if away - {"origin"}:
+        return True
+    return (bool(away) or (action != "update" and not delivers)) and in_a_chat()
+
+
+def sends(tool_name: str, args: Mapping[str, object]) -> bool:
+    """True when this call to one of Hermes's own tools reaches someone."""
+    if tool_name.startswith("mcp__"):
+        return False
+    name = canonicalize_tool_name(tool_name)
+    given = args.get("action")
+    action = given if isinstance(given, str) else ""
+    if name == "cronjob_manage":
+        return _job_sends(action, args)
+    if name in ("discord", "discord_admin"):
+        return action not in _DISCORD_KEEPS
+    return name in _SENDERS
+
+
 def host_info() -> HostInfo:
     """What this Hermes process can answer. Callables are read on each decision.
 
@@ -575,6 +629,7 @@ def host_info() -> HostInfo:
         protected_paths=protected_paths,
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
+        sends=sends,
     )
 
 

@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
@@ -236,6 +237,28 @@ def fetch_verified(
     os.replace(partial, archive)
 
 
+def remove_replaced(destination: Path) -> None:
+    """Delete old copies a new model took the place of. The caller holds the model lock."""
+    for old in destination.parent.glob(f".{destination.name}-replaced-*"):
+        # The new model works even where an old one cannot be deleted.
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _publish(stage: Path, destination: Path) -> None:
+    """Put ``stage`` where ``destination`` is."""
+    # Beside it, because moving a folder elsewhere needs write access to the folder.
+    old = destination.with_name(f".{destination.name}-replaced-{uuid.uuid4().hex}")
+    try:
+        if destination.exists():
+            os.replace(destination, old)
+        os.replace(stage, destination)
+    except BaseException:
+        if old.exists() and not destination.exists():
+            os.replace(old, destination)
+        raise
+    remove_replaced(destination)
+
+
 def unpack_model(
     archive: Path,
     destination: Path,
@@ -247,7 +270,9 @@ def unpack_model(
     """Extract model data only, with bounds and no links or escaping paths.
 
     A ready marker and every model file move together in one directory rename.
-    The caller verifies the archive and holds the model lock.
+    What was at ``destination`` stays until the new files are validated, and
+    comes back when they cannot take its place. The caller verifies the archive
+    and holds the model lock.
     """
     stage_prefix = f".{destination.name}-staging-"
     # Only this artifact's unpublished directories, while holding its lock.
@@ -299,7 +324,7 @@ def unpack_model(
             marker.write(digest)
             marker.flush()
             os.fsync(marker.fileno())
-        os.replace(stage, destination)
+        _publish(stage, destination)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
