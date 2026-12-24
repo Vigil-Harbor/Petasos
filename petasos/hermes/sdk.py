@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from petasos.hermes.commands import install_registered_cli, run_registered
 from petasos.hermes.home import resolve_hermes_config_path
+from petasos.hermes.host import plugin_loaded
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -57,6 +58,10 @@ class SdkHost:
     def register_hook(self, name: str, handler: Callable[..., object]) -> None:
         """Keep ``handler`` for :meth:`deliver`."""
         self.hooks.setdefault(name, []).append(handler)
+
+    def has_plugin(self, plugin_id: str) -> bool:
+        """Whether another plugin runs in this home."""
+        return plugin_loaded(plugin_id)
 
     def register_cli_command(self, *_command: object) -> None:
         """Nothing to do: the plugin declares :func:`commands` before setup runs."""

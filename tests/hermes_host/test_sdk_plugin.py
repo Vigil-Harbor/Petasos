@@ -58,6 +58,16 @@ def test_two_profiles_in_one_process_keep_their_own_settings(sdk: Sandbox) -> No
     assert len(seen["homes"]) == 2, seen
 
 
+def test_commands_tirith_checks_are_left_to_it(sdk: Sandbox) -> None:
+    """Hermes shows one question for a call, so Petasos must not ask in front of Tirith."""
+    facts = call(sdk, {"action": "tirith"}, harness=_HARNESS.with_name("tirith_harness.py"))
+    assert facts["checker"] == "Tirith", facts
+    assert [event["deferred_to"] for event in facts["deferred_events"]] == ["Tirith"], facts
+    # Two plugins' warnings on one result are both kept, where the older entry keeps the first.
+    assert facts["both"].startswith("[Petasos]")
+    assert "[stand-in Tirith warning]" in facts["both"]
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_missing_package_blocks_every_call_and_says_why(sdk: Sandbox, enabled: bool) -> None:
     """Hermes would otherwise run the agent unchecked. A paused Petasos stays paused."""

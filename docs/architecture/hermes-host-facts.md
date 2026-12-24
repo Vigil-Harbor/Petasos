@@ -1737,9 +1737,12 @@ every turn (`gateway/run_turn_runner.py`). Confirming it needs a gateway.
   copy, it blocks the call or withholds the result. It does not go on without
   the plugin.
 - `provides_hooks` must be in sorted order.
-- An SDK plugin is not given `ctx.has_plugin`, so Petasos cannot see that Tirith
-  is loaded. It then judges the commands it would have left to Tirith, and a
-  person who runs both can be asked twice.
+- An SDK plugin is not given `ctx.has_plugin`, so the adapter reads the plugin
+  manager's table. It has to know whether Tirith is loaded: when two plugins ask
+  about one call, Hermes shows only the first question, and once that is approved
+  for the session the second plugin's is never shown. A block always wins.
+- When two SDK or older plugins change one tool result, a plugin after an SDK one
+  gets its text and both changes stay. Between older plugins the first text wins.
 - `hermes petasos` keeps every command: the entry declares them from the same
   argument parser.
 

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 def test_the_two_plugin_directories_agree() -> None:
-    fix = "Run: python -m scripts.write_sdk_plugin"
+    fix = "Run: python -m scripts.write_sdk_plugin, then commit hermes-plugin/petasos-sdk"
     for name, content in files().items():
         committed = (TARGET / name).read_text(encoding="utf-8")
         assert committed == content.decode().replace("\r\n", "\n"), fix
