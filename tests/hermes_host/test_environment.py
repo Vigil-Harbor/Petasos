@@ -454,6 +454,9 @@ def test_scanner_add_and_remove_change_the_next_process(
     The packages are stand-ins served from a local index, so the test does not
     download PyTorch. ``hermes petasos doctor`` runs in that environment and
     reports the model rather than a missing package.
+
+    Since cc2ae5eb ``scanner add prompt_guard`` asks for the token first and
+    installs nothing without one, so the home has a placeholder that is never sent.
     """
     home = fresh_home(petasos_wheel, request.node.name)
     # See docs/architecture/rationale.md, "Sandbox package indexes".
@@ -491,8 +494,7 @@ def test_scanner_add_and_remove_change_the_next_process(
         fix = row["fix"]
         # This home is not the one a plain command would reach, so the fix names it.
         assert str(home) in fix and fix.endswith("hermes petasos scanner add prompt_guard")
-        # Petasos asks for a token before it installs anything. With one, and no
-        # network for the model, the packages go in and the model is still missing.
+        # With no network for the model, the packages go in and the model stays missing.
         with (home / ".env").open("a", encoding="utf-8") as secrets:
             secrets.write("\nHF_TOKEN=synthetic-never-sent\n")
         offline = {
