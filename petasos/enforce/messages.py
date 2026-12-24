@@ -132,7 +132,7 @@ def _top_finding_clause(findings: tuple[ScanFinding, ...]) -> str:
     if len(message) > _MAX_MESSAGE_LEN:
         message = message[:_MAX_MESSAGE_LEN] + "…"
 
-    clause = f'Top finding: {short_id} ({severity}): "{message}".'
+    clause = f'Top finding: {short_id} ({severity}). The scanner reported "{message}".'
 
     extra = len(findings) - 1
     if extra == 1:

@@ -483,7 +483,7 @@ def _note_eval(
     core: Core, call: ToolCall, session_id: str, exc: BaseException, cause: str
 ) -> None:
     key: str | None = None if (not call.session and call.agent is None) else session_id
-    message = "Petasos guard evaluation failed: %s. Guard evaluation unavailable: %s"
+    message = "Petasos could not evaluate the tool call (%s). Failure code: %s"
     if core.book.note_eval(key):
         logger.error(message, exc, cause)
     else:

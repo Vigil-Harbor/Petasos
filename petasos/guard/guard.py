@@ -270,8 +270,8 @@ class ToolCallGuard:
             if not self._cap_threshold_warned:
                 self._cap_threshold_warned = True
                 _logger.warning(
-                    "non-positive tier1 threshold (%r), per-scan clamp set to 0.0; "
-                    "large-input scans will not accumulate",
+                    "The tier 1 threshold is %r. Petasos capped the risk one scan "
+                    "of a large input can add at 0.0.",
                     tier1,
                 )
             return 0.0
