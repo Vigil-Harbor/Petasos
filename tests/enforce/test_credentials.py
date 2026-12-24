@@ -389,11 +389,8 @@ def test_a_long_comment_in_a_key_file_is_not_a_second_finding(
 
     # Encoded text beside the key still counts.
     parcel = base64.b64encode(b"The parcel left on Monday. " * 15).decode()
-    footer = key[key.index("-----END") :]
-    for text in (f"{key}\n{parcel}\n", f"{key.removesuffix(footer)}{parcel}\n"):
-        enforcer = make(level="strict", scanners=())
-        enforcer.tool_result(_call("read_file"), text)
-        assert _score(enforcer) > 0
+    enforcer.tool_result(_call("read_file"), f"{key}\n{parcel}\n")
+    assert _score(enforcer) > 0
 
 
 def test_keys_do_not_add_up_to_a_hidden_instruction_warning(

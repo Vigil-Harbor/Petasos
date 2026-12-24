@@ -5,7 +5,6 @@ See docs/architecture/rationale.md, "Credentials in text".
 
 from __future__ import annotations
 
-import base64
 import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -168,33 +167,6 @@ def _key_lines(text: str, end: int) -> tuple[str, int]:
     return body, end
 
 
-def _openssh_size(body: str) -> int:
-    """How many characters of ``body`` the OpenSSH key at its start says it takes.
-
-    All of them for another format, and for a key that is cut off or does not add up.
-    """
-    if not body.startswith(_OPENSSH):
-        return len(body)
-    digits = body.partition("=")[0]
-    raw = base64.b64decode(digits[: len(digits) // 4 * 4])
-    at = len(b"openssh-key-v1\0")
-    # Cipher, derivation, its options, then after the count of keys the two halves.
-    for skipped in (0, 0, 0, 4, 0):
-        at += skipped
-        at += 4 + int.from_bytes(raw[at : at + 4], "big")
-        if at > len(raw) + 2:
-            return len(body)
-    return min(len(body), (at + 2) // 3 * 4)
-
-
-def _cut_to_size(text: str, start: int, end: int, size: int) -> int:
-    """Where a key body from ``start`` to ``end`` has had ``size`` characters."""
-    while size > 0 and (line := _KEY_LINE.match(text, start)):
-        start = min(line.end(), line.start(1) + size)
-        size -= len(line.group(1))
-    return min(start, end)
-
-
 def _private_keys(text: str) -> list[Credential]:
     """Key blocks whose body follows the header directly.
 
@@ -206,15 +178,11 @@ def _private_keys(text: str) -> list[Credential]:
         end = m.end()
         while field := _KEY_FIELD.match(text, end):
             end = field.end()
-        start = end
-        body, end = _key_lines(text, start)
+        body, end = _key_lines(text, end)
         footer = _KEY_FOOTER.match(text, end)
         if len(body) < _KEY_MIN or (footer is None and _HEX.fullmatch(body)):
             continue
         rest = footer or _KEY_REST.match(text, end)
-        # Without a footer, encoded text on the lines after a key looks like more of it.
-        if footer is None and (size := _openssh_size(body)) < len(body):
-            rest, end = None, _cut_to_size(text, start, end, size)
         found.append(
             Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), rest.end() if rest else end)
         )
@@ -244,9 +212,6 @@ def _openssh_keys(text: str, known: list[Credential]) -> list[Credential]:
         last = _KEY_LAST.match(text, end)
         if footer is not None:
             end = footer.end()
-        elif (size := _openssh_size(first.group() + body)) < length:
-            size -= len(first.group())
-            end = _cut_to_size(text, first.end(), end, size) if size > 0 else first.end() + size
         elif last is not None and (length + len(last.group(1))) % 4 == 0:
             end = last.end()
         found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
