@@ -1,8 +1,8 @@
 # One disposable scan supplies the preview verdict, hidden text, findings and risk together.
 """What Petasos would do with one input, without touching a live session.
 
-The dashboard is a different process from the gateway. Each call builds a
-pipeline from the resolved settings and throws it away. It does not write
+The dashboard is a different process from the gateway. Each call builds an
+enforcer from the resolved settings and throws it away. It does not write
 the enforcement spool, and it does not download a model. A scanner that has
 loaded is kept for the next call, because loading one can take many seconds.
 """
@@ -22,24 +22,22 @@ from petasos.config.layers import LEVELS, ROLES, resolve
 from petasos.config.schema import ConfigError
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.decisions import (
-    Allow,
-    Approve,
-    Block,
-    blocks,
-    dangerous_tool_decision,
-    guard_denial,
-    is_dangerous,
-    is_egress_sink,
-    worst,
-)
-from petasos.enforce.messages import format_content_block, format_result_notice
+from petasos.enforce.decisions import Approve, Block
+from petasos.enforce.types import HostInfo, Limits, ToolCall
+from petasos.guard.params import PARAM_SCAN_DIRECTION
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
+from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, rehearse
 from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for
-from petasos.hermes.host import GUARDIAN_NAME, approval_grant, command_judge
-from petasos.hermes.plugin import command_checker
+from petasos.hermes.host import (
+    GUARDIAN_NAME,
+    approval_grant,
+    approval_policy_command,
+    command_judge,
+)
+from petasos.hermes.plugin import _result_timeout, command_checker, retry_command
 from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
+from petasos.limits import HEAD_CHARS
 from petasos.model import (
     _TIMEOUT_ERROR_PREFIX,
     Direction,
@@ -49,7 +47,6 @@ from petasos.model import (
     Severity,
 )
 from petasos.normalize import canonicalize_tool_name, normalize
-from petasos.pipeline import Pipeline
 from petasos.pipeline.findings import _is_floor_rule
 from petasos.scanners.registry import (
     REGISTRY,
@@ -72,22 +69,17 @@ MAX_CHARS = 20_000
 # How long one call waits for the scanners to load. The load goes on after it,
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
-# How long a trial may take beyond the limit a live check has. That limit normally
-# ends a slow check first, so the trial gets the answer a live call would.
-SCAN_BUDGET_S = 2.0
 _KEEP_EACH = 2
-_SESSION = "petasos-playground"
 _DISPLAY_LIMIT = 500
 # A tool's name in a message when the input was text, not a tool call.
 _ANY_TOOL = "<tool>"
 
-# What each decision means, in words. ``text`` is said of a tool call;
-# ``text_in`` and ``text_out`` of text coming in or going out.
+# What each decision means, in words. ``sentence`` is said of a tool call, and
+# ``text_in`` of text the agent reads.
 _OUTCOMES: dict[str, dict[str, str]] = {
     "block": {
         "label": "Blocked",
         "sentence": "The tool call would not run. The agent is told why.",
-        "text_out": ("A tool call carrying this text would not run. The agent is told why."),
     },
     "approve": {
         "label": "Asks a person",
@@ -106,9 +98,12 @@ _OUTCOMES: dict[str, dict[str, str]] = {
         "label": "Allowed",
         "sentence": "Petasos would let this through unchanged.",
     },
-    "none": {
-        "label": "No decision",
-        "sentence": "The check did not finish in time, so this preview has no decision.",
+    "unchecked": {
+        "label": "Not fully checked",
+        "sentence": (
+            "A check did not finish. The agent would get this text with a note above it "
+            "to treat it as unverified."
+        ),
     },
     "starting": {
         "label": "Still starting",
@@ -120,7 +115,7 @@ CONFIDENCE_HELP = (
     "Match strength is how closely the text matched the rule, from 0 to 100%. "
     "It is not the chance that this is an attack."
 )
-_TIME_LIMIT = "Did not finish within Try it's time limit."
+_TIME_LIMIT = "Did not finish in the time a live check gets."
 # Why an optional check took no part, in words. A check that is on but not
 # working keeps the registry's own reason, which names the fault.
 _PLAIN_REASON = {
@@ -132,29 +127,6 @@ _PLAIN_REASON = {
 _RUN_ERROR = "A check reported an error in this run, so this page cannot say this one finished."
 
 _Redactor = Callable[..., str]
-
-
-class _TrialPipeline(Pipeline):
-    # The tool guard consumes a result but returns only its decision and findings.
-    # Keep the same scan's hidden text; never run the scanners a second time.
-    result: PipelineResult | None = None
-
-    def record_selfmod(self, session_id: str | None, finding: ScanFinding) -> None:
-        # A preview is not an attempt to change the running agent.
-        return None
-
-    async def inspect(
-        self,
-        text: str,
-        *,
-        direction: Direction | None = None,
-        session_id: str | None = None,
-        weight_cap: float | None = None,
-    ) -> PipelineResult:
-        self.result = await super().inspect(
-            text, direction=direction, session_id=session_id, weight_cap=weight_cap
-        )
-        return self.result
 
 
 async def try_input(
@@ -181,7 +153,7 @@ async def try_input(
     download. ``protected_paths`` defaults to an empty set. A tool trial's
     guardrail surface defaults to the plugin's surface for the resolved
     Hermes home; pass ``guardrail_surface`` to read a chosen home instead.
-    ``time_budget`` defaults to a little more than the live limit for one check.
+    ``time_budget`` replaces the enforcer's own limits; a live call has those.
     ``trials`` keeps loaded scanners for the next call; without it none are kept.
     """
     document = combine(stored, candidate or {})
@@ -389,6 +361,8 @@ async def _try(
         raise ApiError("invalid_input", "Send either a piece of text or a tool call.")
     if text is not None and not isinstance(text, str):
         raise ApiError("invalid_input", "Text must be a string.")
+    if direction not in (None, "inbound", "outbound"):
+        raise ApiError("invalid_input", "Direction must be inbound or outbound.")
     if tool is not None and (not isinstance(tool, str) or not tool.strip()):
         raise ApiError("invalid_input", "A tool call needs a name.")
     if arguments is not None and not isinstance(arguments, Mapping):
@@ -419,50 +393,40 @@ async def _try(
         logger.info("playground scanners still starting after %ss", START_WAIT_S)
         return _not_started(resolved, redactor)
 
-    if time_budget is None:
-        budget = resolved.config.scanners.timeout_seconds + SCAN_BUDGET_S
+    # Text the agent writes is judged as the file write that would carry it: which rule stops
+    # a call, and which one asks a person, is decided for the call.
+    if tool is not None:
+        call, output = ToolCall(tool, dict(arguments or {}), session=SESSION), None
+    elif direction == "outbound":
+        call, output = ToolCall("write_file", {"content": text}, session=SESSION), None
     else:
-        budget = time_budget
+        call, output = ToolCall(_ANY_TOOL, {}, session=SESSION), text
+    host = _host(redactor, paths, guardrail_surface)
 
-    async def answer(scanners: tuple[Any, ...]) -> dict[str, Any]:
-        if text is not None:
-            return await _text(
-                resolved,
-                scanners,
-                composition.statuses,
-                text,
-                direction,
-                redactor,
-                budget,
-            )
-        return await _tool(
+    async def answer(scanners: Mapping[str, Scanner]) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            _answer,
             resolved,
-            scanners,
+            _ready(specs, scanners),
             composition.statuses,
-            tool or "",
-            arguments or {},
+            host,
+            call,
+            output,
             redactor,
-            paths,
-            guardrail_surface,
-            budget,
+            time_budget,
         )
 
-    body = await answer(composition.scanners)
+    built = {scanner.name: scanner for scanner in composition.scanners}
+    body = await answer(built)
     if not loads or body["timed_out"]:
         return body
     # A live check loads its engine inside its own time limit, and this one did
     # not. Ask again as if none had loaded, and say so when the answer differs.
-    cold = await answer(
-        tuple(
-            _StillLoading(scanner.name) if scanner.name in loads else scanner
-            for scanner in composition.scanners
-        )
-    )
+    cold = await answer(built | {name: _StillLoading(name) for name in loads})
     slowest = max(loads, key=lambda name: loads[name])
     label = next(spec.label for spec in specs if spec.id == slowest)
     limit = resolved.config.scanners.timeout_seconds
-    noted = cold["outcome"]["code"] != "flag" and resolved.config.fail_mode != "open"
-    if text is not None and direction != "outbound" and noted:
+    if cold["outcome"]["code"] == "unchecked":
         then = "the agent gets text with a note that it was not fully checked."
     elif cold["outcome"]["label"] != body["outcome"]["label"]:
         then = f"the answer is: {cold['outcome']['label']}."
@@ -491,252 +455,149 @@ def _bound_size(text: str | None, arguments: Mapping[str, Any] | None, max_chars
             )
 
 
-async def _text(
-    resolved: Any,
-    scanners: tuple[Any, ...],
-    statuses: tuple[ScannerStatus, ...],
-    text: str,
-    direction: str | None,
-    redactor: _Redactor | None,
-    time_budget: float,
-) -> dict[str, Any]:
-    way: Direction | None
-    if direction is None:
-        way = None
-    elif direction == "inbound":
-        way = "inbound"
-    elif direction == "outbound":
-        way = "outbound"
-    else:
-        raise ApiError("invalid_input", "Direction must be inbound or outbound.")
-    pipeline = Pipeline(scanners, config=resolved.config, secrets=Secrets())
-    timed_out = False
-    try:
-        result = await asyncio.wait_for(
-            pipeline.inspect(text, direction=way),
-            timeout=time_budget,
-        )
-    except TimeoutError:
-        timed_out = True
-        result = None
-        logger.warning("playground text scan exceeded %ss", time_budget)
-    findings = () if result is None else result.findings
-    blocking = tuple(finding for finding in findings if blocks(finding.severity))
-    if result is not None and "CancelledError" in result.errors:
-        # The pipeline catches cancellation and returns it as an error. That is
-        # the time limit firing, not a decision.
-        timed_out = True
-    # See docs/architecture/rationale.md, "Playground direction semantics".
-    flagged = tuple(item for item in blocking if item.finding_type != "pii")
-    unsafe = bool(blocking) or (result is not None and not result.safe)
-    inbound = way != "outbound"
-    if timed_out:
-        decision = "allow"
-        message = _OUTCOMES["none"]["sentence"]
-    elif inbound and flagged:
-        decision = "flag"
-        top = worst(flagged)
-        message = format_result_notice("findings", _ANY_TOOL, top, len(flagged))
-    elif not inbound and unsafe:
-        decision = "block"
-        message = format_content_block("non_pii_param", _ANY_TOOL, blocking or findings)
-    else:
-        decision = "allow"
-        message = ""
-    body = _body(
-        resolved,
-        decision,
-        message,
-        findings,
-        text,
-        _scanner_rows(statuses, timed_out, result, resolved.config.scanners.timeout_seconds),
-        timed_out,
-        redactor,
-        subject="text_out" if way == "outbound" else "text_in",
-    )
-    body["checks_incomplete"] = _errored(result) or bool(_failed(result))
-    body["turned_off"] = _turned_off(resolved, result, way or resolved.config.direction)
-    body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))
-    if decision == "allow" and body["anonymization"]["code"] == "hidden":
-        body["outcome"]["sentence"] = (
-            "Petasos would let this through with the selected personal information hidden."
-        )
-    # Score separately so a session overlay cannot change the text verdict.
-    from petasos.guard.guard import ToolCallGuard
+def _ready(
+    specs: tuple[ScannerSpec, ...], scanners: Mapping[str, Scanner]
+) -> tuple[ScannerSpec, ...]:
+    """The registry with each scanner already built, so the enforcer builds none again."""
 
-    tracker = FrequencyTracker(resolved.config, secrets=Secrets())
-    risk_unavailable = False
-    if not timed_out and resolved.config.frequency.enabled:
-        try:
-            # Weight cap only. This guard is not asked to recognise a tool call.
-            guard = ToolCallGuard(pipeline, tracker, resolved.config, protected_paths=lambda: ())
-            tracker.update(
-                _SESSION, [f.rule_id for f in findings], weight_cap=guard.scan_weight_cap
-            )
-        except ValueError:
-            # Guard-only validation must not discard an already completed text check.
-            risk_unavailable = True
-    body["risk"] = _risk(resolved.config, tracker, timed_out, unavailable=risk_unavailable)
-    return body
+    def built(spec: ScannerSpec) -> ScannerSpec:
+        scanner = scanners.get(spec.id)
+        return spec if scanner is None else replace(spec, build=lambda _section, _context: scanner)
+
+    return tuple(map(built, specs))
 
 
-async def _tool(
-    resolved: Any,
-    scanners: tuple[Any, ...],
-    statuses: tuple[ScannerStatus, ...],
-    tool: str,
-    arguments: Mapping[str, Any],
+def _host(
     redactor: _Redactor | None,
     protected_paths: Callable[[], Iterable[str]],
     guardrail_surface: Callable[[], GuardrailSurface] | None,
-    time_budget: float,
-) -> dict[str, Any]:
-    from petasos.guard.guard import ToolCallGuard
-    from petasos.guard.params import PARAM_SCAN_DIRECTION
-    from petasos.guard.tools import READ_ONLY_TOOLS
-    from petasos.session.taint import SessionTaintStore
+) -> HostInfo:
+    """The plugin's own account of Hermes, for the home the page shows.
 
-    config = resolved.config
-    secrets = Secrets()
-    tracker = FrequencyTracker(config, secrets=secrets)
-    pipeline = _TrialPipeline(
-        scanners,
-        config=config,
-        secrets=secrets,
-        frequency_tracker=tracker,
-    )
-    guard = ToolCallGuard(
-        pipeline,
-        tracker,
-        config,
-        secrets=secrets,
-        protected_paths=protected_paths,
+    Nothing is counted as already allowed for good: the page answers for a first call.
+    """
+    return HostInfo(
+        approve_directive=True,
+        approval_grant=approval_grant,
+        command_judge=command_judge,
+        command_checker=command_checker,
+        approval_policy_command=approval_policy_command,
+        command_prompt_name="Hermes",
+        command_guardian_name=GUARDIAN_NAME,
+        subagent_hooks=False,
+        redactor=redactor,
+        protected_paths=lambda: frozenset(protected_paths()),
+        retry_command=retry_command,
         guardrail_surface=(
             plugin_guardrail_surface if guardrail_surface is None else guardrail_surface
         ),
     )
-    read_only = frozenset(
-        canon for canon in (canonicalize_tool_name(name) for name in READ_ONLY_TOOLS) if canon
-    )
-    timed_out = False
+
+
+def _answer(
+    resolved: Any,
+    registry: tuple[ScannerSpec, ...],
+    statuses: tuple[ScannerStatus, ...],
+    host: HostInfo,
+    call: ToolCall,
+    output: str | None,
+    redactor: _Redactor | None,
+    deadline: float | None,
+) -> dict[str, Any]:
+    """What the live enforcer answers for one call, or for one result an agent reads."""
+    config = resolved.config
     try:
-        evaluated = await asyncio.wait_for(
-            guard.evaluate(tool, dict(arguments), _SESSION),
-            timeout=time_budget,
+        seen = rehearse(
+            resolved,
+            registry,
+            host,
+            call,
+            output=output,
+            deadline=deadline,
+            result_deadline=_result_timeout(),
         )
-    except TimeoutError:
-        timed_out = True
-        evaluated = None
-        logger.warning("playground tool check exceeded %ss", time_budget)
-    if pipeline.result is not None and "CancelledError" in pipeline.result.errors:
-        timed_out = True
-        evaluated = None
-    findings: tuple[ScanFinding, ...] = ()
-    deferred_to: str | None = None
-    host_refuses = False
-    decision = "allow"
+    except CannotStart as exc:
+        raise ApiError(
+            "invalid_settings", f"Petasos cannot start with these settings: {exc}"
+        ) from exc
+    kinds = {str(event.get("event_type")): event for event in seen.events}
     message = ""
-    if timed_out:
-        message = "The check did not finish in time, so this preview has no decision."
-    elif evaluated is not None:
-        findings = tuple(evaluated.findings)
-        denied = guard_denial(tool, _SESSION, evaluated, logger=logger, emit=_discard)
-        if isinstance(denied, Block):
-            decision = "block"
-            message = denied.message
-        elif evaluated.guardrail_kind:
-            if config.tools.self_change == "never":
-                decision = "block"
-                message = (
-                    "The agent cannot change guardrails under these settings. "
-                    "The operator makes those changes from outside the agent."
-                )
-            elif approval_grant().unattended:
-                decision = "block"
-                message = (
-                    "Changing guardrails needs a person to approve it, "
-                    "and nobody can be asked. The change would be refused."
-                )
-            else:
-                decision = "approve"
-                message = "A person must approve this guardrail change before it runs."
-        elif not is_dangerous(tool, read_only):
+    if output is not None:
+        if seen.returned is None:
             decision = "allow"
         else:
-            sinks = _names(config.egress.sink_tools)
-            namespaces = _names(config.egress.taint_namespaces)
-            events: list[dict[str, object]] = []
-            state = tracker.get_state(_SESSION)
-            score = round(state.last_score, 1) if state is not None else 0.0
-            chosen = dangerous_tool_decision(
-                tool,
-                dict(arguments),
-                _SESSION,
-                evaluated,
-                is_egress_sink(tool, sinks),
-                config.tools.dangerous_posture,
-                True,
-                approval_grant().unattended,
-                namespaces=namespaces,
-                taint_store=SessionTaintStore(config),
-                always_approved=lambda _rule: False,
-                degraded_recorded=lambda _session: False,
-                excerpt_for=lambda: "",
-                logger=logger,
-                emit=lambda **fields: events.append(fields),
-                command_judge=command_judge,
-                score=score,
-                tier=guard.session_tier(_SESSION),
-                command_checker=command_checker,
-                command_prompt_name="Hermes",
-                command_guardian_name=GUARDIAN_NAME,
-            )
-            deferred = next(
-                (event for event in events if event.get("event_type") == "deferred"), None
-            )
-            if isinstance(chosen, Block):
-                decision = "block"
-                message = chosen.message
-            elif deferred is not None:
-                decision = "allow"
-                deferred_to = str(deferred["deferred_to"])
-                host_refuses = deferred.get("host_refuses") is True
-            elif isinstance(chosen, Approve):
-                decision = "approve"
-                message = chosen.message
-            elif chosen is None or isinstance(chosen, Allow):
-                decision = "allow"
-    rendered = _argument_text(arguments)
+            decision = "flag" if "ingest_flagged" in kinds else "unchecked"
+            message = seen.returned.removesuffix(output).rstrip()
+        rendered = output
+    else:
+        decision = (
+            "block"
+            if isinstance(seen.decision, Block)
+            else "approve"
+            if isinstance(seen.decision, Approve)
+            else "allow"
+        )
+        if isinstance(seen.decision, Block | Approve):
+            message = seen.decision.message
+        rendered = _argument_text(call.args)
+    # The optional checks get the start of a long result; the basic ones get all of it.
+    cut = HEAD_CHARS if output is not None and len(output) > HEAD_CHARS else None
     body = _body(
         resolved,
         decision,
         message,
-        findings,
+        seen.findings,
         rendered,
-        _scanner_rows(
-            statuses, timed_out, pipeline.result, resolved.config.scanners.timeout_seconds
-        ),
-        timed_out,
+        _scanner_rows(statuses, seen.timed_out, seen.result, config.scanners.timeout_seconds),
+        seen.timed_out,
         redactor,
+        subject="sentence" if output is None else "text_in",
     )
     body["checks_incomplete"] = (
-        timed_out or _errored(pipeline.result) or bool(_failed(pipeline.result))
+        seen.timed_out or _errored(seen.result) or bool(_failed(seen.result))
     )
-    body["turned_off"] = _turned_off(resolved, pipeline.result, PARAM_SCAN_DIRECTION)
-    if deferred_to is not None:
+    body["turned_off"] = _turned_off(
+        resolved, seen.result, PARAM_SCAN_DIRECTION if output is None else "inbound"
+    )
+    if decision == "allow" and output is None:
+        _name_the_next_check(body, kinds)
+    if seen.timed_out and output is None:
+        spent = Limits().eval_timeout_s if deadline is None else deadline
+        body["outcome"]["sentence"] = (
+            f"All the checks of one tool call share {_seconds(spent)}, and they did not finish. "
+            + {
+                "block": "The tool call would not run.",
+                "approve": "Hermes would ask a person.",
+                "allow": "With these settings the tool call would run anyway.",
+            }[decision]
+        )
+    body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
+    body["risk"] = _risk(config, seen.tracker, seen.timed_out)
+    return body
+
+
+def _name_the_next_check(body: dict[str, Any], kinds: Mapping[str, Mapping[str, object]]) -> None:
+    """An allowed call that Petasos left to Hermes is not one that will simply run."""
+    held = kinds.get("deferred")
+    if held is not None:
+        owner = str(held["deferred_to"])
+        refuses = held.get("host_refuses") is True
         body["outcome"] = {
             "code": "allow",
-            "label": f"{deferred_to} will refuse" if host_refuses else f"Left for {deferred_to}",
+            "label": f"{owner} will refuse" if refuses else f"Left for {owner}",
             "sentence": (
-                f"{deferred_to} will refuse this unread command."
-                if host_refuses
-                else f"Petasos would leave shell command checks to {deferred_to}. "
+                f"{owner} will refuse this unread command."
+                if refuses
+                else f"Petasos would leave shell command checks to {owner}. "
                 "The command still has to pass those checks."
             ),
         }
-    body.update(_hidden_text(config, pipeline.result, statuses, timed_out, redactor))
-    body["risk"] = _risk(config, tracker, timed_out)
-    return body
+    elif kinds.get("guardrail", {}).get("decision") == "deferred":
+        body["outcome"] = {
+            "code": "allow",
+            "label": "Left for Hermes",
+            "sentence": "Hermes itself would ask a person before this approval change runs.",
+        }
 
 
 def _turned_off(
@@ -751,7 +612,8 @@ def _turned_off(
     acted_on = {item.rule_id for item in result.findings}
     ignored = {"rules.suppress": set[str](), "rules.confidence_floor": set[str]()}
     for match in result.suppressed:
-        if match.rule_id not in acted_on:
+        # One rule can match twice: a sure match that counts, and a weaker one that does not.
+        if match.setting == "rules.confidence_floor" or match.rule_id not in acted_on:
             ignored[match.setting].add(match.rule_id)
     off = sorted(ignored["rules.suppress"])
     unsure = sorted(ignored["rules.confidence_floor"] - ignored["rules.suppress"])
@@ -781,7 +643,13 @@ def _turned_off(
     if unsure:
         chosen_by = _chosen_by(resolved, "rules.confidence_floor")
         ignores = "These settings ignore" if chosen_by is None else f"{chosen_by} ignores"
-        which = _listed(unsure) if off else "this one" if len(unsure) == 1 else "these"
+        which = (
+            _listed(unsure)
+            if off or len(unsure) > 1
+            else "another match of the same rule"
+            if unsure[0] in acted_on
+            else "this one"
+        )
         was = "was" if len(unsure) == 1 else "were"
         sentences.append(
             f"{ignores} a match less certain than {rules.confidence_floor:g} out of 1, "
@@ -817,7 +685,14 @@ def _hidden_text(
     statuses: tuple[ScannerStatus, ...],
     timed_out: bool,
     redactor: _Redactor | None,
+    *,
+    head: int | None = None,
 ) -> dict[str, Any]:
+    """What the personal-information check found, and the text with it hidden.
+
+    ``head`` is how much of a longer text the check read. In Hermes the hidden text is
+    shown and nothing more: the agent gets the text as it was.
+    """
     content = None
     if not config.anonymization.enabled:
         code, sentence = "off", "Hiding personal information is off in these settings."
@@ -846,9 +721,10 @@ def _hidden_text(
     elif result.sanitized_content is not None:
         code, sentence = (
             "hidden",
-            "Personal information selected by these settings is hidden below.",
+            "Found personal information. In Hermes the agent still gets the text as it is. "
+            "Below is that text with what these settings hide taken out.",
         )
-        content = _show(result.sanitized_content, redactor)
+        content = _show(result.sanitized_content + (" …" if head else ""), redactor)
         if not content.strip():
             sentence = "No text remains in this preview."
     elif not any(f.finding_type == "pii" for f in result.findings):
@@ -860,28 +736,24 @@ def _hidden_text(
         )
     else:
         code, sentence = "failed", "Petasos could not hide the personal information found."
+    if head is not None and code in {"hidden", "none", "not_selected"}:
+        sentence += f" This check reads the first {head:,} characters of what the agent reads."
     return {"anonymized": content, "anonymization": {"code": code, "sentence": sentence}}
 
 
-def _risk(
-    config: PetasosConfig, tracker: FrequencyTracker, timed_out: bool, *, unavailable: bool = False
-) -> dict[str, Any]:
+def _risk(config: PetasosConfig, tracker: FrequencyTracker, timed_out: bool) -> dict[str, Any]:
     from petasos.session.escalation import evaluate_tier
 
     thresholds = [
         {"label": RISK_TIERS[tier], "score": getattr(config.escalation, tier)}
         for tier in ("tier1", "tier2", "tier3")
     ]
-    state = tracker.get_state(_SESSION)
+    state = tracker.get_state(SESSION)
     score = state.last_score if state is not None else 0.0
     label = RISK_TIERS[evaluate_tier(score, config)]
     tier: str | None = label
     if timed_out:
         sentence = "The check did not finish, so this input's risk score is not available."
-        shown_score = None
-        tier = None
-    elif unavailable:
-        sentence = "The risk score could not be calculated with these settings."
         shown_score = None
         tier = None
     elif not config.frequency.enabled:
@@ -926,11 +798,11 @@ def _body(
     ).normalized
     changed = normalised != source
     shown = _show(message, redactor)
-    words = _OUTCOMES["none" if timed_out else decision]
+    words = _OUTCOMES[decision]
     return envelope(
         decision=decision,
         outcome={
-            "code": "none" if timed_out else decision,
+            "code": decision,
             "label": words["label"],
             "sentence": words.get(subject, words["sentence"]),
         },

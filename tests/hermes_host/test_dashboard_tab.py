@@ -291,6 +291,26 @@ def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel:
     assert "counts as a match" not in report["file"]
 
 
+def test_a_comparison_shows_what_the_saved_run_ignored_and_did_not_finish(
+    petasos_wheel: Path,
+) -> None:
+    """Regression: the saved side gave a count, and the only list of checks was the trial's."""
+    home = Path(prepare(petasos_wheel, "saved-side", populate=False)["home"])
+    choose(home, {"role": "coding", "level": "strict"})
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "saved_side", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    result = report["result"]
+    assert "With your live settings, Petasos recognised this" in result
+    assert "The Coding job turns this rule off for text the agent writes" in result
+    assert "checks with your live settings" in result.casefold()
+    assert "Did not finish in the saved run." in result
+
+
 def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: Path) -> None:
     """Regression: a plugin that failed to load was reported as switched off."""
     home = Path(prepare(petasos_wheel, "not-served", populate=False)["home"])

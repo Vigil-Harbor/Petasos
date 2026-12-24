@@ -3869,7 +3869,10 @@
   function IgnoredMatch(props) {
     return h(
       Notice,
-      { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it" },
+      {
+        tone: "warning",
+        title: (props.live ? "With your live settings, " : "") + (props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it"),
+      },
       props.ignored.rules.map(function (item) {
         return h(
           "p",
@@ -3913,6 +3916,9 @@
   // Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
   // It says so only while the load is running, so there is no point at which to give up.
   var LONG_START_S = 180;
+  // The longest one answer can take: five seconds for the load, then a check as long as the enforcer
+  // allows a tool result (65 seconds), and that check again as a scanner that has not loaded meets it.
+  var TRIAL_TIMEOUT_MS = 150000;
 
   function isStarting(answer) {
     return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
@@ -3921,7 +3927,7 @@
   function askTrial(request, wanted, onStarting) {
     var began = Date.now();
     function ask() {
-      return call("/playground", { method: "POST", body: request }).then(function (answer) {
+      return call("/playground", { method: "POST", body: request, timeout: TRIAL_TIMEOUT_MS }).then(function (answer) {
         if (!isStarting(answer) || !wanted()) return answer;
         onStarting(Math.round((Date.now() - began) / 1000));
         return new Promise(function (resolve) {
@@ -4582,6 +4588,7 @@
         focusLine = "This rule recognised this text, but these settings ignore the match.";
       else if (focus) focusLine = "This rule did not match this text.";
       var trialPaused = Boolean(active && active.enabled === false);
+      var liveIncomplete = Boolean(baseline && (baseline.timed_out || baseline.checks_incomplete));
       var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
       output = h(
         Panel,
@@ -4632,22 +4639,29 @@
         h(ColdStart, { answer: result, prefix: baseline ? "With trial settings: " : "" }),
         baseline ? h(ColdStart, { answer: baseline, prefix: "With your live settings: " }) : null,
         baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
-        incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
+        incomplete || liveIncomplete
           ? h(
               Notice,
               { tone: "warning", title: "This result is incomplete" },
-              (incomplete && baseline && (baseline.timed_out || baseline.checks_incomplete)
+              (incomplete && liveIncomplete
                 ? "Neither run completed every check"
                 : incomplete
                   ? baseline
                     ? why + " in the run with trial settings"
                     : why
                   : "The run with your live settings did not complete every check") +
-                ", so matches may be missing. “Checks in this run” shows which checks are confirmed."
+                ", so matches may be missing. " +
+                (!liveIncomplete
+                  ? "“Checks in this run” shows"
+                  : incomplete
+                    ? "“Checks in this run” and “Checks with your live settings” show"
+                    : "“Checks with your live settings” shows") +
+                " which checks are confirmed."
             )
           : null,
         focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
         ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: result.outcome.code === "allow" }) : null,
+        ignoredIn(baseline).length ? h(IgnoredMatch, { ignored: baseline.turned_off, allowed: baseline.outcome.code === "allow", live: true }) : null,
         (result.findings || []).length
           ? h(
               Fragment,
@@ -4682,6 +4696,14 @@
         ),
         h("h4", { className: "petasos-subhead" }, "Checks in this run"),
         h(ScannerTakePart, { scanners: result.scanners }),
+        liveIncomplete
+          ? h(
+              Fragment,
+              null,
+              h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
+              h(ScannerTakePart, { scanners: baseline.scanners })
+            )
+          : null,
         h(
           Disclosure,
           { label: "Technical detail", openLabel: "Hide technical detail", remember: "tryit-technical" },
