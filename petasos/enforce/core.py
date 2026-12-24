@@ -226,6 +226,9 @@ class Core:
             safe, status = redact_display_text(
                 reason, 200, redact=self.host.redactor, max_len=MAX_PARAM_TEXT_LEN
             )
+            if status == "unchanged":
+                # The caller may have redacted the text already.
+                status = kwargs.get("redaction", status)
             event: dict[str, Any] = {
                 "armed": kwargs.get("armed", True),
                 "bypassed_count": kwargs.get("bypassed_count"),
@@ -246,7 +249,7 @@ class Core:
                 event["score"] = kwargs.get("score")
             if kwargs.get("event_type") == "deferred" and "deferred_to" in kwargs:
                 event["deferred_to"] = kwargs["deferred_to"]
-            for name in ("decision", "kind"):
+            for name in ("decision", "kind", "scan_id", "attempt"):
                 if name in kwargs:
                     event[name] = kwargs[name]
             if kwargs.get("host_refuses") is True:

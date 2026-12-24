@@ -27,6 +27,7 @@ from petasos.hermes.dashboard.words import (
     REVIEW_CURRENT_SETTINGS,
     SIGNATURE_LIMIT_LABEL,
     SIGNATURE_MEANING,
+    STOPPED_KINDS,
     describe_event,
     flag_risk_sentence,
     headline_of,
@@ -606,13 +607,14 @@ def _call_key(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
 
 
 def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
-    """Match call ids, or a legacy attempt's immediately following guardrail row.
+    """Match the attempt a refusal names, call ids, or an attempt's next guardrail row.
 
     Answers to held changes are linked by their unique approval rule key.
     No timestamp proximity establishes a tool call's identity.
     """
     found: dict[int, dict[str, Any]] = {}
     calls: dict[tuple[str, str, str], dict[str, Any]] = {}
+    refusals: dict[str, dict[str, Any]] = {}  # By the id of the attempt each one names.
     # One answer can allow several kinds of change, with a record for each.
     answers: dict[tuple[str, str], dict[object, dict[str, Any]]] = {}
 
@@ -653,6 +655,8 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
                 answers.setdefault((session, rule), {}).setdefault(record.get("kind"), record)
             if record.get("decision") == "held" and isinstance(session, str):
                 record = answered(session, record)
+        if kind in STOPPED_KINDS and isinstance(record.get("attempt"), str):
+            refusals.setdefault(record["attempt"], record)
         key = _call_key(item.record)
         if kind in RECOGNISED_KINDS:
             follower = calls.get(key) if key is not None else None
@@ -692,19 +696,20 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
             held = calls.get(key)
             if held is None or (kind == "guardrail" and held.get("event_type") == "approval"):
                 calls[key] = record
-    # The built-in check refuses a call before the guard says what the call aimed at, so
-    # the refusal can be the older row. The ids say that it is the same call.
+    # A refusal written after the attempt names it. The built-in check refuses a call before
+    # the guard says what the call aimed at, so the refusal can be the older row too: then
+    # the ids say that it is the same call.
     for item in located:
-        if item.corrupt or id(item) in found:
+        if item.corrupt or item.record.get("event_type") not in RECOGNISED_KINDS:
             continue
-        key = _call_key(item.record)
-        refusal = calls.get(key) if key is not None else None
-        if (
-            item.record.get("event_type") in {"selfmod_attempt", "unread_text"}
-            and refusal is not None
-            and refusal.get("event_type") in {"quarantine", "block", "tier3"}
-        ):
-            found[id(item)] = refusal
+        named = refusals.get(str(item.record.get("scan_id")))
+        if named is not None:
+            found[id(item)] = named
+        elif id(item) not in found:
+            key = _call_key(item.record)
+            refusal = calls.get(key) if key is not None else None
+            if refusal is not None and refusal.get("event_type") in STOPPED_KINDS:
+                found[id(item)] = refusal
     return found
 
 

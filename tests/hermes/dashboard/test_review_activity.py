@@ -38,6 +38,40 @@ def test_neighbor_block_cannot_supply_an_attempt_outcome(tmp_path: Path, ids: bo
     assert page["summary"]["blocked"] == 1
 
 
+def test_a_refusal_answers_only_the_attempt_it_names(tmp_path: Path) -> None:
+    rows = [
+        _row("selfmod_attempt", scan_id="first"),
+        _row("selfmod_attempt", scan_id="second"),
+        _row("quarantine", scan_id="refusal", attempt="first"),
+    ]
+    page = _read(tmp_path / "events", rows)
+    codes = {event["scan_id"]: event["outcome"]["code"] for event in page["events"]}
+    assert codes == {
+        "first": "attempt_blocked",
+        "second": "outcome_unknown",
+        "refusal": "blocked",
+    }
+
+
+def test_a_change_left_to_hermes_is_no_unknown_outcome(tmp_path: Path) -> None:
+    rows = [_row("selfmod_attempt", scan_id="a"), _row("guardrail", decision="deferred")]
+    page = _read(tmp_path / "events", rows)
+    assert page["events"][1]["outcome"] == {"code": "recorded", "label": "Left for Hermes"}
+    assert page["summary"]["finding"] is None
+
+
+def test_a_refused_upload_says_that_nobody_could_be_asked(tmp_path: Path) -> None:
+    sent = _row(
+        "quarantine",
+        rule_id="petasos.syntactic.injection.credential-upload",
+        reason="Sends a key or credential file to another machine: .env (curl).",
+    )
+    (plain,) = _read(tmp_path / "one", [sent])["events"]
+    (alone,) = _read(tmp_path / "two", [{**sent, "decision": "unattended"}])["events"]
+    assert "Nobody" not in plain["summary"]
+    assert alone["summary"] == f"{plain['summary']} Nobody could be asked to approve it."
+
+
 @pytest.mark.parametrize(
     "decision,code",
     [

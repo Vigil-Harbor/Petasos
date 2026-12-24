@@ -135,7 +135,7 @@ _SAVES_TEXT = frozenset(map(canonicalize_tool_name, ("write_file", "patch", "ski
 RECOGNISED_KINDS = frozenset({"selfmod_attempt", "unread_text"})
 
 # Event types that mean the call they follow did not run.
-_STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
+STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
 
 _DECLINED = frozenset({"deny", "denied", "timeout", "cancelled", "refused"})
 _APPROVED = frozenset({"once", "session", "always", "approve", "approved", "allow"})
@@ -194,12 +194,15 @@ def outcome(
         then = _text(follower.get("event_type")) if follower is not None else ""
         # The block itself is its own event; these codes keep the call from
         # being counted twice among the blocks.
-        if then in _STOPPED_KINDS or _guardrail_name(follower) in _GUARDRAIL_BLOCKED:
+        if then in STOPPED_KINDS or _guardrail_name(follower) in _GUARDRAIL_BLOCKED:
             return {"code": "attempt_blocked", "label": "Blocked"}
         if then == "approval" or _guardrail_name(follower) == "held":
             return {"code": "attempt_asked", "label": "Asked a person"}
         if _guardrail_name(follower) in {"covered", "session", "once", "denied"}:
             return _guardrail_outcome(follower or {})
+        if follower is not None and "deferred" in {then, _guardrail_name(follower)}:
+            # What was left for another check is its own event, counted there.
+            return {**outcome(follower), "code": "recorded"}
         if kind == "unread_text":
             # A command nobody could read is not a sign of an attempt, so it is no alarm.
             return {"code": "recorded", "label": "Recorded"}
@@ -323,7 +326,8 @@ def describe_event(
         if note.startswith("Sends "):
             sent = "a command that sends " + note.removeprefix("Sends ")
             if kind == "quarantine":
-                return "Blocked " + sent
+                nobody = " Nobody could be asked to approve it."
+                return f"Blocked {sent}{nobody if event.get('decision') == 'unattended' else ''}"
             owner = _text(event.get("deferred_to")) or "Hermes"
             return f"Left for {owner} to judge: " + sent
     if kind in {"quarantine", "block"}:
@@ -448,7 +452,7 @@ def describe_event(
     return "Recorded a Petasos event."
 
 
-_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "blocked"})
+_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "not_shown", "blocked"})
 
 
 def _guardrail_name(event: Mapping[str, object] | None) -> str:
@@ -491,6 +495,7 @@ def _unread_sentence(decision: Mapping[str, object] | None) -> str:
         "blocked": "Another rule stopped it.",
         "refused": "These settings do not let the agent run one.",
         "unattended": "Nobody could be asked about it.",
+        "not_shown": "Another plugin's question could have been shown instead of Petasos's.",
         "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
     }.get(name)
     if why:
@@ -563,6 +568,11 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
         )
     if name == "unattended":
         return f"Blocked an attempt to {to_do}. Nobody could be asked to approve it."
+    if name == "not_shown":
+        return (
+            f"Blocked an attempt to {to_do}. "
+            "Another plugin's question could have been shown instead of Petasos's."
+        )
     if name == "deferred":
         return "Left this to Hermes to ask a person before it runs."
     if name == "held":
