@@ -302,7 +302,7 @@ def _role_name(raw: object, notes: list[str], dropped: list[str]) -> str:
         if mapped is not None:
             return mapped
     dropped.append("profile_name")
-    listed = ", ".join(PROFILE_TO_ROLE)
+    listed = ", ".join(PROFILE_TO_ROLE.values())
     notes.append(
         f'unknown profile "{raw}" was not copied. '
         f"Roles are {listed}. Put a custom profile's differences in overrides."
