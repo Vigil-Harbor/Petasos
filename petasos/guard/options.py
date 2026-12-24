@@ -12,9 +12,11 @@ if TYPE_CHECKING:
 
 # A long option, or a name, path, version or address, in characters no shell
 # and no program that starts another gives a meaning of its own. A blank is
-# in a word only where quotes put it.
+# in a word only where quotes put it. ``-y`` is the one short option here:
+# it answers yes to a question. Other letters may be another program's, since
+# PowerShell accepts any prefix of its own parameters (``-V`` for ``-Verb``).
 _PLAIN_ARGUMENT = re.compile(
-    r"--[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9._/~:@+-]*)?|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
+    r"-y|--[A-Za-z][A-Za-z0-9-]*(?:=[A-Za-z0-9._/~:@+-]*)?|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
 )
 
 

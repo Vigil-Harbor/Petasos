@@ -8,7 +8,8 @@ through a day of activity.
     python tests/hermes_host/demo_home.py --sandbox /tmp/petasos-u1-sbx
     python tests/hermes_host/demo_home.py --sandbox /tmp/petasos-u1-sbx --empty
 
-It prints the home path as JSON. Start a dashboard on that home with
+It prints the home path as JSON and leaves the home in place; later harness runs
+prune old ones (see the README). Start a dashboard on that home with
 ``dashboard.py`` in this directory.
 """
 

@@ -30,7 +30,9 @@ class AlertManager:
         config: PetasosConfig,
         *,
         on_alert: Callable[[Alert], None] | None = None,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
+        self._monotonic = monotonic
         self._config = config
         self._on_alert = on_alert
         self._listeners: list[Callable[[Alert], None]] = []
@@ -54,6 +56,9 @@ class AlertManager:
     def config(self) -> PetasosConfig:
         """The config tree this manager reads."""
         return self._config
+
+    def _now(self) -> float:
+        return time.monotonic() if self._monotonic is None else self._monotonic()
 
     def apply_config(self, new_config: PetasosConfig) -> None:
         """Apply alert settings while preserving counters and cooldowns.
@@ -102,7 +107,7 @@ class AlertManager:
         freq_result: FrequencyUpdateResult | None,
     ) -> list[Alert]:
         """Return eligible alerts and isolate listener failures."""
-        now = time.monotonic()
+        now = self._now()
         self._prune_stale(now)
         self._callback_errors = []
 
@@ -222,7 +227,7 @@ class AlertManager:
 
     def evaluate_selfmod(self, finding: ScanFinding, session_id: str | None) -> Alert | None:
         """Deliver a self-modification alert subject only to its critical rate cap."""
-        now = time.monotonic()
+        now = self._now()
         self._callback_errors = []
 
         severity = "critical"
