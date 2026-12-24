@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     import logging
 
     from petasos.config.sections import RulesConfig
-    from petasos.enforce.messages import ContentBlockPath
+    from petasos.enforce.messages import ContentBlockPath, TimedOut
     from petasos.model import ScanFinding
 
 _Emit = Callable[..., object]
@@ -35,14 +35,26 @@ _Dangerous = Callable[[str], bool]
 class FallbackScan:
     """What the syntactic gate did.
 
-    ``outcome`` is ``skipped``, ``clean``, ``errored``, or ``blocked``.
+    ``outcome`` is ``skipped``, ``clean``, ``errored``, ``late`` or ``blocked``.
+    ``late`` is a scan that ``run`` gave up on.
     ``block`` is set only for ``blocked``. ``credentials`` are the rules that
-    matched a credential in a call this scan did not block.
+    matched a credential in a call this scan did not block. ``whole`` says that all of
+    the call was read, and not only the part up to the cap on its length. ``uploads``
+    says that a command in it sends a key or credential file.
     """
 
     outcome: str
     block: Block | None
     credentials: tuple[str, ...] = ()
+    whole: bool = False
+    uploads: bool = False
+
+
+async def _read_upload(tool_name: str, args: Mapping[str, Any]) -> tuple[ScanFinding, ...]:
+    """The finding for a command that sends a credential file. Read before the text, so
+    a scan that breaks does not hide it."""
+    found = upload_finding(canonicalize_tool_name(tool_name), args)
+    return () if found is None else (found,)
 
 
 def scan_fallback(
@@ -73,6 +85,7 @@ def scan_fallback(
     """
     dangerous = is_dangerous(tool_name)
     credentials: tuple[ScanFinding, ...] = ()
+    sent: tuple[ScanFinding, ...] = ()
     try:
         sending = is_sending(tool_name)
         if not dangerous and not sending:
@@ -89,13 +102,13 @@ def scan_fallback(
                 len(rendered.text),
             )
         if not rendered.text:
-            return FallbackScan("clean", None)
-        result = run(scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
-        findings = result.findings
-        upload = upload_finding(canonicalize_tool_name(tool_name), args)
-        if upload is not None:
-            sent = (upload,)
-            findings += sent if rules is None else apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
+            return FallbackScan("clean", None, whole=True)
+        if dangerous:
+            sent = run(lambda: _read_upload(tool_name, args))
+            if sent and rules is not None:
+                sent = apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
+        result = run(lambda: scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))
+        findings = result.findings + sent
         credentials = tuple(f for f in findings if is_credential(f))
         found = tuple(
             f for f in findings if not is_credential(f) and (dangerous or f.finding_type == "pii")
@@ -125,15 +138,21 @@ def scan_fallback(
                 tool_name,
                 result.error,
             )
-            return FallbackScan("errored", None, tuple(f.rule_id for f in credentials))
+            named = tuple(f.rule_id for f in credentials)
+            return FallbackScan("errored", None, named, uploads=bool(sent))
+    except TimeoutError:
+        logger.warning("PETASOS_FALLBACK_SCAN_ERROR tool=%s error='out of time'", tool_name)
+        return FallbackScan("late", None)
     except Exception as exc:
         logger.warning(
             "PETASOS_FALLBACK_SCAN_ERROR tool=%s error=%r",
             tool_name,
             str(exc),
         )
-        return FallbackScan("errored", None)
-    return FallbackScan("clean", None, tuple(f.rule_id for f in credentials))
+        return FallbackScan("errored", None, uploads=bool(sent))
+    named = tuple(f.rule_id for f in credentials)
+    whole = not rendered.truncated
+    return FallbackScan("clean", None, named, whole=whole, uploads=bool(sent))
 
 
 def fallback_decision(
@@ -153,8 +172,12 @@ def fallback_decision(
     Only ``fail_mode == "open"`` can allow one, and only when ``outcome`` is
     ``clean``. Any other fail mode, including a missing or unrecognized value,
     blocks. An unclassifiable tool name is treated as dangerous. A read-only
-    tool is allowed before the outcome is read. ``None`` means allow.
+    tool is allowed before the outcome is read. ``None`` means allow; for a tool
+    that sends, ``calls.only_checked`` has the last word.
     """
+    message: ContentBlockPath = "degraded"
+    if outcome in ("out_of_time", "busy"):
+        message = cast("TimedOut", outcome)
     try:
         dangerous = is_dangerous(tool_name)
     except Exception:
@@ -168,7 +191,9 @@ def fallback_decision(
         tool_name,
         session_id,
         log_cause,
-        outcome if outcome in ("clean", "errored") else "unreadable",
+        "errored"
+        if message != "degraded"
+        else (outcome if outcome in ("clean", "errored") else "unreadable"),
     )
     emit(
         session_id=session_id,
@@ -177,7 +202,7 @@ def fallback_decision(
         param_scan_degraded=True,
         reason=block_reason,
     )
-    return Block(format_content_block("degraded", tool_name, ()))
+    return Block(format_content_block(message, tool_name, ()))
 
 
 def tier3_unavailable_block(

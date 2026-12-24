@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE, _UNWORKED
-from petasos.guard.paths import _match_path, _Owned, normalize_path_text
-from petasos.guard.process_calls import _ast_commands
+from petasos.guard.paths import _clean, _leads, _match_path, _Owned
+from petasos.guard.process_calls import _ast_commands, _Listed
 from petasos.guard.shell_parse import _program
 from petasos.guard.surface import GuardrailHit
 
@@ -418,7 +418,7 @@ def _reaches_protected(prefix: str, owned: _Owned, env: Mapping[str, str], cwd: 
     if _match_path(prefix, owned, env, cwd, above=True, hedge=False) is not None:
         return True
     try:
-        base = Path(normalize_path_text(os.path.join(cwd, prefix)))
+        base = Path(_leads(_clean(os.path.join(cwd, prefix)), owned.places, owned.work))
     except (OSError, ValueError):
         return True
     for entry in owned.paths:
@@ -512,14 +512,14 @@ def _embedded(script: str, source: str | None = None) -> tuple[list[str], bool]:
             continue
         words = _QUOTED.findall(match.group("body"))
         if words:
-            found.append(shlex.join(words))
+            found.append(_Listed(shlex.join(words)))
     # A second reading of the same call must not spend the shell budget twice,
     # so each command the first reading found stands for one found by the
     # second. Separate calls with the same text still spend it separately.
-    counted = Counter(found)
+    counted = Counter((type(command), command) for command in found)
     for command in commands or ():
-        if counted[command]:
-            counted[command] -= 1
+        if counted[type(command), command]:
+            counted[type(command), command] -= 1
         else:
             found.append(command)
     return found, unread

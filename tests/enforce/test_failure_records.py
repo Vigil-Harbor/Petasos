@@ -227,7 +227,7 @@ def test_a_read_let_through_when_its_check_failed_is_recorded_as_unchecked(
     built.start()
     assert built.settle(10)
     try:
-        evaluation.arm(fault, timeout_s=0.05)
+        evaluation.arm(fault, timeout_s=0.5)
         assert isinstance(built.tool_call(_READ), Allow)
         (row,) = events.of("passed_unchecked")
         assert f"evaluation_{fault}" in row["reason"]

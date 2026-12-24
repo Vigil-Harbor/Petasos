@@ -14,6 +14,7 @@ import re
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from petasos.guard import disk
 from petasos.guard.paths import _look, _Owned, _within
 
 if TYPE_CHECKING:
@@ -21,6 +22,9 @@ if TYPE_CHECKING:
 
     from petasos.guard.bounds import _Work
 
+_CLIMB = re.compile(r"(?<![\w.])\.\.(?![\w.])")
+# More steps up than this in what ``find`` runs are asked about, not followed.
+_MOST_CLIMBS = 16
 # What can stand for dots the text does not show: a variable, a substitution, a
 # wildcard, a brace group, an escape.
 _HIDES = re.compile(r"[$`*?\[{%\\]")
@@ -105,10 +109,34 @@ def followed(directories: Iterable[str], owned: _Owned, start: str) -> tuple[str
     return tuple(kept.values())
 
 
+def holding(owned: _Owned) -> list[str]:
+    """Every folder a protected path stands under."""
+    found: dict[str, None] = {}
+    for path in (*owned.paths, *owned.roots):
+        folder = os.path.dirname(path)
+        while folder not in found:
+            found[folder] = None
+            folder = os.path.dirname(folder)
+    return list(found)
+
+
+def at_and_below(folders: list[str], words: tuple[str, ...]) -> list[str] | None:
+    """``folders``, and as far below each as ``..`` in ``words`` can climb back from.
+
+    ``None`` when the words show more steps up than are followed.
+    """
+    if sum(len(_CLIMB.findall(word)) for word in words) > _MOST_CLIMBS:
+        return None
+    climbs = min(most_climbs(" ".join(words)), _MOST_CLIMBS)
+    return [
+        os.path.join(folder, *["_"] * steps) for steps in range(climbs + 1) for folder in folders
+    ]
+
+
 def _stands(place: str, owned: _Owned) -> bool:
     """Whether ``place`` is on the disk, or a protected path is at or beneath it."""
     if place not in owned.places:
-        owned.places[place] = _look(place)
+        owned.places[place] = disk.look(owned.work, _look, place, place)
     if owned.places[place] is not None:
         return True
     known = (*owned.paths, *owned.links, *owned.spelled, *owned.made)

@@ -17,6 +17,7 @@ from petasos.config.layers import resolve
 from petasos.hermes import doctor_models
 from petasos.hermes.dashboard.catalog import required_consequences
 from petasos.hermes.doctor_advice import scanner_report
+from petasos.hermes.invocation import advice_home
 from petasos.scanners import prompt_guard as pg
 from petasos.scanners.model_check import ModelFile
 from petasos.scanners.registry import REGISTRY, ScannerSpec
@@ -112,6 +113,26 @@ def test_a_missing_model_is_reported_even_when_the_look_at_it_runs_out_of_time(
     going_on.join(30)
 
 
+def test_the_repair_names_the_home_doctor_was_asked_about(tmp_path: Path) -> None:
+    """The look runs in a thread, and one process can serve two homes at once."""
+    release = threading.Event()
+
+    def slow() -> str:
+        release.wait(30)
+        return _ALTERED
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    try:
+        with advice_home(first):
+            _line(_registry(slow), model_wait=0.1)
+        with advice_home(second):
+            check, row, _ = _line(_registry(lambda: _ALTERED), model_wait=20)
+    finally:
+        release.set()
+    assert check.next_step == row["fix"] and check.next_step.endswith(str(second))
+    assert "scanner add prompt_guard --home" in check.next_step
+
+
 @pytest.mark.parametrize("stalls", ["_folders", "_blocked"])
 def test_an_unreadable_model_is_reported_in_time_wherever_the_look_stalls(
     stalls: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -129,7 +150,7 @@ def test_an_unreadable_model_is_reported_in_time_wherever_the_look_stalls(
     finally:
         release.set()
     assert going_on is not None and took < 10
-    assert "cannot be read" in check.summary and "permission to read" in check.next_step
+    assert "could not be read" in check.summary and "permission to read" in check.next_step
     assert (str(tmp_path) in check.next_step) is (stalls == "_blocked")
     going_on.join(30)
 
@@ -158,7 +179,7 @@ def test_a_model_file_without_read_permission_is_not_called_damaged(
 
     monkeypatch.setattr(doctor_models, "open", guarded, raising=False)
     check, row, suggestions = _line(_registry(lambda: _ALTERED), model_wait=20)
-    assert check.status == "warn" and "cannot be read" in check.summary
+    assert check.status == "warn" and "is there but could not be read" in check.summary
     assert "damaged or was changed" not in check.summary and str(refused) in check.meaning
     assert "permission to read" in check.next_step and "scanner add" not in check.next_step
     assert row["fix"] == check.next_step and not suggestions
@@ -210,7 +231,9 @@ def test_a_scanner_that_cannot_read_its_model_is_not_told_to_prepare_it_again(
         # The scanner's own look at the folder already failed.
         monkeypatch.setattr("tests.hermes.test_doctor_models._MISSING", pg._UNREADABLE)
     line, row, _ = _line(_registry(lambda: pg._UNREADABLE, missing=at_start), model_wait=20)
-    assert "cannot be read" in line.summary and "permission to read" in line.next_step
+    assert (
+        "is there but could not be read" in line.summary and "permission to read" in line.next_step
+    )
     assert "scanner add" not in line.next_step and row["state"] == "unavailable"
 
 
@@ -234,6 +257,6 @@ def test_the_command_given_for_an_unreadable_model_restores_access(
         return None if os.access(refused, os.R_OK) else _ALTERED
 
     line, _, _ = _line(_registry(check), model_wait=20)
-    assert "cannot be read" in line.summary and line.next_step.startswith("chmod ")
+    assert "is there but could not be read" in line.summary and line.next_step.startswith("chmod ")
     subprocess.run(shlex.split(line.next_step), check=True)
     assert _line(_registry(check), model_wait=20)[0].status == "ok"

@@ -288,7 +288,11 @@ def _acts_on(
         links: _Links = "ignored" if word in untouched else "replaced"
         if owned.straight and _removes_plainly(argv, word):
             links = "removed"
-        tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
+        tree = (
+            whole
+            and word not in left
+            and not (program == "rm" and _above_home(word, owned, env, cwd))
+        )
         # Removing a link this call made leaves what it leads to alone.
         made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
         unlinks = program in {"rm", "unlink"} and _plain_name(word)
@@ -391,10 +395,10 @@ def _moved_into(program: str, argv: tuple[str, ...]) -> tuple[str, str] | None:
     return words[0], words[1]
 
 
-def _above_home(word: str, env: Mapping[str, str], cwd: str) -> bool:
+def _above_home(word: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
     """A removal of the whole account is left to the destructive-command rules."""
     try:
-        return _holds_home(word, env, cwd)
+        return _holds_home(word, owned, env, cwd)
     except (_BraceLimit, _Unreadable):
         return False
 
@@ -694,7 +698,7 @@ def _note_links(
     try:
         # A folder the call itself makes does not settle it: a loop may run the
         # ``mkdir`` later.
-        there = _is_folder(destination, env, cwd)
+        there = _is_folder(owned, destination, env, cwd)
         there = there and _surely_folder(owned, destination, env, cwd)
         enters = destination.endswith("/") or there
         # Read once: a command can name thousands of files.
