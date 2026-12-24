@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 
-from petasos.guard.bounds import _Work
+from petasos.guard.bounds import _TOO_LONG, _Work
 from petasos.guard.credentials import (
     _GLOB,
     _KEY,
@@ -58,12 +58,16 @@ from petasos.guard.shell_parse import (
     _Simple,
     _strip_wrappers,
 )
-from petasos.guard.surface import _COMMAND_TOOLS
+from petasos.guard.surface import _COMMAND_TOOLS, GuardrailHit
 from petasos.guard.typed import typed_text
 from petasos.model import ScanFinding, Severity
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+
+    # A word, the variables, the folder and whether a whole folder is taken in, to the
+    # protected file the word names.
+    _Own = Callable[[str, Mapping[str, str], str, bool], GuardrailHit | None]
 
 RULE_ID = "petasos.syntactic.command.credential-upload"
 
@@ -163,13 +167,18 @@ _MAX_NAMED = 8
 
 
 class _Kind(int):
-    """How much of a credential a text holds, and the names of the files it is from."""
+    """How much of a credential a text holds, and the names of the files it is from.
+
+    ``own`` is the first protected file among them, however many there are.
+    """
 
     files: tuple[str, ...]
+    own: GuardrailHit | None
 
-    def __new__(cls, kind: int, files: tuple[str, ...]) -> _Kind:
+    def __new__(cls, kind: int, files: tuple[str, ...], own: GuardrailHit | None = None) -> _Kind:
         self = super().__new__(cls, kind)
         self.files = files
+        self.own = own
         return self
 
 
@@ -179,7 +188,11 @@ def _most(*kinds: int) -> int:
     if not top:
         return _NONE
     files = dict.fromkeys(name for kind in kinds for name in getattr(kind, "files", ()))
-    return _Kind(top, tuple(islice(files, _MAX_NAMED + 1)))
+    return _Kind(top, tuple(islice(files, _MAX_NAMED + 1)), _first_own(kinds))
+
+
+def _first_own(kinds: Iterable[int]) -> GuardrailHit | None:
+    return next((own for kind in kinds if (own := getattr(kind, "own", None))), None)
 
 
 class _Sent(NamedTuple):
@@ -233,6 +246,25 @@ def upload_finding(tool: str, params: Mapping[str, object]) -> ScanFinding | Non
     )
 
 
+def own_file_sent(
+    tool: str,
+    params: Mapping[str, object],
+    env: Mapping[str, str],
+    folder: str,
+    own: _Own,
+    until: float,
+) -> GuardrailHit | None:
+    """The protected file ``tool`` sends, by whatever way its contents get there.
+
+    ``own`` tells which file is protected. A command that sends and was too long to
+    follow to the end is a question, for it may send one too. ``until`` is when the
+    reading stops, on the monotonic clock.
+    """
+    found, unread = _followed(tool, params, env, folder, _Work(until=until), own)
+    hit = _first_own(found.values())
+    return hit or (GuardrailHit("settings", _TOO_LONG) if unread else None)
+
+
 def _listed(files: tuple[str, ...]) -> str:
     more = " and others" if len(files) > _MAX_NAMED else ""
     return ", ".join(files[:_MAX_NAMED]) + more
@@ -255,6 +287,20 @@ def _senders(
     )
     start = os.path.join(os.getcwd() if cwd is None else cwd, folder)
     known = os.environ if env is None else env
+    found, unread = _followed(tool, params, known, start, _Work())
+    sent = [_Sent(program, getattr(kind, "files", ())) for program, kind in found.items()]
+    return [*sent, _Sent(unread, ())] if unread else sent
+
+
+def _followed(
+    tool: str,
+    params: Mapping[str, object],
+    env: Mapping[str, str],
+    start: str,
+    work: _Work,
+    own: _Own | None = None,
+) -> tuple[dict[str, int], str]:
+    """What each program sends, and one that sends in a text that ran out of budget."""
     texts: list[str | tuple[str, ...]] = []
     if _is_code_tool(tool):
         for key in ("code", "script", "command", "input"):
@@ -271,19 +317,17 @@ def _senders(
                 texts.append(value)
             elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
                 texts.append(tuple(value))
-    work = _Work()
     found: dict[str, int] = {}
     unread = ""
     for text in texts:
         for commands in _readings(text):
-            reader = _Reader(known, start, work, found)
+            reader = _Reader(env, start, work, found, own=own)
             unread = unread or reader.judge(commands)
             if reader.sender:
                 # The disk is asked only about a call that holds a sending program.
-                reader = _Reader(known, start, work, found, disk=True)
+                reader = _Reader(env, start, work, found, own=own, disk=True)
                 unread = unread or reader.judge(commands)
-    sent = [_Sent(program, getattr(kind, "files", ())) for program, kind in found.items()]
-    return [*sent, _Sent(unread, ())] if unread else sent
+    return found, unread
 
 
 class _Reader:
@@ -296,6 +340,7 @@ class _Reader:
         work: _Work,
         found: dict[str, int],
         *,
+        own: _Own | None = None,
         disk: bool = False,
     ) -> None:
         self.env = dict(env)
@@ -306,6 +351,7 @@ class _Reader:
         self.folder = folder
         self.work = work
         self.disk = disk
+        self.own = own
         # What each program sends. The readings of one call share it.
         self.found = found
         # Variables and files that hold a credential because of an earlier command.
@@ -487,11 +533,15 @@ class _Reader:
             if program not in _READERS and self._identifies(argv, index):
                 continue
             named = _most(named, *(self._file(p, program in _BUNDLERS) for p in _pieces(word)))
+        if program in {"fd", "find"}:
+            # The name to look for says nothing about where the files it finds stand.
+            for word in argv[1:]:
+                named = self._marked(named, word, True)
         content = _most(named, carried.content, fed.content)
         if program in _PASSIVE and not any(word.startswith("-exec") for word in argv):
             return _Flow(_NONE, _most(named, fed.named))
         if program in _PICKERS and content == _VALUES:
-            content = _Kind(_PICKED, getattr(content, "files", ()))
+            content = _Kind(_PICKED, getattr(content, "files", ()), _first_own([content]))
         if content and program not in _READERS:
             for word in argv[1:]:
                 for piece in _pieces(word):
@@ -787,8 +837,15 @@ class _Reader:
                     raise _Spent
             if here > kind:
                 kind = _Kind(here, (self._shown(variant),))
-            total = _most(total, kind)
+            total = _most(total, self._marked(kind, variant, bundles) if here else kind)
         return total
+
+    def _marked(self, kind: int, word: str, whole: bool) -> int:
+        """``kind``, with the protected file that ``word`` names, or holds when ``whole``."""
+        if not kind or self.own is None or not self.disk:
+            return kind
+        own = self.own(word, self.env, self.folder, whole)
+        return _Kind(kind, getattr(kind, "files", ()), own or _first_own([kind]))
 
     def _shown(self, word: str) -> str:
         """The name a person reads. The folder is part of it when the name alone says little."""
