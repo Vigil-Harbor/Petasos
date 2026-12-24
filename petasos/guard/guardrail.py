@@ -209,34 +209,27 @@ def recognize(
     if work.startswith(UNSEEN):
         owned = replace(owned, near=folders_near(owned))
     hit = _read(tool, params, owned, host, env, work)
-    if typed is not None and (hit is None or hit.target in _QUESTIONS):
-        hit = _typed_question(typed, hit, owned, host, env, work)
+    if typed is not None and hit is None and _typed_change(typed, owned, host, env, work):
+        hit = GuardrailHit("settings", _UNREAD)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
         also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
     return hit and _labelled(hit)
 
 
-def _typed_question(
-    text: str,
-    hit: GuardrailHit | None,
-    owned: _Owned,
-    host: GuardrailSurface,
-    env: Mapping[str, str],
-    work: str,
-) -> GuardrailHit | None:
-    """The question about typed text with no change in it, or ``None``.
+def _typed_change(
+    text: str, owned: _Owned, host: GuardrailSurface, env: Mapping[str, str], work: str
+) -> bool:
+    """Whether typed text that no shell command reads as a change may still be one.
 
-    It may be an answer, a password or a line for a program that is no shell. So
-    what cannot be read is a question only when it names something protected.
+    It names something protected, and has keys that edit the line or is Python for
+    a Python prompt.
     """
-    if hit is None and (
-        EDITS.search(text)
-        or (_CALL.search(text) and _judge_code(text, owned, host, env, work) is not None)
-    ):
-        hit = GuardrailHit("settings", _UNREAD)
     names = (*owned.near, *map(os.path.basename, owned.roots), "hermes", "petasos")
-    named = any(name.lower() in text.lower() for name in names)
-    return hit if named else None
+    if not any(name.lower() in text.lower() for name in names):
+        return False
+    return bool(EDITS.search(text)) or (
+        bool(_CALL.search(text)) and _judge_code(text, owned, host, env, work) is not None
+    )
 
 
 def _named_folder(params: Mapping[str, object], env: Mapping[str, str], cwd: str) -> str:

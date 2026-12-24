@@ -616,12 +616,15 @@ last name, however the path to it is spelled.
     `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
     wherever it is.
   - A command typed into a running process in pieces, over several calls. What
-    one `process_manage` call types (`write` and `submit`) is read as a command,
-    line by line. The folder of that shell is not known, so a relative path that
-    starts with the name of a protected folder (`rm -rf plugins`) asks wherever
-    it is typed. What cannot be read asks only when it names Hermes, Petasos or
-    something protected: the same tool types answers, passwords and lines of
-    source code.
+    one `process_manage` call types (`write` and `submit`) is read. Typed input
+    is judged as the same text in a terminal call whose folder is unknown, so a
+    relative path that starts with the name of a protected folder
+    (`rm -rf plugins`) asks wherever it is typed. Typed text is also asked about
+    where a terminal call would be quiet in one case: it names Hermes, Petasos
+    or something protected, and it has keys that edit the line (Tab, the arrows)
+    or is Python that changes a protected path. A typed line that starts with a
+    variable (`$CMD`) asks as it does in a terminal call, also when it is an
+    answer or a password.
   - A command typed to a program that was started inside that shell and takes
     commands of its own: a Python prompt, `ssh`, a database client. Python that
     changes a protected path asks as text the guard cannot read.
