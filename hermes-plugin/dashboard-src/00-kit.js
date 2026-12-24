@@ -605,25 +605,39 @@ function CopyButton(props) {
   );
 }
 
+// Hermes's Select puts `id` on a box around its button and drops the description,
+// so its label names nothing and focusing it does nothing. Put both on the button.
+function Pick(props) {
+  var box = useRef(null);
+  useEffect(
+    function () {
+      var button = box.current && box.current.querySelector("[role=combobox]");
+      if (!button) return;
+      button.id = props.id;
+      if (props.describedBy) button.setAttribute("aria-describedby", props.describedBy);
+      else button.removeAttribute("aria-describedby");
+    },
+    [props.id, props.describedBy]
+  );
+  return h(
+    "div",
+    { ref: box },
+    h(
+      C.Select,
+      { value: props.value, onValueChange: props.onChange, disabled: props.disabled, placeholder: props.placeholder },
+      props.options.map(function (option) {
+        return h(C.SelectOption, { key: option.value, value: option.value }, option.label);
+      })
+    )
+  );
+}
+
 function Choice(props) {
   return h(
     "div",
     { className: cn("petasos-choice", props.className) },
     props.label ? h(C.Label, { className: "petasos-label", htmlFor: props.id }, props.label) : null,
-    h(
-      C.Select,
-      {
-        id: props.id,
-        value: props.value,
-        onValueChange: props.onChange,
-        disabled: props.disabled,
-        placeholder: props.placeholder,
-        "aria-describedby": props.describedBy,
-      },
-      props.options.map(function (option) {
-        return h(C.SelectOption, { key: option.value, value: option.value }, option.label);
-      })
-    )
+    h(Pick, props)
   );
 }
 
@@ -757,10 +771,11 @@ function Field(props) {
         props.path ? h("span", { className: "petasos-field-key" }, props.path) : null,
         props.help ? h("p", { className: "petasos-field-help", id: helpId }, props.help) : null
       ),
-      props.inline ? h("div", { className: "petasos-field-switch" }, props.control) : null
     ),
-    props.inline ? null : h("div", { className: "petasos-field-control" }, props.control),
-    props.children
+    // A switch sits beside the line that says what it is set to.
+    props.inline
+      ? h("div", { className: "petasos-field-onoff" }, props.control, h("div", { className: "petasos-field-state" }, props.children))
+      : h(Fragment, null, h("div", { className: "petasos-field-control" }, props.control), props.children)
   );
 }
 

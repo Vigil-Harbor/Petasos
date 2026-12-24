@@ -361,3 +361,29 @@ def test_record_signing_uses_the_doctors_secret_verdict(
     assert bool(body["record_signing"]["steps"]) is not signed
     if secret:
         assert secret not in json.dumps(body)
+
+
+def test_a_check_added_since_the_dashboard_started_asks_for_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: an open dashboard called a check that was just added "Not installed"."""
+    from petasos.hermes.dashboard import status as module
+    from petasos.hermes.environment import Runtime
+
+    row = {"id": "presidio", "label": "Presidio", "state": "not_installed"}
+    site = tmp_path / "env" / "lib" / "python3.11" / "site-packages"
+    monkeypatch.setattr(
+        module, "runtime_python", lambda _home: Runtime(tmp_path / "env" / "bin" / "python")
+    )
+    for package in ("presidio_analyzer", "presidio_anonymizer"):
+        # One of the two packages is a build that did not finish.
+        assert module._waiting_for_restart(tmp_path, [row]) == frozenset()
+        info = site / f"{package}-2.2.0.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Name: {package}\nVersion: 2.2.0\n", encoding="utf-8")
+    assert module._waiting_for_restart(tmp_path, [row]) == {"presidio"}
+    shown = module.operating(row, loaded=True, paused=False, restart=True)
+    assert shown == {"code": "restart", "label": "Restart needed"}
+    fix = "hermes petasos scanner add presidio"
+    listed = module.coverage([dict(row, operating=shown, fix=fix)], [])
+    assert listed["missing"][0]["command"] is None

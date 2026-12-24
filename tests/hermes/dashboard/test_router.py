@@ -305,3 +305,23 @@ def test_api_refusals_use_hermes_commands(monkeypatch: Any, tmp_path: Path) -> N
     assert response.status_code == 400
     assert "hermes petasos unpin" in response.json()["error"]["message"]
     assert command("doctor") == "petasos doctor"
+
+
+def test_a_removal_hermes_did_not_make_is_not_reported_as_saved(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """The settings are read back after a removal, so a merge cannot pass for one."""
+    client = _client(monkeypatch, tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        _CONFIG
+        + "        overrides:\n          tools:\n            aliases: {shell2: terminal}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("petasos.hermes.dashboard.router._writer", lambda _values, _plugin: None)
+    response = client.put(
+        "/api/plugins/petasos/settings", json={"remove": {"tools.aliases": ["shell2"]}}
+    )
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "not_removed"
+    assert "shell2" in error["message"]

@@ -405,9 +405,9 @@ def _capture_theme(
         page.locator(".petasos-compare").wait_for(timeout=20000)
         page.wait_for_load_state("networkidle")
         page.wait_for_timeout(600)
-        if page.locator(".petasos-compare-cell").first.get_by_text("Trial: Allowed").count():
+        if page.locator(".petasos-compare-cell").first.get_by_text("Allowed", exact=True).count():
             break
-    page.locator(".petasos-compare-cell").first.get_by_text("Trial: Allowed").wait_for(
+    page.locator(".petasos-compare-cell").first.get_by_text("Allowed", exact=True).wait_for(
         timeout=20000
     )
     _settle(page)
@@ -574,6 +574,14 @@ def main() -> None:
     from tests.hermes_host.capture_loop import record
     from tests.hermes_host.dashboard_activity import check_activity
     from tests.hermes_host.dashboard_current import check_current
+    from tests.hermes_host.dashboard_entries import edit_entries
+    from tests.hermes_host.dashboard_findings import check_findings
+    from tests.hermes_host.dashboard_tryit import (
+        check_compare_while_loading,
+        check_first,
+        first_look,
+        not_served,
+    )
 
     request = json.loads(sys.stdin.read() or "{}")
     action = str(request.get("action", ""))
@@ -584,6 +592,12 @@ def main() -> None:
         "loop": record,
         "current": check_current,
         "activity": check_activity,
+        "first_check": check_first,
+        "first_look": first_look,
+        "not_served": not_served,
+        "entries": edit_entries,
+        "findings": check_findings,
+        "compare_while_loading": check_compare_while_loading,
     }
     handler = handlers.get(action)
     if handler is None:
