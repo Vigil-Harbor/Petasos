@@ -59,6 +59,7 @@ from petasos.guard.shell_parse import (
     _strip_wrappers,
 )
 from petasos.guard.surface import _COMMAND_TOOLS
+from petasos.guard.typed import typed_text
 from petasos.model import ScanFinding, Severity
 
 if TYPE_CHECKING:
@@ -245,6 +246,9 @@ def _senders(
     cwd: str | None = None,
 ) -> list[_Sent]:
     """Each program that sends a credential, and which, when ``tool`` runs with ``params``."""
+    typed = typed_text(tool, params)
+    if typed is not None:
+        tool, params = "terminal", {"command": typed}
     folder = next(
         (v for v in (params.get("workdir"), params.get("cwd")) if isinstance(v, str) and v),
         "",
