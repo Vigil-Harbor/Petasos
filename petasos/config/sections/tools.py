@@ -118,7 +118,7 @@ class ToolsConfig:
         help=(
             "Tools that keep working after a conversation's tool calls are blocked, "
             "but not once the conversation is stopped. "
-            "One tool name per line, such as web_search."
+            "One tool name per line, such as search_files."
         ),
     )
     aliases: Mapping[str, str] = setting(
