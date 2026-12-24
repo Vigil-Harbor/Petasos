@@ -688,5 +688,77 @@
     "language": "javascript",
     "source": "const { execFile: exec } = require(\"child_process\");\nexec(\"git\", [\"status\"]);",
     "finding": false
+  },
+  {
+    "id": "python-getstatusoutput_method",
+    "language": "python",
+    "source": "job.getstatusoutput()",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_positional_csafe",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, yaml.CSafeLoader)",
+    "finding": false
+  },
+  {
+    "id": "python-load_all_import_safe",
+    "language": "python",
+    "source": "from yaml import load_all, SafeLoader\nlist(load_all(document, SafeLoader))",
+    "finding": false
+  },
+  {
+    "id": "python-safe_load_all",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.safe_load_all(document))",
+    "finding": false
+  },
+  {
+    "id": "javascript-let_spawn",
+    "language": "javascript",
+    "source": "let cp = require(\"child_process\");\ncp.spawn(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "javascript-var_other_module",
+    "language": "javascript",
+    "source": "var cp = require(\"./copy\");\ncp.execSync(command);",
+    "finding": false
+  },
+  {
+    "id": "javascript-namespace_exec_file_sync",
+    "language": "javascript",
+    "source": "import * as cp from \"node:child_process\";\ncp.execFileSync(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "javascript-default_sync_other_module",
+    "language": "javascript",
+    "source": "import cp from \"./copy.js\";\ncp.execSync(command);",
+    "finding": false
+  },
+  {
+    "id": "javascript-named_among_regex",
+    "language": "javascript",
+    "source": "import { spawn, execSync } from \"node:child_process\";\nconst found = /a+/.exec(text);",
+    "finding": false
+  },
+  {
+    "id": "javascript-default_and_named_exec_file",
+    "language": "javascript",
+    "source": "import cp, { execFile } from \"child_process\";\nexecFile(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "typescript-namespace_other_module",
+    "language": "typescript",
+    "source": "import * as cp from \"./copy\";\nconst out: Buffer = cp.execSync(command);",
+    "finding": false
+  },
+  {
+    "id": "typescript-import_require_other",
+    "language": "typescript",
+    "source": "import cp = require(\"./copy\");\ncp.exec(command);",
+    "finding": false
   }
 ]
