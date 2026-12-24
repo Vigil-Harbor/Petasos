@@ -46,9 +46,11 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - The event record says when settings were refused, at start-up or later
   (`settings_rejected`, with the reason, and not again while the reason stays
   the same), and when a call went through without a finished check
-  (`passed_unchecked`): a read-only call whose check did not run or did not
-  finish, or a call that `fail_mode: open` let through after an internal
-  failure.
+  (`passed_unchecked`): a read-only call whose check did not run, did not
+  finish or had a scanner fail, a call with no arguments to scan while the
+  scanners are starting or failed to start, or a call that `fail_mode: open` let
+  through after an internal failure. Under `open`, a scanner that fails inside a
+  check still leaves no event.
 
 - The README says what the built-in check finds, what it misses, who decides
   about a flagged terminal command under Hermes's default approval setting, and
@@ -58,9 +60,9 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   what happens to the old settings, what changes, and how to check that the
   agent is protected afterwards.
 
-- For library users: an `Enforcer` times risk scores, sub-agent lineage, alert
-  windows and scanner cooldowns by the clock you pass it, so a test can move
-  all of them with `ManualClock.advance`. `FrequencyTracker`,
+- For library users: an `Enforcer` times risk scores, sub-agent lineage, the
+  limit on launching helpers, alert windows and scanner cooldowns by the clock
+  you pass it, so a test can move all of them with `ManualClock.advance`. `FrequencyTracker`,
   `LineageRegistry` and `AlertManager` take an optional `monotonic` callable
   for the same purpose. Without one, they keep the system's monotonic clock.
 
