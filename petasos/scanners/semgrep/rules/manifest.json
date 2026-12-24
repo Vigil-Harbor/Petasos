@@ -3,7 +3,7 @@
   "engine_version": "1.183.0",
   "license": "MIT",
   "origin": "Vigil Harbor/Petasos: PET-254 focused local rules",
-  "rules_sha256": "0aa5a672980657eb49f80a7196d92dfe3cf142a5321d96dbef6744e63acfc375",
+  "rules_sha256": "66642bc8c610936803fda629897da90d82d5b38e21ec656f02d543c720add4df",
   "rules": [
     {
       "id": "petasos.semgrep.python.dynamic_code",
@@ -22,7 +22,7 @@
     },
     {
       "id": "petasos.semgrep.python.unsafe_yaml",
-      "sha256": "9eda77912dd10e430a78b4a67f7e9662ad9bde1ce59401ccf2780f07b264c06a",
+      "sha256": "dc12f763bf84a8f4bb9d3b6aef4d652fbcb86f289f2f0e18c7be8601530d0ff0",
       "license": "MIT"
     },
     {
@@ -32,7 +32,7 @@
     },
     {
       "id": "petasos.semgrep.javascript.shell",
-      "sha256": "6ec1a3be46c0aec5a3efbe9dd5fed68746d2f52b5eb598752b5d49b87c49bd6c",
+      "sha256": "fd86357f0d0de5aca677ddf381a5f2d59f929b3b4b29dd5a393b263ff39e2584",
       "license": "MIT"
     }
   ]
