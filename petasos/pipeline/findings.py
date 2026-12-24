@@ -195,6 +195,60 @@ def _one_per_place(credentials: list[ScanFinding]) -> list[ScanFinding]:
     return list(dict.fromkeys(kept))
 
 
+def _start(finding: ScanFinding) -> int:
+    return finding.position.start if finding.position else -1
+
+
+def _priority(finding: ScanFinding) -> tuple[int, float]:
+    return severity_rank(finding.severity), finding.confidence
+
+
+def _is_protected_from(
+    finding: ScanFinding, other: ScanFinding, direction: Direction, scope: FloorScope
+) -> bool:
+    return _is_floor_rule(finding.rule_id, direction, scope) and not _is_floor_rule(
+        other.rule_id, direction, scope
+    )
+
+
+def _replaces(
+    finding: ScanFinding, notice: ScanFinding, direction: Direction, scope: FloorScope
+) -> bool:
+    """Whether a finding over the same text says more than ``notice`` and may stand for it."""
+    assert finding.position is not None
+    assert notice.position is not None
+    return (
+        finding.position.start < notice.position.end
+        and notice.position.start < finding.position.end
+        and _priority(finding) > _priority(notice)
+        and not _is_protected_from(notice, finding, direction, scope)
+    )
+
+
+def _resolve_overlaps(
+    findings: list[ScanFinding], direction: Direction, scope: FloorScope
+) -> list[ScanFinding]:
+    """The strongest of the findings that overlap, and every protected one it would erase."""
+    if not findings:
+        return []
+    surviving: list[ScanFinding] = []
+    current, *rest = sorted(findings, key=_start)
+    for nxt in rest:
+        assert current.position is not None
+        assert nxt.position is not None
+        if nxt.position.start >= current.position.end or _priority(nxt) == _priority(current):
+            surviving.append(current)
+            current = nxt
+        elif _priority(nxt) > _priority(current):
+            if _is_protected_from(current, nxt, direction, scope):
+                surviving.append(current)
+            current = nxt
+        elif _is_protected_from(nxt, current, direction, scope):
+            surviving.append(nxt)
+    surviving.append(current)
+    return surviving
+
+
 def merge_findings(
     results: Sequence[ScanResult],
     *,
@@ -231,43 +285,12 @@ def merge_findings(
         else:
             unpositioned.append(f)
 
-    if not positioned:
-        return (*unpositioned, *originals.values(), *credentials)
-
-    positioned.sort(key=lambda f: f.position.start)  # type: ignore[union-attr]
-
-    surviving: list[ScanFinding] = []
-    current = positioned[0]
-
-    for nxt in positioned[1:]:
-        assert current.position is not None
-        assert nxt.position is not None
-        if nxt.position.start < current.position.end:
-            nxt_rank = severity_rank(nxt.severity)
-            cur_rank = severity_rank(current.severity)
-            nxt_priority = (nxt_rank, nxt.confidence)
-            cur_priority = (cur_rank, current.confidence)
-            if nxt_priority > cur_priority:
-                if (
-                    _is_floor_rule(current.rule_id, direction, scope)
-                    and not _is_floor_rule(nxt.rule_id, direction, scope)
-                ) or (is_notice(nxt) and not is_notice(current)):
-                    surviving.append(current)
-                current = nxt
-            elif nxt_priority == cur_priority:
-                surviving.append(current)
-                current = nxt
-            elif (
-                _is_floor_rule(nxt.rule_id, direction, scope)
-                and not _is_floor_rule(current.rule_id, direction, scope)
-            ) or (is_notice(current) and not is_notice(nxt)):
-                surviving.append(nxt)
-        else:
-            surviving.append(current)
-            current = nxt
-
-    surviving.append(current)
-    return (*surviving, *unpositioned, *originals.values(), *credentials)
+    # A notice adds no risk, so it never decides which of the others is kept.
+    kept = _resolve_overlaps([f for f in positioned if not is_notice(f)], direction, scope)
+    notices = _resolve_overlaps([f for f in positioned if is_notice(f)], direction, scope)
+    kept += [n for n in notices if not any(_replaces(f, n, direction, scope) for f in kept)]
+    kept.sort(key=_start)
+    return (*kept, *unpositioned, *originals.values(), *credentials)
 
 
 def _compute_safe(

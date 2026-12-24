@@ -2,6 +2,7 @@
 
 import base64
 from dataclasses import replace
+from itertools import permutations
 
 import pytest
 
@@ -106,20 +107,33 @@ def _at(rule_id: str, kind: str, severity: Severity, confidence: float, end: int
     )
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-def test_a_notice_does_not_take_the_place_of_a_finding_that_counts(reverse: bool) -> None:
-    notice = _at(
-        "petasos.syntactic.injection.role-switch-only", "injection", Severity.LOW, 1.0, 20
-    )
-    counts = _at("petasos.syntactic.encoding.base64-in-text", "encoding", Severity.LOW, 0.7, 20)
-    serious = _at("vendor.rule", "pii", Severity.HIGH, 1.0, 20)
+_NOTICE = _at("petasos.syntactic.injection.role-switch-only", "injection", Severity.LOW, 1.0, 20)
+_COUNTS = _at("petasos.syntactic.encoding.base64-in-text", "encoding", Severity.LOW, 0.7, 20)
+_COUNTS_MORE = _at("vendor.light", "encoding", Severity.LOW, 0.9, 20)
+_SERIOUS = _at("vendor.serious", "pii", Severity.HIGH, 1.0, 20)
+_ATTACK = _at("petasos.syntactic.injection.ignore-previous", "injection", Severity.HIGH, 1.0, 20)
 
-    def kept(*findings: ScanFinding) -> set[str]:
-        ordered = findings[::-1] if reverse else findings
-        return {f.rule_id for f in merge_findings([ScanResult("mixed", ordered)])}
 
-    assert kept(notice, counts) == {notice.rule_id, counts.rule_id}
-    assert counts.rule_id not in kept(serious, counts)
+@pytest.mark.parametrize(
+    ("others", "stays", "notice_stays"),
+    [
+        ((_COUNTS,), _COUNTS, True),
+        ((_COUNTS, _COUNTS_MORE), _COUNTS_MORE, True),
+        # An injection finding is not erased by a stronger one of another kind.
+        ((_COUNTS, _SERIOUS), _SERIOUS, True),
+        ((_COUNTS, _ATTACK), _ATTACK, False),
+    ],
+)
+def test_a_notice_never_decides_which_other_finding_is_kept(
+    others: tuple[ScanFinding, ...], stays: ScanFinding, notice_stays: bool
+) -> None:
+    def kept(findings: tuple[ScanFinding, ...]) -> set[ScanFinding]:
+        return set(merge_findings([ScanResult("mixed", findings)]))
+
+    for order in permutations(others):
+        assert kept(order) == {stays}
+    for order in permutations((*others, _NOTICE)):
+        assert kept(order) == ({stays, _NOTICE} if notice_stays else {stays})
 
 
 def test_an_encoded_role_does_not_hide_the_risk_of_the_text_that_carries_it() -> None:
