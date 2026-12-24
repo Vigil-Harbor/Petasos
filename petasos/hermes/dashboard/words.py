@@ -1,3 +1,4 @@
+# The sentences about events, rules and checks stay together, so they keep one voice.
 """Plain sentences for findings and enforcement events.
 
 The technical id follows in the structured fields. These sentences are what
