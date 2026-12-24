@@ -7,14 +7,18 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import socket
+import ssl
 import stat
 import sys
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -450,6 +454,68 @@ def test_disk_full_has_own_state(
 
     monkeypatch.setattr(presidio_model, "fetch_verified", full)
     assert _prepare(server).state == "disk_full"
+
+
+def test_a_disk_that_cannot_hold_the_model_is_named_before_the_download(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usage = shutil.disk_usage(model_root.parent)
+    # Room for the archive, and not for the model unpacked beside it.
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: usage._replace(free=len(server.data) + 10)
+    )
+    assert _prepare(server).state == "disk_full"
+    assert not list(model_root.rglob("*.partial"))
+
+
+def test_a_resumed_download_says_so_and_a_slow_one_reports_progress(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(presidio_model, "_megabytes", lambda size: size)
+    monkeypatch.setattr(presidio_model, "_PROGRESS_SECONDS", 0.0)
+    said: list[str] = []
+
+    def run() -> PrepareResult:
+        return prepare_presidio(
+            replace(_CONTEXT, notify=said.append),
+            releases=(_release(server),),
+            open_url=server.open,
+            validate=_loads,
+        )
+
+    server.cut = True
+    assert run().state == "offline"
+    said.clear()
+    server.cut = False
+    assert run().ready
+    assert "100 MB" in said[0]
+    assert f"{len(server.data)} of {len(server.data)} MB" in said[-1]
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (
+            urllib.error.HTTPError("https://x.example", 403, "no", Message(), None),
+            "server_refused",
+        ),
+        (
+            urllib.error.URLError(ssl.SSLCertVerificationError("self-signed")),
+            "untrusted_certificate",
+        ),
+        (urllib.error.URLError("no route to host"), "offline"),
+    ],
+)
+def test_a_refusal_and_a_bad_certificate_are_not_called_offline(
+    model_root: Path, server: Server, error: Exception, state: str
+) -> None:
+    def refuse(request: urllib.request.Request) -> Any:
+        raise error
+
+    result = prepare_presidio(
+        _CONTEXT, releases=(_release(server),), open_url=refuse, validate=_loads
+    )
+    assert result.state == state
 
 
 def test_model_directory_platform_forms(tmp_path: Path) -> None:

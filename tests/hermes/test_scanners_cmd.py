@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from petasos.cli import main
 from petasos.hermes import semgrep_host
 from petasos.hermes.wheel import wheel_filename
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def _project(home: Path, requirement: str = "petasos==0.4.0") -> Path:
@@ -234,6 +234,59 @@ def test_presidio_prepare_failure_returns_two_after_rebuild(
     assert code == 2
     assert "network" in out
     assert "Restart Hermes" not in out
+
+
+@pytest.mark.parametrize("action", ["add", "remove"])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_list_hermes_did_not_build_is_put_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action: str,
+    stopped: bool,
+) -> None:
+    """Left behind, it would take effect at some later change to another plugin."""
+    project = _project(
+        tmp_path, "petasos==0.4.0" if action == "add" else "petasos[presidio]==0.4.0"
+    )
+    before = project.read_bytes()
+
+    def rebuild() -> tuple[bool, str]:
+        assert project.read_bytes() != before
+        if stopped:
+            raise KeyboardInterrupt
+        return False, "Hermes did not rebuild the environment: no route to host"
+
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", rebuild)
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.load_module", lambda name: object())
+    code, out = _run(["scanner", action, "presidio", "--home", str(tmp_path)], capsys)
+    assert code == 2
+    assert project.read_bytes() == before
+    assert ("no route to host" in out) is not stopped
+    assert f"scanner {action} presidio --home {tmp_path}" in out
+
+
+@pytest.mark.parametrize(
+    ("state", "undo"), [("interrupted", True), ("needs_token", True), ("runtime_missing", False)]
+)
+def test_packages_without_a_model_name_the_way_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    state: str,
+    undo: bool,
+) -> None:
+    from petasos.scanners.prepare import PrepareResult
+
+    _project(tmp_path)
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", lambda: (True, "Rebuilt."))
+    monkeypatch.setattr(
+        "petasos.hermes.scanners_cmd.prepare_in_runtime",
+        lambda home, spec: PrepareResult(state, "Setup stopped."),
+    )
+    code, out = _run(["scanner", "add", "presidio", "--home", str(tmp_path)], capsys)
+    assert code == 2
+    assert (f"scanner remove presidio --home {tmp_path}" in out) is undo
 
 
 def test_runtime_prepare_uses_new_python_and_environment(

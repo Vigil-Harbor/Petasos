@@ -13,6 +13,8 @@ from petasos.hermes import semgrep_host
 from petasos.hermes.dependencies import set_extra
 from petasos.hermes.doctor_support import use_home
 from petasos.hermes.environment import republish
+from petasos.hermes.file_write import atomic_write
+from petasos.hermes.host import load_module
 from petasos.hermes.invocation import command
 from petasos.hermes.scanner_setup import prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID
@@ -60,20 +62,30 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             2,
         )
     try:
+        before = project.read_bytes()
         edit = set_extra(project, spec.extra, label=spec.label, present=present, home=home)
+    except OSError as exc:
+        return f"The plugin's dependency list could not be read ({exc}).\n", 2
     except ValueError as exc:
         return str(exc) + "\n", 2
     lines = [edit.summary]
     with use_home(home):
         # Also when the list did not change: Hermes builds nothing for a list it
         # has already built, and an earlier build that failed is tried again.
-        ok, rebuilt = republish()
+        try:
+            ok, rebuilt = republish()
+        except KeyboardInterrupt:
+            ok, rebuilt = False, ""
+        if not ok and load_module("hermes_cli.plugins_cmd") is not None:
+            return _not_built(home, spec, project, before, rebuilt, present=present), 2
         if edit.changed or not ok or not present:
             lines.append(rebuilt)
         if ok and present:
             prepared = prepare_in_runtime(home, spec)
             lines.append(prepared.sentence)
             if not prepared.ready:
+                if prepared.state not in {"not_installed", "runtime_missing"}:
+                    lines.append(_half_done(home, spec))
                 return "\n".join(lines) + "\n", 2
     if ok:
         lines.append(_follow(spec, present=present))
@@ -83,6 +95,41 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             "so a new Hermes process does not have this change yet."
         )
     return "\n".join(lines) + "\n", 0 if ok else 2
+
+
+def _not_built(
+    home: Path, spec: ScannerSpec, project: Path, before: bytes, reason: str, *, present: bool
+) -> str:
+    """Put the dependency list back and say so.
+
+    A list that names packages nobody built would take effect at some later
+    change, when nobody expects it. ``reason`` is empty after Ctrl-C.
+    """
+    try:
+        if project.read_bytes() != before:
+            atomic_write(project, before)
+        kept = "Nothing was changed, and Hermes goes on with the checks it had."
+    except OSError as exc:
+        detail = " ".join(str(exc).splitlines())
+        kept = f"The plugin's dependency list could not be put back ({detail})."
+    again = command(f"scanner {'add' if present else 'remove'} {spec.id}", home=home)
+    done = "added" if present else "removed"
+    if not reason:
+        return f"Stopped, so {spec.label} was not {done}. {kept}\nTo try again: {again}\n"
+    return (
+        f"{spec.label} was not {done}. {kept}\n{reason}\n"
+        "The lines Hermes printed above say more. If they name a server that could not be "
+        f"reached, check the network first.\nTo try again: {again}\n"
+    )
+
+
+def _half_done(home: Path, spec: ScannerSpec) -> str:
+    return (
+        f"{spec.label}'s packages are installed, and its model is not. A check that cannot run "
+        "counts as a failure, so the next time Hermes starts it can hold tool calls that change "
+        f"things until this is finished.\nTo go on without {spec.label}: "
+        f"{command(f'scanner remove {spec.id}', home=home)}"
+    )
 
 
 def _follow(spec: ScannerSpec, *, present: bool) -> str:
