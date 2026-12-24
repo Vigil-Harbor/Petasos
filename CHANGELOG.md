@@ -973,6 +973,10 @@ Found by an outside review of the redesign before release.
   profile still downgrades `petasos.promptguard.injection` to non-blocking.
   `[all]` is `presidio` and `prompt-guard`. Either id in
   `disabled_scanners` is now rejected as unknown.
+- LLM Guard's toxicity and banned-topic checks are gone with `LlmGuardScanner`,
+  and nothing replaces them. In 0.5.0 they were off unless a program turned them
+  on. There is no built-in alternative. A program that needs one can pass
+  `Pipeline` a scanner of its own.
 - **Breaking.** The license machinery. `LicenseClaims`, `LicenseState`,
   `LicenseValidator` and `validate_license` are no longer exported;
   `Pipeline.activate` and `Pipeline.deactivate` are gone; `PETASOS_LICENSE_KEY`
