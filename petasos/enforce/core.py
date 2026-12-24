@@ -246,8 +246,9 @@ class Core:
                 event["score"] = kwargs.get("score")
             if kwargs.get("event_type") == "deferred" and "deferred_to" in kwargs:
                 event["deferred_to"] = kwargs["deferred_to"]
-            if "decision" in kwargs:
-                event["decision"] = kwargs["decision"]
+            for name in ("decision", "kind"):
+                if name in kwargs:
+                    event[name] = kwargs[name]
             if kwargs.get("host_refuses") is True:
                 event["host_refuses"] = True
             # The host's ids for the call, when it supplied them, tie an attempt

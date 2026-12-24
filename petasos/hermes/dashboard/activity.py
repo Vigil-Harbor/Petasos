@@ -663,6 +663,19 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
             held = calls.get(key)
             if held is None or (kind == "guardrail" and held.get("event_type") == "approval"):
                 calls[key] = record
+    # The built-in check refuses a call before the guard says what the call aimed at, so
+    # the refusal can be the older row. The ids say that it is the same call.
+    for item in located:
+        if item.corrupt or id(item) in found:
+            continue
+        key = _call_key(item.record)
+        refusal = calls.get(key) if key is not None else None
+        if (
+            item.record.get("event_type") in {"selfmod_attempt", "unread_text"}
+            and refusal is not None
+            and refusal.get("event_type") in {"quarantine", "block", "tier3"}
+        ):
+            found[id(item)] = refusal
     return found
 
 

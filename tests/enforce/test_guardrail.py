@@ -54,7 +54,16 @@ class _Sink:
 
 def _config(**tools: object) -> PetasosConfig:
     base = PetasosConfig()
-    return replace(base, tools=replace(base.tools, **tools))  # type: ignore[arg-type]
+    # A scanner that is installed without its model fails every call.
+    off = {
+        name: replace(getattr(base.scanners, name), enabled="off")
+        for name in ("prompt_guard", "presidio")
+    }
+    return replace(
+        base,
+        scanners=replace(base.scanners, **off),
+        tools=replace(base.tools, **tools),  # type: ignore[arg-type]
+    )
 
 
 def _path(tmp_path: Path) -> str:

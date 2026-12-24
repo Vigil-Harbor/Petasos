@@ -48,6 +48,8 @@ from petasos.enforce.guardrail import (
     ruling_for,
 )
 from petasos.enforce.messages import (
+    KEY_IN_CALL,
+    KEYS_NOT_CHECKED,
     format_block_message,
     format_call_notice,
     format_content_block,
@@ -64,7 +66,7 @@ from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ToolCall
@@ -72,6 +74,8 @@ if TYPE_CHECKING:
     from petasos.guard.surface import GuardrailHit
 
 logger = logging.getLogger("petasos.enforce")
+# Records that a call was refused.
+_REFUSALS = frozenset({"quarantine", "block", "tier3"})
 # What a held finding becomes when it cannot be read to say why.
 _UNREADABLE_RESULT = Block("Petasos could not evaluate this tool call.")
 
@@ -113,7 +117,8 @@ class Checked:
     ``done`` is true once it read the whole call and found none, ``found`` when it did
     find one. ``late`` says why it ran out of time. ``off`` is the main switch.
     ``uploads`` is true for a command that sends a file which a person is asked about,
-    whatever its tool.
+    whatever its tool. ``refused`` is true once a record with the host's id for the call
+    says that it was refused.
     """
 
     done: bool = False
@@ -121,6 +126,25 @@ class Checked:
     late: TimedOut | None = None
     off: bool = False
     uploads: bool = False
+    refused: bool = False
+
+
+def _emit_for(core: Core, call: ToolCall, checked: Checked) -> Callable[..., bool]:
+    """``core.emit``, with the host's ids for the call on a record that it was refused.
+
+    They tie an attempt on something protected to that refusal, so one refused call
+    needs no second record of it and is counted once.
+    """
+
+    def emit(**fields: Any) -> bool:
+        if fields.get("event_type") not in _REFUSALS:
+            return core.emit(**fields)
+        wrote = core.emit(tool_call_id=call.tool_call_id, turn_id=call.turn_id, **fields)
+        if wrote and call.tool_call_id:
+            checked.refused = True
+        return wrote
+
+    return emit
 
 
 def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decision) -> Decision:
@@ -139,23 +163,16 @@ def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decisio
     if not checked.uploads and not _sends(core, call):
         return decision
     session_id = core.book.session_id(call.session, call.agent)
-    why = (
-        "what looks like a key, token or password is in the call"
-        if checked.found
-        else "the check for keys in the call did not complete"
-    )
+    why = KEY_IN_CALL if checked.found else KEYS_NOT_CHECKED
     logger.warning(
         "PETASOS_QUARANTINE tool=%s session=%s — it sends; %s", call.tool, session_id, why
     )
-    core.emit(
+    _emit_for(core, call, checked)(
         session_id=session_id,
         tool=call.tool,
         event_type="quarantine",
         param_scan_degraded=not checked.found,
         reason=f"a tool that sends; {why}",
-        # They tie an attempt on a protected file to this refusal.
-        tool_call_id=call.tool_call_id,
-        turn_id=call.turn_id,
     )
     path = checked.late or ("credential_egress" if checked.found else "unchecked_send")
     return Block(format_content_block(path, call.tool, ()))
@@ -377,7 +394,7 @@ def _scan(core: Core, call: ToolCall, until: float, checked: Checked) -> Fallbac
             rules=core.rules(),
             run=run,
             logger=logger,
-            emit=core.emit,
+            emit=_emit_for(core, call, checked),
         )
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
@@ -406,6 +423,7 @@ def _sends(core: Core, call: ToolCall) -> bool:
 def _fallback(
     core: Core,
     call: ToolCall,
+    checked: Checked,
     outcome: str | None,
     *,
     session_id: str,
@@ -423,7 +441,7 @@ def _fallback(
         fail_mode=core.fail_mode,
         is_dangerous=(lambda _tool: True) if acts else _dangerous,
         logger=logger,
-        emit=core.emit,
+        emit=_emit_for(core, call, checked),
     )
 
 
@@ -584,6 +602,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
                 or _fallback(
                     core,
                     call,
+                    checked,
                     scan.outcome,
                     session_id=session_id,
                     log_cause="init failed",
@@ -619,6 +638,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
                 or _fallback(
                     core,
                     call,
+                    checked,
                     scan.outcome,
                     session_id=session_id,
                     log_cause="cold window",
@@ -669,6 +689,7 @@ def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
         fallback = found or _fallback(
             core,
             call,
+            checked,
             outcome,
             session_id=session_id,
             log_cause=reason,
@@ -778,10 +799,11 @@ def _decide_evaluated(
             rule_id=getattr(finding, "rule_id", None),
             severity=getattr(getattr(finding, "severity", None), "value", None),
             target=str(target),
+            kind=getattr(result, "guardrail_kind", None),
         )
 
     decision: Decision | None = guard_denial(
-        call.tool, session_id, result, logger=logger, emit=core.emit
+        call.tool, session_id, result, logger=logger, emit=_emit_for(core, call, checked)
     )
     # The rule for a tool that sends comes before any question, so nobody is told that
     # a person could approve this call, and no question is recorded that nobody saw.
@@ -791,12 +813,13 @@ def _decide_evaluated(
         if isinstance(refused, Block):
             return refused
     if decision is None:
-        decision = _dangerous_or_allow(core, call, session_id, result)
+        decision = _dangerous_or_allow(core, call, checked, session_id, result)
     kind = getattr(result, "guardrail_kind", None)
     if isinstance(kind, str) and kind:
         target = str(getattr(result, "selfmod_target", "") or "")
         if isinstance(decision, Block):
-            note_blocked(core, call, session_id, kind=kind, target=target)
+            if not checked.refused:
+                note_blocked(core, call, session_id, kind=kind, target=target)
             return decision
         ruling = ruling_for(
             core,
@@ -820,7 +843,9 @@ def _decide_evaluated(
     return decision
 
 
-def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
+def _dangerous_or_allow(
+    core: Core, call: ToolCall, checked: Checked, session_id: str, result: object
+) -> Decision:
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
     taint = engine.taint if engine is not None else None
@@ -860,7 +885,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         degraded_recorded=core.book.degraded_recorded,
         excerpt_for=lambda: _approve_excerpt(core, call, result),
         logger=logger,
-        emit=core.emit,
+        emit=_emit_for(core, call, checked),
         command_judge=core.host.command_judge,
         command_checker=core.host.command_checker,
         command_prompt_name=core.host.command_prompt_name,
@@ -890,6 +915,7 @@ def _note_recognised(
     rule_id: str | None,
     severity: str | None,
     target: str,
+    kind: str | None,
 ) -> None:
     """Record what the guardrail check recognised. Text it could not read is no attempt."""
     unread = rule_id == UNREAD_RULE
@@ -903,6 +929,7 @@ def _note_recognised(
             reason=target if unread else f"selfmod target: {core.host.display_path(target)}",
             tool_call_id=call.tool_call_id,
             turn_id=call.turn_id,
+            **({"kind": kind} if kind and not unread else {}),
         )
 
 
@@ -943,9 +970,11 @@ def _guardrail_or_fallback(
         rule_id=rule,
         severity="high" if rule == UNREAD_RULE else "critical",
         target=target,
+        kind=kind,
     )
     if fallback is not None:
-        note_blocked(core, call, session_id, kind=kind, target=target)
+        if not checked.refused:
+            note_blocked(core, call, session_id, kind=kind, target=target)
         return fallback
     also = tuple((other.kind, other.target) for other in others)
     checked.uploads = checked.uploads or _uploads(kind, also)

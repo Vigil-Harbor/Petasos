@@ -10,6 +10,7 @@ import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from petasos.enforce.messages import KEY_IN_CALL, KEYS_NOT_CHECKED
 from petasos.hermes.host import GUARDIAN_NAME
 
 if TYPE_CHECKING:
@@ -136,8 +137,11 @@ def kind_label(kind: str, event: Mapping[str, object] | None = None) -> str:
     if kind == "deferred" and event is not None:
         owner = _text(event.get("deferred_to"))
         return f"Left for {owner}" if owner else "Left for Hermes to ask"
-    if kind == "guardrail" and event is not None and event.get("kind") == "unread":
-        kind = "unread_text"
+    if kind in {"guardrail", "selfmod_attempt"} and event is not None:
+        if event.get("kind") == "unread":
+            kind = "unread_text"
+        elif event.get("kind") == "upload":
+            return "Attempt to send a protected file"
     return _KIND_LABELS.get(kind, kind)
 
 
@@ -323,11 +327,17 @@ def describe_event(
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
             return describe_event(follower or {})
-        if kind == "unread_text":
+        if kind == "unread_text" or event.get("kind") == "upload":
+            what = _UNREAD if kind == "unread_text" else _UPLOAD
             if verdict == "attempt_blocked":
-                return f"Blocked a command Petasos could not read, {_stop_reason(follower)}."
+                by = _text(follower.get("rule_id")) if follower is not None else ""
+                if what == _UPLOAD and by.endswith("credential-upload"):
+                    return describe_event(follower or {})  # It names the file that was sent.
+                return f"Blocked {what}, {_stop_reason(follower)}."
             if verdict == "attempt_asked":
-                return "Asked a person about a command Petasos could not read."
+                return f"Asked a person about {what}."
+            if what == _UPLOAD:
+                return f"Recorded {what}. Its outcome is not known."
             return "Could not read part of a command. Its outcome is not known."
         if verdict == "attempt_blocked":
             why = _stop_reason(follower)
@@ -446,8 +456,9 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
-    if event.get("kind") == "unread":
-        return _unread_sentence(name, when, _text(event.get("scope")))
+    if event.get("kind") in {"unread", "upload"}:
+        what = _UNREAD if event.get("kind") == "unread" else _UPLOAD
+        return _one_call_sentence(what, name, when, _text(event.get("scope")))
     if name == "blocked":
         return (
             "Blocked an attempt to change Petasos or Hermes settings "
@@ -484,8 +495,12 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
     return "Recorded a decision about changing Petasos or Hermes settings."
 
 
-def _unread_sentence(name: str, when: str, scope: str) -> str:
-    what = "a command Petasos could not read"
+# What a person approves for one call only.
+_UNREAD = "a command Petasos could not read"
+_UPLOAD = "a call that sends a file of Hermes or Petasos to another machine"
+
+
+def _one_call_sentence(what: str, name: str, when: str, scope: str) -> str:
     if name == "held":
         return f"Asked a person before running {what}."
     if name == "once":
@@ -528,6 +543,13 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
         return "because the conversation had already been stopped"
     if then == "block":
         return "because warning signs in this conversation had added up"
+    reason = _text(follower.get("reason")) if follower is not None else ""
+    if reason.endswith(KEYS_NOT_CHECKED):
+        return "because Petasos could not check the call for keys"
+    if reason.endswith(KEY_IN_CALL):
+        return "because the call contains what looks like a key, token or password"
+    if follower is not None and follower.get("param_scan_degraded") is True:
+        return "because Petasos could not finish its checks"
     return "because it also matched another rule"
 
 
@@ -535,6 +557,8 @@ def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | N
     """What an attempt to change the guardrails means for the person reading it."""
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
+    if event.get("kind") == "upload":
+        return "The record cannot show whether the file was sent."
     return "The record cannot show whether the change took effect."
 
 
