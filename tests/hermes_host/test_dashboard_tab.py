@@ -307,6 +307,9 @@ def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel
     assert "Allowed" not in command["outcome"]
     assert "install.sh" in command["checked"]
     assert command["in_view"] is True
+    assert "Allowed" in report["missed"]
+    assert "only for the way you picked" in report["missed"]
+    assert "runs it as a command or writes it" in report["missed"]
 
 
 def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:

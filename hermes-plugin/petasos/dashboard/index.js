@@ -3627,9 +3627,9 @@
 
   // What the agent would do with the text. Each names the check a live agent would get.
   var USES = {
-    read: { label: "Reads it", other: "If the agent only read this text", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
-    write: { label: "Writes it", other: "If the agent wrote this text instead", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
-    command: { label: "Runs it", other: "If the agent ran this as a command instead", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
+    read: { label: "Reads it", other: "If the agent only read this text", unseen: "reads it", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
+    write: { label: "Writes it", other: "If the agent wrote this text instead", unseen: "writes it", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
+    command: { label: "Runs it", other: "If the agent ran this as a command instead", unseen: "runs it as a command", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
     tool: { label: "Calls a tool", mode: "tool", help: "You name the tool and write its arguments as JSON." },
   };
 
@@ -4255,24 +4255,34 @@
 
     // Allowed is only true of the use that was picked. A person who pasted a command and left
     // "Reads it" chosen is told when running it would have been caught.
+    // When another use could not be checked, the page says so: a bare Allowed would hide the stricter answer.
     function lookElsewhere(input, wanted) {
       var here = useOf(input.mode, input.direction);
+      var missed = [];
+      var why = "";
       ["command", "write", "read"].reduce(function (before, use) {
         if (use === here) return before;
         return before.then(function (found) {
           if (found || !wanted()) return found;
           var other = Object.assign({}, input, { mode: USES[use].mode, direction: USES[use].direction || input.direction });
-          return call("/playground", { method: "POST", body: body(other) }).then(function (answer) {
-            var caught = answer.outcome && answer.outcome.code !== "allow" && (answer.findings || []).length > 0;
-            return caught ? { use: use, input: other, outcome: answer.outcome } : null;
-          });
+          return askTrial(body(other), wanted, function () {}).then(
+            function (answer) {
+              if (!answer.outcome || answer.outcome.code === "unchecked") missed.push(use);
+              else if (answer.outcome.code !== "allow" && (answer.findings || []).length > 0) {
+                return { use: use, input: other, outcome: answer.outcome };
+              }
+              return null;
+            },
+            function (failure) {
+              missed.push(use);
+              why = failure.message || "";
+              return null;
+            }
+          );
         });
-      }, Promise.resolve(null)).then(
-        function (found) {
-          if (wanted()) elsewhereState[1](found);
-        },
-        function () {} // the answer the person asked for stands without it
-      );
+      }, Promise.resolve(null)).then(function (found) {
+        if (wanted()) elsewhereState[1](found || (missed.length ? { missed: missed, why: why } : null));
+      });
     }
 
     // A check the person asked for brings its result into view when the start of the result does not show.
@@ -4724,7 +4734,21 @@
               h(Marked, { text: ran.text, findings: result.findings, label: "The checked text with matches marked" })
             )
           : null,
-        elsewhereState[0] && !stale && !baseline
+        elsewhereState[0] && elsewhereState[0].missed && !stale && !baseline
+          ? h(
+              "div",
+              { "data-petasos-elsewhere": "missed" },
+              h(
+                Notice,
+                { tone: "warning" },
+                "This answer is only for the way you picked. Petasos could not check what happens if the agent " +
+                  elsewhereState[0].missed.map(function (use) { return USES[use].unseen; }).join(" or ") +
+                  ", and that answer could be stricter." +
+                  (elsewhereState[0].why ? " " + elsewhereState[0].why : "")
+              )
+            )
+          : null,
+        elsewhereState[0] && elsewhereState[0].use && !stale && !baseline
           ? h(
               "div",
               { className: "petasos-row-actions", "data-petasos-elsewhere": elsewhereState[0].use },
