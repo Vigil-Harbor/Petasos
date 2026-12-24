@@ -84,8 +84,7 @@ def test_later_hooks_preserve_call_identity_and_remember_resolved_results(
             assert reg.pre_tool_call(tool, args, "task", **metadata) is None
             assert reg.transform_tool_result(tool, args, result, "task", **metadata) is None
             reg.post_tool_call(tool, args, result, "task", **metadata)
-            # Only a call that is about to run has a folder. This Hermes cannot say which.
-            assert pre.call_args.args[0] == replace(expected, folder="")
+            assert pre.call_args.args[0] == expected
             assert transform.call_args.args[0] == expected
             assert post.call_args.args[0] == expected
         engine = enforcer._core.engine

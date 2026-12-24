@@ -233,7 +233,8 @@ class ToolCall:
     with no ``agent`` cannot be correlated across calls. ``host_session`` is
     the host's own session id, which its approval notices carry. ``folder`` is
     where a relative path in the call counts from: ``None`` for the folder of this
-    process, and ``""`` when the host cannot say.
+    process, and ``""`` when the host cannot say. It is no part of what makes two
+    calls the same: only a call that is about to run has one.
     """
 
     tool: str
@@ -243,7 +244,7 @@ class ToolCall:
     tool_call_id: str | None = None
     host_session: str | None = None
     agent: object | None = None
-    folder: str | None = None
+    folder: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

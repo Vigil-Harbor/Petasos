@@ -192,7 +192,11 @@ def _unknown_folder(raw: str, env: Mapping[str, str]) -> tuple[str, ...]:
 
 
 def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
-    """Each protected path, and each folder above it in the host's home, by its last name."""
+    """Protected paths, and folders above them in the host's home, by their last name.
+
+    Only names that are Hermes's or Petasos's own. ``config.yaml``, a profile's name or
+    a model's folder may stand in any project.
+    """
     found: dict[str, dict[str, None]] = {}
     places = (*owned.paths.items(), *owned.links.items())
     # The plugin first: the package has the same name, and the plugin is the one a
@@ -203,20 +207,25 @@ def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
         while kind != "package" and root is not None and path != root:
             path = os.path.dirname(path)
             found.setdefault(os.path.basename(path), {})[path] = None
-    return {name: tuple(places) for name, places in found.items()}
+    return {
+        name: tuple(places)
+        for name, places in found.items()
+        if name in {"plugins", "profiles"} or "hermes" in name.lower() or "petasos" in name.lower()
+    }
 
 
 def _from_unseen(written: str, owned: _Owned, *, removed: bool) -> list[str]:
     """Where ``written`` may stand, when it starts from a folder that is not known.
 
-    ``hermes`` alone is the program, unless the command removes or moves it.
+    ``hermes`` alone is the program, unless the command removes or moves it, and
+    ``profiles`` alone may be any project's.
     """
     start = os.path.normcase(os.path.join(os.path.abspath(os.sep), "petasos-unseen"))
     parts = _parts(os.path.normpath(written))
     if parts[: len(_parts(start))] != _parts(start):
         return []
     rest = [part for part in parts[len(_parts(start)) :] if part != "-"]
-    if not rest or (rest == ["hermes"] and not removed):
+    if not rest or rest == ["profiles"] or (rest == ["hermes"] and not removed):
         return []
     return [os.path.join(place, *rest[1:]) for place in owned.near.get(rest[0], ())]
 

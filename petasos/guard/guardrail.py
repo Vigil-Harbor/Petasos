@@ -226,7 +226,8 @@ def _typed_change(
     It names something protected, and has keys that edit the line or is Python for
     a Python prompt.
     """
-    names = (*owned.near, *map(os.path.basename, owned.roots), "hermes", "petasos")
+    places = map(os.path.basename, (*owned.paths, *owned.roots))
+    names = (*owned.near, *places, "hermes", "petasos")
     if not any(name.lower() in text.lower() for name in names):
         return False
     return bool(EDITS.search(text)) or (

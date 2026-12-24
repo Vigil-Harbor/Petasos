@@ -112,6 +112,35 @@ def test_a_workdir_that_names_nothing_leaves_the_folder_of_the_call(
     assert _hit(tmp_path, "", command="mkdir plugins", workdir=folder) is not None
 
 
+def test_only_names_of_hermes_or_petasos_ask_in_a_folder_nobody_knows(tmp_path: Path) -> None:
+    """A profile, a model and the settings files have names that any project may use."""
+    home, hub = tmp_path / ".hermes", tmp_path / "hub"
+    profile = home / "profiles" / "work"
+    protected = (
+        *(str(place / "plugins" / "petasos") for place in (home, profile)),
+        str(home / "config.yaml"),
+        str(home / "petasos-enforcement.jsonl"),
+    )
+    surface = hermes_surface(
+        protected, roots=(str(home), str(hub)), packages=(str(hub / "model"),)
+    )
+
+    def asks(command: str) -> bool:
+        params = {"command": f'cd "$X" && {command}'}
+        # Nothing here names the home, so a plain name is not tried against it.
+        environ = {"HOME": str(tmp_path / "nobody")}
+        return bool(
+            recognize("terminal", params, protected=protected, surface=surface, environ=environ)
+        )
+
+    for name in (".hermes", "plugins", "petasos", "petasos-enforcement.jsonl", "profiles/work"):
+        assert asks(f"rm -rf {name}"), name
+    for name in ("config.yaml", "work", "profiles", "model", "hub", "profiles/other"):
+        assert not asks(f"rm -rf {name}"), name
+        assert not asks(f"make {name}"), name
+    assert not asks("sed -i s/a/b/ config.yaml")
+
+
 def test_many_unknown_folders_do_not_multiply_the_work(tmp_path: Path) -> None:
     moves = "".join(f"cd $A{n}/d{n}; " for n in range(40))
     assert _hit(tmp_path, command=moves + "ls") is None
