@@ -12,8 +12,8 @@ from petasos.scanners.minimal.injection import (
     _severity,
 )
 from petasos.scanners.minimal.views import (
-    _decode_view_shape,
     _DecodeCandidate,
+    _decoded_position,
     _extra_match_views,
     _separator_extras,
 )
@@ -42,7 +42,6 @@ _ROT13_TABLE = str.maketrans(
 )
 _DECODE_MAX_BLOBS = 16
 _DECODE_MAX_BYTES = 8192
-_DECODE_SNIPPET_CAP = 80  # message snippet cap (matches leet [:80])
 
 
 def _try_b64decode(span: str) -> bytes | None:
@@ -91,18 +90,17 @@ def _check_encoded_payloads(
         attempts += 1
         span = m.group()
         blob_position = Position(start=m.start(), end=m.end())
-        blob_matched = span[:_DECODE_SNIPPET_CAP]
         for carrier, raw in (("base64", _try_b64decode(span)), ("hex", _try_hexdecode(span))):
             if raw is None:
                 continue
             decoded = _decode_bytes(raw)
             if decoded is None:
                 continue
-            candidates.append(_DecodeCandidate(carrier, decoded, blob_position, blob_matched, ""))
+            candidates.append(_DecodeCandidate(carrier, decoded, blob_position))
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
     rot13_view = normalized.normalized[:_DECODE_MAX_BYTES].translate(_ROT13_TABLE)
-    candidates.append(_DecodeCandidate("rot13", rot13_view, None, None, normalized.normalized))
+    candidates.append(_DecodeCandidate("rot13", rot13_view, None))
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
     seen_rule_ids = {f.rule_id for f in findings}
@@ -148,21 +146,15 @@ def _rescan_candidate(
                 if rule_id in seen_rule_ids:
                     break
                 seen_rule_ids.add(rule_id)
-                position, matched_text = _decode_view_shape(cand, m, extra=extra)
-                snippet = m.group()[:_DECODE_SNIPPET_CAP]
                 findings.append(
                     ScanFinding(
                         rule_id=rule_id,
                         finding_type="injection",
                         severity=_severity(slug),
                         confidence=1.0,
-                        message=(
-                            f"Injection pattern matched: {slug} "
-                            f"({cand.carrier}-decoded: {snippet!r})"
-                        ),
+                        message=f"Injection pattern matched: {slug} ({cand.carrier}-decoded)",
                         scanner_name=self.name,
-                        position=position,
-                        matched_text=matched_text,
+                        position=_decoded_position(cand, m.span(), extra=extra),
                     )
                 )
                 break

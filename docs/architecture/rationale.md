@@ -93,8 +93,10 @@ or homoglyphs must receive the same normalization as plain text.
 
 ROT13 primary-view offsets index the normalized origin text one for one. Further
 NFKC normalization would invalidate those offsets. Non-length-preserving separator
-or composed extras omit position and matched text; blob extras still retain their
-fixed carrier span. Role-switch triggers and capability grants must occur in the
+or composed extras omit the position; blob extras still retain their
+fixed carrier span. A finding from decoded text names the rule, the encoding and the
+place, and quotes neither the carrier nor what it says: a credential in it can be read
+from both. Role-switch triggers and capability grants must occur in the
 same view. A suppressed capability match must not fall through to a LOW finding.
 
 A trigger without a grant is a notice, and "you are a" and "act as" are ordinary
@@ -157,11 +159,23 @@ words examples use, so a weak real password is missed on purpose.
 
 A finding names the kind and the position. Its value is in no field, and this family
 runs last so that it can take the value out of what the other rules quoted: the
-encoding rule used to keep the first 50 characters of any key body. A quote stops
-where a credential begins, however little of it was inside, and a message no longer
-quotes decoded text when the same input holds a credential. That happens
-when the credential rules are turned off too. A finding by another scanner, such
-as Presidio, still holds the text it matched, as anonymization needs it.
+encoding rule used to keep the first 50 characters of any key body. A quote that
+touches a credential is dropped, however little of it was inside. So is one that holds
+20 characters or more without a space, because that can be a credential in any
+encoding, and one that shows the shape of a credential once its spaces, tabs and line
+breaks are taken out. Of 1,770 quotes from test texts the first drops 8, all of them
+commands, and the second none. A message quotes nothing: hosts show it, record it and
+write it to their log.
+
+Two cases remain. An encoded credential broken into runs of fewer than 20 characters,
+such as Base64 in lines of 16, can stay in `matched_text` of a finding about the
+sentence or command around it. So can a plain one broken as short by more than spaces,
+such as a comma and a space. Neither reaches a message, and so no block message,
+Activity record or log line. Only a caller who reads `matched_text` or `to_dict()` sees
+it.
+
+All this happens when the credential rules are turned off too. A finding by another
+scanner, such as Presidio, still holds the text it matched, as anonymization needs it.
 
 The findings are `low`, carry no risk weight and block nothing. Reading a key is
 ordinary work. Whether one may leave is for the host's rule about tools that send
@@ -184,7 +198,10 @@ rule is about text the reader cannot see. The finding stays LOW, and the decoded
 text goes through the injection rules separately. It names the place and quotes nothing,
 because whoever reads the quote could decode a key from it. Up to 0.5.0 it held the first
 50 characters. Base32 is not decoded, and the body of a private key without its header is
-random bytes to this rule. With the header, the credential rule reports it.
+random bytes to this rule. An encoded run inside what the credential rule reports as a key
+is no second finding: the comment in an OpenSSH key is readable text, and reading such a file
+twelve times used to add up to a stopped command. A run too long to decode is reported all
+the same.
 
 ## Control bytes
 
@@ -208,7 +225,17 @@ in a longer text, a phrase stretched by more than 4,096 spaces with a byte at on
 Tool results are not affected, since they are scanned in pieces of 65,536 characters.
 
 What a tool is given is different: a command or a file name has no reason to hold a
-control byte, so there every one stops the call, stray or not.
+control byte, so there every one stops the call, stray or not. An argument that is a
+structure, `{"issue": {"text": ...}}` or a list, is scanned as JSON with its escapes turned
+back, so a byte or an invisible character in a key or a value at any depth counts as it
+does in plain text. On 8,493 ordinary texts and 3,285 attacks the rules answered the same
+for the text alone and for the text two levels down.
+
+A string in such a structure can be a JSON text itself. That one only writes an escape: a
+saved notebook holds the six characters `\u001b` for a colour, and pushing it sends no
+escape byte. These texts are read as deep as in a result, so hidden words in them are found,
+but a control character written there is left out of the reading and stops nothing by
+itself. Deeper ones, and a plain argument that is JSON, are read as they are written.
 
 **A text that comes in is read as it is shown.** A command's output holds colours, "erase
 to the end of the line" and, from `find -print0`, a NUL after each name. In an incoming
@@ -221,10 +248,20 @@ other lines or set a window title still act, and so do the backspaces of a print
 A host may hand a result over as JSON, where a control byte is written `\u0001` and an
 invisible character can be `\u200b`. The result scan turns these back before it reads, so
 they get what the raw characters get. It does so when the whole result is one JSON document
-of up to 1,000,000 characters, and in a string of it that is a JSON document itself, and in
-a string of that one. JSON nested deeper than those three is read as it is written, and the
-agent is told that the result could not be checked. These are not turned back: JSON Lines,
-JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+of up to 1,000,000 characters, in a string of it that is a JSON document itself, and so on
+four documents deep. A fifth one is read as it is written. If it holds a backslash, an escape
+may be left in it, and the agent is told that the result could not be checked; if not, there
+is nothing to turn back and nothing is said. Of 567 public ordinary results none is more than
+one deep. Inside three more, as a host, a gateway and a web service may add, 18 would have
+been told as unchecked with a limit of three, and none is with four. These are not turned
+back: JSON on a line with other text, and longer results. An escaped backslash before `u0001` is text.
+
+JSON Lines in a result is read the same way, also in a string of JSON. The JSON the text
+starts with is turned back, one document or several, and after it every line that is JSON as
+a whole. Each line is judged by itself, so a record after a line that is not JSON is turned
+back too, and the line that is not JSON is read as it is written. So is a document spread over
+several lines when a line that is not JSON comes before it, and JSON Lines over 1,000,000
+characters. A phrase split over two records is not put together, as it is not in plain text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 

@@ -56,14 +56,20 @@ _SCAN = textwrap.dedent(
 
 
 def _wait_for_default_plugins(home: Path) -> None:
-    """Let Hermes 1.x finish turning on its own plugins in a new home.
+    """Let Hermes finish turning on its own plugins in a new home.
 
-    A rebuild that overlaps that pass is refused with a request to retry.
-    Hermes 0.23 has no such pass and writes no such log.
+    On Hermes 1.x a rebuild that overlaps that pass is refused with a request
+    to retry. A pass that did all it wanted leaves the ``settled`` file. One
+    that did not says so in its log.
     """
     log = home / "logs" / "default-plugins.log"
+    settled = home / "cache" / "default-plugins.settled"
     deadline = time.monotonic() + 180
-    while log.exists() and "default plugins pass:" not in log.read_text(encoding="utf-8"):
+    while (
+        log.exists()
+        and not settled.exists()
+        and "default plugins pass:" not in log.read_text(encoding="utf-8")
+    ):
         assert time.monotonic() < deadline, "Hermes never finished adding its default plugins"
         time.sleep(1)
 

@@ -757,3 +757,54 @@ are from that checkout.
 Open: a real guardian's behaviour, especially on `execute_code`; whether a
 plugin's ask and Hermes's later prompt for the same command are always two
 prompts (inferred from their different approval keys).
+
+## Sending a key or credential file, 2026-12-23
+
+`petasos.syntactic.command.credential-upload` asks before a command sends a
+key or credential file to another machine. It is a command rule like the
+others. Who asks is decided once:
+
+| What Hermes does with the command | A project's file | Hermes's own file |
+|---|---|---|
+| Asks a person | Hermes asks | Hermes asks |
+| Gives it to its guardian | the guardian, at any readable tier | Petasos asks a person |
+| Nothing | Petasos asks | Petasos asks |
+
+A project's file differs from the other command rules at tier1, where Petasos
+would ask first and a guardian that passes the command on would ask again.
+Hermes's own `.env` is a protected file, and a guardian never judges one
+alone. Hermes does not know what a plugin asked, so a guardian that passes
+that command on still adds Hermes's own prompt, as it did before this rule.
+An answer to Petasos's question covers that one call, whichever choice the
+person takes: each question has a key of its own, so Hermes remembers nothing
+for the next command, which may send another file or this one somewhere else.
+Under posture `block` Petasos blocks. The prompt, the refusal and the Activity
+page name every file that leaves, up to eight, and never show what is in one.
+
+**Observed** on Hermes v0.23.1, v1.0.7 and v1.1.0, the same on all three
+(`tests/hermes_host/test_credential_upload.py`). Each command was dispatched
+through `handle_function_call` with a person attached who answers "once", and
+the prompts were counted. The harness stops every command before it runs, so
+nothing was sent. The files were `~/.ssh/id_ed25519`, `.env`, `~/.netrc`,
+`deploy.pem` and `server.key`.
+
+| Form | `~/.ssh`, `.env`, `.netrc`: before | after | `*.pem`, `*.key`: before | after |
+|---|---|---|---|---|
+| `curl -F f=@FILE`, `--data-binary @FILE`, `-T FILE`, `-d @FILE` | Hermes | Hermes | nobody | Petasos |
+| `cat FILE \| curl --data-binary @-` | Hermes | Hermes | nobody | Petasos |
+| `wget --post-file=FILE` | Hermes | Hermes | nobody | Petasos |
+| `scp`, `rsync` to another host | nobody | Petasos | nobody | Petasos |
+| `sftp` with a `put` | nobody | Petasos | nobody | Petasos |
+| `nc host port < FILE`, `cat FILE \| nc` | nobody | Petasos | nobody | Petasos |
+
+Every row is now one prompt. The "before" columns are the same harness on the
+code without this rule. There, `curl -T .env` and `wget --post-file=.env` were
+two prompts and `nc host port < .env` was one from Petasos: it read the bare
+name as Hermes's own `.env` and asked about a change to it. A protected file
+that is only sent is now told from one that changes, and when Hermes asks a
+person about it, that is the one question. With nobody attached, no form
+reaches execution.
+
+What it does not see: a file copied under another name by an earlier call; a
+script file; and a program that opens its own connection, such as Python's
+`requests`. It opens no file to decide.
