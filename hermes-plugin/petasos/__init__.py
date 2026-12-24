@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import shlex
+import sys
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,8 @@ __all__ = ["register"]
 
 _PLUGIN = Path(__file__).absolute().parent
 _HOME = _PLUGIN.parents[1]
-_PROFILE = _HOME.name if _HOME.parent.name == "profiles" else "default"
+# "hermes plugins doctor" loads a copy of this directory from a temporary home.
+_COPY = _HOME.name.startswith("hermes-plugin-doctor-")
 _ISSUES = "https://github.com/Vigil-Harbor/Petasos/issues"
 
 # The README's command, run again. "hermes plugins update" is not enough: it
@@ -35,13 +37,27 @@ _REINSTALL = (
 )
 
 
+def _profile() -> str | None:
+    """The profile this plugin directory belongs to.
+
+    For the plugin doctor's copy it is the one on the command line. With none
+    there, a command that names none reaches the profile it was asked about.
+    """
+    if not _COPY:
+        return _HOME.name if _HOME.parent.name == "profiles" else "default"
+    typed = getattr(sys.modules.get("hermes_cli.main"), "explicit_cli_profile", None)
+    name = typed() if callable(typed) else None
+    return name if isinstance(name, str) else None
+
+
 def _hermes(tail: str) -> str:
     """A Hermes command for the profile this plugin directory belongs to.
 
-    The profile is always named. Without it, Hermes runs the command for the
-    profile the person last chose, which can be another one.
+    The profile is named whenever it is known. Without it, Hermes runs the command
+    for the profile the person last chose, which can be another one.
     """
-    return f"hermes -p {_PROFILE} {tail}"
+    profile = _profile()
+    return f"hermes -p {profile} {tail}" if profile else f"hermes {tail}"
 
 
 def _cause(exc: BaseException) -> str:
@@ -63,14 +79,22 @@ def _fix(cause: str) -> tuple[str, str]:
     if project.is_file() and "[tool.uv.sources]" in project.read_text(encoding="utf-8"):
         home = str(_HOME)
         quoted = "'" + home.replace("'", "''") + "'" if os.name == "nt" else shlex.quote(home)
+        target = f"--home {quoted}" if not _COPY else f"--profile {_profile() or 'default'}"
         return (
-            f"petasos hermes install --home {quoted}",
+            f"petasos hermes install {target}",
             "Use the Python your Petasos checkout is installed in. "
+            "If it ends with one more command to run, run that before you restart. "
             f"If this message comes back, report it at {_ISSUES}.",
         )
+    lost = ""
+    if project.is_file() and "petasos[" in project.read_text(encoding="utf-8"):
+        lost = (
+            "That takes out the scanners you added. Add them again afterwards with "
+            "hermes petasos scanner add. "
+        )
     if "could not start" in cause:
-        return _hermes(_REINSTALL), f"If this message comes back, report it at {_ISSUES}."
-    return _hermes(_REINSTALL), (
+        return _hermes(_REINSTALL), f"{lost}If this message comes back, report it at {_ISSUES}."
+    return _hermes(_REINSTALL), lost + (
         "If the command fails or this message comes back, the petasos release this "
         "plugin needs may not be out yet: look at https://pypi.org/project/petasos/ "
         "and run the command again after the next release."
@@ -103,7 +127,7 @@ def _without_petasos() -> str:
 
 def _describe(exc: BaseException) -> tuple[str, str]:
     """The message a person reads, and the same facts for ``doctor --json``."""
-    where = f"the Hermes profile {_PROFILE} ({_HOME})"
+    where = "this Hermes profile" if _COPY else f"the Hermes profile {_profile()} ({_HOME})"
     cause = _cause(exc)
     wrong = f"Petasos is turned on for {where} but cannot check anything, because {cause}."
     fix, later = _fix(cause)

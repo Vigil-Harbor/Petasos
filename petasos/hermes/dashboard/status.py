@@ -365,13 +365,7 @@ def coverage(
         entry["consequence"] = row.get("consequence")
         entry["reason"] = row.get("reason")
         added = (row.get("operating") or {}).get("code") == "restart"
-        entry["command"] = (
-            None
-            if added
-            else fix
-            if isinstance(fix, str) and fix.startswith(command("scanner add") + " ")
-            else None
-        )
+        entry["command"] = fix if fix == add and not added else None
         missing.append(entry)
     return {
         "complete": not missing and bool(running),

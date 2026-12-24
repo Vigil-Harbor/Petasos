@@ -12,6 +12,7 @@ import pytest
 import petasos
 from petasos.cli import main
 from petasos.config.layers import LEVELS, ROLES
+from petasos.config.migrate import migrate
 from petasos.enforce.types import ApprovalGrant
 from petasos.hermes.doctor import examine, hermes_view, render_json, render_text
 from tests.hermes.conftest import enabled_config, healthy_home, write_config, write_plugin
@@ -35,7 +36,7 @@ def test_healthy_install_is_protected(
 ) -> None:
     """Defaults, with the plugin on, are protected. The report says so in plain words."""
     home = healthy_home(tmp_path, monkeypatch)
-    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home), "--verbose"], capsys)
 
     assert code == 0
     assert "Protected. Petasos is checking tool calls for this agent." in out
@@ -57,7 +58,6 @@ def test_healthy_install_is_protected(
     assert "Open. The agent can change guardrails with a fresh approval." in out
     assert "30 minutes" in out
     assert "places an agent could change" in out
-    assert "Paths protected today" not in out
     assert "No injection scanner is active" not in out
     assert "pip install" not in out
     assert "petasos scanner add prompt_guard" in out
@@ -181,22 +181,7 @@ def test_protection_off_is_not_protected(
     assert "Turn protection on" in out
 
 
-def test_old_section_points_at_migrate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """An old petasos: section is named, and the next step is the migrate command."""
-    home = healthy_home(tmp_path, monkeypatch)
-    text = enabled_config() + "petasos:\n  enabled: true\n  profile_name: general\n"
-    write_config(home, text)
-    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
-
-    assert code == 1
-    assert "old petasos: section" in out
-    assert "does not read it" in out
-    assert f"petasos config migrate --home {home}" in out
-
-
-def test_old_section_alone_is_not_the_settings_in_use(
+def test_old_settings_nobody_converted_point_at_migrate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """With only the old section, the report says those settings are not in use."""
@@ -208,11 +193,96 @@ def test_old_section_alone_is_not_the_settings_in_use(
     from tests.hermes.conftest import patch_hermes_ok
 
     patch_hermes_ok(monkeypatch)
-    _code, out = _run(monkeypatch, ["doctor", "--home", str(tmp_path)], capsys)
+    code, out = _run(monkeypatch, ["doctor", "--home", str(tmp_path)], capsys)
 
-    assert "does not read it" in out
+    assert code == 1
+    assert "settings from Petasos 0.5 are not in use" in out
     assert "Job: general" in out
-    assert "petasos config migrate" in out
+    assert f"Next: petasos config migrate --home {tmp_path}" in out
+
+
+def test_old_settings_that_were_converted_stop_being_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The step that converts them must not be asked for again once it worked."""
+    home = healthy_home(tmp_path, monkeypatch)
+    old = {"enabled": True, "profile_name": "general", "fail_mode": "closed"}
+    config: dict[str, Any] = {
+        "plugins": {"enabled": ["petasos"], "entries": {"petasos": {"settings": {}}}},
+        "petasos": old,
+    }
+    stored = config["plugins"]["entries"]["petasos"]
+    stored["settings"] = dict(migrate(old).settings)
+    write_config(home, json.dumps(config))
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    assert code == 0
+    assert "config migrate" not in out
+    assert "is not read any more" in out
+
+    # Something chosen since the upgrade is not the conversion.
+    stored["settings"] = {"overrides": {"scanners": {"timeout_seconds": 5.0}}}
+    write_config(home, json.dumps(config))
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    assert code == 1
+    assert "Some of your settings from Petasos 0.5 are not in use" in out
+    assert "fail_mode" in out and "is not read any more" not in out
+    assert f"Next: petasos config migrate --home {home}" in out
+
+
+def test_a_plugin_from_0_5_is_named_and_the_step_replaces_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    entry = home / "plugins" / "petasos" / "__init__.py"
+    entry.write_text("from petasos._types import Severity\n", encoding="utf-8")
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+
+    assert code == 2
+    assert "is from Petasos 0.5" in out
+    assert f"Next: petasos hermes install --home {home}" in out
+
+
+def test_the_default_report_is_short_and_repeats_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A stranger's first report: the verdict, each problem once, each command once."""
+    monkeypatch.setattr("petasos.hermes.host.load_module", lambda _name: None)
+    code, out = _run(monkeypatch, ["doctor", "--home", str(tmp_path)], capsys)
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+
+    assert code == 2
+    assert len(lines) == len(set(lines))
+    assert len(lines) <= 16
+    steps = [line for line in lines if line.startswith("Next: ")]
+    assert len(steps) == 2
+    # Installing comes before asking the command that only an install provides.
+    assert "hermes install" in steps[0] and "hermes petasos doctor" in steps[1]
+    assert "doctor --verbose" in lines[-1]
+
+
+def test_a_protected_report_says_what_is_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    write_config(home, enabled_config(role="coding", level="strict"))
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+
+    assert code == 0
+    assert "Job: coding. Strictness: strict." in out
+    assert "Checks in use: Basic checks." in out
+    assert "What to do" not in out
+
+
+def test_a_warning_with_nothing_to_run_is_still_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    text = enabled_config().replace("    - petasos\n", "    - petasos\n    - security-guidance\n")
+    write_config(home, text)
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+
+    assert code == 1
+    assert "security-guidance's note is left out" in out
 
 
 def test_env_placeholder_is_named(
@@ -364,7 +434,7 @@ def test_approve_asks_when_hermes_would_ask(
         lambda: ApprovalGrant(),
     )
     monkeypatch.setattr("petasos.hermes.host.approval_mode", lambda: "manual")
-    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home), "--verbose"], capsys)
 
     assert code == 0
     assert "would ask a person" in out
@@ -383,7 +453,7 @@ def test_approve_names_the_guardian_under_smart_approval(
         lambda: ApprovalGrant(),
     )
     monkeypatch.setattr("petasos.hermes.host.approval_mode", lambda: "smart")
-    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home), "--verbose"], capsys)
 
     assert code == 0
     assert "smart approval judges a risky command first" in out
@@ -397,7 +467,7 @@ def test_missing_hermes_names_this_python(tmp_path: Path) -> None:
     assert view.status == "warn"
     assert "not installed" in view.summary
     report = examine(tmp_path, home_reason="the home you named with --home")
-    text = render_text(report, verbose=False, color=False)
+    text = render_text(report, verbose=True, color=False)
     assert "not installed in this Python" in text
     assert "hermes petasos doctor" in text
     assert sys.executable in text
@@ -480,7 +550,7 @@ def test_yaml_reader_missing_is_explained(
     code, out = _run(monkeypatch, ["doctor", "--home", str(tmp_path)], capsys)
 
     assert code == 2
-    assert "cannot read Hermes's config file" in out
+    assert "config file could not be read" in out
     assert "hermes petasos doctor" in out
 
 
@@ -538,18 +608,18 @@ def test_profile_flag_selects_the_profile_directory(
 
 
 def test_text_and_json_share_one_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every sentence in the JSON object is the sentence the text prints."""
+    """Every sentence in the JSON object is the sentence the full report prints."""
     home = healthy_home(tmp_path, monkeypatch)
     report = examine(home, home_reason="the home you named with --home")
     text = render_text(report, verbose=False, color=False)
     verbose = render_text(report, verbose=True, color=False)
     payload = json.loads(render_json(report))
-    assert payload["summary"] in text
-    assert payload["paths_summary"] in text
+    assert payload["summary"] in text and payload["summary"] in verbose
+    assert payload["paths_summary"] in verbose
     for check in payload["checks"]:
-        assert check["summary"] in text
+        assert check["summary"] in verbose
     for suggestion in payload["suggestions"]:
-        assert suggestion in text
+        assert suggestion in text and suggestion in verbose
     assert payload["protected_paths"]
     assert "Paths protected today" not in text
     assert "Paths protected today" in verbose
@@ -602,7 +672,7 @@ def test_job_explanation_is_short_and_setting_detail_is_verbose(
     assert role in settings.summary and level in settings.summary
     assert len(settings.meaning.splitlines()) == 1
     assert 5 <= len(settings.meaning.split()) <= 25
-    assert settings.meaning in plain and settings.meaning in verbose
+    assert settings.summary in plain and settings.meaning in verbose
     assert settings.detail
     assert json_settings["detail"] == list(settings.detail)
     for explanation in settings.detail:
@@ -677,8 +747,8 @@ def test_colour_is_not_the_only_mark(tmp_path: Path, monkeypatch: pytest.MonkeyP
     """Colour wraps the mark. The mark text is still there when colour is on."""
     home = healthy_home(tmp_path, monkeypatch)
     report = examine(home, home_reason="the home you named with --home")
-    coloured = render_text(report, verbose=False, color=True)
-    plain = render_text(report, verbose=False, color=False)
+    coloured = render_text(report, verbose=True, color=True)
+    plain = render_text(report, verbose=True, color=False)
     assert "[ok]" in coloured
     assert "\033[32m[ok]\033[0m" in coloured
     assert "\033[" not in plain
@@ -728,14 +798,14 @@ def test_doctor_explains_loaded_tirith(
 
     home = healthy_home(tmp_path, monkeypatch)
     monkeypatch.setattr(plugin, "command_checker", lambda: "Tirith")
-    _, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    _, out = _run(monkeypatch, ["doctor", "--home", str(home), "--verbose"], capsys)
     assert "Tirith checks shell commands" in out
     assert "pipes to a shell" in out
     assert "decoded commands" in out
     assert "downloaded scripts" in out
     assert "blocking role still blocks" in out
     monkeypatch.setattr(plugin, "command_checker", lambda: None)
-    _, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    _, out = _run(monkeypatch, ["doctor", "--home", str(home), "--verbose"], capsys)
     assert "Tirith" not in out
 
 
@@ -754,7 +824,6 @@ def test_verbose_report_lists_the_scanner_folders_and_counts_them(
     home = healthy_home(tmp_path, monkeypatch)
     report = examine(home, home_reason="the home you named with --home")
     verbose = render_text(report, verbose=True, color=False)
-    plain = render_text(report, verbose=False, color=False)
     scanner = scanner_paths()
     repository = prompt_guard.repository_directory()
     assert str(models.resolve()) in scanner and repository in scanner
@@ -764,4 +833,4 @@ def test_verbose_report_lists_the_scanner_folders_and_counts_them(
     count = len(report.protected_paths)
     monkeypatch.setenv("HERMES_HOME", str(home))
     assert count == len(protected_paths() | scanner)
-    assert paths_summary(report.protected_paths) in plain
+    assert paths_summary(report.protected_paths) in verbose

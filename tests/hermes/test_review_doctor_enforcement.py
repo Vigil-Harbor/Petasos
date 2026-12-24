@@ -159,6 +159,6 @@ def test_redirected_pin_failure_does_not_claim_checks_stopped(
         assert isinstance(decision, Approve)
     report = examine(home, home_reason="test")
     assert report.exit_code == 2
-    output = render_text(report, verbose=False, color=False)
+    output = render_text(report, verbose=True, color=False)
     assert "not checking tool calls" not in output
     assert output.count(report.paths_summary) == 1
