@@ -773,7 +773,11 @@ others. Who asks is decided once:
 A project's file differs from the other command rules at tier1, where Petasos
 would ask first and a guardian that passes the command on would ask again.
 Hermes's own `.env` is a protected file, and a guardian never judges one
-alone. Hermes does not know what a plugin asked, so a guardian that passes
+alone. That holds however the contents leave: named to the program that sends,
+or through a pipe, a substitution, a here-document, a variable or a copy made
+in the same command. A command that sends a key and is too long to follow to
+the end gets a person too. Hermes does not know what a plugin asked, so a
+guardian that passes
 that command on still adds Hermes's own prompt, as it did before this rule.
 An answer to Petasos's question covers that one call, whichever choice the
 person takes: each question has a key of its own, so Hermes remembers nothing

@@ -206,8 +206,8 @@ class GuardrailSurface:
 class GuardrailHit:
     """One recognised change. ``target`` is a short display form, not contents.
 
-    ``sent`` marks a credential file that ``curl`` or ``wget`` is told to send
-    and nothing in the call changes. A person is still asked about it.
+    ``sent`` marks a credential file that the call sends to another machine
+    and does not change. A person is still asked about it.
     """
 
     kind: str

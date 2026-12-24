@@ -56,6 +56,7 @@ from petasos.guard.shell import (
 )
 from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
+from petasos.guard.uploads import own_file_sent
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -255,9 +256,27 @@ def _read(
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
-    if hit is None and owned.sent and "upload" not in owned.found:
-        return owned.sent[0]
+    if hit is None and "upload" not in owned.found:
+        return owned.sent[0] if owned.sent else _own_file_sent(tool, params, owned, env, work)
     return hit
+
+
+def _own_file_sent(
+    tool: str,
+    params: Mapping[str, object],
+    owned: _Owned,
+    env: Mapping[str, str],
+    work: str,
+) -> GuardrailHit | None:
+    """A protected credential file that leaves through a pipe, a copy or another command."""
+    # A file that is sent counts whatever kind of change was found before.
+    fresh = replace(owned, found=frozenset(), seen={})
+
+    def own(word: str, env: Mapping[str, str], folder: str, whole: bool) -> GuardrailHit | None:
+        return _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
+
+    hit = own_file_sent(tool, params, env, work, own, owned.work.until)
+    return hit and replace(hit, kind="upload", sent=True)
 
 
 def _other_changes(
