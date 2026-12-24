@@ -1,6 +1,6 @@
 # Everyday commands
 
-Run Petasos commands in your own terminal, outside the guarded conversation. Use `--home` or `--profile` when you need to select a particular Hermes profile. Check the home printed by doctor before changing anything.
+Run Petasos commands in your own terminal, outside the guarded conversation. Use `--home` or `--profile` when you need to select a particular Hermes profile. After `hermes petasos`, `--profile` finds only profiles of the Hermes home you started, so name a profile of another home by its folder: `--home HOME/profiles/NAME`. Check the home printed by doctor before changing anything.
 
 ## Find out what is running
 
