@@ -10,7 +10,7 @@ import importlib
 import logging
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
 
