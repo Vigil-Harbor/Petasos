@@ -217,6 +217,14 @@ def _note_link(
     return True
 
 
+def _names_made_link(word: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> bool:
+    """Whether ``word`` is, as written, a link this call makes, and nothing beyond it."""
+    if not owned.made or word.endswith(("/", "\\")) or _GLOB.search(word) or "{" in word:
+        return False
+    places = _written_paths(word, env, cwd, hedge=False)
+    return any(os.path.join(_resolved(d), n) in owned.made for d, n in map(os.path.split, places))
+
+
 def _reaching(target: str, owned: _Owned) -> list[str]:
     """``target``, or what its wildcard covers, when a protected path is there or beneath."""
     if not _GLOB.search(target):

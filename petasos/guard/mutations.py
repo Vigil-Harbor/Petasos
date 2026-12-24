@@ -11,6 +11,7 @@ from petasos.guard.paths import (
     _is_folder,
     _links_carried,
     _match_path,
+    _names_made_link,
     _note_link,
     _Owned,
     _Unreadable,
@@ -113,7 +114,7 @@ _LAUNCHERS = frozenset(
     {"gdb", "hyperfine", "ionice", "ltrace", "parallel", "strace", "taskset", "valgrind"}
     | {"watch", "xargs"}
 )
-_COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St"}
+_COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St", "rsync": "BefMT"}
 # PowerShell read cmdlets. A write cmdlet in the same command is not a read.
 _PS_READS = frozenset(
     {
@@ -187,7 +188,9 @@ def _mutation(
     untouched = _untouched(program, argv)
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
-        hit = _match_path(word, owned, env, cwd, above=True, links=links)
+        # Removing a link this call made leaves what it leads to alone.
+        made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
+        hit = _match_path(word, owned, env, cwd, above=True, links=links, made=made)
         if hit is not None:
             return hit
     if program in _INTERPRETERS:
@@ -322,7 +325,7 @@ def _copy_hit(
         # ``ln file`` puts the link in the working directory.
         sources, destination = [destination], "./"
     doubled = sources if moves or removes_source or linking == "hard" else []
-    if _program(argv[0]) == "rsync":
+    if _program(argv[0]) == "rsync" and not _dry_run(argv):
         # Files that match one there are linked to it, not copied.
         pairs = zip(argv, (*argv[1:], ""), strict=True)
         doubled = [
@@ -417,6 +420,12 @@ def _short_letters(argv: tuple[str, ...]) -> frozenset[str]:
                 if letter in valued:
                     break
     return frozenset(letters)
+
+
+def _dry_run(argv: tuple[str, ...]) -> bool:
+    """Whether ``rsync`` is only asked what it would do (``-n``, ``--dry-run``)."""
+    asked = "n" in _short_letters(argv) or "--dry-run" in argv
+    return asked and not any(word.startswith("--no-") for word in argv)
 
 
 def _replaces_link(argv: tuple[str, ...]) -> bool:
