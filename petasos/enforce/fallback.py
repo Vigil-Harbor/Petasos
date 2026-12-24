@@ -64,12 +64,13 @@ def scan_fallback(
     tool, as it does once the pipeline is up. A sending tool that only reads is
     stopped for what would leave through it and for nothing else.
 
-    The syntactic scanner runs with its own settings here. ``rules`` applies to
-    the upload rule, which can be turned off. ``is_dangerous`` is called outside
-    the scan's own error boundary, so an unclassifiable name propagates. A scan
-    that raises, or a scan result that carries an error and no blocking finding,
-    is ``errored`` and returns no block. A blocking finding returns ``blocked``
-    and has already been logged and emitted.
+    ``rules`` decides about each finding as it does once the pipeline is up.
+    ``None`` is for settings that cannot be read: every rule is then on.
+    ``is_dangerous`` is called outside the scan's own error boundary, so an
+    unclassifiable name propagates. A scan that raises, or a scan result that
+    carries an error and no blocking finding, is ``errored`` and returns no
+    block. A blocking finding returns ``blocked`` and has already been logged
+    and emitted.
     """
     dangerous = is_dangerous(tool_name)
     credentials: tuple[ScanFinding, ...] = ()
@@ -94,8 +95,9 @@ def scan_fallback(
         findings = result.findings
         upload = upload_finding(canonicalize_tool_name(tool_name), args)
         if upload is not None:
-            sent = (upload,)
-            findings += sent if rules is None else apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
+            findings += (upload,)
+        if rules is not None:
+            findings = apply_rules(rules, findings, PARAM_SCAN_DIRECTION)
         credentials = tuple(f for f in findings if is_credential(f))
         found = tuple(
             f for f in findings if not is_credential(f) and (dangerous or f.finding_type == "pii")

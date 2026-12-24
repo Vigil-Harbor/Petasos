@@ -815,7 +815,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `startup.wait_seconds` — Startup wait (seconds)
 
-How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, with every rule on and at its own severity.
+How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, by the same rule settings.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

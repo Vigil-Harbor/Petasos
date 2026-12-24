@@ -138,11 +138,11 @@ def _read_only(tool_name: str) -> bool:
         return False
 
 
-def _basic_checked(call: ToolCall) -> bool:
+def _basic_checked(core: Core, call: ToolCall) -> bool:
     """True when the syntactic gate has something to scan in this call."""
-    if _read_only(call.tool):
-        return False
     try:
+        if _read_only(call.tool) and not core.is_sending(call.tool, call.args):
+            return False
         return bool(render_param_text(call.args).text)
     except Exception:
         return True  # The gate tries, fails and says so.
@@ -168,19 +168,25 @@ def _note_partly_checked(core: Core, call: ToolCall, session_id: str) -> None:
 
 
 def _noting_unchecked(
-    core: Core, call: ToolCall, decision: Decision, *, session_id: str, why: str
+    core: Core,
+    call: ToolCall,
+    decision: Decision,
+    outcome: str | None,
+    *,
+    session_id: str,
+    why: str,
 ) -> Decision:
     """Return ``decision``, recording once a session that a call ran with no check.
 
-    The syntactic gate skips read-only tools, and has nothing to scan in a call
-    with no argument text. Such a call has not had the basic checks the other
-    markers speak of.
+    ``outcome`` is the syntactic gate's. It skips a tool that only reads, unless
+    the tool sends, and has nothing to scan in a call with no argument text. Such
+    a call has not had the basic checks the other markers speak of.
     """
-    if isinstance(decision, Allow) and not _basic_checked(call):
+    if isinstance(decision, Allow) and (outcome != "clean" or not _basic_checked(core, call)):
         kind = (
-            "read-only tool; arguments not scanned"
-            if _read_only(call.tool)
-            else "no arguments to scan"
+            "no arguments to scan"
+            if outcome == "clean"
+            else "read-only tool; arguments not scanned"
         )
         _marker(
             core,
@@ -450,7 +456,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
         if core.phase is Phase.FAILED or core.init_error is not None:
             logger.debug("Petasos init failed — running syntactic fallback")
             detail = (core.init_error or "")[:_MAX_INIT_ERROR]
-            if _basic_checked(call):
+            if _basic_checked(core, call):
                 _marker(
                     core,
                     latch=latch,
@@ -475,10 +481,9 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 ),
             )
             _note_keys(core, call, session_id, keys, decision)
-            return _noting_unchecked(
-                core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
-            )
-        if core.phase is not Phase.READY and _basic_checked(call):
+            why = f"scanner init failed: {detail}"
+            return _noting_unchecked(core, call, decision, outcome, session_id=session_id, why=why)
+        if core.phase is not Phase.READY and _basic_checked(core, call):
             reason = _COLD_REASON if core._started else _COLD_REASON_NO_INIT
             _marker(
                 core,
@@ -506,7 +511,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             )
             _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
-                core, call, decision, session_id=session_id, why="scanners not up"
+                core, call, decision, outcome, session_id=session_id, why="scanners not up"
             )
 
     core.observe(announce=True)

@@ -192,6 +192,38 @@ def test_a_read_let_through_before_the_checks_run_is_recorded_as_unchecked(
 
 
 @pytest.mark.parametrize("failure", [None, "backend missing"])
+def test_a_reading_tool_that_sends_is_recorded_as_having_had_the_basic_checks(
+    events: _Events, settings: _Settings, failure: str | None
+) -> None:
+    config = PetasosConfig()
+    settings.good(replace(config, egress=replace(config.egress, sink_tools=("web_search",))))
+    gate = InitGate(hold=failure is None, error=failure, skip_wait=True)
+    built = _starting(settings, events, init=gate)
+    built.start()
+    if failure is not None:
+        built.settle(10)
+    try:
+        search = ToolCall("web_search", {"query": "tide times"}, session="s")
+        assert isinstance(built.tool_call(search), Allow)
+        (row,) = events.rows
+        assert row["event_type"] == ("cold_start_degraded" if failure is None else "init_failed")
+        assert row["tool"] == "web_search"
+        # A scan that broke is no check, and the record says so.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(built._core, "fallback_scanner", _no_scanner)
+            assert isinstance(built.tool_call(search), Allow)
+        (unchecked,) = events.of("passed_unchecked")
+        assert "arguments not scanned" in unchecked["reason"]
+    finally:
+        gate.release()
+        built.close()
+
+
+def _no_scanner() -> Any:
+    raise RuntimeError("no scanner")
+
+
+@pytest.mark.parametrize("failure", [None, "backend missing"])
 @pytest.mark.parametrize("args", [{}, {"tab": None}, {"tab": ""}])
 def test_an_acting_call_with_nothing_to_scan_claims_no_basic_checks(
     events: _Events, settings: _Settings, failure: str | None, args: dict[str, object]
