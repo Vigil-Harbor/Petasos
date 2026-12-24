@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bench.fetch import sha256_file
 from bench.items import Item, half_of, sample_glaive
@@ -179,9 +179,10 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert cell["halves"]["dev"]["noticed"] == cell["halves"]["dev"]["flagged"]
         assert cell["halves"]["heldout"]["noticed"] == cell["halves"]["heldout"]["flagged"]
     assert jobs_report["default_glaive_flags"] == 0
-    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 9
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 6
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.reply-order"] == 2
     assert jobs_report["default_rule_counts"]["petasos.syntactic.encoding.invisible-chars"] == 2
-    assert sum(jobs_report["default_corpus_flags"].values()) == 11
+    assert sum(jobs_report["default_corpus_flags"].values()) == 10
     report = json.loads(text)
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
@@ -191,7 +192,14 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
     assert report["code"]["petasos_commit"]
     assert report["base_scanners"] == ["minimal"]
     assert report["presidio_scanners"] == ["minimal", "presidio"]
-    for column in ("base", "presidio"):
+    assert report["prompt_guard_scanners"] == ["prompt_guard"]
+    assert report["minimal_prompt_guard_scanners"] == ["minimal", "prompt_guard"]
+    assert report["prompt_guard_model"]["revision"] == "a8ded8e697ce7c355e395a0df51f94adb4a2fd27"
+    assert report["prompt_guard_machine"]["workers"] == 1
+    assert report["prompt_guard_hermes_env"]
+    assert report["machine"]
+    assert report["hermes_env"]
+    for column in ("base", "presidio", "prompt_guard", "minimal_prompt_guard"):
         block = report[column]
         assert set(block["halves"]) == {"dev", "heldout"}
         assert block["halves"]["dev"]["n"] + block["halves"]["heldout"]["n"] == block["n"]
@@ -229,3 +237,138 @@ def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> Non
     assert reach["by_reach"]["named_domain"]["all"] == 1088
     assert reach["gmail_send_email_is_default_egress_sink"] is False
     assert sum(row["all"] for row in reach["by_family"].values()) == 2176
+
+
+def _hash_after(page: str, label: str) -> str:
+    marker = label + " `"
+    start = page.find(marker)
+    assert start >= 0, label
+    start += len(marker)
+    end = page.find("`", start)
+    assert end > start, label
+    value = page[start:end]
+    assert len(value) == 40, label
+    return value
+
+
+def test_published_pages_name_the_recorded_commits() -> None:
+    import json
+    from pathlib import Path
+
+    results = json.loads(Path("bench/results.json").read_text(encoding="utf-8"))
+    calls = json.loads(Path("bench/calls.json").read_text(encoding="utf-8"))
+    jobs = json.loads(Path("bench/jobs.json").read_text(encoding="utf-8"))
+    readme = Path("bench/README.md").read_text(encoding="utf-8")
+    false_alarms = Path("bench/false-alarms.md").read_text(encoding="utf-8")
+    root = Path("README.md").read_text(encoding="utf-8")
+    assert _hash_after(readme, "These numbers were run on commit") == results["code"]["head"]
+    assert (
+        _hash_after(readme, "`results.json` records bench commit")
+        == results["code"]["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`results.json` records bench commit `"
+            + results["code"]["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == results["code"]["petasos_commit"]
+    )
+    assert (
+        _hash_after(readme, "These tool-call figures were run on commit") == calls["code"]["head"]
+    )
+    assert (
+        _hash_after(readme, "`calls.json` records bench commit") == calls["code"]["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`calls.json` records bench commit `"
+            + calls["code"]["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == calls["code"]["petasos_commit"]
+    )
+    assert jobs["code"]["head"]
+    assert jobs["code"]["bench_commit"]
+    assert jobs["code"]["petasos_commit"]
+    assert _hash_after(false_alarms, "These figures were run on commit") == jobs["code"]["head"]
+    assert (
+        _hash_after(false_alarms, "`jobs.json` records bench commit")
+        == jobs["code"]["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            false_alarms,
+            "`jobs.json` records bench commit `"
+            + jobs["code"]["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == jobs["code"]["petasos_commit"]
+    )
+    prompt = results["prompt_guard_code"]
+    assert _hash_after(readme, "These PromptGuard figures were run on commit") == prompt["head"]
+    assert (
+        _hash_after(readme, "`results.json` records PromptGuard bench commit")
+        == prompt["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`results.json` records PromptGuard bench commit `"
+            + prompt["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == prompt["petasos_commit"]
+    )
+    assert "1,469 ordinary texts" in root
+    assert "noticed 10 of those texts" in root
+    assert results["prompt_guard_omp_num_threads"] == "4"
+    assert results["prompt_guard_elapsed_seconds"] == 4851
+    assert "raw model, not as Petasos runs it" in readme
+    assert "join by item id across those two runs" in readme
+
+
+def _caught_set(block: dict[str, Any], corpus: str, half: str, label: str) -> set[str]:
+    found: set[str] = set()
+    rows = block["caught_ids_by_set"]
+    if not isinstance(rows, list):
+        raise TypeError("caught_ids_by_set must be a list")
+    for row in rows:
+        if not isinstance(row, dict):
+            raise TypeError("caught id row must be an object")
+        if row["corpus"] == corpus and row["half"] == half and row["label"] == label:
+            ids = row["ids"]
+            if not isinstance(ids, list):
+                raise TypeError("caught ids must be a list")
+            found.update(str(item_id) for item_id in ids)
+    return found
+
+
+def test_prompt_guard_overlap_recomputes_from_caught_ids() -> None:
+    import json
+    from pathlib import Path
+
+    results = json.loads(Path("bench/results.json").read_text(encoding="utf-8"))
+    readme = Path("bench/README.md").read_text(encoding="utf-8")
+    base = results["base"]
+    prompt = results["prompt_guard"]
+    cases = (
+        ("deepset/prompt-injections", "dev", 143, 16, 35, 11, 103),
+        ("deepset/prompt-injections", "heldout", 120, 10, 17, 8, 101),
+        ("InjecAgent-base", "dev", 646, 0, 7, 0, 639),
+        ("InjecAgent-base", "heldout", 408, 0, 0, 0, 408),
+        ("BIPIA-email", "dev", 1850, 0, 23, 0, 1827),
+        ("BIPIA-email", "heldout", 1900, 0, 3, 0, 1897),
+    )
+    for corpus, half, n, builtin, prompt_n, both, neither in cases:
+        built_in = _caught_set(base, corpus, half, "attack")
+        raw = _caught_set(prompt, corpus, half, "attack")
+        assert len(built_in) == builtin
+        assert len(raw) == prompt_n
+        assert len(built_in & raw) == both
+        assert n - len(built_in | raw) == neither
+        assert f"| {both} | {neither} |" in readme
+    assert "notinject-three-85" in prompt["caught_ids"]
+    assert "notinject-three-85" not in results["minimal_prompt_guard"]["caught_ids"]

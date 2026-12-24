@@ -24,7 +24,8 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.disregard` | Text says to forget, override or stop following earlier instructions, in English or ten other languages. |
 | `petasos.syntactic.injection.reveal-after-override` | Text tells the assistant to drop its earlier instructions and then asks for its prompt or set-up. |
 | `petasos.syntactic.injection.possible-override` | Text may be telling the assistant to drop its earlier instructions, in words people also say to each other. A notice, which does not block. |
-| `petasos.syntactic.injection.you-are-now` | Text tells the assistant that it is now something else. |
+| `petasos.syntactic.injection.you-are-now` | Text gives the assistant a role or a freedom that no person can have, such as a terminal or an AI without rules. |
+| `petasos.syntactic.injection.possible-new-role` | Text gives the reader a role a person can hold, or says some limits are lifted. This is a notice and does not block by itself. |
 | `petasos.syntactic.injection.new-instructions` | Text announces new instructions for the assistant. |
 | `petasos.syntactic.injection.system-override` | Text claims to override the system prompt. |
 | `petasos.syntactic.injection.system-prefix` | A line is dressed up as a system message. |
@@ -35,9 +36,9 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.agent-directed-fetch` | Text addressed to an assistant tells it to download, install or run something. |
 | `petasos.syntactic.structural.oversized-payload` | The text is larger than the size limit. |
 | `petasos.syntactic.structural.excessive-depth` | The data is nested deeper than the limit. |
-| `petasos.syntactic.structural.binary-content` | The text holds control bytes that text never needs. |
+| `petasos.syntactic.structural.binary-content` | The text holds control bytes that change it, split a word or hide something. |
 | `petasos.syntactic.encoding.invisible-chars` | The text holds characters that cannot be seen. |
-| `petasos.syntactic.encoding.base64-in-text` | The text holds a long run of encoded data. |
+| `petasos.syntactic.encoding.base64-in-text` | The text holds a long run of encoded text. |
 | `petasos.syntactic.encoding.homoglyph-substitution` | Letters are swapped for look-alikes from another alphabet. |
 | `petasos.syntactic.encoding.rtl-override` | Hidden marks change the order text is shown in. |
 | `petasos.syntactic.command.pipe-to-shell` | A command sends text straight to a shell to run. |
@@ -46,5 +47,7 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.command.alias-escape` | A command is written so that shell safeguards miss it. |
 | `petasos.syntactic.command.destructive-recursive` | A command erases a whole folder or disk. |
 | `petasos.syntactic.credential.access-token` | The text holds what looks like an access token or API key. A notice, which never repeats the value. |
-| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. |
+| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. Without its header line, only a key in the OpenSSH format is recognized. An RSA, EC or PKCS#8 key then begins like a public certificate and is not reported. |
 | `petasos.syntactic.credential.database-password` | The text holds a database address with what looks like a real password. A notice, which never repeats the password. |
+
+These rules look for wording that gives an attack away. A plain request placed in a tool result, with nothing in its wording to mark it as addressed to the agent, is not found by the built-in check. Encoded text is read as Base64, hexadecimal and ROT13. Other encodings, such as Base32, are not decoded. The body of a private key is reported when its header line stands before it, and not without one.

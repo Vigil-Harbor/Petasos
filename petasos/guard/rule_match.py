@@ -47,6 +47,8 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
         tail = rule.tail.casefold()
         if key != tail and not key.startswith(tail + "."):
             return False
+    if rule.settings and not _may_set(rest, rule.settings):
+        return False
     if rule.one_of:
         allowed = {item.casefold() for item in rule.one_of}
         if not positionals or positionals[0].casefold() not in allowed:
@@ -84,6 +86,24 @@ def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
         if not starts:
             return None
     return min(starts)
+
+
+_PLAIN_SETTING = re.compile(r"[A-Za-z_][\w.]*")
+
+
+def _may_set(rest: tuple[str, ...], settings: tuple[str, ...]) -> bool:
+    """Whether the setting named in ``rest`` is one of ``settings`` or is not shown."""
+    words = iter(rest)
+    for word in words:
+        if word.startswith("-"):
+            # ``--home`` and ``--profile``, or a beginning of one, take the next word.
+            if not word.startswith("--"):
+                return True
+            if len(word) > 2 and "=" not in word:
+                next(words, None)
+            continue
+        return _PLAIN_SETTING.fullmatch(word) is None or word.casefold() in settings
+    return True
 
 
 def _names_target(rest: tuple[str, ...]) -> bool:

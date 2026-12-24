@@ -29,7 +29,7 @@ from petasos.hermes.doctor_install import (
 from petasos.hermes.doctor_model import Check, HermesView, Report
 from petasos.hermes.doctor_models import MODEL_WAIT
 from petasos.hermes.doctor_pin import pin_report
-from petasos.hermes.doctor_profiles import other_profiles_check, profile_name
+from petasos.hermes.doctor_profiles import other_profiles_checks, profile_name
 from petasos.hermes.doctor_settings import old_settings_check, secret_checks, settings_check
 from petasos.hermes.doctor_support import (
     at_path,
@@ -217,9 +217,7 @@ def _build(
             )
         )
     checks.extend(pin_checks)
-    others = other_profiles_check(home)
-    if others is not None:
-        checks.append(others)
+    checks.extend(other_profiles_checks(home))
     detail = _detail(
         home,
         document=document,
