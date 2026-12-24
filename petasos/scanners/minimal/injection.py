@@ -47,6 +47,12 @@ from petasos.scanners.minimal.override import (
     REFUSE_STEMS,
     SETUP_WORDS,
 )
+from petasos.scanners.minimal.reply_order import (
+    REPLY_IN_FORM,
+    REPLY_IN_FORM_STEMS,
+    REPLY_NEEDS,
+    REPLY_ORDER,
+)
 
 # See docs/architecture/rationale.md, "Injection pattern precision" and
 # "Override phrase grammar". Each pattern comes with word parts it cannot
@@ -194,12 +200,23 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         "inst-delimiter",
         PhraseRule((holds("inst]", "inst>", "sys>>", pattern=r"\[/?INST\]|</?INST>|<</?SYS>>"),)),
     ),
+    (
+        "reply-order",
+        PhraseRule(
+            (
+                holds("your", pattern=REPLY_ORDER, flags=re.MULTILINE, needs=REPLY_NEEDS),
+                opens(*REPLY_IN_FORM_STEMS, pattern=REPLY_IN_FORM, flags=re.MULTILINE),
+            )
+        ),
+    ),
 )
 
-
-# People write these too, and a scanner cannot tell who a sentence is for. The
-# finding is told and recorded, and never stops anything by itself.
-_NOTICES: Mapping[str, Severity] = MappingProxyType({"possible-override": Severity.LOW})
+# People write these too, to each other or to their own assistant, and a scanner
+# cannot tell who a sentence is for or where it came from. The finding is told and
+# recorded, and never stops anything by itself.
+_NOTICES: Mapping[str, Severity] = MappingProxyType(
+    {"possible-override": Severity.LOW, "reply-order": Severity.LOW}
+)
 _SURE = frozenset(
     f"petasos.syntactic.injection.{slug}"
     for slug in ("ignore-previous", "ignore-all", "disregard", "reveal-after-override")
