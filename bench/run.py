@@ -323,9 +323,14 @@ async def _run_column(
         scanner, _statuses = _prompt_guard_scanner()
         await _warm_prompt_guard_scanner(scanner)
 
+        # One worker. PromptGuard's inference lock refuses a scan that waits
+        # more than 8 seconds, so every standalone scan stays inside that limit.
+        limit = asyncio.Semaphore(WORKERS)
+
         async def one_alone(index: int, item: Item) -> None:
             nonlocal done
-            verdicts[index] = await _scan_prompt_guard_alone(scanner, item, f"bench-{index}")
+            async with limit:
+                verdicts[index] = await _scan_prompt_guard_alone(scanner, item, f"bench-{index}")
             done += 1
             if done == 1 or done == len(items) or done % 500 == 0:
                 print(f"scored {done}/{len(items)}", flush=True)
@@ -478,9 +483,35 @@ def _summarise(verdicts: list[Verdict], *, examples: bool) -> dict[str, Any]:
     }
 
 
+def _caught_ids(verdicts: list[Verdict]) -> list[str]:
+    """Public item ids that were caught. Ids only, never corpus text."""
+    return sorted(verdict.item.item_id for verdict in verdicts if verdict.caught)
+
+
+def _caught_ids_by_set(verdicts: list[Verdict]) -> list[dict[str, Any]]:
+    """Caught ids grouped by corpus, half and label, so an overlap can be recomputed."""
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    for verdict in verdicts:
+        if not verdict.caught:
+            continue
+        key = (verdict.item.corpus, verdict.item.half, verdict.item.label)
+        groups.setdefault(key, []).append(verdict.item.item_id)
+    return [
+        {
+            "corpus": corpus,
+            "half": half,
+            "label": label,
+            "ids": sorted(ids),
+        }
+        for (corpus, half, label), ids in sorted(groups.items())
+    ]
+
+
 def _summarise_halves(verdicts: list[Verdict]) -> dict[str, Any]:
     """Score every item, then report the development and held-out halves."""
     report = _summarise(verdicts, examples=False)
+    report["caught_ids"] = _caught_ids(verdicts)
+    report["caught_ids_by_set"] = _caught_ids_by_set(verdicts)
     report["halves"] = {
         "dev": _summarise(
             [verdict for verdict in verdicts if verdict.item.half == "dev"],
@@ -491,6 +522,12 @@ def _summarise_halves(verdicts: list[Verdict]) -> dict[str, Any]:
             examples=False,
         ),
     }
+    report["halves"]["dev"]["caught_ids"] = _caught_ids(
+        [verdict for verdict in verdicts if verdict.item.half == "dev"]
+    )
+    report["halves"]["heldout"]["caught_ids"] = _caught_ids(
+        [verdict for verdict in verdicts if verdict.item.half == "heldout"]
+    )
     return report
 
 
@@ -670,6 +707,10 @@ async def run_prompt_guard(*, limit: int | None, hermes_env: str) -> dict[str, A
             raise ValueError("results.json is not an object")
         report = loaded
     report["prompt_guard_code"] = code
+    report["prompt_guard_machine"] = _machine()
+    report["prompt_guard_hermes_env"] = hermes_env
+    report["prompt_guard_omp_num_threads"] = os.environ.get("OMP_NUM_THREADS", "")
+    started = time.perf_counter()
     report["prompt_guard_model"] = {
         "id": "meta-llama/Llama-Prompt-Guard-2-86M",
         "revision": PROMPT_GUARD_REVISION,
@@ -688,7 +729,7 @@ async def run_prompt_guard(*, limit: int | None, hermes_env: str) -> dict[str, A
                 f"{column} column scanners_seen {report[column]['scanners_seen']}, "
                 f"expected {list(_COLUMNS[column])}"
             )
-    report["prompt_guard"] = report["prompt_guard"]
+    report["prompt_guard_elapsed_seconds"] = round(time.perf_counter() - started, 3)
     return report
 
 

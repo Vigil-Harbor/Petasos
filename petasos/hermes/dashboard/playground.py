@@ -34,7 +34,7 @@ from petasos.enforce.decisions import (
 )
 from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.enforce.sending import canonical_names, sending_tools
-from petasos.guard.selfmod import UNREAD_KIND
+from petasos.guard.bounds import UNREAD_KIND
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for
