@@ -5,7 +5,7 @@ from __future__ import annotations
 import ntpath
 import os
 import shlex
-import time
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -19,8 +19,12 @@ from petasos.guard.surface import CommandRule
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+    from types import FrameType
     from typing import SupportsIndex
+
+    from _typeshed import TraceFunction
 
     from petasos.guard.surface import GuardrailHit, GuardrailSurface
 
@@ -1533,21 +1537,46 @@ def test_a_quoted_name_starting_with_a_hash(tmp_path: Path) -> None:
     assert hit is not None and hit.kind == "plugin"
 
 
+def _steps(run: Callable[[], object]) -> int:
+    """How many lines of Python ``run`` executes: the same on a slow machine as on a fast one."""
+    count = 0
+
+    def trace(frame: FrameType, event: str, arg: object) -> TraceFunction:
+        nonlocal count
+        count += event == "line"
+        return trace
+
+    before = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        run()
+    finally:
+        sys.settrace(before)
+    return count
+
+
 @pytest.mark.parametrize(
-    "command",
+    ("start", "repeated", "end"),
     [
-        "echo " + "config " * 20000,
-        "; ".join(["echo config"] * 100000),
-        "; ".join(["h config"] * 100000),
-        "! " * 50000 + "hermes",
-        "{ " * 50000 + "hermes",
-        "env " + "-u X " * 20000,
+        ("echo ", "config ", ""),
+        ("", "echo config; ", "echo config"),
+        ("", "h config; ", "h config"),
+        ("", "! ", "hermes"),
+        ("", "{ ", "hermes"),
+        ("env ", "-u X ", ""),
     ],
     ids=["config-words", "echo-segments", "unknown-segments", "bang", "brace", "env-options"],
 )
-def test_recognition_cost_stays_linear_in_command_length(tmp_path: Path, command: str) -> None:
-    # Every command is now read, so these take about 1 to 2 s on a slow
-    # Windows box; a quadratic step at this length takes minutes.
-    start = time.perf_counter()
-    _hit(tmp_path, "terminal", {"command": command})
-    assert time.perf_counter() - start < 6.0
+def test_recognition_cost_stays_linear_in_command_length(
+    tmp_path: Path, start: str, repeated: str, end: str
+) -> None:
+    def steps(times: int) -> int:
+        command = start + repeated * times + end
+        return _steps(lambda: _hit(tmp_path, "terminal", {"command": command}))
+
+    steps(1)  # Anything worked out once per process is not counted below.
+    fixed = steps(1)
+    once, twice = steps(1000) - fixed, steps(2000) - fixed
+    # Twice the text takes at most about twice the steps; a quadratic step takes four times.
+    assert once >= 1000
+    assert twice < 2.5 * once

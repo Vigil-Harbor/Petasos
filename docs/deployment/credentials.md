@@ -16,4 +16,4 @@ Never use a credential as a session, turn or call identifier. Protect model tran
 
 If disclosure is plausible, use the issuer's revocation and replacement procedure, update the host's existing secret source and verify the affected processes use the replacement. Keep raw secrets out of chat, command arguments, screenshots and issue attachments.
 
-The [recorded credential run](evidence/pet250-hermes-5019bf7067.json) is evidence for its stated host and runtime. It is not verification of this install or a live secret-manager account. Use `petasos doctor` for current install diagnostics and the host's own workflow for credential rotation.
+The [recorded credential run](evidence/pet250-hermes-5019bf7067.json) is evidence for its stated host and runtime. It is not verification of this install or a live secret-manager account. Use `hermes petasos doctor` for current install diagnostics and the host's own workflow for credential rotation.
