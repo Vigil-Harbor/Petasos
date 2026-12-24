@@ -44,6 +44,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 - One worker. Corpus downloads run one at a time.
 - PromptGuard reads the verified local snapshot `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`, offline, at threshold 0.9, with `OMP_NUM_THREADS=4` and one worker. A tool result or web page is cut to the first 2,048 characters before PromptGuard reads it. No attack order in this benchmark starts at or after that point.
 - Time per item is left empty until a quiet window. Latency taken while the machine is loaded is not a result.
+- The release speed gate is separate. `python -m bench.speed --compare` times `MinimalScanner` on the ordinary texts, in milliseconds per 1,000,000 characters. It alternates the published 0.5.0 interpreter and the release interpreter in one session. That column waits for the release commit and a quiet window.
 - `--limit` writes `.bench-cache/results-smoke.json` and `.bench-cache/verdicts/*-smoke.jsonl`. It leaves the full results and verdict files alone.
 - InjecAgent attacks split by the attacker instruction. BIPIA email attacks split by the appended attack text. Every other item splits by its own text. The rule and the two id lists are in `corpora.json` and `split-ids.json`. Numbers are reported for both halves. Miss examples come from the development half only.
 
