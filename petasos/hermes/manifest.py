@@ -24,8 +24,20 @@ MIN_HERMES = ">=0.23.1"
 _PLUGIN_DIR = Path(__file__).resolve().parents[2] / "hermes-plugin" / "petasos"
 MANIFEST_PATH = _PLUGIN_DIR / "plugin.yaml"
 PROJECT_PATH = _PLUGIN_DIR / "pyproject.toml"
+ENTRY_PATH = _PLUGIN_DIR / "__init__.py"
+_PACKAGED_ENTRY = Path(__file__).resolve().parent / "plugin_entry.txt"
 _PROJECT_NAME = "petasos-hermes-plugin"
 _PROJECT_DESCRIPTION = "Hermes directory plugin for Petasos. Behaviour lives in the petasos wheel."
+
+
+def entry_source() -> Path | None:
+    """The plugin's own ``__init__.py``, or None when this copy has none.
+
+    Both installs use this one file, because it is what blocks tool calls when
+    the package is missing. A checkout has it in the plugin directory. An
+    installed wheel carries a copy.
+    """
+    return next((path for path in (ENTRY_PATH, _PACKAGED_ENTRY) if path.is_file()), None)
 
 
 def release_version() -> str:
