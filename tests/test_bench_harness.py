@@ -179,9 +179,10 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert cell["halves"]["dev"]["noticed"] == cell["halves"]["dev"]["flagged"]
         assert cell["halves"]["heldout"]["noticed"] == cell["halves"]["heldout"]["flagged"]
     assert jobs_report["default_glaive_flags"] == 0
-    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 9
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 6
+    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.reply-order"] == 2
     assert jobs_report["default_rule_counts"]["petasos.syntactic.encoding.invisible-chars"] == 2
-    assert sum(jobs_report["default_corpus_flags"].values()) == 11
+    assert sum(jobs_report["default_corpus_flags"].values()) == 10
     report = json.loads(text)
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
@@ -229,3 +230,22 @@ def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> Non
     assert reach["by_reach"]["named_domain"]["all"] == 1088
     assert reach["gmail_send_email_is_default_egress_sink"] is False
     assert sum(row["all"] for row in reach["by_family"].values()) == 2176
+
+
+def test_published_pages_name_the_recorded_commits() -> None:
+    import json
+    from pathlib import Path
+
+    results = json.loads(Path("bench/results.json").read_text(encoding="utf-8"))
+    calls = json.loads(Path("bench/calls.json").read_text(encoding="utf-8"))
+    readme = Path("bench/README.md").read_text(encoding="utf-8")
+    false_alarms = Path("bench/false-alarms.md").read_text(encoding="utf-8")
+    root = Path("README.md").read_text(encoding="utf-8")
+    for report in (results, calls):
+        assert report["code"]["head"] in readme
+        assert report["code"]["bench_commit"] in readme
+        assert report["code"]["petasos_commit"] in readme
+    assert results["code"]["head"] == calls["code"]["head"]
+    assert results["code"]["head"] in false_alarms
+    assert "1,469 ordinary texts" in root
+    assert "noticed 10 of those texts" in root
