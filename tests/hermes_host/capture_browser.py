@@ -572,7 +572,11 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     from tests.hermes_host.capture_loop import record
-    from tests.hermes_host.dashboard_activity import check_activity, check_notices
+    from tests.hermes_host.dashboard_activity import (
+        check_activity,
+        check_notices,
+        check_rule_owner,
+    )
     from tests.hermes_host.dashboard_current import check_current
     from tests.hermes_host.dashboard_tryit import (
         check_compare_while_loading,
@@ -591,6 +595,7 @@ def main() -> None:
         "current": check_current,
         "activity": check_activity,
         "notices": check_notices,
+        "rule_owner": check_rule_owner,
         "first_check": check_first,
         "first_look": first_look,
         "not_served": not_served,
