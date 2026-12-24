@@ -6,7 +6,7 @@ import pytest
 
 from petasos.guard.guardrail import recognize
 from petasos.hermes.guardrail import hermes_surface
-from tests.guard.ordinary_commands import HERMES
+from tests.guard.ordinary_commands import GENERAL, HERMES
 
 
 def _asks(tmp_path: Path, commands: list[str]) -> list[str]:
@@ -36,6 +36,10 @@ def _continued(command: str, after: int) -> str:
 
 def test_ordinary_hermes_commands_do_not_ask(tmp_path: Path) -> None:
     assert _asks(tmp_path, list(HERMES)) == []
+
+
+def test_ordinary_text_put_together_as_it_runs_does_not_ask(tmp_path: Path) -> None:
+    assert _asks(tmp_path, list(GENERAL)) == []
 
 
 @pytest.mark.parametrize("after", [1, 2])

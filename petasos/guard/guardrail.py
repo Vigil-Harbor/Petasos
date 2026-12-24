@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shlex
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -42,6 +43,7 @@ from petasos.guard.shell import (
     _judge_code,
     _quoted_hit,
     _rules_for,
+    _unread_change,
 )
 from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
@@ -206,6 +208,8 @@ def _first_change(
             hit = _each_command(commands, owned, host, rules, env, work, depth=0)
             if hit is None:
                 hit = _quoted_hit(commands, owned, host, rules, depth=0, plain=None)
+            if hit is None:
+                hit = _unread_change(shlex.join(text), owned, host, rules, env, work, depth=0)
             if hit is not None:
                 return hit
             continue

@@ -1564,8 +1564,23 @@ def _steps(run: Callable[[], object]) -> int:
         ("", "! ", "hermes"),
         ("", "{ ", "hermes"),
         ("env ", "-u X ", ""),
+        ("", "f=a; g=$f; ", "$g"),
+        ("", "for i in a; do $i; done; ", ""),
+        ("", "echo a > f; sh f; ", ""),
+        ("echo x ", "| cat ", "| sh"),
     ],
-    ids=["config-words", "echo-segments", "unknown-segments", "bang", "brace", "env-options"],
+    ids=[
+        "config-words",
+        "echo-segments",
+        "unknown-segments",
+        "bang",
+        "brace",
+        "env-options",
+        "variables",
+        "loops",
+        "written-scripts",
+        "pipes",
+    ],
 )
 def test_recognition_cost_stays_linear_in_command_length(
     tmp_path: Path, start: str, repeated: str, end: str

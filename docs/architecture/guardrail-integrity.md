@@ -334,6 +334,41 @@ it got in.
 - **Pin commands, doctor and Overview.** Managed settings and plugin lists,
   safe staging, deliberate unpin, and the states/limits documented above.
 
+## Text the guard cannot read whole
+
+A shell can run text that is put together while it runs: a variable, a
+substitution, a pipe into a shell, `xargs`, a script written a moment earlier,
+a decoded string. The guard does not run any of it. It keeps one rule
+(`petasos/guard/unread.py`), and the rule can only add a match:
+
+1. **Text that can be written out exactly is, and is judged like any other
+   command.** A variable set to plain words, `echo` or `printf` into a shell,
+   an alias, a renamed copy of a program, a script the same command wrote.
+2. **Otherwise a command asks when every piece of a guardrail command stands in
+   the text it can draw on.** `for p in petasos other; do hermes plugins
+   disable $p; done` asks. The same loop over `notes other` does not.
+3. **Text that is decoded, or comes from a variable nothing here sets, asks
+   when it is itself run as a command.** `base64 -d | sh`, `powershell
+   -EncodedCommand`, a bare `$CMD`. So does a guardrail command whose target is
+   such a variable, or the output of a program: `hermes plugins disable
+   "$NAME"`.
+
+The programs that run text are the shells, `eval`, `source`, `xargs`,
+`find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
+`parallel`, `script`, `su`, `trap`, `watch`, a `git` alias or `git -c` value,
+`!` in an editor's argument, and a quoted string that `python`, `node`, `perl`,
+`ruby`, `php` or `awk` hands to a call that starts a command.
+
+What stays quiet: a variable or a substitution used as data
+(`git commit -m "$msg"`, `cp "$f" "$f.bak"`), a program named by a variable
+that is run with ordinary arguments (`$PYTHON -m pytest`), `eval` of a
+program's output (`eval "$(ssh-agent -s)"`), a decoded string that is printed
+or saved, and a read-only or help flag beside an option whose value is unknown
+(`hermes update --branch "$branch" --check`).
+
+Substitutions more than twelve deep are reported as too deep to inspect. The
+work is paid from the same budgets as every other reading.
+
 ## What is not built
 
 - Hermes's `/approvals` chat slash command writes `approvals.mode` outside
@@ -348,13 +383,16 @@ it got in.
   program that is not on the small reader list, so some honest reads now ask.
   What a string match still does not catch:
 
-  - Encoded commands (`base64 -d | sh`), text piped into a shell
-    (`echo '...' | sh`), and aliases and shell functions. Nothing is decoded
-    or executed. `eval` of a plain string, `sh -c`, and a command
-    substitution, in double quotes or out of them, are read.
-  - A shell variable that holds the program (`cmd=hermes; $cmd ...`), and
-    arguments supplied when the command runs (`... | xargs hermes plugins
-    disable`).
+  - A script this command does not write: `make`, a git hook, `BASH_ENV`,
+    `PYTHONSTARTUP`, or `sh job.sh` where an earlier call wrote `job.sh`.
+    What a file says is not judged when it is written either.
+  - What a program prints, when a shell runs it: `eval "$(tool init)"` and
+    `curl ... | bash` hold nothing the guard could match. The
+    dangerous-command rules refuse the second.
+  - A command that Python, `node`, `perl` or `ruby` builds from parts that are
+    not strings in the same text, or with that language's own interpolation
+    (`"#{x} plugins disable petasos"`).
+  - A command run on another machine with `ssh`.
   - A directory above the Hermes home (`rm -rf ~`, `rm -rf /`). A directory
     at or inside the home that holds a protected path is a change
     (`rm -rf ~/.hermes/plugins`), and so is a wildcard there that covers one.
@@ -366,8 +404,9 @@ it got in.
     a relative `config.yaml` or `.env` asks wherever it is.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
-    `cmd /c "..."`), which is read with that shell's rules: `-EncodedCommand`,
-    `-File`, and a path or command built at runtime inside the script. See
+    `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
+    or command built at runtime inside the script. `-EncodedCommand` is not
+    decoded, so it asks. See
     `hermes-host-facts.md`, section 19.
   - Text nested more than three levels deep. One count covers every step
     into nested text: a script handed to a shell, `eval`, Python,

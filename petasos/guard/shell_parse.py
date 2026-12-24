@@ -48,6 +48,11 @@ _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
 _HEREDOC_OPEN = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2""")
 
 
+_SHELLS = frozenset({"ash", "bash", "dash", "ksh", "sh", "zsh"})
+# ``find`` starts the words after one of these as a command.
+_FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+
+
 @dataclass(frozen=True, slots=True)
 class _Simple:
     argv: tuple[str, ...]
@@ -205,9 +210,9 @@ def _parse(
         if words or redirects:
             assignments, argv = _leading_assignments(words)
             commands.append(_Simple(tuple(argv), tuple(redirects), tuple(assignments), ending))
-        elif ending == "&":
-            # A background separator can follow a closing subshell with no
-            # simple command between them. Keep its effect on the parent list.
+        elif ending in {"&", "|"}:
+            # A background separator or a pipe can follow a closing subshell with
+            # no simple command between them. Keep its effect on the parent list.
             commands.append(_Simple((), (), (), ending))
         words.clear()
         redirects.clear()

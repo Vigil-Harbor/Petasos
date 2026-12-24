@@ -54,6 +54,9 @@ class _Work:
     # Set once a path could not be worked out (``_UNREADABLE``). Like a spent
     # budget, it turns a recognition that found nothing into a report.
     unreadable: bool = field(default=False, init=False)
+    # Variables some text of this recognition sets. A script inside another
+    # does not know the values, but the text around it is read for them.
+    named: set[str] = field(default_factory=set, init=False)
 
     def spend_words(self, count: int) -> bool:
         """Spend ``count`` words. False once the budget is gone."""

@@ -239,6 +239,17 @@ def hermes_surface(
             unless_flags=_UPDATE_READS,
         )
     )
+    # Hermes writes the channel to its configuration before it reads ``--check``.
+    for flag in _prefixes("--set-channel", "--se"):
+        commands.append(
+            CommandRule(
+                "settings",
+                ("hermes", "update"),
+                "hermes update --set-channel",
+                requires_flag=flag,
+                help_clears=False,
+            )
+        )
     for verb in ("use", "delete", "rename"):
         commands.append(
             CommandRule("plugin", ("hermes", "profile", verb), f"hermes profile {verb}")

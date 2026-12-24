@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -32,11 +33,13 @@ from petasos.guard.native_shell import (
     _passive_after,
     _ps_home,
 )
-from petasos.guard.options import _readings, _received
+from petasos.guard.options import _asks_help, _readings
 from petasos.guard.paths import _expand_path, _Owned, _Unreadable
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
 from petasos.guard.shell_parse import (
+    _FIND_LAUNCHES,
+    _SHELLS,
     _WRAPPERS,
     _assignment,
     _c_argument,
@@ -56,14 +59,13 @@ from petasos.guard.surface import (
     GuardrailSurface,
     library_rules,
 )
+from petasos.guard.unread import _UNREAD, code_hit, runs_decoded, unread_hit
+from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-# Arguments are text or a number, never a file the program opens.
-_HELP_FLAGS = frozenset({"-h", "--help"})
-_SHELLS = frozenset({"ash", "bash", "dash", "ksh", "sh", "zsh"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 # These programs have known meanings here even though they have no command
 # rule. In particular git/npm config writes are not host settings writes.
@@ -81,7 +83,6 @@ _BLANKS = (" ", "\t", "\n")
 _PASSIVE = _READERS | _TEXT_ONLY
 # ``xargs`` options that take the next word as their value.
 _XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
-_FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +188,7 @@ def _shell_change(
     depth: int,
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
+    written_out: bool = False,
 ) -> GuardrailHit | None:
     """Judge ``text`` as written, then without its carriage returns.
 
@@ -196,7 +198,10 @@ def _shell_change(
     reading. The second can only add a hit, and shares the work budgets.
     A substitution inside double quotes is one word to these readings, so
     what it runs is judged on its own, one level deeper.
+    Last comes the text it puts together as it runs (see ``unread``), unless
+    ``written_out`` says this text is the result of that.
     """
+    owned.work.named |= assigned_names(text)
     for reading in dict.fromkeys((text, text.replace("\r", ""))):
         hit = _shell_readings(
             reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
@@ -209,7 +214,33 @@ def _shell_change(
             hit = _nested(script, owned, surface, rules, env, cwd, depth)
             if hit is not None:
                 return hit
+        if not written_out:
+            hit = _unread_change(reading, owned, surface, rules, env, cwd, depth=depth)
+            if hit is not None:
+                return hit
     return None
+
+
+def _unread_change(
+    text: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+) -> GuardrailHit | None:
+    """A change behind text that ``text`` runs and the plain reading cannot see whole."""
+
+    def judge(script: str, level: int) -> GuardrailHit | None:
+        same = level == depth
+        return _shell_change(
+            script, owned, surface, rules, env, cwd, depth=level, quoted=True, written_out=same
+        )
+
+    every = tuple(rule for found in rules.by_program.values() for rule in found)
+    return unread_hit(text, owned, surface, every, env, cwd, depth=depth, judge=judge)
 
 
 def _shell_readings(
@@ -544,6 +575,13 @@ def _heredoc_hit(
             hit = _judge_code(body, owned, surface, env, cwd, depth=depth + 1)
         if hit is None and "names" in checks:
             hit = _code_names_path(body, owned, env, cwd)
+            if hit is None:
+                hit = code_hit(
+                    body,
+                    lambda script: _command_change(
+                        script, owned, surface, env, cwd, depth=depth + 1
+                    ),
+                )
         if hit is not None:
             return hit
     return None
@@ -591,6 +629,7 @@ def _one_command(
             directories.extend(_git_directories(written))
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+    start = cwd
     for directory in directories:
         if not directory:
             # Git's empty -C is explicitly a no-op; other missing/empty
@@ -604,6 +643,11 @@ def _one_command(
             cwd = _expand_path(directory, env, cwd, hedge=False)[0 if shell else -1]
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+    if cwd != start:
+        # The shell opens a redirect before the program changes folder.
+        hit = _mutation((), command.redirects, owned, env, start)
+        if hit is not None:
+            return hit
     if written and _program(written[0]) == "python":
         try:
             _python_selector(written)
@@ -694,6 +738,10 @@ def _one_command(
     for launch in _launches(prepared, program):
         if launch is not prepared and not owned.work.spend_words(len(launch)):
             return GuardrailHit("settings", _TOO_LONG)
+        if program == "find":
+            found = _found_command(prepared, launch, owned, surface, rules, env, cwd, depth)
+            if found is not None:
+                return found
         found = _started(launch, owned, surface, rules, env, cwd, depth)
         if found is not None:
             return found
@@ -725,6 +773,65 @@ def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
         )
         return [] if _only_reads(argv, start) and not replaced else [argv]
     return [] if _only_reads(argv, 0) else [argv]
+
+
+def _found_command(
+    argv: tuple[str, ...],
+    launch: tuple[str, ...],
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    depth: int,
+) -> GuardrailHit | None:
+    """The command ``find`` runs on what it finds, judged as a command of its own.
+
+    ``launch`` is ``argv`` from its ``-exec``. ``-execdir`` runs the command
+    in the folder of each file found, which is any folder below where ``find``
+    starts. The ones that matter are those a protected path hangs from.
+    """
+    end = next((i for i, word in enumerate(launch) if word in {";", "+"}), len(launch))
+    child = launch[1:end]
+    inner = _strip_wrappers(child)[0]
+    if len(inner) != len(child):
+        # ``find`` with the wrapper set aside, for the check of what it finds.
+        head = argv[: len(argv) - len(launch) + 1]
+        hit = _mutation((*head, *inner, *launch[end:]), (), owned, env, cwd)
+        if hit is not None:
+            return hit
+    folders = [cwd]
+    if launch[0] in {"-execdir", "-okdir"}:
+        try:
+            folders += _folders_below(_operands(argv)[:1] or ["."], owned, env, cwd)
+        except _Unreadable:
+            return GuardrailHit("settings", _UNREADABLE)
+    for folder in folders:
+        if not owned.work.spend_words(len(child) + 1):
+            return GuardrailHit("settings", _TOO_LONG)
+        hit = _one_command(
+            _Simple(child, (), ()), owned, surface, rules, env, folder, depth=depth + 1
+        )
+        if hit is not None:
+            return hit
+    return None
+
+
+def _folders_below(
+    starts: list[str], owned: _Owned, env: Mapping[str, str], cwd: str
+) -> list[str]:
+    """The folders at or below ``starts`` that a protected path stands under."""
+    tops = [top for start in starts for top in _expand_path(start, env, cwd, hedge=False)]
+    found: dict[str, None] = {}
+    for path in (*owned.paths, *owned.roots):
+        folder = os.path.dirname(path)
+        while any(folder == top or folder.startswith(top.rstrip(os.sep) + os.sep) for top in tops):
+            found[folder] = None
+            above = os.path.dirname(folder)
+            if above == folder:
+                break
+            folder = above
+    return list(found)
 
 
 def _only_reads(argv: tuple[str, ...], start: int) -> bool:
@@ -852,11 +959,6 @@ def _carries_script(argv: tuple[str, ...], program: str, module: tuple[str, ...]
         return len(argv) > 1
     shell = _native_shell(argv[0])
     return shell is not None and _native_script(shell, argv) is not None
-
-
-def _asks_help(argv: tuple[str, ...]) -> bool:
-    """True when the program certainly receives a help flag (see ``_received``)."""
-    return not _HELP_FLAGS.isdisjoint(_received(argv[1:], _HELP_FLAGS))
 
 
 def _invocation(argv: tuple[str, ...], surface: GuardrailSurface) -> tuple[str, ...]:
@@ -1076,4 +1178,6 @@ def _judge_code(
         # An incomplete reading of Python is reported even when none of its
         # readable commands matched. Only text read as Python is read this way.
         return GuardrailHit("settings", _TOO_LONG)
+    if runs_decoded(visible):
+        return GuardrailHit("settings", _UNREAD)
     return _code_names_path(visible, owned, env, cwd)
