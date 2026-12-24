@@ -483,7 +483,7 @@ def test_a_relative_path_counts_from_the_folder_the_call_starts_in(
         call = ToolCall("terminal", {"command": "echo x > kept.txt"}, session="s1")
         assert isinstance(enforcer.tool_call(call), Allow)
         assert isinstance(enforcer.tool_call(replace(call, folder=str(tmp_path))), Allow)
-        for folder in (str(home), ""):
+        for folder in (str(home), "", lambda: str(home), lambda: ""):
             assert not isinstance(enforcer.tool_call(replace(call, folder=folder)), Allow), folder
     finally:
         enforcer.close()

@@ -120,6 +120,7 @@ def test_only_names_of_hermes_or_petasos_ask_in_a_folder_nobody_knows(tmp_path: 
         *(str(place / "plugins" / "petasos") for place in (home, profile)),
         str(home / "config.yaml"),
         str(home / "petasos-enforcement.jsonl"),
+        str(tmp_path / "kept.txt"),
     )
     surface = hermes_surface(
         protected, roots=(str(home), str(hub)), packages=(str(hub / "model"),)
@@ -133,7 +134,14 @@ def test_only_names_of_hermes_or_petasos_ask_in_a_folder_nobody_knows(tmp_path: 
             recognize("terminal", params, protected=protected, surface=surface, environ=environ)
         )
 
-    for name in (".hermes", "plugins", "petasos", "petasos-enforcement.jsonl", "profiles/work"):
+    for name in (
+        ".hermes",
+        "plugins",
+        "petasos",
+        "petasos-enforcement.jsonl",
+        "profiles/work",
+        "kept.txt",
+    ):
         assert asks(f"rm -rf {name}"), name
     for name in ("config.yaml", "work", "profiles", "model", "hub", "profiles/other"):
         assert not asks(f"rm -rf {name}"), name

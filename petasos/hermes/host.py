@@ -384,7 +384,7 @@ def call_folder(task_id: str) -> str:
     """The folder a relative path in a tool call counts from. ``""`` when it cannot be read.
 
     Hermes keeps the folder each session's last terminal command ended in, and starts
-    the next call there. Read on the thread of the hook, which carries the session.
+    the next call there. Which session is asking stands in the context of the hook.
     """
     try:
         terminal: Any = load_module("tools.terminal_tool")

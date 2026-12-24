@@ -194,8 +194,8 @@ def _unknown_folder(raw: str, env: Mapping[str, str]) -> tuple[str, ...]:
 def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
     """Protected paths, and folders above them in the host's home, by their last name.
 
-    Only names that are Hermes's or Petasos's own. ``config.yaml``, a profile's name or
-    a model's folder may stand in any project.
+    ``config.yaml``, ``.env``, a profile's name and a model's folder are left out: they
+    may stand in any project.
     """
     found: dict[str, dict[str, None]] = {}
     places = (*owned.paths.items(), *owned.links.items())
@@ -210,7 +210,12 @@ def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
     return {
         name: tuple(places)
         for name, places in found.items()
-        if name in {"plugins", "profiles"} or "hermes" in name.lower() or "petasos" in name.lower()
+        if name in {"plugins", "profiles"}
+        or re.search("hermes|petasos", name, re.IGNORECASE)
+        or (
+            name not in {"config.yaml", ".env"}
+            and any(owned.paths.get(place, "package") != "package" for place in places)
+        )
     }
 
 

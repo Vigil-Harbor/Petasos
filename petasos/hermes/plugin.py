@@ -23,6 +23,7 @@ import sys
 import threading
 from collections.abc import Mapping
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -237,7 +238,7 @@ class _Registration:
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
             call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
-            call = replace(call, folder=call_folder(_text(task_id)))
+            call = replace(call, folder=partial(call_folder, _text(task_id)))
             return directive(reg.enforcer.tool_call(call))
         except Exception:
             logger.exception("Petasos pre_tool_call failed")

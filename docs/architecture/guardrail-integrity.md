@@ -621,11 +621,13 @@ last name, however the path to it is spelled.
     When Hermes cannot say where the session is (a managed Modal terminal, or a
     version that keeps the folder in another way), or when only the shell can
     work the folder out (`cd "$X"`, `cd $(pwd)`, `cd -` with no `cd` before it),
-    the folder counts as unknown. A relative path that starts with the name of a
-    protected folder then asks (`mkdir plugins`), and one inside such a folder
-    (`rm plugin.yaml`) is quiet. A relative name is also tried
-    against `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or
-    `.env` asks wherever it is. A program that uses `ToolCallGuard` or `Enforcer`
+    the folder counts as unknown. A relative path that starts with a name of
+    Hermes's or Petasos's own (`.hermes`, `plugins`, `petasos`, `profiles/work`)
+    then asks (`mkdir plugins`), and one inside such a folder (`rm plugin.yaml`)
+    is quiet. So is a name that any project may use: a profile's, a model's, or
+    `profiles` alone. In every folder, known or not, a relative name is also
+    tried against `HERMES_HOME` and `HOME`, so writing a relative `config.yaml`
+    or `.env` asks wherever it is. A program that uses `ToolCallGuard` or `Enforcer`
     without Hermes gives the folder itself, or its own folder is used.
   - A command typed into a running process in pieces, over several calls. What
     one `process_manage` call types (`write` and `submit`) is read. Typed input

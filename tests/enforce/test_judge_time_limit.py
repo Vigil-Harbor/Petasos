@@ -145,6 +145,29 @@ def test_a_guardrail_change_waits_no_longer_for_the_host(
     assert len(judge.asked) == 1
 
 
+def test_a_host_that_never_says_where_the_call_starts_holds_no_call_up(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+) -> None:
+    enforcer, _sink = build("degraded")
+    let_go = threading.Event()
+    asked: list[str] = []
+
+    def nowhere() -> str:
+        asked.append(_CONVERSATION.get())
+        let_go.wait(60)
+        return ""
+
+    _CONVERSATION.set("here")
+    begun = time.monotonic()
+    call = ToolCall("terminal", {"command": "ls"}, session="s", folder=nowhere)
+    try:
+        assert isinstance(enforcer.tool_call(call), Block)
+        assert time.monotonic() - begun < _LIMIT + 10
+        assert set(asked) == {"here"}
+    finally:
+        let_go.set()
+
+
 def test_a_judge_that_raises_a_time_out_of_its_own_leaves_the_question_here(
     build: Callable[..., tuple[Enforcer, _Sink]],
 ) -> None:
