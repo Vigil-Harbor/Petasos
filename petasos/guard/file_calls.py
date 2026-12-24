@@ -3,17 +3,23 @@
 The program is parsed, never run. ``os.rename(a, b)`` becomes ``mv a b``, in
 the order the calls are written, so the rules for commands judge what a call
 moves, removes or links, and what a later call then does through a link.
+
+A call whose path cannot be read may be given any path the program builds, so
+it is judged against all of them.
 """
 
 from __future__ import annotations
 
 import ast
 import bisect
+import math
 import re
 import shlex
+import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
+from petasos.guard.mutations import _COPIES, _WHOLE
 from petasos.guard.process_calls import (
     _call_names,
     _CommandLiterals,
@@ -24,14 +30,15 @@ from petasos.guard.process_calls import (
 from petasos.limits import MAX_PARAM_TEXT_LEN
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
-# The names below that a rule could not already judge by the path alone. Text
-# without one of them is not parsed here.
+_T = TypeVar("_T")
+
+# A program without one of these names changes no file that is read here.
 _HINT = re.compile(
-    r"\b(?:chdir|chmod|chown|copytree|glob|hardlink_to|iglob|iterdir|link|listdir|move"
-    r"|move_into|removedirs|rename|renames|replace|rmdir|rmtree|scandir|subprocess|symlink"
-    r"|symlink_to)\b"
+    r"\b(?:chdir|chmod|chown|copy|copy2|copyfile|copytree|hardlink_to|link|move|move_into|open"
+    r"|popen|remove|removedirs|rename|renames|replace|rmdir|rmtree|subprocess|symlink"
+    r"|symlink_to|system|touch|truncate|unlink|write_bytes|write_text)\b"
 )
 # Each call as a command, and how many of its leading arguments are paths.
 # ``rimraf`` stands for a removal of everything beneath a folder: ``rm -r`` of
@@ -77,6 +84,8 @@ _METHODS: Mapping[str, tuple[tuple[str, ...], int]] = {
     "write_text": (("tee",), 0),
 }
 _WILD = re.compile(r"[*?\[]")
+# One line that holds a separator, starts at a home, or is a single name.
+_LIKE_PATH = re.compile(r"[^\n\r\0]*[/\\][^\n\r\0]*|~[^\n\r\0]*|[\w.@-]+")
 _KEYWORDS = {"src": 0, "source": 0, "path": 0, "file": 0, "dst": 1, "destination": 1}
 _PATHS = frozenset({"Path", "PosixPath", "PurePath", "WindowsPath"})
 # These hand back the path they are given, or the one its parts build.
@@ -89,10 +98,26 @@ _SEQUENCES = frozenset({"iter", "list", "reversed", "set", "sorted", "tuple"})
 _MAX_NESTING = 24
 # Where a piece of the program starts and ends, each a line and a column.
 _Span = tuple[int, int, int, int]
+_Command = tuple[tuple[str, ...], list["ast.expr | None"]]
 # After one of these a path may lead somewhere else. Without one, a plain
 # write to a path the text spells out is judged by that (see ``program``).
 _LEADS = frozenset({"cd", "cp", "ln", "mv"})
 _WRITES = frozenset({"cp", "rm", "tee"})
+# Programs that change the files they are given.
+_CHANGES = _COPIES | _WHOLE | {"dd", "mv", "rm", "sed", "shred", "tee", "truncate", "unlink"}
+# These only read the path they are given, or that they are a method of.
+_READS = frozenset(
+    {"open", "os.stat", "print"}
+    | {"os.path." + name for name in ("exists", "getmtime", "getsize", "isdir", "isfile")}
+)
+_READ_METHODS = frozenset(
+    {"exists", "is_dir", "is_file", "open", "read_bytes", "read_text", "stat"}
+)
+# These hand out what is beneath the path.
+_WALKS = frozenset({"glob.glob", "glob.iglob", "os.listdir", "os.scandir", "os.walk"})
+_WALK_METHODS = frozenset({"glob", "iterdir", "rglob", "walk"})
+# More than this is a document, not a path.
+_MAX_PATH = 4096
 
 
 @dataclass
@@ -116,12 +141,23 @@ class _Paths:
         self.literals = literals
         self.names = names
         self.env = env
+        # What each name bound more than once is given, by where that ends. Only
+        # the reading for ``_Unread`` takes the last one before a use.
+        self.given: dict[str, list[tuple[tuple[int, int], ast.expr]]] = {}
         # The loops that bind each name, in the order they are written.
         self.loops: dict[str, list[_Loop]] = {}
         self.known: dict[ast.expr, str | None] = {}
 
     def called(self, node: ast.expr) -> tuple[str, ...]:
         """The dotted names ``node`` may be called by, ``os.path.join`` too."""
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and (node.func.id, len(node.args)) in {("getattr", 2), ("getattr", 3)}
+            and isinstance(node.args[1], ast.Constant)
+        ):
+            named = _call_names(node.args[0], self.names)
+            return tuple(f"{base}.{node.args[1].value!s}" for base in named)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute):
             return tuple(f"{base}.{node.attr}" for base in _call_names(node.value, self.names))
         return _call_names(node, self.names)
@@ -134,7 +170,10 @@ class _Paths:
             if not self.literals.read():
                 return None
             found = self._joined(node, depth)
-            if found is None:
+            # A template with a value that cannot be read is not read either.
+            if found is None and all(
+                self.text(part, depth + 1) is not None for part in self.literals.parts(node)
+            ):
                 found = self.literals.text(node)
             self.known[node] = found if found is None else self.literals.keep(found)
         return self.known[node]
@@ -143,13 +182,23 @@ class _Paths:
         if isinstance(node, ast.Name):
             if node.id in self.loops:
                 return self.listed(self._loop(node), depth + 1)
-            value = self.literals.bindings.get(node.id)
+            value = self.literals.bindings.get(node.id) or self._last_given(node)
             return None if value is None else self.text(value, depth + 1)
         if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
             left, right = self.text(node.left, depth + 1), self.text(node.right, depth + 1)
-            if left is None or right is None:
-                return None
+            if not left:
+                return right if left is not None else None
+            # Under a folder that is known, what cannot be read may be anything.
+            right = "*" if right is None else right
             return left + right if isinstance(node.op, ast.Add) else _under(left, right)
+        if isinstance(node, ast.JoinedStr):
+            pieces = [
+                self.text(part.value if isinstance(part, ast.FormattedValue) else part, depth + 1)
+                for part in node.values
+            ]
+            if not pieces or pieces[0] is None:
+                return None
+            return "".join("*" if piece is None else piece for piece in pieces)
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             whole = self.text(node.value, depth + 1)
             return None if whole is None else _under(whole, "..")
@@ -159,6 +208,11 @@ class _Paths:
         if isinstance(node, ast.Call):
             return self._call(node, depth + 1)
         return None
+
+    def _last_given(self, name: ast.Name) -> ast.expr | None:
+        given = self.given.get(name.id, ())
+        before = bisect.bisect_right(given, _span(name)[:2], key=lambda item: item[0])
+        return given[before - 1][1] if before else None
 
     def _loop(self, name: ast.Name) -> ast.expr:
         """What the loop around ``name`` that binds it goes through, or else the last before it."""
@@ -191,9 +245,9 @@ class _Paths:
         built = "" if parts else "."
         for part in parts:
             text = self.text(part, depth)
-            if text is None:
+            if text is None and not built:
                 return None
-            built = _under(built, text)
+            built = _under(built, "*" if text is None else text)
         return built
 
     def listed(self, node: ast.expr, depth: int = 0) -> str | None:
@@ -246,11 +300,11 @@ def _written(call: ast.Call, name: str, paths: _Paths) -> bool:
     mode = call.args[at] if len(call.args) > at else None
     mode = next((item.value for item in call.keywords if item.arg == "mode"), mode)
     text = "r" if mode is None else paths.text(mode)
-    return text is None or not {"w", "a", "x", "+"}.isdisjoint(text)
+    return text is None or not {"w", "a", "x", "+", "*"}.isdisjoint(text)
 
 
-def _file_command(call: ast.Call, paths: _Paths) -> tuple[str, ...] | None:
-    """The command ``call`` stands for, when its paths can be read."""
+def _file_command(call: ast.Call, paths: _Paths) -> _Command | None:
+    """The command ``call`` stands for, and the expressions that give its paths."""
     for name in paths.called(call.func):
         if name in _CALLS and _written(call, name, paths):
             command, count = _CALLS[name]
@@ -259,18 +313,46 @@ def _file_command(call: ast.Call, paths: _Paths) -> tuple[str, ...] | None:
                 at = _KEYWORDS.get(item.arg or "", count)
                 if at < count:
                     given[at] = item.value
-            words = [paths.text(node) for node in given]
-            return _words(command, words)
+            return command, given
     if isinstance(call.func, ast.Attribute) and call.func.attr in _METHODS:
         command, count = _METHODS[call.func.attr]
         # ``text.replace(a, b)`` has two arguments, a path's has one.
         if (count and len(call.args) != 1) or not _written(call, call.func.attr, paths):
             return None
-        own = paths.text(call.func.value)
+        own = call.func.value
         if not count:
-            return _words(command, [own])
-        other = paths.text(call.args[0])
-        return _words(command, [other, own] if count < 0 else [own, other])
+            return command, [own]
+        return command, [call.args[0], own] if count < 0 else [own, call.args[0]]
+    return None
+
+
+def _starts_unread(call: ast.Call, paths: _Paths) -> bool:
+    """Whether ``call`` starts a program that changes files, with a word that cannot be read."""
+    names = paths.called(call.func)
+    if not call.args or not any(
+        name in {"os.popen", "os.system"} or name.startswith("subprocess.") for name in names
+    ):
+        return False
+    given = paths.literals.resolve(call.args[0])
+    parts = given.elts if isinstance(given, (ast.List, ast.Tuple)) else [given]
+    if not any("*" in (paths.text(part) or "*") for part in parts):
+        return False
+    return any(
+        word.rpartition("/")[2] in _CHANGES
+        for node in ast.walk(given)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for word in node.value.split()
+    )
+
+
+def _named_only(node: ast.expr, paths: _Paths) -> tuple[str, ...] | None:
+    """The command of a file call that ``node`` names without calling it."""
+    for name in paths.called(node):
+        owner, _, method = name.rpartition(".")
+        if name in _CALLS and name != "open":
+            return _CALLS[name][0]
+        if method in _METHODS and owner.rpartition(".")[2] in _PATHS:
+            return _METHODS[method][0]
     return None
 
 
@@ -287,15 +369,221 @@ def _started(call: ast.Call, paths: _Paths) -> tuple[str, ...] | None:
     return None if words[0] is None else tuple("unread" if w is None else w for w in words)
 
 
+class _Unread:
+    """The changing calls whose path cannot be read, and the paths they may be given."""
+
+    def __init__(self) -> None:
+        self.removes = False
+        self.writes = False
+        self.enters = False
+        # Expressions that are judged or only read where they stand.
+        self.settled: set[ast.expr] = set()
+        # Folders whose contents the program goes through, links to or enters.
+        self.folders: list[ast.expr] = []
+        # Values that stand nowhere in the tree by themselves: ``p /= 'x'`` as ``p / 'x'``.
+        self.others: list[ast.expr] = []
+
+    def note(self, program: str, words: list[str | None]) -> None:
+        """Remember what a call of ``program`` does to the paths missing from ``words``."""
+        if words[0] is None:
+            self.writes |= program == "tee"
+            self.enters |= program == "cd"
+            self.removes |= program not in {"cd", "cp", "tee"}
+        if len(words) > 1 and words[1] is None:
+            self.writes |= program in {"cp", "mv"}
+
+    def lines(self, tree: ast.AST, paths: _Paths, until: float) -> list[str]:
+        """The commands that judge every path of the program as such a call would change it."""
+        if not (self.removes or self.writes):
+            return []
+        folders = [text for item in self.folders if (text := paths.text(item))]
+        built = [text for text in self._built(tree, paths, until) if _LIKE_PATH.fullmatch(text)]
+        found = [("rimraf", folders)]
+        found += [("rimraf", built)] if self.removes else []
+        found += [("tee", built)] if self.writes else []
+        # ``python3/.`` is a path like any other, where ``python3`` would be read as a program.
+        return [
+            shlex.join([program, "--", *(i if _WILD.search(i) else i + "/." for i in items)])
+            for program, items in found
+            if items
+        ]
+
+    def _built(self, tree: ast.AST, paths: _Paths, until: float) -> list[str]:
+        """Every whole path the program builds and hands on."""
+        found: dict[str, None] = {}
+        pending: list[ast.AST] = [tree, *self.others]
+        while pending:
+            node = pending.pop()
+            if time.monotonic() > until:
+                raise _Late
+            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+                continue
+            text = paths.text(node) if isinstance(node, ast.expr) else None
+            if text is None:
+                pending.extend(ast.iter_child_nodes(node))
+                continue
+            if node not in self.settled and len(text) <= _MAX_PATH and text.strip("/\\*. "):
+                found[text] = None
+            if "*" in text:
+                # A part that cannot be read may hold a path of its own.
+                pending.extend(
+                    child
+                    for child in ast.iter_child_nodes(node)
+                    if isinstance(child, ast.expr) and paths.text(child) is None
+                )
+        return list(found)
+
+
 def _words(command: tuple[str, ...], paths: list[str | None]) -> tuple[str, ...] | None:
-    """``command`` with its paths. A move or link to a place that is unread still counts."""
-    if not paths or paths[0] is None:
+    """``command`` with its paths, when one of them is known."""
+    if not any(path is not None for path in paths):
         return None
     return (*command, "--", *(path if path is not None else "unread" for path in paths))
 
 
-def _file_script(source: str, env: Mapping[str, str]) -> str | None:
+class _Late(Exception):
+    """The time for one recognition is over."""
+
+
+class _Program:
+    """One parsed program: its calls in order, and what its names stand for."""
+
+    def __init__(self, tree: ast.AST, env: Mapping[str, str], until: float) -> None:
+        self.tree = tree
+        self.until = until
+        self.names = _import_names(tree)
+        single = _single_values(tree)
+        self.literals = _CommandLiterals(single)
+        self.paths = _Paths(self.literals, self.names, env)
+        self.calls: list[ast.Call] = []
+        self.repeats = False
+        # The paths a rule for the text itself judges.
+        self.spelled: set[str] = set()
+        self.given: dict[str, list[tuple[tuple[int, int], ast.expr]]] = {}
+        self.unread = _Unread()
+        # The value of a name bound once is judged where the name is used.
+        used: set[str] = set()
+        within: dict[ast.AST, ast.expr] = {}
+        for node in self._in_time(ast.walk(tree)):
+            if isinstance(node, ast.Constant):
+                if isinstance(node.value, str) and not _WILD.search(node.value):
+                    self.spelled.add(node.value)
+            elif isinstance(node, ast.Name):
+                if isinstance(node.ctx, ast.Load):
+                    used.add(node.id)
+            elif isinstance(node, ast.Call):
+                self.calls.append(node)
+            elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                within |= dict.fromkeys(node.generators, node)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                self.repeats = True
+                around = within.get(node, node)
+                if isinstance(node.target, ast.Name) and not isinstance(around, ast.comprehension):
+                    loop = _Loop(_span(around), node.iter)
+                    self.paths.loops.setdefault(node.target.id, []).append(loop)
+            elif isinstance(node, (ast.While, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                self.repeats = True
+            else:
+                self._note_value(node, single)
+        self.unread.settled.update(value for name, value in single.items() if name in used)
+        for loops in self.paths.loops.values():
+            _nest(loops)
+        for values in self.given.values():
+            values.sort(key=lambda item: item[0])
+        self.calls.sort(key=lambda call: (call.end_lineno or 0, call.end_col_offset or 0))
+
+    def _note_value(self, node: ast.AST, single: Mapping[str, ast.expr]) -> None:
+        """Remember what a name that is bound more than once is given here."""
+        targets: list[ast.expr] = []
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr, ast.AugAssign)):
+            targets, value = [node.target], node.value
+        for target in targets:
+            if value is None or not isinstance(target, ast.Name) or target.id in single:
+                continue
+            if isinstance(node, ast.AugAssign):
+                before = ast.copy_location(ast.Name(target.id, ast.Load()), target)
+                value = ast.copy_location(ast.BinOp(before, node.op, value), node)
+            self.given.setdefault(target.id, []).append((_span(value)[2:], value))
+
+    def lines(self) -> tuple[list[str], bool]:
+        """The commands, and whether one of them may make a path lead somewhere else."""
+        commands = [(call, *self._command(call)) for call in self._in_time(self.calls)]
+        programs = {words[0] for _call, words in commands if words is not None}
+        for node in self._in_time(self._handed_on()):
+            if (command := _named_only(node, self.paths)) is not None:
+                programs.add(command[0])
+                self.unread.note(command[0], [None, None])
+        moved = not _LEADS.isdisjoint(programs) or self.unread.enters
+        if self.unread.enters and len(self.calls) > 1 and programs - {"cd"}:
+            self.unread.removes = True
+        lines: list[str] = []
+        for call, words in self._in_time(commands):
+            if words is None and _starts_unread(call, self.paths):
+                self.unread.removes = self.unread.writes = True
+            started = _started(call, self.paths) if words is None else None
+            if started is not None:
+                lines.append(shlex.join(started))
+            elif words is None:
+                lines += _process_commands(call, self.literals, self.names) if moved else []
+            elif moved or words[0] not in _WRITES or not self.spelled.issuperset(words[2:]):
+                lines.append(shlex.join(words))
+        loose = _Paths(self.literals, self.names, self.paths.env)
+        loose.loops, loose.given = self.paths.loops, self.given
+        for values in self.given.values():
+            self.unread.others += [value for _end, value in values]
+        return lines + self.unread.lines(self.tree, loose, self.until), moved
+
+    def _in_time(self, items: Iterable[_T]) -> Iterator[_T]:
+        for item in items:
+            if time.monotonic() > self.until:
+                raise _Late
+            yield item
+
+    def _handed_on(self) -> list[ast.expr]:
+        called = {call.func for call in self.calls}
+        return [
+            node
+            for node in self._in_time(ast.walk(self.tree))
+            if isinstance(node, (ast.Attribute, ast.Name)) and node not in called
+        ]
+
+    def _command(self, call: ast.Call) -> tuple[tuple[str, ...] | None]:
+        """The words of the command ``call`` stands for. What it leaves unread is noted."""
+        paths, unread = self.paths, self.unread
+        found = _file_command(call, paths)
+        method = call.func.attr if isinstance(call.func, ast.Attribute) else ""
+        own = [call.func.value] if isinstance(call.func, ast.Attribute) else []
+        if found is None:
+            names = paths.called(call.func)
+            if not _WALKS.isdisjoint(names):
+                unread.folders += call.args[:1]
+                unread.settled.update(call.args[:1])
+            elif method in _WALK_METHODS:
+                unread.folders += own
+                unread.settled.update(own)
+            elif not _READS.isdisjoint(names):
+                unread.settled.update(call.args)
+            elif method in _READ_METHODS:
+                unread.settled.update(own)
+            return (None,)
+        command, given = found
+        words = [paths.text(node) for node in given]
+        if None in words:
+            unread.note(command[0], words)
+        else:
+            unread.settled.update(node for node in given if node is not None)
+        if command[0] in {"cd", "ln"}:
+            unread.folders += [node for node in given[:1] if node is not None]
+        return (_words(command, words),)
+
+
+def _file_script(source: str, env: Mapping[str, str], until: float = math.inf) -> str | None:
     """The file calls of ``source`` as one shell script, or ``None`` when it is too long to read.
+
+    ``until`` is when the reading stops, on the monotonic clock.
 
     Empty when there is nothing to judge. A command the program runs is among
     them once a link or a change of folder can alter what that command names.
@@ -306,52 +594,16 @@ def _file_script(source: str, env: Mapping[str, str]) -> str | None:
         return None
     try:
         tree = ast.parse(source)
-        names = _import_names(tree)
-        literals = _CommandLiterals(_single_values(tree))
-        paths = _Paths(literals, names, env)
-        calls: list[ast.Call] = []
-        repeats = False
-        # The paths a rule for the text itself judges, and what each comprehension is part of.
-        spelled: set[str] = set()
-        within: dict[ast.AST, ast.expr] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant):
-                if isinstance(node.value, str) and not _WILD.search(node.value):
-                    spelled.add(node.value)
-            elif isinstance(node, ast.Call):
-                calls.append(node)
-            elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-                within |= dict.fromkeys(node.generators, node)
-            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-                repeats = True
-                around = within.get(node, node)
-                if isinstance(node.target, ast.Name) and not isinstance(around, ast.comprehension):
-                    loop = _Loop(_span(around), node.iter)
-                    paths.loops.setdefault(node.target.id, []).append(loop)
-            elif isinstance(node, (ast.While, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-                repeats = True
-        for loops in paths.loops.values():
-            _nest(loops)
-        calls.sort(key=lambda call: (call.end_lineno or 0, call.end_col_offset or 0))
-        commands = [(call, _file_command(call, paths)) for call in calls]
-        moved = any(words is not None and words[0] in _LEADS for _call, words in commands)
-        lines: list[str] = []
-        for call, words in commands:
-            started = _started(call, paths) if words is None else None
-            if started is not None:
-                lines.append(shlex.join(started))
-            elif words is None:
-                lines += _process_commands(call, literals, names) if moved else []
-            elif moved or words[0] not in _WRITES or not spelled.issuperset(words[2:]):
-                lines.append(shlex.join(words))
+        program = _Program(tree, env, until)
+        lines, moved = program.lines()
     except (SyntaxError, ValueError):
         # What Python cannot parse has the readings of its text.
         return ""
-    except (RecursionError, MemoryError):
+    except (RecursionError, MemoryError, _Late):
         return None
-    if literals.remaining < 0:
+    if program.literals.remaining < 0:
         return None
-    if moved and repeats:
+    if moved and program.repeats:
         # A call written before a link may run after it.
         lines *= 2
     return "\n".join(lines)

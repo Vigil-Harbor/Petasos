@@ -824,9 +824,13 @@ A path is compared by where it leads and by the links it crosses:
   `mv a b`, `os.symlink(a, b)` as `ln -s a b`, `os.chdir(a)` as `cd a`. So moving
   or removing a folder above a protected one asks, and a link the program makes
   is followed. Paths are read from literals, names bound once, `os.path.join`,
-  `Path(...) / ...`, home expressions, `os.environ` and loops over a folder. A
-  path that comes from anywhere else is not read. Other languages are read only
-  for the protected paths they name.
+  `Path(...) / ...`, home expressions, `os.environ` and loops over a folder.
+- A Python call whose path cannot be read where it stands (a function's argument,
+  a name set twice, an entry of a list) may be given any path the program builds.
+  It is judged against all of them, so it asks when one is protected or stands
+  above a protected one. A path that comes from outside the program, such as
+  `sys.argv`, is quiet, as `rm -rf "$1"` is. Other languages are read only for the
+  protected paths they name.
 - A link that leads through itself (`ln -s l/x l`, or two that lead through each
   other) opens nothing. Its text is kept as written and does not grow when the
   command is read again, so such a command stays quiet. One that would lead

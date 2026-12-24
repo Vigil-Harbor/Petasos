@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -81,6 +82,28 @@ def judge(tmp_path: Path) -> Callable[[str, str], GuardrailHit | None]:
         "    print([p for p in Path('a').iterdir()])\n    os.remove(p)",
         "subprocess.run(['rm', '-rf', os.path.join('@', 'apps')])",
         "subprocess.run(['mv', str(Path('@') / 'apps'), target()], check=True)",
+        # A path that cannot be read where it is used, and that the program builds elsewhere.
+        "def f(p):\n    shutil.rmtree(p)\nf('@/apps')",
+        "def f(p):\n    shutil.rmtree(f'{p}/hermes')\nf(Path.home() / 'apps')",
+        "def f(p):\n    os.system(f'rm -rf {p}')\nf('@/apps')",
+        "def f(p):\n    subprocess.run(['cp', 'x', p])\n"
+        "f(Path.home() / 'apps/hermes/config.yaml')",
+        "def save(p):\n    open(p, 'w').write('x')\nsave(Path.home() / 'apps/hermes/config.yaml')",
+        "p = 'notes'\np = '@/apps'\nshutil.rmtree(p)",
+        "p = Path.home()\np = p / 'apps'\nshutil.rmtree(p)",
+        "p = Path.home()\np /= 'apps'\nshutil.rmtree(p)",
+        "a, b = '@/apps', 'x'\nshutil.move(a, b)",
+        "for d in ['a', '@/apps']:\n    shutil.rmtree(d)",
+        "for a, _, b in os.walk('@/apps'):\n    [os.remove(os.path.join(a, n)) for n in b]",
+        "if (p := Path.home() / 'apps').exists():\n    shutil.rmtree(p)",
+        "class C:\n    d = Path.home() / 'apps'\nshutil.rmtree(C.d)",
+        "shutil.rmtree({'a': '@/apps'}['a'])",
+        "shutil.rmtree(Path.home() / name)",
+        "def link(a, b):\n    os.symlink(a, b)\nlink('@/apps/hermes', 'v')\n"
+        "open('v/config.yaml', 'w')",
+        "f = shutil.rmtree\nf('@/apps')",
+        "list(map(shutil.rmtree, ['@/apps']))",
+        "getattr(shutil, 'rmtree')('@/apps')",
         # However the call is named.
         "import shutil as s\ns.move('@/apps', 'x')",
         "from shutil import move as m\nm('@/apps', 'x')",
@@ -120,6 +143,16 @@ def test_a_change_made_by_file_calls_is_a_change(
         "for p in Path('@/apps/hermes').iterdir():\n    print(p)\n"
         "for p in Path('a').iterdir():\n    os.remove(p)",
         "shutil.copytree('@/apps', 'backup')",
+        # A path that cannot be read, where the program changes nothing it names.
+        "shutil.rmtree(sys.argv[1])",
+        "for a, _, b in os.walk('.'):\n    [os.remove(os.path.join(a, n)) for n in b]",
+        "home = Path.home()\nout = home / 'report'\n"
+        "def clean(p):\n    shutil.rmtree(p)\nclean(out)",
+        "home = Path.home()\ndef save(p):\n    open(p, 'w')\nsave(home / 'report.txt')",
+        "print('@/apps')\nshutil.rmtree(tmp)",
+        "p = Path.home() / 'apps/hermes/notes.txt'\nprint(p.read_text())\nshutil.rmtree(tmp)",
+        "os.remove(Path.home() / '.cache' / name)",
+        "os.rename(name + '.tmp', name)",
         "os.symlink('@/apps/hermes', 'v')\nprint(open('v/config.yaml').read())",
         "os.symlink('notes', 'v')\nopen('v/x', 'w')",
         "os.chdir('@/apps/hermes')\nprint(open('notes.txt').read())",
@@ -157,6 +190,9 @@ def test_a_long_ordinary_program_stays_quiet(judge: Callable[..., GuardrailHit |
         lambda count: "for p in Path('a').iterdir():\n" + "    os.rename(p, 'x')\n" * count,
         lambda count: "for p in Path('a').iterdir():\n    os.rename(p, 'x')\n" * count,
         lambda count: "[p for p in Path('a').iterdir()]\n" * count + "os.rename(p, 'x')\n" * count,
+        lambda count: "os.remove(p)\n" * count + "q('a/b')\n" * count,
+        lambda count: "p = 'a'\n" + "p = p + 'b'\n" * count + "os.remove(p)\n",
+        lambda count: "os.remove(p)\n" + "q('a' + q('b' + r))\n" * count,
         lambda count: "os.symlink('a', 'b')\n" + "os.system('ls')\n" * count,
     ],
     ids=[
@@ -167,6 +203,9 @@ def test_a_long_ordinary_program_stays_quiet(judge: Callable[..., GuardrailHit |
         "loop",
         "loops",
         "past-loops",
+        "unread",
+        "given",
+        "parts",
         "commands",
     ],
 )
@@ -197,3 +236,9 @@ def test_text_that_doubles_itself_is_reported(judge: Callable[..., GuardrailHit 
     doubled += "".join(f"a{n + 1} = a{n} + a{n}\n" for n in range(1, 22))
     hit = judge(doubled + "os.rename(a22, 'x')")
     assert hit is not None and hit.target == "command too long to inspect"
+
+
+def test_the_reading_stops_when_the_time_is_over() -> None:
+    code = _IMPORTS + "os.remove(p)"
+    assert _file_script(code, {}, time.monotonic() - 1) is None
+    assert _file_script(code, {}, time.monotonic() + 60) is not None

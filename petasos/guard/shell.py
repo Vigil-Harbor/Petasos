@@ -1345,7 +1345,7 @@ def _judge_code(
         question = GuardrailHit("settings", _UNREAD)
     question = owned.work.set_aside(question)
     if question is None:
-        script = _file_script(text, env)
+        script = _file_script(text, env, owned.work.until)
         if script is None or (script and depth >= _MAX_DEPTH):
             unknown = GuardrailHit("settings", _TOO_LONG if script is None else _TOO_DEEP)
             question = owned.work.set_aside(unknown)
