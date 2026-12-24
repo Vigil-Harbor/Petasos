@@ -5,6 +5,7 @@ Every home is a temporary directory. Nothing here reads a real Hermes install.
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.doctor import Check, HermesView
@@ -33,6 +34,17 @@ def write_plugin(home: Path) -> Path:
     for name, text in dashboard_texts().items():
         (dashboard / name).write_text(text, encoding="utf-8")
     return target
+
+
+def link_directory(link: Path, target: Path) -> None:
+    """Make ``link`` lead to ``target``. A junction on Windows, which needs no rights."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def write_config(home: Path, body: str) -> Path:

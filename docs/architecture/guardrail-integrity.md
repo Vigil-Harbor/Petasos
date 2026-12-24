@@ -123,7 +123,16 @@ must be fresh and must come from a person:
   unattended run whose mode is set to approve), the call is blocked. A
   scheduled job cannot lower its own guardrails.
 - **Nobody there, no change.** If there is no one to ask, the call is
-  blocked.
+  blocked. A cron job, a webhook, a turn Hermes started itself or a turn of a
+  `/loop` in a messaging chat has no one, also when the same process serves a
+  chat, and the record says `unattended`.
+  A live "for this session" answer does not change that: it covers turns a
+  person is present in. The refusal says that a person approved this kind
+  earlier and nobody is present now. The answer still counts when the person is
+  back before it runs out. Hermes 0.23 marks neither a turn it started itself
+  nor a `/loop` turn. No version marks a `/loop` turn of the terminal, the desktop
+  app or the dashboard, or a `/goal` continuation. There an earlier answer still
+  covers such a turn.
 
 ### One fresh Hermes prompt for approval-policy commands
 
@@ -184,8 +193,10 @@ be surprised that the yes also covered another.
 | `package` | What is installed for Petasos and its scanners |
 | `record` | The Petasos event record |
 | `whole` | A whole Hermes home, with its settings, its plugins and its event record |
+| `upload` | Nothing beyond the one call: the next command may send another file, or this one somewhere else |
 
-A command Petasos cannot read has no kind. An answer about it covers that one call.
+A command Petasos cannot read has no kind. An answer about it covers that one call,
+and so does an answer about an upload.
 
 The rules, what each changes, and its kind. A test compares this table with the
 rules, so a rule without a row fails the suite.
@@ -225,6 +236,7 @@ rules, so a rule without a row fails the suite.
 | The scanner folders, the package folder and the Python environments | What Petasos and its scanners load | `package` |
 | Any other path a host protects | Unknown, so it is read as a settings file | `files` |
 | A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
+| Any protected file in a command that only sends it (`petasos.syntactic.command.credential-upload`) | Nothing here: the file leaves the machine | `upload` |
 
 The protection switches are the single settings one value of which can end a
 protection by itself:
@@ -488,7 +500,9 @@ A shell function that runs its arguments (`retry() { "$@" || "$@"; }; retry
 hermes update --check`) gets the answer of the command it is given
 (`petasos/guard/functions.py`). That needs every call of it to be written plainly
 in the text. If another shell, an alias, a pipe or a changed argument list could
-be involved, `"$@"` counts as any word of the text, as in point 2.
+be involved, `"$@"` counts as any word of the text, as in point 2. A function that
+wraps the program it is named after (`hermes() { command hermes "$@"; }`) is read
+the same way.
 
 These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
 `$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
@@ -634,7 +648,13 @@ last name, however the path to it is spelled.
     length does. A chain that does climb back (`cd a; cd ..; ...`) is
     followed, at a price for each folder that ends it early. A reading also
     stops after five seconds, a third of the enforcer's limit for one
-    evaluation, and is then asked about as too long. The slow part of working
+    evaluation, and is then asked about as too long. The clock is read
+    before each step along a path or through a link on the disk, and whenever
+    budget is spent. A command that removes or makes many names (`rm a b c`,
+    `mkdir a b c`) looks each of them up first without reading the clock, so on
+    a slow disk its question comes later than five seconds. A reading that
+    comes to its end before it finds the time is up keeps its answer, however
+    late that is: the call was read in full. The slow part of working
     out a path is looking at the disk. What a look found is kept for the
     whole call, and nothing is looked up beneath a folder that is not there,
     so a path costs at most one look for each part of it that exists and one
@@ -783,8 +803,15 @@ A path is compared by where it leads and by the links it crosses:
 - A link that a protected path itself goes through (a `plugins` folder linked
   to another disk) is protected as a link: removing or replacing it asks.
   Passing through it to a file that is not protected does not, and neither
-  does copying another plugin into the folder it leads to. `ln -n`, and `-T`
+  does copying another plugin into the folder it leads to. A slash after the
+  source (`cp -r notes/ ~/.hermes/plugins/`) is read the same way for a plain
+  `cp` or `mv` on Linux and Windows. The `cp` of macOS puts the contents there
+  and still asks. `ln -n`, and `-T`
   on `ln`, `cp`, `mv` and `install`, replace the link and ask.
+- `rm` and `unlink` take away the link a path ends at, not what it leads to, so
+  for one plain name only where the link stands counts. With a slash after it, a
+  wildcard, a path beyond it or an option that is not a common one, the target
+  counts.
 - The folder such a link leads to counts like the folder it stands in: a
   command that names it, or a wildcard in it, asks when that covers a
   protected path (`rm -rf ~/.hermes/plugins/petas*`). A wildcard written before
@@ -794,9 +821,12 @@ A path is compared by where it leads and by the links it crosses:
   named for Python (`--python`, `--python-executable`, `-p` for `pip`, `uv` and
   the like) or as the program `xargs`, `watch`, `strace` and similar start. As
   the operand of any other program it asks (`./run.sh <env>/bin/python`).
-- `find` reads the folders it starts in when every command it runs is a plain
-  reader. Links are then compared only by where they lead, so
-  `find <linked package> -exec grep x {} +` is quiet.
+- `find` reads the folders it starts in when every option is a known one and
+  every command it runs is a plain reader such as `grep` or `head`, so
+  `find <package> -exec grep x {} +` is quiet. `sed` counts as one when its only
+  script picks lines to print (`sed -n 1,20p`).
+- These quiet forms are for a command read whole. In a loop, or beside a command
+  substitution, `eval` or `xargs`, the paths are judged as they were before.
 - A directory entered through a link keeps the way it was entered, for `cd`,
   `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
   the shell's reading and the system's are candidates.
@@ -826,8 +856,9 @@ A path is compared by where it leads and by the links it crosses:
   Bash path on Windows (`/c/work/v/../config.yaml`) is read with the `..` taken
   out first, and is not followed this way.
 - A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
-  it is made. A later write to the new name would change the file, and nothing
-  about that name shows it.
+  it is made. `--link-dest` is read from the destination, as `rsync` does, and
+  from the working directory. A later write to the new name would change the
+  file, and nothing about that name shows it.
 - A wildcard in a write also reaches through a link it matches on the disk
   (`rm vi*/config.yaml`), and a redirect or copy destination may be a wildcard.
   Each folder entry read is charged to the path budget.
@@ -853,7 +884,12 @@ Each is now read as described here; the limits listed above still stand.
   `cd` may have left the shell in.
 - **Working directory.** A `cd` in a subshell, a pipeline or a background job
   does not move the directory for later commands, and one that may fail leaves
-  both directories as candidates; a relative path is checked against each.
+  both directories as candidates; a relative path is checked against each. A
+  plain name after `cd` is also looked for in each folder of every `CDPATH` the
+  call or its environment sets, also for `pushd`. Git Bash splits the list at
+  each colon, so an entry with a drive letter (`C:/x`) finds nothing there. It is
+  read as that folder all the same. A `cd` into a folder that a command prints
+  (`cd "$(cat where)"`) is not followed.
   `pwsh -WorkingDirectory`, `env -C` and `git -C` set the directory their
   command runs in.
 - **Target directories.** `-tDIR` and `-vt DIR` are read as GNU target
@@ -861,6 +897,21 @@ Each is now read as described here; the limits listed above still stand.
 - **Brace groups and expansion.** A word with more brace groups than the reader
   expands is reported as not fully read. `cmd` variable expansion is charged to
   the inspection budget before the text is built.
+  Beside the script as written, it is read with its own `set` values and `for`
+  loops written out (`petasos/guard/cmd_text.py`). `%NAME:~2,4%` and
+  `%NAME:old=new%` are worked out. A value nothing shows counts as a variable
+  nothing sets. cmd fills in `%h%` before the line sets it, so
+  `set h=hermes&& %h% plugins disable petasos` asks although it does nothing,
+  typed to cmd or handed over by `os.system`.
+- **A command line in Python text on Windows.** `os.system`, `os.popen` and
+  `subprocess` with one string hand it to cmd there, so it is read by cmd's
+  rules as well as the shell's. A list of words is not.
+- **`find -execdir`.** The command is read in each folder it can run in that
+  matters: the folders `find` starts in, the one above each, those below that
+  hold a protected path, and a folder below any of these from which `..` leads
+  back. More than 16 steps up are asked about. When a variable or a command
+  substitution names the start, the command is tried in every folder that holds
+  a protected path, and asked about if it changes one there.
 - **Paths built in program text.** `os.path.join(...)` and `Path(...) / ...`
   with literal parts and known home expressions are checked as the path they
   build. When a part cannot be read, the expression is a change only if its

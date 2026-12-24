@@ -229,7 +229,7 @@ def test_slow_call_does_not_hold_up_an_unrelated_hook(
     entered = threading.Event()
     release = threading.Event()
 
-    def decide(_core: object, call: ToolCall) -> Decision:
+    def decide(_core: object, call: ToolCall, _checked: object) -> Decision:
         if call.tool == "slow":
             entered.set()
             release.wait(10)

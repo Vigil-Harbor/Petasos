@@ -41,6 +41,13 @@ Settings belong to one Hermes profile. Without `-p`, a command changes the profi
    ```
 
    `cron_mode` is for scheduled jobs, `single_query_mode` for `hermes chat -q`, and `unattended_mode` for webhooks, the API server and turns Hermes starts by itself.
+
+   A "yes, for this session" you gave to a change of the agent's protection covers turns you are there for. Petasos cannot always tell. Until your answer runs out, it also covers:
+
+   - on Hermes 0.23.x, a turn Hermes starts by itself in that chat, for example when a background command ends, and a turn of a `/loop` running in a messaging chat. On Hermes 1.0.7 and 1.1.0 Petasos refuses the change in both.
+   - on every version, a turn of a `/loop` you started in the terminal, the desktop app or the dashboard, and a turn in which the agent goes on with a `/goal` by itself. Hermes does not tell Petasos that you did not type these. (We read this in the source of Hermes 1.1.0 and have not run it.)
+
+   Step 2 closes this on every version.
 5. Restart anything already running, then run doctor for the profile again. A report describes the install and the current check, and does not prove what a running process has loaded.
 
 Then limit who can reach the agent and what it can reach:

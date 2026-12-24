@@ -8,9 +8,10 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.secrets import Secrets
+from petasos.guard.bounds import OutOfTime, start_step
 from petasos.guard.fanout import SpawnBudget, _fanout_cap
 from petasos.guard.guardrail import CheckFailure, CheckFailures
-from petasos.guard.params import ParamScan, _scan_params
+from petasos.guard.params import PARAM_SCAN_DIRECTION, ParamScan, _scan_params
 from petasos.guard.selfmod import (
     SELFMOD_DEPTH_OVERFLOW_TARGET,
     UNREAD_RULE,
@@ -20,6 +21,7 @@ from petasos.guard.selfmod import (
     selfmod_target_paths,
 )
 from petasos.guard.tools import DEFAULT_TOOL_ALIASES
+from petasos.guard.uploads import upload_finding
 from petasos.model import ScanFinding, Severity
 from petasos.moved import without_guard_profile
 from petasos.normalize import canonicalize_tool_name
@@ -72,6 +74,10 @@ class GuardResult:
     failed_scanners: tuple[str, ...] = ()
     # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
     suppressed: tuple[SuppressedMatch, ...] = ()
+    # The built-in check read all of the parameters. Not serialised by ``to_dict``.
+    params_checked: bool = False
+    # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
+    guardrail_sent: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -309,6 +315,29 @@ class ToolCallGuard:
                 )
         return tier1 / _SCAN_WEIGHT_CAP_DIVISOR
 
+    async def _scan_call(
+        self, tool: str, tool_params: dict[str, Any], session_id: str
+    ) -> ParamScan:
+        """The parameter scan, and what the whole command does with a credential file.
+
+        The scan reads text. Whether a key leaves the machine depends on which
+        program is given which file, so that rule reads the command instead. Its
+        finding is subject to the same settings as the scan's.
+        """
+        scan = await self._scan_params(tool_params, session_id)
+        try:
+            start_step()
+            upload = upload_finding(tool, tool_params)
+            if upload is None:
+                return scan
+            kept = self._pipeline._apply_finding_rules((upload,), direction=PARAM_SCAN_DIRECTION)
+        except OutOfTime:
+            raise
+        except Exception:
+            _logger.exception("credential upload check failed, marking unsafe")
+            return scan._replace(unsafe=True, degraded=True, incomplete=True)
+        return scan._replace(findings=(*scan.findings, *kept), unsafe=scan.unsafe or bool(kept))
+
     async def evaluate(
         self,
         tool_name: str,
@@ -376,13 +405,14 @@ class ToolCallGuard:
             parameter scan's failures and suppressed matches, once it has run,
             go on every result.
             """
-            if scan.faults or scan.incomplete or scan.suppressed:
+            if scan.faults or scan.incomplete or scan.suppressed or scan.checked:
                 result = replace(
                     result,
                     scanner_faults=scan.faults,
                     param_scan_incomplete=scan.incomplete,
                     failed_scanners=scan.failed,
                     suppressed=scan.suppressed,
+                    params_checked=scan.checked,
                 )
             if check_failed:
                 result = replace(result, guardrail_check_failed=True)
@@ -395,6 +425,7 @@ class ToolCallGuard:
                 selfmod_target=selfmod.target,
                 selfmod_finding=selfmod_finding,
                 guardrail_kind=selfmod.kind,
+                guardrail_sent=selfmod.sent,
                 guardrail_also=selfmod.also,
             )
             if selfmod.rule_id == UNREAD_RULE:
@@ -405,6 +436,7 @@ class ToolCallGuard:
             self._pipeline.record_selfmod(session_id, selfmod_finding)
             return result
 
+        start_step()
         tier = self._derive_tier(session_id)
 
         if tier == "tier3":
@@ -439,7 +471,7 @@ class ToolCallGuard:
                         param_scan_unsafe=False,
                     )
                 )
-            scan = await self._scan_params(tool_params, session_id)
+            scan = await self._scan_call(canon_pre_alias, tool_params, session_id)
             if self._derive_tier(session_id) == "tier3":
                 return _finish(
                     replace(
@@ -460,7 +492,7 @@ class ToolCallGuard:
                 )
             )
 
-        scan = await self._scan_params(tool_params, session_id)
+        scan = await self._scan_call(canon_pre_alias, tool_params, session_id)
         # Calls already blocked at tier two retain their recorded decision.
         if tier != "tier2" and self._derive_tier(session_id) == "tier3":
             return _finish(

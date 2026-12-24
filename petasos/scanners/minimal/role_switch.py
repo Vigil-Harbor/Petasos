@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from petasos.scanners.minimal.views import (
-    _decode_view_shape,
     _DecodeCandidate,
+    _decoded_position,
     _family_search_views,
 )
 
@@ -426,7 +426,6 @@ def _rescan_role_switch(
         return serious
     complete, idx, trigger_match = hit
     serious = serious or complete
-    position, matched_text = _decode_view_shape(cand, trigger_match, extra=idx > 0)
     if complete:
         rule_id = "petasos.syntactic.injection.role-switch-capability"
         severity = Severity.HIGH
@@ -447,8 +446,7 @@ def _rescan_role_switch(
             confidence=1.0,
             message=message,
             scanner_name=self.name,
-            position=position,
-            matched_text=matched_text,
+            position=_decoded_position(cand, trigger_match.span(), extra=idx > 0),
         )
     )
     return serious
