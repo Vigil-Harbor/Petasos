@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import itertools
 import os
 import sys
 import types
@@ -87,9 +88,27 @@ def drop_inherited_hermes_variables(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(scope="session")
+def _new_folder(tmp_path_factory: pytest.TempPathFactory) -> Callable[[], Path]:
+    """Make an empty folder that no other test has.
+
+    ``mktemp`` finds the next free number by listing every folder there is. With two
+    folders for each of 11,000 tests that was a third of the run.
+    """
+    parent = tmp_path_factory.mktemp("t")
+    numbers = itertools.count()
+
+    def new() -> Path:
+        folder = parent / str(next(numbers))
+        folder.mkdir(mode=0o700)
+        return folder
+
+    return new
+
+
 @pytest.fixture(autouse=True)
 def _isolate_account_home(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    _new_folder: Callable[[], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Give every test a throwaway home directory.
 
@@ -110,7 +129,7 @@ def _isolate_account_home(
     if not os.environ.get("HF_HOME"):
         cache = os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
         monkeypatch.setenv("HF_HOME", cache)
-    home = tmp_path_factory.mktemp("home")
+    home = _new_folder()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     if os.environ.get("LOCALAPPDATA"):
@@ -118,7 +137,7 @@ def _isolate_account_home(
 
 
 @pytest.fixture(autouse=True)
-def _isolate_enforcement_spool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+def _isolate_enforcement_spool(_new_folder: Callable[[], Path]) -> Iterator[None]:
     """Point the module-level spool writer at a throwaway file for every test.
 
     The console used to install the resolver on import. Tests that still call
@@ -133,7 +152,7 @@ def _isolate_enforcement_spool(tmp_path_factory: pytest.TempPathFactory) -> Iter
     events.install_spool_resolver(paths.spool_path, _set_override)
     saved_override = paths._SPOOL_PATH_OVERRIDE
     saved_cap = events.SPOOL_CAP_BYTES
-    events._reset_events_state(str(tmp_path_factory.mktemp("enf_spool") / "enf.jsonl"))
+    events._reset_events_state(str(_new_folder() / "enf.jsonl"))
     try:
         yield
     finally:
