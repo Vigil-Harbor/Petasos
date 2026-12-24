@@ -5,9 +5,10 @@ patterns that belong to it. Petasos's own package files and its own commands
 are recognised here. A shell command that names a protected path is a change
 unless the program is a plain reader and is used as one. So is a command that
 names a directory holding a protected path, or a wildcard that covers one,
-when that directory is inside a root the host names (its home). A directory
-further up, such as ``/``, is left to the destructive-command rules. A
-redirect into a protected path is always a change. A path that only appears
+when that directory is inside a root the host names (its home). Further up it
+is a change for a program that moves or removes what it is given whole; the
+account's home and ``/`` are left to the destructive-command rules.
+A redirect into a protected path is always a change. A path that only appears
 inside text the command writes somewhere else is not.
 
 Program text (``execute_code``, ``python``, and ``python -c``) is not read as
@@ -254,7 +255,7 @@ def _path_change(
     for key, value in params.items():
         if key not in _PATH_KEYS or not isinstance(value, str):
             continue
-        hit = _match_path(value, owned, env, cwd, above=above, wild=True)
+        hit = _match_path(value, owned, env, cwd, above=above, wild=True, tree=above)
         if hit is not None:
             return hit
     return None

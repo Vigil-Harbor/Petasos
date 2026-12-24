@@ -58,6 +58,10 @@ class GuardResult:
     # Scanners whose prepared model was missing or failed its hash check in
     # the parameter scan. Not serialised by ``to_dict``.
     scanner_faults: tuple[ModelFault, ...] = ()
+    # A scanner failed in the parameter scan, whatever the failure policy made of
+    # it. ``param_scan_degraded`` stays false when the policy is ``open``. Not
+    # serialised by ``to_dict``.
+    param_scan_incomplete: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return the decision as JSON-serialisable data."""
@@ -352,16 +356,17 @@ class ToolCallGuard:
             )
 
         faults: tuple[ModelFault, ...] = ()
+        incomplete = False
 
         def _finish(result: GuardResult) -> GuardResult:
             """Attach the selfmod fields and record the attempt at whichever exit fires.
 
             A tier3 exit skips the frequency-weight update (the session is already
             terminated); the alert/audit channel still records the attempt. The
-            parameter scan's model faults, once it has run, go on every result.
+            parameter scan's failures, once it has run, go on every result.
             """
-            if faults:
-                result = replace(result, scanner_faults=faults)
+            if faults or incomplete:
+                result = replace(result, scanner_faults=faults, param_scan_incomplete=incomplete)
             if check_failed:
                 result = replace(result, guardrail_check_failed=True)
                 if result.allowed and self._config.fail_mode != "open":
@@ -416,9 +421,13 @@ class ToolCallGuard:
                         param_scan_unsafe=False,
                     )
                 )
-            findings, param_scan_unsafe, param_scan_degraded, faults = await self._scan_params(
-                tool_params, session_id
-            )
+            (
+                findings,
+                param_scan_unsafe,
+                param_scan_degraded,
+                faults,
+                incomplete,
+            ) = await self._scan_params(tool_params, session_id)
             if self._derive_tier(session_id) == "tier3":
                 return _finish(
                     replace(
@@ -439,9 +448,13 @@ class ToolCallGuard:
                 )
             )
 
-        findings, param_scan_unsafe, param_scan_degraded, faults = await self._scan_params(
-            tool_params, session_id
-        )
+        (
+            findings,
+            param_scan_unsafe,
+            param_scan_degraded,
+            faults,
+            incomplete,
+        ) = await self._scan_params(tool_params, session_id)
         # Calls already blocked at tier two retain their recorded decision.
         if tier != "tier2" and self._derive_tier(session_id) == "tier3":
             return _finish(

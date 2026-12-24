@@ -136,8 +136,12 @@ def fetch_verified(
     archive: Path,
     *,
     open_url: Callable[[urllib.request.Request], Any] = open_https,
+    progress: Callable[[int, int], None] | None = None,
 ) -> None:
     """Resume into a partial file, then publish only a matching archive.
+
+    ``progress`` gets the bytes on disk and the full size, 0 when the server does
+    not say: once before the first byte is written, then after each chunk.
 
     The caller holds the model lock. Injected transports are used by tests with
     loopback HTTP servers; the production transport refuses HTTP and downgrades.
@@ -194,12 +198,16 @@ def fetch_verified(
             raise UnsafeArchive("download exceeds the size limit")
         expected = response.headers.get("Content-Length")
         received = 0
+        if progress is not None:
+            progress(offset, total)
         with partial.open("ab" if offset else "wb") as stream:
             while chunk := response.read(_CHUNK):
                 received += len(chunk)
                 if offset + received > MAX_DOWNLOAD_BYTES:
                     raise UnsafeArchive("download exceeds the size limit")
                 stream.write(chunk)
+                if progress is not None:
+                    progress(offset + received, total)
             stream.flush()
             os.fsync(stream.fileno())
         if expected is not None and received != int(expected):

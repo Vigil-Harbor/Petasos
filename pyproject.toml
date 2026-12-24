@@ -11,6 +11,8 @@ path = "petasos/__init__.py"
 # `petasos hermes install` copies the tab into a profile. An installed wheel has
 # no checkout beside it, so the wheel carries the built tab itself.
 "hermes-plugin/petasos/dashboard" = "petasos/hermes/tab_files"
+# The same install writes the plugin's entry file.
+"hermes-plugin/petasos/__init__.py" = "petasos/hermes/plugin_entry.txt"
 
 [project]
 name = "petasos"

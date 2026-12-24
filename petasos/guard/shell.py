@@ -17,7 +17,7 @@ from petasos.guard.bounds import (
     _UNREADABLE,
 )
 from petasos.guard.decoded import read_literals
-from petasos.guard.environments import environment_hit
+from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -699,9 +699,10 @@ def _one_command(
     exported = _export_hit(prepared, surface)
     if exported is not None:
         return exported
-    module = _python_module(prepared) if program == "python" else None
+    acted = _without_examined(prepared)
+    module = _python_module(acted) if program == "python" else None
     # The word after ``-m`` is a module name, not a file.
-    acted = (prepared[0], *module[1:]) if module else prepared
+    acted = (acted[0], *module[1:]) if module else acted
     hit = _mutation(acted, command.redirects, owned, env, cwd)
     hit = hit or _as_written(written, program, owned, env, cwd)
     if hit is None:

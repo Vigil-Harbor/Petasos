@@ -410,11 +410,17 @@ last name, however the path to it is spelled.
     not strings in the same text, or with that language's own interpolation
     (`"#{x} plugins disable petasos"`).
   - A command run on another machine with `ssh`.
-  - A directory above the Hermes home (`rm -rf ~`, `rm -rf /`). A directory
-    at or inside the home that holds a protected path is a change
+  - A directory above a protected path, named to a program not known to take
+    the whole directory. A directory at or inside the Hermes home that holds a
+    protected path is a change for any program that is not a plain reader
     (`rm -rf ~/.hermes/plugins`), and so is a wildcard there that covers one.
-    Anything further up is left to the destructive-command rules. The same
-    holds for the Python environment Petasos is installed in.
+    Further up it is a change for a program that moves, removes or locks what
+    it is given with everything beneath: `mv`, recursive `rm`, `chmod`,
+    `chown`, a trash tool, `rsync --delete`, a `find` that deletes without a
+    name filter, and the PowerShell and cmd forms
+    (`mv ~/.cache/huggingface /tmp`). `rm -rf` of the account's home or of
+    anything above it is left to the destructive-command rules, and so is a
+    `find` that names what it deletes (`find ~ -name '*.pyc' -delete`).
   - A `cd` in an earlier tool call. A `cd` earlier in the same command is
     followed. Because the directory a command really runs in is not known, a
     relative name is also tried against `HERMES_HOME` and `HOME`, so writing
@@ -422,8 +428,7 @@ last name, however the path to it is spelled.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
-    or command built at runtime inside the script. `-EncodedCommand` is not
-    decoded, so it asks. See
+    or command built at runtime inside the script. See
     `hermes-host-facts.md`, section 19.
   - Text nested more than three levels deep. One count covers every step
     into nested text: a script handed to a shell, `eval`, Python,
@@ -552,10 +557,8 @@ last name, however the path to it is spelled.
   - The Hugging Face cache tools (`huggingface-cli delete-cache`, `hf cache`
     deletion, `scan_cache_dir().delete_revisions` in Python text), which
     delete PromptGuard's folder by repository id without naming its path.
-  - A recursive delete above a model folder that no destructive-command rule
-    asks for. Like the cache tools, it leaves the next load to report the
-    model missing; under `fail_mode: open` the scanner then stops checking
-    without asking.
+  - A copy into a folder above a model folder whose own tree reaches into it
+    (`cp -r evil/. ~/.cache/huggingface/`). The digest check covers the models.
   - A hard link from the environment into a package manager's cache, where
     an in-place edit of the cache's copy changes the environment's file.
   - A write made directly at the target of a link that leads out of a
