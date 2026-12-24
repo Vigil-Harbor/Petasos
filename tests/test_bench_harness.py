@@ -142,7 +142,7 @@ def test_isolate_bench_home_keeps_the_hermes_root_inside_the_throwaway(
     from petasos.hermes.home import hermes_root
 
     monkeypatch.setenv("HERMES_HOME", "not-a-real-home")
-    monkeypatch.setenv("HF_HOME", str(tmp_path / "operator-hf"))
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "account-hf"))
     monkeypatch.setenv("HOME", str(tmp_path / "account"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "account"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "account" / "AppData" / "Local"))
@@ -186,6 +186,15 @@ def test_isolate_bench_home_takes_hermes_bin_off_path(
         if found is not None:
             parent = Path(found).resolve().parent
             assert not (parent.name.lower() == "bin" and parent.parent.name.lower() == "hermes")
+
+
+def test_isolate_bench_home_removes_an_owned_throwaway() -> None:
+    from bench.env import isolate_bench_home, remove_owned_throwaways
+
+    _dropped, home = isolate_bench_home()
+    assert home.is_dir()
+    remove_owned_throwaways()
+    assert not home.exists()
 
 
 def test_half_split_follows_sha256_parity_and_is_stable() -> None:

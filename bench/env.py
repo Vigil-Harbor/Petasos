@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import tempfile
 from pathlib import Path
 
 _CACHE = Path(__file__).resolve().parents[1] / ".bench-cache"
+_OWNED_THROWAWAYS: list[Path] = []
+_CLEANUP_REGISTERED = False
 
 
 def drop_hermes_variables() -> tuple[str, ...]:
@@ -27,8 +30,8 @@ def drop_live_hermes_bin_from_path() -> None:
 
     Stop if ``uv`` or ``hermes`` still resolves there.
 
-    On this Windows machine the first ``uv`` on PATH is the live Hermes copy.
-    A bench run must not start that binary. The check names no path.
+    A Hermes install can put its own ``uv`` and ``hermes`` first on PATH.
+    A bench run must not start them. The check names no path.
     """
     kept: list[str] = []
     for entry in os.environ.get("PATH", "").split(os.pathsep):
@@ -55,12 +58,16 @@ def isolate_bench_home(*, home: Path | None = None) -> tuple[tuple[str, ...], Pa
     resolves the Hermes root from LOCALAPPDATA on Windows and from HOME
     elsewhere. Model caches are pinned to this worktree before those folders
     move, so a PromptGuard or Presidio run still finds the snapshot it was
-    given. The Hugging Face cache is never the operator's.
+    given. The Hugging Face cache is never the account's own.
+    A throwaway created here is removed when the run ends.
     """
     dropped = drop_hermes_variables()
     drop_live_hermes_bin_from_path()
     _pin_model_caches()
+    owned = home is None
     throwaway = home if home is not None else Path(tempfile.mkdtemp(prefix="petasos-bench-home-"))
+    if owned:
+        _remember_owned_throwaway(throwaway)
     throwaway.mkdir(parents=True, exist_ok=True)
     local = throwaway / "AppData" / "Local"
     roaming = throwaway / "AppData" / "Roaming"
@@ -89,8 +96,23 @@ def assert_hermes_root_inside(throwaway: Path) -> None:
         raise RuntimeError("Hermes root resolved outside the throwaway")
 
 
+def remove_owned_throwaways() -> None:
+    """Delete throwaway homes this process created. Safe to call more than once."""
+    while _OWNED_THROWAWAYS:
+        path = _OWNED_THROWAWAYS.pop()
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _remember_owned_throwaway(path: Path) -> None:
+    global _CLEANUP_REGISTERED
+    _OWNED_THROWAWAYS.append(path)
+    if not _CLEANUP_REGISTERED:
+        atexit.register(remove_owned_throwaways)
+        _CLEANUP_REGISTERED = True
+
+
 def _pin_model_caches() -> None:
-    """Keep model files on this worktree cache, never the operator's home."""
+    """Keep model files on this worktree cache, never the account's own home."""
     os.environ["PETASOS_MODEL_DIR"] = str(_CACHE / "models")
     os.environ["HF_HOME"] = str(_CACHE / "huggingface")
     os.environ["HF_HUB_CACHE"] = str(_CACHE / "huggingface" / "hub")
