@@ -63,7 +63,7 @@ def _fields(notice: ApprovalNotice) -> dict[str, object]:
         "description": notice.description,
         "pattern_key": notice.pattern_key,
         "pattern_keys": list(notice.pattern_keys),
-        "session_id": notice.conversation or notice.session_id,
+        "session_id": notice.session_id,
         "session_key": notice.session_key,
         "surface": notice.surface,
         "tool_call_id": notice.tool_call_id,
@@ -91,6 +91,9 @@ def _emit(core: Core, phase: str, notice: ApprovalNotice, choice: object) -> Non
         redaction=redaction,
         fields=_fields(notice),
     )
+    # Only when it differs: a row without it has its conversation in ``session_id``.
+    if notice.conversation not in ("", notice.session_id):
+        event["conversation"] = notice.conversation
     wrote = False
     sink = core._sink
     if sink is not None:

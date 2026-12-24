@@ -363,7 +363,9 @@ Two limits of the link from a helper to its parent. Both are **read**, not run:
 - A helper sent to another Hermes profile starts in one profile and runs its
   tools in the other. `subagent_start` fires in the first and `pre_tool_call` in
   the second (`agent/subagents/routes.py`), so that profile's Petasos has no link
-  and the parent's stop does not reach the helper.
+  and the parent's stop does not reach the helper. Petasos still knows the call as
+  a helper's, because Hermes starts every helper's `task_id` with `sa-`, and gives
+  each such helper its own risk and stop.
 - With `compression.in_place: false`, a helper that compacts has a new session.
   Its `task_id` stays the same, so its next tool call is still known as its own.
   `subagent_stop` carries the new session and no `task_id`, so if the helper made

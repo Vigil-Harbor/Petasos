@@ -81,6 +81,8 @@ _registration_lock = threading.Lock()
 # Ids one registration remembers, as many as the links to helpers a session store keeps by
 # default. The one unused for longest goes first.
 _MAX_IDS = 10_000
+# How the ``task_id`` of every helper Hermes starts begins.
+_HELPER_TASK = "sa-"
 
 
 class PluginContext(Protocol):
@@ -165,35 +167,32 @@ class _Registration:
         self._ids: dict[str, str] = {}
         self._ids_lock = threading.Lock()
 
-    def conversation(self, session_id: str, *, root: str = "", task_id: str = "") -> str:
+    def conversation(
+        self, session_id: str, *, root: str = "", task_id: str = "", helper: bool = False
+    ) -> str:
         """The id Petasos keeps a conversation's risk, stop and approvals under.
 
         It is Hermes's ``conversation_id`` (``root``), which outlasts a turn's
         ``task_id`` and a compacted session's ``session_id``. A helper reports its
-        parent's, so it is judged under its own first session instead, and its
-        ``task_id`` finds that again after it compacts. A call with only a
+        parent's, so it is judged under its own first session instead. Its ``task_id``
+        finds that again after it compacts or is continued. A call with only a
         ``task_id``, which ``execute_code`` makes on Hermes 0.23, belongs to the
         conversation last seen with that id.
         """
         name = session_id or task_id
         with self._ids_lock:
             known = self._ids.get(name, "")
-            helper = next(
-                (k for k in (known, self._ids.get(task_id, "")) if self._is_helper(k)), ""
-            )
-            key = helper or root or known or name
-            for each in {session_id, task_id, helper} - {""}:
+            own = next((k for k in (known, self._ids.get(task_id, "")) if self._is_helper(k)), "")
+            # A helper sent to another profile starts in the first one, so its start is not seen.
+            if not own and (helper or task_id.startswith(_HELPER_TASK)):
+                own = name
+            key = own or root or known or name
+            # The key goes last: it must not be forgotten before the ids that lead to it.
+            for each in (session_id, task_id, own):
                 # An ordinary conversation is found again from ``root``, so it is not stored.
-                if helper or each != key:
+                if each and (own or each != key):
                     self._remember(each, key)
         return key
-
-    def helper(self, session_id: str) -> str:
-        """Judge ``session_id`` under its own id from now on, not under its parent's."""
-        if session_id:
-            with self._ids_lock:
-                self._remember(session_id, session_id)
-        return session_id
 
     def _remember(self, name: str, key: str) -> None:
         """Store ``name`` as the newest id. The caller holds the lock."""
@@ -201,8 +200,8 @@ class _Registration:
         self._ids[name] = key
         if len(self._ids) <= _MAX_IDS:
             return
-        # A stopped helper that is forgotten would be judged as its parent, and allowed.
-        spare = (n for n, k in self._ids.items() if not (self._is_helper(k) and self._stopped(k)))
+        # A forgotten id would start clean, so every id of a stopped conversation goes last.
+        spare = (n for n, k in self._ids.items() if not self._stopped(k))
         del self._ids[next(spare, next(iter(self._ids)))]
 
     def _is_helper(self, key: str) -> bool:
@@ -295,6 +294,7 @@ class _Registration:
         self,
         parent_session_id: str = "",
         child_session_id: str = "",
+        child_subagent_id: str = "",
         **kwargs: object,
     ) -> None:
         del kwargs
@@ -303,7 +303,9 @@ class _Registration:
             return
         try:
             reg.enforcer.subagent_started(
-                reg.helper(_text(child_session_id)),
+                reg.conversation(
+                    _text(child_session_id), task_id=_text(child_subagent_id), helper=True
+                ),
                 reg.conversation(_text(parent_session_id)),
             )
         except Exception:
