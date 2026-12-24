@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _MAX_DEPTH, _TOO_DEEP, _TOO_LONG, _UNREAD
-from petasos.guard.decoded import encoded_command, read_literals
+from petasos.guard.code_text import code_hit
+from petasos.guard.decoded import encoded_command
 from petasos.guard.mutations import _INTERPRETERS, _READERS, _TEXT_ONLY, _mutation
 from petasos.guard.native_shell import _native_script, _native_shell
 from petasos.guard.options import _asks_help, _passes, _readings
@@ -33,7 +34,6 @@ from petasos.guard.shell_parse import (
     _FIND_LAUNCHES,
     _SHELLS,
     _c_argument,
-    _closing,
     _HereString,
     _parse,
     _program,
@@ -42,11 +42,9 @@ from petasos.guard.shell_parse import (
 )
 from petasos.guard.surface import GuardrailHit
 from petasos.guard.written import (
-    _DECODING,
     _FIRST_MARK,
     _MARK,
     _MOST_LEVELS,
-    _NAME,
     _decodes,
     _decodes_text,
     _pieces,
@@ -73,16 +71,6 @@ _THIS_MACHINE = re.compile(r"(?:[^@\s]+@)?(?:localhost|127\.0\.0\.1|::1)")
 _RENAMES = frozenset({"copy", "cp", "install", "ln", "mklink", "move", "mv"})
 _SCHEDULE = re.compile(r"(?m)^[ \t]*(?:@\w+|[\d*][^ \t\n]*(?:[ \t]+[^ \t\n]+){4})[ \t]+")
 _PATH_SPLIT = re.compile("[\\s'\"`;|&()<>$,=\ue000-\uf8ff]+")
-_CODE_RUNS = re.compile(
-    r"\b(?:system|popen\d?|Popen|run|call|check_call|check_output|getoutput|getstatusoutput"
-    r"|exec\w*|spawn\w*|eval|shell_exec|passthru|proc_open|create_subprocess_\w+)\b[ \t]*\(?"
-    r"|\bqx\b|%x|`"
-)
-_CODE_STRING = re.compile(r"""'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|`([^`]*)`""", re.DOTALL)
-_CODE_BINDS = re.compile(r"(?<!\w)([A-Za-z_]\w*)[ \t]*=(?!=)([^\n;]*)")
-# Each call's argument is read once. Program text with more calls than this, and
-# a decoder, is not cleared.
-_MOST_CALLS = 200
 # Text with none of these runs nothing but the words it holds.
 _SIGNS = re.compile(
     r"[$`|>!]|<<<|<\(|alias|env|-[eEr]|awk|trap|ssh|cp|mv|ln|install|copy|move|mklink|parallel|su|xargs"
@@ -647,47 +635,6 @@ class _Reader:
         for path in self._paths(source):
             return _match_path(path, self.owned, self.env, self.cwd, above=True)
         return None
-
-
-def code_hit(code: str, judge: Callable[[str], GuardrailHit | None]) -> GuardrailHit | None:
-    """Program text, in a language not read here, that starts a command."""
-    if _CODE_RUNS.search(code) is None:
-        return None
-    code, texts = read_literals(code)
-    for text in texts:
-        hit = judge(text) or code_hit(text, judge)
-        if hit is not None:
-            return hit
-    if runs_decoded(code):
-        return GuardrailHit("settings", _UNREAD)
-    strings = [
-        re.sub(r"\\(.)", r"\1", next(part for part in match.groups() if part is not None))
-        for match in _CODE_STRING.finditer(code)
-    ]
-    for script in dict.fromkeys((*strings, " ".join(strings), "".join(strings))):
-        hit = judge(script) if " " in script else None
-        if hit is not None:
-            return hit
-    return None
-
-
-def runs_decoded(code: str) -> bool:
-    """True when program text starts a command made from decoded text."""
-    if _DECODING.search(code) is None:
-        return False
-    names = {
-        match.group(1) for match in _CODE_BINDS.finditer(code) if _DECODING.search(match.group(2))
-    }
-    for count, match in enumerate(_CODE_RUNS.finditer(code)):
-        if count >= _MOST_CALLS:
-            return True
-        if match.group().endswith("("):
-            given = code[match.end() : _closing(code, match.end() - 1)]
-        else:
-            given = code[match.end() :].split("\n", 1)[0]
-        if _DECODING.search(given) or not names.isdisjoint(_NAME.findall(given)):
-            return True
-    return False
 
 
 def _as_find(piped: list[tuple[str, ...]]) -> tuple[str, ...] | None:

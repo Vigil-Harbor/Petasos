@@ -16,6 +16,7 @@ from petasos.guard.bounds import (
     _UNREAD,
     _UNREADABLE,
 )
+from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
@@ -61,7 +62,7 @@ from petasos.guard.surface import (
     GuardrailSurface,
     library_rules,
 )
-from petasos.guard.unread import code_hit, runs_decoded, unread_hit
+from petasos.guard.unread import unread_hit
 from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
