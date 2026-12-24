@@ -13,6 +13,7 @@ import re
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _Work
+from petasos.guard.cmd_text import filled, written_out
 from petasos.guard.mutations import _PS_READS
 from petasos.guard.shell_parse import _program, _Simple
 
@@ -41,7 +42,6 @@ _PS_DOUBLE = frozenset('"“”„')
 _PS_ESCAPES = {"0": "\0", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 _PS_VARIABLE = re.compile(r"\$(?:\{env:([^}]+)\}|env:([A-Za-z0-9_]+)|(home)\b)", re.IGNORECASE)
 _PS_BOUND = re.compile(r"(-[A-Za-z_][\w-]*:)(.+)", re.DOTALL)
-_CMD_VARIABLE = re.compile(r"%([^%\s]+)%")
 # Aliases and cmdlets that only read, beside the read cmdlets in ``_PS_READS``.
 _PS_SCRIPT_READS = _PS_READS | frozenset(
     {
@@ -90,9 +90,6 @@ _PS_TAKES_OBJECTS = _PS_SCRIPT_READS | _PS_PASSIVE
 _CMD_READS = frozenset(
     {"chdir", "comp", "dir", "fc", "find", "findstr", "more", "tree", "type", "where"}
 )
-
-_CMD_SET = re.compile(r"""\bset\s+"?([^\s"=&|<>]{1,64})=([^"&|<>\n]*)""", re.IGNORECASE)
-_CMD_HELD = re.compile(r"%([^\s%=]{1,64})%|!([^\s!=]{1,64})!")
 
 _Pipeline = list[tuple[_Simple, bool]]
 
@@ -162,22 +159,8 @@ def _powershell_script(
 
 
 def _native_readings(script: str, shell: str, work: _Work) -> list[str]:
-    """``script``, and for cmd the same with what its own ``set`` commands hold filled in.
-
-    cmd fills in ``%NAME%`` before the line runs, so a value set on the line is
-    seen by ``call`` and by ``!NAME!`` only. Both readings are judged.
-    """
-    values: dict[str, str] = {}
-
-    def held(match: re.Match[str]) -> str:
-        value = values.get((match[1] or match[2]).casefold(), match[0])
-        _charge(work, len(value))
-        return value
-
-    if shell == "cmd":
-        for name, value in _CMD_SET.findall(script):
-            values[name.casefold()] = _CMD_HELD.sub(held, value)
-    return [script, _CMD_HELD.sub(held, script)] if values else [script]
+    """``script``, and for cmd what it puts together itself written out beside it."""
+    return written_out(script, lambda size: _charge(work, size)) if shell == "cmd" else [script]
 
 
 def _native_reads(shell: str, argv: tuple[str, ...], later_passive: bool) -> bool:
@@ -235,13 +218,7 @@ def _native_parse(
     doubles = _PS_DOUBLE if ps else frozenset('"')
     if not ps:
         # cmd replaces %NAME% before it reads the line.
-        def replace(match: re.Match[str]) -> str:
-            value = _lookup(env, match.group(1))
-            value = match.group(0) if value is None else value
-            _charge(work, len(value))
-            return value
-
-        text = _CMD_VARIABLE.sub(replace, text)
+        text = filled(text, lambda name: _lookup(env, name), lambda size: _charge(work, size))
     pipelines: list[_Pipeline] = [[]]
     words: list[str] = []
     redirects: list[str] = []

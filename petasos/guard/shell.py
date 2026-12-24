@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -18,9 +19,10 @@ from petasos.guard.bounds import (
     _UNREAD,
     _UNREADABLE,
 )
+from petasos.guard.cmd_text import not_shown
 from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
-from petasos.guard.directories import folders_for, followed, most_climbs, note_climbs
+from petasos.guard.directories import at_and_below, folders_for, followed, holding, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
@@ -52,6 +54,7 @@ from petasos.guard.shell_parse import (
     _WRAPPERS,
     _assignment,
     _c_argument,
+    _find_starts,
     _heredocs,
     _parse,
     _program,
@@ -93,13 +96,9 @@ _PASSIVE = _READERS | _TEXT_ONLY
 # ``xargs`` options that take the next word as their value.
 _XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
 _CDPATH = frozenset({"CDPATH", "CDPATH+"})
+_LISTED = re.compile(r"[A-Za-z]:[\\/][^:;]*|[^:;]+")
 # Where ``cd`` goes without looking in ``CDPATH``.
 _FROM_HERE = re.compile(r"\.{0,2}(?:/|$)|~|[A-Za-z]:")
-_CLIMB = re.compile(r"(?<![\w.])\.\.(?![\w.])")
-# More steps up than this in what ``find`` runs are asked about, not followed.
-_MOST_CLIMBS = 16
-# What stands before the folders ``find`` starts in. ``-f`` names one on macOS.
-_FIND_OPTION = re.compile(r"-(?:[EHLPXdfsx]+|O.*|-)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -603,7 +602,9 @@ def _after_cd(
     if not native and not _FROM_HERE.match(target):
         # A plain name is looked for in the folders ``CDPATH`` lists first.
         for value in (*owned.work.cdpath, env.get("CDPATH", "")):
-            bases += filter(None, dict.fromkeys((value, *value.split(":"))))
+            # Bash splits at each colon. A list with drive letters, or from Windows
+            # with ``;``, is read as the folders it was meant to name as well.
+            bases += filter(None, dict.fromkeys((*value.split(":"), *_LISTED.findall(value))))
     found: dict[str, None] = {}
     try:
         for name in (target, *(f"{base}/{target}" for base in bases)):
@@ -967,15 +968,10 @@ def _found_command(
             reached = _folders_below(_find_starts(argv), owned, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
-        # From a folder nothing is known of, ``..`` leads back to these.
-        if sum(len(_CLIMB.findall(word)) for word in child) > _MOST_CLIMBS:
+        below = at_and_below(reached, child)
+        if below is None:
             return GuardrailHit("settings", _TOO_LONG)
-        climbs = min(most_climbs(" ".join(child)), _MOST_CLIMBS)
-        folders += [
-            os.path.join(folder, *["_"] * steps)
-            for steps in range(climbs + 1)
-            for folder in reached
-        ]
+        folders += below
     for folder in folders:
         if not owned.work.spend_words(len(child) + 1):
             return GuardrailHit("settings", _TOO_LONG)
@@ -987,35 +983,17 @@ def _found_command(
     return None
 
 
-def _find_starts(argv: tuple[str, ...]) -> list[str]:
-    """The folders ``find`` starts in, which stand before its expression."""
-    starts: list[str] = []
-    words = iter(argv[1:])
-    for word in words:
-        if word == "-D":
-            next(words, None)
-        elif not _FIND_OPTION.match(word):
-            if word.startswith(("-", "(", "!")):
-                break
-            starts.append(word)
-    return starts or ["."]
-
-
 def _folders_below(
     starts: list[str], owned: _Owned, env: Mapping[str, str], cwd: str
 ) -> list[str]:
     """``starts``, the folder above each, and those below that a protected path stands under."""
     tops = [top for start in starts for top in _expand_path(start, env, cwd, hedge=False)]
-    found = dict.fromkeys([*tops, *map(os.path.dirname, tops)])
-    for path in (*owned.paths, *owned.roots):
-        folder = os.path.dirname(path)
-        while any(folder == top or folder.startswith(top.rstrip(os.sep) + os.sep) for top in tops):
-            found[folder] = None
-            above = os.path.dirname(folder)
-            if above == folder:
-                break
-            folder = above
-    return list(found)
+    held = [
+        folder
+        for folder in holding(owned)
+        if any(folder == top or folder.startswith(top.rstrip(os.sep) + os.sep) for top in tops)
+    ]
+    return list(dict.fromkeys([*tops, *map(os.path.dirname, tops), *held]))
 
 
 def _only_reads(argv: tuple[str, ...], start: int, pager: int) -> bool:
@@ -1262,11 +1240,37 @@ def _native(
     """
     try:
         readings = _native_readings(script, shell, owned.work)
-        parsed = [_native_parse(reading, shell, env, owned.work) for reading in readings]
+        for at, reading in enumerate(readings):
+            pipelines = _native_parse(reading, shell, env, owned.work)
+            hit = _native_pipelines(pipelines, shell, owned, surface, rules, env, cwd, depth)
+            if hit is None and shell == "cmd" and (at or len(readings) == 1):
+                hit = _native_unread(pipelines, owned, surface, rules, env, cwd, depth)
+            if hit is not None:
+                return hit
     except _NativeLimit:
         return GuardrailHit("settings", _TOO_LONG)
-    for pipelines in parsed:
-        hit = _native_pipelines(pipelines, shell, owned, surface, rules, env, cwd, depth)
+    return None
+
+
+def _native_unread(
+    pipelines: list[_Pipeline],
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    depth: int,
+) -> GuardrailHit | None:
+    """A cmd command with a value nothing shows, read like one with an unset variable."""
+    for command, _plain in (each for pipeline in pipelines for each in pipeline):
+        # ``call`` runs the command after it.
+        called = command.argv[:1] and command.argv[0].lower() == "call"
+        words = [not_shown(word) for word in command.argv[1 if called else 0 :]]
+        if all(len(pieces) == 1 for pieces in words):
+            continue
+        text = " ".join('"$_not_shown"'.join(map(shlex.quote, pieces)) for pieces in words)
+        hit = _unread_change(text, owned, surface, rules, env, (cwd,), depth=depth, reached=(cwd,))
+        hit = owned.work.set_aside(hit)
         if hit is not None:
             return hit
     return None

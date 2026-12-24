@@ -5,6 +5,7 @@ The work is counted, not timed. Every command is a guard input only.
 
 from __future__ import annotations
 
+import os
 from base64 import b64encode
 from typing import TYPE_CHECKING
 
@@ -242,11 +243,25 @@ def test_the_folder_the_call_starts_in_need_not_be_there(tmp_path: Path) -> None
         "env CDPATH=@ bash -c 'cd plugins; rm ../config.yaml'",
         "CDPATH=.:~/../hermes cd plugins; echo x > ../config.yaml",
         "CDPATH+=:~/../hermes; cd plugins; rm ../config.yaml",
+        "CDPATH=@:src cd plugins; rm ../config.yaml",
+        "CDPATH=src:@ cd plugins; rm ../config.yaml",
+        "CDPATH='src;@' cd plugins; rm ../config.yaml",
     ],
 )
 def test_a_folder_entered_through_cdpath_is_followed(tmp_path: Path, command: str) -> None:
     hit = _hit(tmp_path, command)
     assert hit is not None and hit.target.endswith("config.yaml")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters")
+@pytest.mark.parametrize("listed", ["{0}", "{0}:{1}", "{1}:{0}", "src:{0}", "{0};{1}", "{2}:{1}"])
+def test_drive_letters_in_cdpath_are_read(tmp_path: Path, listed: str) -> None:
+    home = tmp_path / "hermes"
+    bash = f"/{home.drive[0].lower()}{home.as_posix()[2:]}"
+    for name in (home.as_posix(), str(home), bash):
+        value = listed.format(name, "C:/other", "/c/other:" + name)
+        assert _hit(tmp_path, f"CDPATH='{value}' cd plugins; rm ../config.yaml") is not None
+        assert _hit(tmp_path, f"CDPATH='{value}' cd plugins; rm ../notes.txt") is None
 
 
 @pytest.mark.parametrize(
