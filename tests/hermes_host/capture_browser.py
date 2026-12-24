@@ -75,7 +75,7 @@ def _unscroll(page: Any) -> None:
 def _enter(page: Any, base: str) -> None:
     """Load the tab in a signed-in page.
 
-    Before Hermes 1.0 every page carries the session token. From 1.0 none does,
+    Up to Hermes 1.0.0 every page carries the session token. By 1.0.7 none does,
     and a one-use link signs in the browser tab that opens it.
     """
     if "__HERMES_SESSION_TOKEN__=" not in page.request.get(base + "/petasos").text():

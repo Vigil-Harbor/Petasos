@@ -443,7 +443,7 @@ def test_a_rebuilt_environment_keeps_the_development_wheel(
 
 
 def test_scanner_add_and_remove_change_the_next_process(
-    petasos_wheel: Path, request: pytest.FixtureRequest
+    petasos_wheel: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Adding PromptGuard installs its packages into the environment Hermes runs.
 
@@ -452,35 +452,6 @@ def test_scanner_add_and_remove_change_the_next_process(
     reports the model rather than a missing package.
     """
     home = fresh_home(petasos_wheel, request.node.name)
-    installed = _petasos(petasos_wheel, home, ["hermes", "install"])
-    assert installed.returncode == 0, installed.stdout[-2000:]
-    before = _process(
-        petasos_wheel,
-        home,
-        "import json, hermes_cli.main\n"
-        "ok = True\n"
-        "try:\n"
-        "    import torch\n"
-        "except Exception:\n"
-        "    ok = False\n"
-        "print(json.dumps({'torch': ok}))\n",
-    )
-    assert before["torch"] is False
-    missing = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
-    assert missing.returncode in (0, 1), missing.stdout[-1500:] + missing.stderr[-1500:]
-    report = json.loads(missing.stdout)
-    row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
-    fix = row["fix"]
-    # This home is not the one a plain command would reach, so the fix names it.
-    assert shlex.split(fix) == [
-        "hermes",
-        "petasos",
-        "scanner",
-        "add",
-        "prompt_guard",
-        "--home",
-        str(home),
-    ]
     # See docs/architecture/rationale.md, "Sandbox package indexes".
     index, server = _index(
         petasos_wheel / "tmp" / f"scanner-index-{home.name}",
@@ -490,16 +461,44 @@ def test_scanner_add_and_remove_change_the_next_process(
         ],
     )
     # An extra index wins for names it publishes; PyPI resolves other Hermes dependencies.
-    env = {
-        "UV_EXTRA_INDEX_URL": index,
-        "UV_INDEX_STRATEGY": "first-index",
-    }
+    # It is set before the first install: Hermes 1.0.7 records an index for torch in the
+    # first environment it builds, and keeps that index in every later one.
+    monkeypatch.setenv("UV_EXTRA_INDEX_URL", index)
+    monkeypatch.setenv("UV_INDEX_STRATEGY", "first-index")
     try:
+        installed = _petasos(petasos_wheel, home, ["hermes", "install"])
+        assert installed.returncode == 0, installed.stdout[-2000:]
+        before = _process(
+            petasos_wheel,
+            home,
+            "import json, hermes_cli.main\n"
+            "ok = True\n"
+            "try:\n"
+            "    import torch\n"
+            "except Exception:\n"
+            "    ok = False\n"
+            "print(json.dumps({'torch': ok}))\n",
+        )
+        assert before["torch"] is False
+        missing = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
+        assert missing.returncode in (0, 1), missing.stdout[-1500:] + missing.stderr[-1500:]
+        report = json.loads(missing.stdout)
+        row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
+        fix = row["fix"]
+        # This home is not the one a plain command would reach, so the fix names it.
+        assert shlex.split(fix) == [
+            "hermes",
+            "petasos",
+            "scanner",
+            "add",
+            "prompt_guard",
+            "--home",
+            str(home),
+        ]
         added = _run(
             petasos_wheel,
             home,
             shlex.split(fix),
-            extra_env=env,
         )
         # The packages are in, and the model still needs a token.
         assert added.returncode == 2, added.stdout[-2000:] + added.stderr[-2000:]
@@ -518,9 +517,7 @@ def test_scanner_add_and_remove_change_the_next_process(
         row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
         reason = str(row["reason"] or "")
         assert "model is missing" in reason
-        removed = _petasos(
-            petasos_wheel, home, ["scanner", "remove", "prompt_guard"], extra_env=env
-        )
+        removed = _petasos(petasos_wheel, home, ["scanner", "remove", "prompt_guard"])
         assert removed.returncode == 0, removed.stdout[-2000:] + removed.stderr[-2000:]
         gone = _process(
             petasos_wheel,
