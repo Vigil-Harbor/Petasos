@@ -1,8 +1,18 @@
 name: extras-semgrep
+# The lane runs when something its tests import changes: the scanners, the pipeline
+# and what the pipeline imports, the settings, and the modules at the top of the
+# package. The guard, the enforcer and the Hermes adapter are not among them, and
+# they are where most changes land, so this lane with its macOS runners no longer
+# runs for those. The weekly run catches what the list misses.
 on:
   pull_request:
     paths:
-      - "petasos/**"
+      - "petasos/*.py"
+      - "petasos/scanners/**"
+      - "petasos/pipeline/**"
+      - "petasos/session/**"
+      - "petasos/config/**"
+      - "petasos/guard/params.py"
       - "tests/scanners/semgrep/**"
       - "tests/pipeline/test_semgrep.py"
       - "tests/fixtures/semgrep/**"
@@ -13,6 +23,8 @@ on:
       - "scripts/semgrep_workloads*"
       - "pyproject.toml"
       - ".github/workflows/extras-semgrep.yml"
+  schedule:
+    - cron: "53 5 * * 1" # Mondays 05:53 UTC, off-peak, off-minute, distinct from the other extras lanes
   workflow_dispatch:
 # A newer push to the same pull request replaces the run still in progress.
 # Scheduled and manual runs have no pull request number and are never cancelled.
