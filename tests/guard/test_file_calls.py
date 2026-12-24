@@ -242,3 +242,20 @@ def test_the_reading_stops_when_the_time_is_over() -> None:
     code = _IMPORTS + "os.remove(p)"
     assert _file_script(code, {}, time.monotonic() - 1) is None
     assert _file_script(code, {}, time.monotonic() + 60) is not None
+
+
+def test_a_program_that_is_too_long_already_is_not_read_in_full_again(
+    judge: Callable[..., GuardrailHit | None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = 0
+
+    class Counted(_CommandLiterals):
+        def read(self, cost: int = 1) -> bool:
+            nonlocal read
+            read += cost
+            return super().read(cost)
+
+    monkeypatch.setattr(file_calls, "_CommandLiterals", Counted)
+    hit = judge("w = (" + "''," * 3_000 + ")\n" + "os.system(''.join(w))\n" * 3_000)
+    assert hit is not None and hit.target == "command too long to inspect"
+    assert 0 < read < 100_000

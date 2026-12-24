@@ -442,18 +442,19 @@ def _words(command: tuple[str, ...], paths: list[str | None]) -> tuple[str, ...]
 
 
 class _Late(Exception):
-    """The time for one recognition is over."""
+    """The time or the text budget for one recognition is over."""
 
 
 class _Program:
     """One parsed program: its calls in order, and what its names stand for."""
 
-    def __init__(self, tree: ast.AST, env: Mapping[str, str], until: float) -> None:
+    def __init__(self, tree: ast.AST, env: Mapping[str, str], until: float, budget: int) -> None:
         self.tree = tree
         self.until = until
         self.names = _import_names(tree)
         single = _single_values(tree)
         self.literals = _CommandLiterals(single)
+        self.literals.remaining = self.literals.work = budget
         self.paths = _Paths(self.literals, self.names, env)
         self.calls: list[ast.Call] = []
         self.repeats = False
@@ -538,7 +539,8 @@ class _Program:
 
     def _in_time(self, items: Iterable[_T]) -> Iterator[_T]:
         for item in items:
-            if time.monotonic() > self.until:
+            # Once the text budget is gone the answer is known, whatever the rest says.
+            if time.monotonic() > self.until or self.literals.remaining < 0:
                 raise _Late
             yield item
 
@@ -580,10 +582,16 @@ class _Program:
         return (_words(command, words),)
 
 
-def _file_script(source: str, env: Mapping[str, str], until: float = math.inf) -> str | None:
+def _file_script(
+    source: str,
+    env: Mapping[str, str],
+    until: float = math.inf,
+    budget: int = MAX_PARAM_TEXT_LEN,
+) -> str | None:
     """The file calls of ``source`` as one shell script, or ``None`` when it is too long to read.
 
-    ``until`` is when the reading stops, on the monotonic clock.
+    ``until`` is when the reading stops, on the monotonic clock. ``budget`` is
+    how much text it may build and read on the way.
 
     Empty when there is nothing to judge. A command the program runs is among
     them once a link or a change of folder can alter what that command names.
@@ -594,7 +602,7 @@ def _file_script(source: str, env: Mapping[str, str], until: float = math.inf) -
         return None
     try:
         tree = ast.parse(source)
-        program = _Program(tree, env, until)
+        program = _Program(tree, env, until, budget)
         lines, moved = program.lines()
     except (SyntaxError, ValueError):
         # What Python cannot parse has the readings of its text.

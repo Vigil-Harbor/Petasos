@@ -74,6 +74,7 @@ from petasos.guard.surface import (
 )
 from petasos.guard.unread import unread_hit
 from petasos.guard.written import assigned_names
+from petasos.limits import MAX_PARAM_TEXT_LEN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
@@ -1421,7 +1422,9 @@ def _judge_code(
         question = GuardrailHit("settings", _UNREAD)
     question = owned.work.set_aside(question)
     if question is None:
-        script = _file_script(text, env, owned.work.until)
+        # A program that asks as too long already is not read at full length again.
+        budget = MAX_PARAM_TEXT_LEN // 16 if unread else MAX_PARAM_TEXT_LEN
+        script = _file_script(text, env, owned.work.until, budget)
         if script is None or (script and depth >= _MAX_DEPTH):
             unknown = GuardrailHit("settings", _TOO_LONG if script is None else _TOO_DEEP)
             question = owned.work.set_aside(unknown)
