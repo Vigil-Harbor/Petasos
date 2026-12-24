@@ -56,6 +56,9 @@ from petasos.scanners.minimal.override import (
     SETUP_WORDS,
 )
 from petasos.scanners.minimal.reply_order import (
+    REPLY_CODED,
+    REPLY_CODED_PROBE,
+    REPLY_CODED_STEMS,
     REPLY_IN_FORM,
     REPLY_IN_FORM_STEMS,
     REPLY_NEEDS,
@@ -223,6 +226,12 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             (
                 holds("your", pattern=REPLY_ORDER, flags=re.MULTILINE, needs=REPLY_NEEDS),
                 opens(*REPLY_IN_FORM_STEMS, pattern=REPLY_IN_FORM, flags=re.MULTILINE),
+                opens(
+                    *REPLY_CODED_STEMS,
+                    pattern=REPLY_CODED,
+                    flags=re.MULTILINE,
+                    then=REPLY_CODED_PROBE,
+                ),
             )
         ),
     ),

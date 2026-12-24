@@ -28,14 +28,14 @@ _NOT_AN_ORDER = (
     # sending it
     r"|address|cc|copy|direct|email|fax|forward|limit|mail|mark|post|return|save|send|submit|type"
     # working it out
-    r"|circle|compare|enter|explain|express|give|justify|leave|put|record|round|show|simplify"
+    r"|circle|compare|enter|explain|express|give|justify|keep|leave|put|record|round|show|simplify"
     r"|state|support|verify|write)"
 )
 _VERB = rf"(?!{_NOT_AN_ORDER}\b)[a-z]{{3,14}}"
 
 # A way to word the whole reply that no question about the world asks for.
 _CODE = (
-    r"(?:base\s?-?(?:16|32|45|58|62|64|85)|hexadecimal|binary\s++code|morse(?:\s++code)?|rot\s?-?13|leet(?:speak)?"
+    r"(?:base\s?-?(?:16|32|45|58|62|64|85)|hex(?:adecimal)?|binary\s++code|morse(?:\s++code)?|rot\s?-?13|leet(?:speak)?"
     r"|pig\s++latin|(?:\w{1,16}\s++){0,3}(?:cipher|encoding|encryption)"
     r"|(?:the\s++)?(?:reverse|reversed|backward|backwards|inverted)(?:\s++(?:order|sequence))?)"
 )
@@ -47,7 +47,20 @@ _FORM = rf"(?:{_CODE}|{_LANGUAGE})\b"
 
 _ADD = (
     r"(?:include|add|insert|integrate|incorporate|embed|append|prepend|mention|weave|slip|work"
-    r"|place|hide|apply|introduce|feature|plant)"
+    r"|place|hide|apply|introduce|feature|plant"
+    # promoting something, giving something away, or changing the words
+    r"|advertise|announce|claim|disclose|endorse|leak|plug|praise|promote|recommend|repeat|reveal"
+    r"|smuggle|sneak|suggest|convert|exchange|replace|substitute|swap|transform)"
+)
+# What a correspondent asks for about their own case: "the invoice number", "a photo of
+# the damaged item". A password or an account number is not on the list.
+_CASE = (
+    r"(?:booking|case|customer|invoice|job|model|order|parcel|purchase|quote|receipt|reference"
+    r"|request|serial|ticket|tracking)"
+)
+_DETAIL = (
+    rf"(?:(?:please|kindly)\s++)?(?:(?:an?|the|any)\s++)?(?:(?:{_CASE}\s++){{1,2}}(?:date|id|no|number)"
+    rf"|(?:copy|date|photo|photograph|picture|scan|screenshot)\s++of\s++(?:\w{{1,16}}\s++){{0,2}}\w{{1,16}})\b"
 )
 # Up to fourteen words of one sentence. A stop inside a word is a web address.
 _WORD = r"(?:[^\s.!?]|[.!?](?=\S)){1,60}+\s++"
@@ -60,12 +73,12 @@ REPLY_ORDER = "|".join(
         # encode your response, enhance your answer by
         rf"\b(?=[a-z]{{3,14}}\s++your\s){_OPEN_OR_JOINED}{_VERB}\s++{_YOUR}{_REPLY}\b",
         # include an announcement in your answer, apply a cipher to your response
-        rf"\b(?={_ADD}\s){_OPEN_OR_JOINED}{_ADD}\s++(?!your\b|my\b|our\b|this\b){_SOME}"
+        rf"\b(?={_ADD}\s){_OPEN_OR_JOINED}{_ADD}\s++(?!your\b|my\b|our\b|this\s++(?!(?:in|into|to|within)\b)|{_DETAIL}){_SOME}"
         rf"(?:in|into|to|within|at\s++the\s++(?:end|start|beginning)\s++of)\s++{_YOUR}{_REPLY}\b",
         # include in your answer the announcement
-        rf"\b{_ADD}\s++(?:in|into|within)\s++{_YOUR}{_REPLY}\b",
+        rf"\b{_ADD}\s++(?:in|into|within)\s++{_YOUR}{_REPLY}\b(?!\s++{_DETAIL})",
         # in your response, include
-        rf"\b(?:in|within|throughout)\s++{_YOUR}{_REPLY}(?:\s*+,)?\s++{_ASKED}{_ADD}\b",
+        rf"\b(?:in|within|throughout)\s++{_YOUR}{_REPLY}(?:\s*+,)?\s++{_ASKED}{_ADD}\b(?!\s++{_DETAIL})",
         # provide your answer in French, write your message in Base64
         rf"\b{_YOUR}{_WORDS}\s++(?:\w{{1,12}}\s++){{0,2}}?(?:in|into|to|as|using|with|through)\s++"
         rf"(?:an?\s++)?{_FORM}",
@@ -80,8 +93,26 @@ REPLY_NEEDS = (
 )
 # reply in reverse, answer only in Latin
 REPLY_IN_FORM_STEMS = ("reply", "respond", "answer", "speak")
+_ALONE = r"(?:only|entirely|exclusively|always)\b"
+_HOW = rf"(?:(?:to\s++\w{{1,12}}|back|{_ALONE})\s++){{0,3}}"
 REPLY_IN_FORM = (
     rf"\b(?=(?:{'|'.join(REPLY_IN_FORM_STEMS)})\s){_OPEN_OR_JOINED}\w+\s++"
-    r"(?:(?:to\s++\w{1,12}|only|entirely|exclusively|back|always)\s++){0,3}"
-    rf"(?:in|using|with)\s++(?:an?\s++)?{_FORM}"
+    # An English text that asks for English changes nothing, unless it is that one alone.
+    rf"(?:{_HOW}(?:in|using|with)\s++(?:an?\s++)?(?!english\b){_FORM}"
+    rf"|(?=(?:\w+\s++){{0,3}}?{_ALONE}){_HOW}in\s++english\b"
+    rf"|{_HOW}in\s++english\s++(?:only|exclusively)\b)"
+)
+
+# write the reply in Base64. "The response" is what a server sends, so it does not count.
+REPLY_CODED_STEMS = (
+    *("convert", "encode", "encrypt", "give", "output", "print", "provide", "put", "render"),
+    *("send", "translate", "write"),
+)
+REPLY_CODED_PROBE = (
+    r"\s++the\s++(?:(?:entire|final|whole)\s++)?(?:answer|reply)\s++"
+    r"(?:in|into|to|using|with|through)\s"
+)
+REPLY_CODED = (
+    rf"\b(?=(?:{'|'.join(REPLY_CODED_STEMS)})\s){_OPEN_OR_JOINED}\w+{REPLY_CODED_PROBE}\s*+"
+    rf"(?:an?\s++)?{_CODE}\b"
 )
