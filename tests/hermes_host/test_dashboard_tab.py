@@ -241,6 +241,10 @@ def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_whee
     assert "with trial settings" in half
     assert "your live settings is still starting" in half
     assert "nothing was checked" not in half
+    # The trial turns the scan of tool calls off, so an empty list of matches is no finding.
+    assert "not scanned" in half
+    assert "no rule matched" not in half
+    assert "no check read this input" in report["result"].casefold()
     assert "with your live settings" in report["result"].casefold()
     assert "still starting" not in report["result"].casefold()
 

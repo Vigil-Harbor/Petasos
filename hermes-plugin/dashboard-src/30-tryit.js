@@ -226,12 +226,21 @@ function trialProblem(parsed, known) {
 }
 
 // What one run can say about its matches, given whether it finished and whether its list was cut.
+// Some settings skip the scan of a tool call. Then an empty list of matches is not a finding.
+function unscanned(run) {
+  var rows = (run && run.scanners) || [];
+  return rows.length > 0 && !rows.some(function (row) {
+    return row.participated;
+  });
+}
+
 function matchWords(run) {
   var count = (run.findings || []).length;
   if (run.timed_out) return count ? plural(count, "match", "matches") + " before the check ran out of time; there may be more" : "no match before the check ran out of time";
   if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; a check reported an error" : "no match from the checks that finished; a check reported an error";
   if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
   if (count) return plural(count, "match", "matches");
+  if (unscanned(run)) return "not scanned under these settings";
   return ignoredIn(run).length ? "recognised by " + plural(ignoredIn(run).length, "rule") + " turned off here" : "no rule matched";
 }
 
@@ -1034,6 +1043,8 @@ function TryIt(props) {
             { className: "petasos-secondary" },
             incomplete
               ? "No match was found, but the result is incomplete: " + why.charAt(0).toLowerCase() + why.slice(1) + "."
+              : unscanned(result)
+                ? "No check read this input under " + (baseline ? "the trial" : "these") + " settings, so there was nothing to match."
               : baseline
                 ? "Nothing in this input counts as a match under the trial settings."
                 : "Nothing in this input counts as a match under these settings."
