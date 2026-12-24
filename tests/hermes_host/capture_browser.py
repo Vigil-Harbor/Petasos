@@ -574,7 +574,7 @@ def main() -> None:
         check_notices,
         check_rule_owner,
     )
-    from tests.hermes_host.dashboard_current import check_current
+    from tests.hermes_host.dashboard_current import check_current, other_profiles
     from tests.hermes_host.dashboard_tryit import (
         check_compare_while_loading,
         check_first,
@@ -593,6 +593,7 @@ def main() -> None:
         "followups": followups,
         "loop": record,
         "current": check_current,
+        "other_profiles": other_profiles,
         "activity": check_activity,
         "notices": check_notices,
         "rule_owner": check_rule_owner,

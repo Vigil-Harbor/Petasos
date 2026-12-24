@@ -282,6 +282,26 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
+def other_profiles(request: dict[str, Any]) -> dict[str, Any]:
+    """What Overview says of the other profiles, with nothing put into the answer."""
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+        _open(page, str(request["url"]), "overview")
+        panel = page.locator(".petasos-verdict")
+        panel.locator("[data-petasos-profile]").first.wait_for()
+        report = {
+            "title": panel.locator(".petasos-verdict-title").inner_text(),
+            "word": panel.locator("[data-petasos-state]").first.inner_text(),
+            "notes": panel.locator("[data-petasos-profile] p").all_inner_texts(),
+            "commands": panel.locator("code").all_inner_texts(),
+        }
+        if request.get("out"):
+            _shot(page, Path(request["out"]), "teal-overview-real-profiles", [])
+        browser.close()
+    return report
+
+
 def check_regression(request: dict[str, Any]) -> dict[str, Any]:
     """Drive regressions through the real mounted tab and its browser controls."""
     base = str(request["url"])
