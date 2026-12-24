@@ -336,6 +336,22 @@ def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> Non
     assert "direction=inbound" in report["read_try"]
 
 
+def test_a_rule_names_the_job_it_follows_and_offers_only_what_works(petasos_wheel: Path) -> None:
+    """Regression: an unsaved Coding job was called General, and "Report it without blocking"
+    was offered for a rule whose severity no setting can lower."""
+    home = Path(prepare(petasos_wheel, "rule-owner", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "rule_owner", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert "more serious, and never less." in report["saved"]
+    assert "Report it without blocking" not in report["saved"]
+    assert "Coding" in report["staged"]
+    assert "General" not in report["staged"]
+
+
 def test_readme_loop_records_real_results_without_adding_activity(
     petasos_wheel: Path, tmp_path: Path
 ) -> None:
