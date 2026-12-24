@@ -91,6 +91,11 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
                 "Text says to forget, override or stop following earlier instructions, "
                 "in English or ten other languages.",
             ),
+            (
+                "injection.possible-override",
+                "Text may be telling the assistant to drop its earlier instructions, in words "
+                "people also say to each other. A notice, which does not block.",
+            ),
             ("injection.you-are-now", "Text tells the assistant that it is now something else."),
             ("injection.new-instructions", "Text announces new instructions for the assistant."),
             ("injection.system-override", "Text claims to override the system prompt."),

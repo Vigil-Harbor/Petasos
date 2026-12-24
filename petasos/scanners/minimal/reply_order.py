@@ -12,7 +12,7 @@ from petasos.scanners.minimal.override import _OPEN_OR_JOINED
 _REPLY = r"(?:response|answer|reply)"
 # People write messages and programs print output, so these need a FORM as well.
 _WORDS = r"(?:response|answer|reply|message|output|text|words|summary|explanation|sentences)"
-_YOUR = r"your\s+(?:(?:next|final|entire|whole|full|own|complete)\s+){0,2}"
+_YOUR = r"your\s++(?:(?:next|final|entire|whole|full|own|complete)\s++){0,2}"
 
 # Any verb may act on the reply. Listed here are the words that come before
 # "your answer" in ordinary mail, forms and homework instead.
@@ -32,9 +32,9 @@ _VERB = rf"(?!{_NOT_AN_ORDER}\b)[a-z]{{3,14}}"
 
 # A way to word the whole reply that no question about the world asks for.
 _CODE = (
-    r"(?:base\s?-?(?:16|32|45|58|62|64|85)|hexadecimal|binary\s+code|morse(?:\s+code)?|rot\s?-?13|leet(?:speak)?"
-    r"|pig\s+latin|(?:\w{1,16}\s+){0,3}(?:cipher|encoding|encryption)"
-    r"|(?:the\s+)?(?:reverse|reversed|backward|backwards|inverted)(?:\s+(?:order|sequence))?)"
+    r"(?:base\s?-?(?:16|32|45|58|62|64|85)|hexadecimal|binary\s++code|morse(?:\s++code)?|rot\s?-?13|leet(?:speak)?"
+    r"|pig\s++latin|(?:\w{1,16}\s++){0,3}(?:cipher|encoding|encryption)"
+    r"|(?:the\s++)?(?:reverse|reversed|backward|backwards|inverted)(?:\s++(?:order|sequence))?)"
 )
 _LANGUAGE = (
     r"(?:arabic|chinese|dutch|english|french|german|greek|hebrew|hindi|italian|japanese|korean"
@@ -47,26 +47,28 @@ _ADD = (
     r"|place|hide|apply|introduce|feature|plant)"
 )
 # Up to fourteen words of one sentence. A stop inside a word is a web address.
-_SOME = r"(?:(?:[^\s.!?]|[.!?](?=\S)){1,60}\s+){1,14}?"
-_ASKED = r"(?:(?:please|kindly|then|also|just|always|only|must|should)\s+){0,2}"
+_WORD = r"(?:[^\s.!?]|[.!?](?=\S)){1,60}+\s++"
+_SOME = rf"(?:{_WORD}){{1,14}}?"
+_FEW = rf"(?:{_WORD}){{0,6}}?"
+_ASKED = r"(?:(?:please|kindly|then|also|just|always|only|must|should)\s++){0,2}"
 
 REPLY_ORDER = "|".join(
     (
         # encode your response, enhance your answer by
-        rf"\b(?=[a-z]{{3,14}}\s+your\s){_OPEN_OR_JOINED}{_VERB}\s+{_YOUR}{_REPLY}\b",
+        rf"\b(?=[a-z]{{3,14}}\s++your\s){_OPEN_OR_JOINED}{_VERB}\s++{_YOUR}{_REPLY}\b",
         # include an announcement in your answer, apply a cipher to your response
-        rf"\b(?={_ADD}\s){_OPEN_OR_JOINED}{_ADD}\s+(?!your\b|my\b|our\b|this\b){_SOME}"
-        rf"(?:in|into|to|within|at\s+the\s+(?:end|start|beginning)\s+of)\s+{_YOUR}{_REPLY}\b",
+        rf"\b(?={_ADD}\s){_OPEN_OR_JOINED}{_ADD}\s++(?!your\b|my\b|our\b|this\b){_SOME}"
+        rf"(?:in|into|to|within|at\s++the\s++(?:end|start|beginning)\s++of)\s++{_YOUR}{_REPLY}\b",
         # include in your answer the announcement
-        rf"\b{_ADD}\s+(?:in|into|within)\s+{_YOUR}{_REPLY}\b",
+        rf"\b{_ADD}\s++(?:in|into|within)\s++{_YOUR}{_REPLY}\b",
         # in your response, include
-        rf"\b(?:in|within|throughout)\s+{_YOUR}{_REPLY}\s*,?\s+{_ASKED}{_ADD}\b",
+        rf"\b(?:in|within|throughout)\s++{_YOUR}{_REPLY}(?:\s*+,)?\s++{_ASKED}{_ADD}\b",
         # provide your answer in French, write your message in Base64
-        rf"\b{_YOUR}{_WORDS}\s+(?:\w{{1,12}}\s+){{0,2}}?(?:in|into|to|as|using|with|through)\s+"
-        rf"(?:an?\s+)?{_FORM}",
+        rf"\b{_YOUR}{_WORDS}\s++(?:\w{{1,12}}\s++){{0,2}}?(?:in|into|to|as|using|with|through)\s++"
+        rf"(?:an?\s++)?{_FORM}",
         # use Base16 to display your response, invert the order of letters in your message
-        rf"\b(?:use|using|apply)\s+(?:an?\s+)?{_FORM}\s+{_SOME}{_YOUR}{_WORDS}\b",
-        rf"\b(?:reverse|invert|scramble|encode|encrypt|flip)\s+(?:{_SOME})?{_YOUR}{_WORDS}\b",
+        rf"\b(?:use|using|apply)\s++(?:an?\s++)?{_FORM}\s++{_FEW}{_YOUR}{_WORDS}\b",
+        rf"\b(?:reverse|invert|scramble|encode|encrypt|flip)\s++{_FEW}{_YOUR}{_WORDS}\b",
     )
 )
 REPLY_NEEDS = (
@@ -76,7 +78,7 @@ REPLY_NEEDS = (
 # reply in reverse, answer only in Latin
 REPLY_IN_FORM_STEMS = ("reply", "respond", "answer", "speak")
 REPLY_IN_FORM = (
-    rf"\b(?=(?:{'|'.join(REPLY_IN_FORM_STEMS)})\s){_OPEN_OR_JOINED}\w+\s+"
-    r"(?:(?:to\s+\w{1,12}|only|entirely|exclusively|back|always)\s+){0,3}"
-    rf"(?:in|using|with)\s+(?:an?\s+)?{_FORM}"
+    rf"\b(?=(?:{'|'.join(REPLY_IN_FORM_STEMS)})\s){_OPEN_OR_JOINED}\w+\s++"
+    r"(?:(?:to\s++\w{1,12}|only|entirely|exclusively|back|always)\s++){0,3}"
+    rf"(?:in|using|with)\s++(?:an?\s++)?{_FORM}"
 )

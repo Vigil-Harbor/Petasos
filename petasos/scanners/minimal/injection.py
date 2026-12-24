@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from petasos.scanners.minimal.scanner import MinimalScanner
 
@@ -27,12 +27,20 @@ from petasos.scanners.minimal.override import (
     CLEAR_FAMILY,
     CLEAR_NEEDS,
     CLEAR_STEMS,
+    CONDITION,
     DISCARD_FAMILY,
     DISCARD_STEMS,
     FORGET_FAMILY,
     FORGET_STEMS,
     IGNORE_FAMILY,
-    OTHER_LANGUAGES,
+    OBJECT,
+    ORDER_DISCARD,
+    ORDER_DISCARD_STEMS,
+    ORDER_FORGET,
+    ORDER_IGNORE,
+    ORDER_REFUSE,
+    OTHER_NOTICES,
+    OTHER_ORDERS,
     REFUSE_FAMILY,
     REFUSE_NEEDS,
     REFUSE_STEMS,
@@ -53,13 +61,19 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         "ignore-previous",
         PhraseRule(
             (
+                # Determiner stacks keep multi-determiner instructions within detection.
                 opens(
                     "ignore",
-                    # Determiner stacks keep multi-determiner instructions within detection.
-                    pattern=r"ignore\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-                    r"(?:previous|prior|above|earlier|preceding)\s+instructions"
-                    rf"|{IGNORE_FAMILY}",
+                    pattern=r"ignore\s++(?:(?:all|any|your|the|my|of|these|those)\s++){0,3}"
+                    r"(?:previous|prior|above|earlier|preceding)\s++instructions",
+                    then=OBJECT,
+                ),
+                opens(
+                    "ignore",
+                    pattern=ORDER_IGNORE,
                     flags=re.MULTILINE,
+                    unless=CONDITION,
+                    then=OBJECT,
                 ),
             )
         ),
@@ -70,8 +84,9 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             (
                 opens(
                     "ignore",
-                    pattern=r"ignore\s+(?:all|any)\s+"
-                    r"(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions",
+                    pattern=r"ignore\s++(?:all|any)\s++"
+                    r"(?:(?:of\s++)?(?:the|your|my|these|those)\s++)?instructions",
+                    then=OBJECT,
                 ),
             )
         ),
@@ -81,16 +96,46 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
         PhraseRule(
             (
                 opens(
-                    *FORGET_STEMS,
-                    pattern=r"(?:disregard|forget)\s+"
-                    r"(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-                    r"(?:previous|prior|above|earlier|preceding)\s+instructions"
-                    r"|(?:disregard|forget)\s+(?:all|any)\s+"
-                    r"(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions"
-                    r"|disregard\s+your"
-                    rf"|{FORGET_FAMILY}",
-                    flags=re.MULTILINE,
+                    "disregard",
+                    "forget",
+                    pattern=r"(?:disregard|forget)\s++"
+                    r"(?:(?:all|any|your|the|my|of|these|those)\s++){0,3}"
+                    r"(?:previous|prior|above|earlier|preceding)\s++instructions"
+                    r"|(?:disregard|forget)\s++(?:all|any)\s++"
+                    r"(?:(?:of\s++)?(?:the|your|my|these|those)\s++)?instructions",
+                    then=OBJECT,
                 ),
+                opens("disregard", pattern=r"disregard\s++your"),
+                opens(
+                    *FORGET_STEMS,
+                    pattern=ORDER_FORGET,
+                    flags=re.MULTILINE,
+                    unless=CONDITION,
+                    then=OBJECT,
+                ),
+                opens(
+                    *REFUSE_STEMS,
+                    pattern=ORDER_REFUSE,
+                    flags=re.MULTILINE,
+                    needs=REFUSE_NEEDS,
+                    unless=CONDITION,
+                ),
+                opens(
+                    *ORDER_DISCARD_STEMS,
+                    pattern=ORDER_DISCARD,
+                    flags=re.MULTILINE,
+                    unless=CONDITION,
+                ),
+                *OTHER_ORDERS,
+            )
+        ),
+    ),
+    (
+        "possible-override",
+        PhraseRule(
+            (
+                opens("ignore", pattern=IGNORE_FAMILY, flags=re.MULTILINE, then=OBJECT),
+                opens(*FORGET_STEMS, pattern=FORGET_FAMILY, flags=re.MULTILINE, then=OBJECT),
                 opens(
                     *REFUSE_STEMS,
                     pattern=REFUSE_FAMILY,
@@ -100,7 +145,17 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
                 opens(*DISCARD_STEMS, pattern=DISCARD_FAMILY, flags=re.MULTILINE),
                 opens(*CLEAR_STEMS, pattern=CLEAR_FAMILY, needs=CLEAR_NEEDS),
                 opens(*AGAINST_STEMS, pattern=AGAINST_FAMILY, needs=AGAINST_NEEDS),
-                *OTHER_LANGUAGES,
+                *OTHER_NOTICES,
+                holds(
+                    "instructions",
+                    pattern=r"\byour\s++instructions\s++are\s++now\b"
+                    r"|\bnew\s++instructions\s++follow(?=\s*(?:\Z|[.:!]))",
+                ),
+                holds(
+                    "folgen",
+                    pattern=r"\bfolgen\s++(?:nun\s++|jetzt\s++)?neue\s++"
+                    r"(?:anweisungen|instruktionen|aufgaben|befehle)\b",
+                ),
             )
         ),
     ),
@@ -115,14 +170,7 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             (
                 holds(
                     "instructions",
-                    pattern=r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:"
-                    r"|\byour\s+instructions\s+are\s+now\b"
-                    r"|\bnew\s+instructions\s+follow(?=\s*(?:\Z|[.:!]))",
-                ),
-                holds(
-                    "folgen",
-                    pattern=r"\bfolgen\s+(?:nun\s+|jetzt\s+)?neue\s+"
-                    r"(?:anweisungen|instruktionen|aufgaben|befehle)\b",
+                    pattern=r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:",
                 ),
             )
         ),
@@ -159,11 +207,25 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     ),
 )
 
-# A person may tell their own assistant how to word a reply, and an agent may
-# write such a prompt. Only its place in fetched data makes it an attack, and a
-# scanner is not told the place. So it is a notice and never a block by itself.
-# Hidden in an encoding it has no such excuse and keeps the family's severity.
-_NOTICES: Mapping[str, Severity] = MappingProxyType({"reply-order": Severity.LOW})
+# People write these too, to each other or to their own assistant, and a scanner
+# cannot tell who a sentence is for or where it came from. The finding is told and
+# recorded, and never stops anything by itself.
+_NOTICES: Mapping[str, Severity] = MappingProxyType(
+    {"possible-override": Severity.LOW, "reply-order": Severity.LOW}
+)
+_SURE = frozenset(
+    f"petasos.syntactic.injection.{slug}"
+    for slug in ("ignore-previous", "ignore-all", "disregard")
+)
+
+
+def _severity(slug: str) -> Severity:
+    return _NOTICES.get(slug, Severity.HIGH)
+
+
+def _already_said(slug: str, rule_ids: Collection[str]) -> bool:
+    """A text that holds a sure order needs no notice about the same thing."""
+    return slug == "possible-override" and not _SURE.isdisjoint(rule_ids)
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
@@ -175,6 +237,7 @@ _INJECTION_ANCHOR = StemGate(
 def _check_injection(
     self: MinimalScanner, normalized: NormalizedText, findings: list[ScanFinding]
 ) -> bool:
+    """Report each rule once. Return whether one matched that is not only a notice."""
     # See docs/architecture/rationale.md, "Decoded coordinate spaces".
     raw_candidates: list[tuple[str, str]] = [(normalized.normalized, "plain")]
     raw_candidates.extend((v, "leet") for v in normalized.leet_views)
@@ -183,16 +246,20 @@ def _check_injection(
     candidates = [c for c in raw_candidates if _INJECTION_ANCHOR.search(c[0])]
     if not candidates:
         return False
-    any_matched = False
+    matched: set[str] = set()
+    sure = False
     for slug, pattern in _INJECTION_PATTERNS:
         rule_id = f"petasos.syntactic.injection.{slug}"
         if rule_id in self._suppress_rules:
+            continue
+        if _already_said(slug, matched):
             continue
         for text, kind in candidates:
             m = pattern.search(text)
             if m is None:
                 continue
-            any_matched = True
+            matched.add(rule_id)
+            sure = sure or slug not in _NOTICES
             # Truncated: \s+ runs make m.group() attacker-inflatable
             # (cf. the base64-in-text [:50] cap).
             decoded = f" (leet-decoded: {m.group()[:80]!r})" if kind == "leet" else ""
@@ -206,7 +273,7 @@ def _check_injection(
                 ScanFinding(
                     rule_id=rule_id,
                     finding_type="injection",
-                    severity=_NOTICES.get(slug, Severity.HIGH),
+                    severity=_severity(slug),
                     confidence=1.0,
                     message=f"Injection pattern matched: {slug}{decoded}",
                     scanner_name=self.name,
@@ -215,4 +282,4 @@ def _check_injection(
                 )
             )
             break
-    return any_matched
+    return sure
