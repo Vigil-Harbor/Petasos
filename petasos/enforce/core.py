@@ -18,8 +18,10 @@ from typing import TYPE_CHECKING, Any
 from petasos.config.sections import PetasosConfig
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.book import Book
+from petasos.enforce.decisions import is_egress_sink
 from petasos.enforce.engine import (
     Engine,
+    _names,
     apply_snapshot,
     build_engine,
     link_helper,
@@ -274,6 +276,14 @@ class Core:
             reason=f"settings not applied: {detail}",
         ):
             self._rejection = detail
+
+    def is_sending(self, tool_name: str) -> bool:
+        """True for a tool that sends data out, before the pipeline exists too."""
+        if self.engine is not None:
+            return is_egress_sink(tool_name, self.engine.egress)
+        snap = self._pending
+        config = snap.config if snap is not None else None
+        return is_egress_sink(tool_name, _names((config or PetasosConfig()).egress.sink_tools))
 
     def fallback_scanner(self) -> Scanner:
         """The syntactic scanner used before the pipeline exists."""

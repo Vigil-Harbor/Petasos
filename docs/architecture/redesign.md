@@ -794,6 +794,11 @@ unavailable or that part of a long result was not scanned, never instead of it.
 Neither adds risk by itself. Both go by the rule family,
 `petasos.syntactic.injection.`, not by single rule ids.
 
+A finding of type `credential` writes the same two events. In a result the agent is
+told what kind it looks like and not to repeat it. In a call it is only recorded,
+unless the tool is one that sends data out: then the call is blocked and the event
+is `quarantine`.
+
 Settings that are read but not applied are a
 `settings_rejected` event beside the rate-limited `PETASOS_RELOAD_FAILED` line.
 It is not repeated while the reason stays the same. Settings that stop the

@@ -83,16 +83,38 @@ def _is_floor_rule(
     return False
 
 
-def is_notice(finding: ScanFinding) -> bool:
-    """True for a hidden-instruction finding of low or info severity.
+def is_credential(finding: ScanFinding) -> bool:
+    """True for something that looks like a key, token or password, at any severity."""
+    return finding.finding_type == "credential"
 
-    It is told to the agent and recorded, and adds no risk. See
+
+def is_notice(finding: ScanFinding) -> bool:
+    """True for a credential, or a hidden-instruction finding of low or info severity.
+
+    It is recorded, told to the agent when it reads one, and adds no risk. See
     docs/architecture/rationale.md, "Findings that are only a notice".
     """
-    return finding.rule_id.startswith(INJECTION_PREFIX) and finding.severity in (
-        Severity.LOW,
-        Severity.INFO,
+    return (
+        is_credential(finding)
+        or finding.rule_id.startswith(INJECTION_PREFIX)
+        and finding.severity
+        in (
+            Severity.LOW,
+            Severity.INFO,
+        )
     )
+
+
+def risk_rule_ids(findings: Sequence[ScanFinding]) -> list[str]:
+    """The rules of ``findings`` that count toward the conversation's risk.
+
+    A notice adds none by itself. Beside a serious finding every match counts,
+    because a capped step is all or nothing and the serious one may be too light alone.
+    A credential never counts, however serious its rule says it is.
+    """
+    risky = [f for f in findings if not is_credential(f)]
+    serious = any(at_least(f.severity, Severity.HIGH) for f in risky)
+    return [f.rule_id for f in risky if serious or not is_notice(f)]
 
 
 def is_turned_off(
@@ -195,8 +217,26 @@ _STANDALONE_TIER3_CRITICAL_COUNT = 3
 
 
 def _standalone_tier3_check(findings: tuple[ScanFinding, ...]) -> bool:
-    critical_count = sum(1 for f in findings if f.severity == Severity.CRITICAL)
+    critical_count = sum(
+        1 for f in findings if f.severity == Severity.CRITICAL and not is_credential(f)
+    )
     return critical_count >= _STANDALONE_TIER3_CRITICAL_COUNT
+
+
+def _one_per_place(credentials: list[ScanFinding]) -> list[ScanFinding]:
+    """The strongest of the credential findings that overlap, in text order."""
+    kept: list[ScanFinding] = []
+    end = -1
+    for f in sorted(credentials, key=lambda f: f.position.start if f.position else -1):
+        if f.position is None or not kept or f.position.start >= end:
+            kept.append(f)
+        elif (severity_rank(f.severity), f.confidence) > (
+            severity_rank(kept[-1].severity),
+            kept[-1].confidence,
+        ):
+            kept[-1] = f
+        end = max(end, f.position.end if f.position else -1)
+    return list(dict.fromkeys(kept))
 
 
 def merge_findings(
@@ -213,10 +253,14 @@ def merge_findings(
     if not all_findings:
         return ()
 
+    # Kept beside whatever else they overlap. A command that carries a key is both.
+    credentials = _one_per_place([f for f in all_findings if is_credential(f)])
     originals: dict[tuple[str, int | None, int | None], ScanFinding] = {}
     positioned: list[ScanFinding] = []
     unpositioned: list[ScanFinding] = []
     for f in all_findings:
+        if is_credential(f):
+            continue
         if f.scanner_name == "semgrep" and f.position_basis == "original":
             originals.setdefault(
                 (
@@ -232,7 +276,7 @@ def merge_findings(
             unpositioned.append(f)
 
     if not positioned:
-        return tuple(unpositioned) + tuple(originals.values())
+        return (*unpositioned, *originals.values(), *credentials)
 
     positioned.sort(key=lambda f: f.position.start)  # type: ignore[union-attr]
 
@@ -265,7 +309,7 @@ def merge_findings(
             current = nxt
 
     surviving.append(current)
-    return tuple(surviving) + tuple(unpositioned) + tuple(originals.values())
+    return (*surviving, *unpositioned, *originals.values(), *credentials)
 
 
 def _compute_safe(
