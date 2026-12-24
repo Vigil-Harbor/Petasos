@@ -96,6 +96,9 @@ class _ChunkPositions:
     A match in the overlap is found in two chunks. Its position counts either
     characters of the result or of its chunk as normalised, and characters that
     normalising removes earlier in the first chunk shift only that chunk's count.
+    That shift is measured from the end the two chunks share: where the second one
+    begins, a letter written as several characters can be cut in half, and then
+    counting from there is off by one.
     """
 
     def __init__(self) -> None:
@@ -107,8 +110,11 @@ class _ChunkPositions:
     ) -> list[ScanFinding]:
         shifts = {_STRIDE}
         if findings and self._seen and not self._chunk.isascii():
-            before = normalize(self._chunk[:_STRIDE], fold_leet=False)
-            shifts.add(len(before.normalized))
+            whole, shared = (
+                len(normalize(part, fold_leet=False).normalized)
+                for part in (self._chunk, chunk[: len(self._chunk) - _STRIDE])
+            )
+            shifts.add(whole - shared)
         seen: dict[tuple[str, int], Position] = {}
         placed: list[ScanFinding] = []
         for finding in findings:

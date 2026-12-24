@@ -326,8 +326,8 @@ class SessionsConfig:
         label="Stopped helpers remembered",
         help=(
             "How many helpers, and copies of a conversation, stay stopped with the conversation "
-            "they came from. Above this, the oldest is forgotten and could run again. Helpers "
-            "that have finished go first."
+            "they came from. Above this, the helper that finished first is forgotten, or the "
+            "oldest one when none has finished, and it could run again."
         ),
     )
 

@@ -801,7 +801,7 @@ How many stopped conversations are remembered, so one cannot restart with a clea
 
 ### `sessions.max_stopped_helpers` — Stopped helpers remembered
 
-How many helpers, and copies of a conversation, stay stopped with the conversation they came from. Above this, the oldest is forgotten and could run again. Helpers that have finished go first.
+How many helpers, and copies of a conversation, stay stopped with the conversation they came from. Above this, the helper that finished first is forgotten, or the oldest one when none has finished, and it could run again.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
