@@ -64,7 +64,8 @@ A file is known by its name, its folder, or where a link leads. The rule opens n
   `/dev/tcp`.
 - **Key files, by name:** `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`, `id_rsa`.
 - **Key files, by ending:** `.key`, `.p12`, `.pem`, `.pfx`, `.ppk`. A `.pem` named as a public
-  certificate or key (`ca.pem`, `fullchain.pem`, `public-key.pem`) is not one.
+  certificate or key (`ca.pem`, `cert.pem`, `public-key.pem`) is not one.
+  Only the name is read, so a `cert.pem` that also holds a private key is let through.
 - **Key folders:** `.gnupg`, `.ssh`.
 - **Credential files, by name:** `.boto`, `.credentials.json`, `.env`, `.envrc`, `.git-credentials`, `.netrc`, `.npmrc`, `.pgpass`, `.pypirc`, `.s3cfg`, `.vault-token`, `_netrc`, `application_default_credentials.json`, and `.env.*` or `*.env`
   unless it is an example or a template.
