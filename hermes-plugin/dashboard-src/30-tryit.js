@@ -226,12 +226,43 @@ function trialProblem(parsed, known) {
 }
 
 // What one run can say about its matches, given whether it finished and whether its list was cut.
+// Some settings skip the scan of a tool call. Then an empty list of matches is not a finding.
+function unscanned(run) {
+  var rows = (run && run.scanners) || [];
+  return rows.length > 0 && !rows.some(function (row) {
+    return row.participated;
+  });
+}
+
 function matchWords(run) {
   var count = (run.findings || []).length;
   if (run.timed_out) return count ? plural(count, "match", "matches") + " before the check ran out of time; there may be more" : "no match before the check ran out of time";
   if (run.checks_incomplete) return count ? plural(count, "match", "matches") + " from the checks that finished; a check reported an error" : "no match from the checks that finished; a check reported an error";
   if (run.findings_omitted) return count + " matches listed and " + run.findings_omitted + " more not listed";
-  return count ? plural(count, "match", "matches") : "no rule matched";
+  if (count) return plural(count, "match", "matches");
+  if (unscanned(run)) return "not scanned under these settings";
+  return ignoredIn(run).length ? "recognised by " + plural(ignoredIn(run).length, "rule") + " turned off here" : "no rule matched";
+}
+
+// Rules that recognised the input and that the settings of this run ignore.
+function ignoredIn(run) {
+  return (run && run.turned_off && run.turned_off.rules) || [];
+}
+
+function IgnoredMatch(props) {
+  return h(
+    Notice,
+    { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "A rule that recognises this is turned off" },
+    props.ignored.rules.map(function (item) {
+      return h(
+        "p",
+        { key: item.rule },
+        item.sentence + " ",
+        h(LinkButton, { onClick: function () { go("settings", { rule: item.rule }); } }, "Rule settings")
+      );
+    }),
+    h("p", null, props.ignored.sentence)
+  );
 }
 
 function trialNames(candidate, catalog) {
@@ -255,10 +286,45 @@ function trialNames(candidate, catalog) {
       if (path === "rules.suppress") return;
       var value = node[key];
       if (value && typeof value === "object" && !Array.isArray(value) && !byPath[path]) walk(value, path);
-      else names.push(rowLabel(byPath[path] || { path: path }) + ": " + showValue(value, byPath[path]));
+      else {
+        var gone = removedIn(candidate, path).length;
+        var says = [isPlain(value) && !Object.keys(value).length && gone ? "" : showValue(value, byPath[path]), gone ? plural(gone, "entry", "entries") + " removed" : ""];
+        names.push(rowLabel(byPath[path] || { path: path }) + ": " + says.filter(Boolean).join(", "));
+      }
     });
   })(overrides, "");
   return names;
+}
+
+// The first check after Hermes starts loads the extra checks, which can take a minute.
+// Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
+// It says so only while the load is running, so there is no point at which to give up.
+var LONG_START_S = 180;
+
+function isStarting(answer) {
+  return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
+}
+
+function askTrial(request, wanted, onStarting) {
+  var began = Date.now();
+  function ask() {
+    return call("/playground", { method: "POST", body: request }).then(function (answer) {
+      if (!isStarting(answer) || !wanted()) return answer;
+      onStarting(Math.round((Date.now() - began) / 1000));
+      return new Promise(function (resolve) {
+        window.setTimeout(resolve, 500);
+      }).then(function () {
+        return wanted() ? ask() : answer;
+      });
+    });
+  }
+  return ask();
+}
+
+function spanWords(seconds) {
+  if (seconds < 60) return plural(seconds, "second");
+  var rest = seconds % 60;
+  return plural(Math.floor(seconds / 60), "minute") + (rest ? " " + plural(rest, "second") : "");
 }
 
 function OutcomeHead(props) {
@@ -268,6 +334,44 @@ function OutcomeHead(props) {
     { className: "petasos-decision" },
     h(Status, { tone: outcomeTone(outcome.code), large: true, state: outcome.code }, (props.prefix || "") + (outcome.label || "")),
     h("p", { className: "petasos-decision-text" }, outcome.sentence)
+  );
+}
+
+// One run of a comparison. Both sides are drawn here, so both say as much.
+function CompareCell(props) {
+  var run = props.run;
+  var found = (run.findings || []).length ? run.findings : ignoredIn(run);
+  return h(
+    "div",
+    { className: "petasos-compare-cell", "data-petasos-run": props.which },
+    h("p", { className: "petasos-label" }, props.label),
+    h(Status, { tone: outcomeTone(run.outcome.code), large: true, state: run.outcome.code }, run.outcome.label || ""),
+    props.brief ? null : h("p", { className: "petasos-decision-text" }, run.outcome.sentence),
+    h(
+      "p",
+      { className: "petasos-compare-note" },
+      sentenceCase(matchWords(run)) +
+        (found.length
+          ? ": " +
+            found
+              .map(function (item) {
+                return item.sentence;
+              })
+              .join(" ")
+          : ".")
+    ),
+    props.paused ? h("p", { className: "petasos-compare-note" }, props.paused) : null
+  );
+}
+
+// A live check loads inside its time limit; this page loads first. Say where that changes the answer.
+function ColdStart(props) {
+  var cold = props.answer && props.answer.cold_start;
+  if (!cold) return null;
+  return h(
+    "p",
+    { className: cold.expected ? "petasos-strong" : "petasos-secondary", "data-petasos-cold": cold.expected ? "expected" : "possible" },
+    (props.prefix || "") + cold.sentence
   );
 }
 
@@ -316,6 +420,8 @@ function TryIt(props) {
   var resultState = useState(null);
   var baselineState = useState(null);
   var runningState = useState(false);
+  // While the checks load: how long so far, and in a comparison the side that has finished.
+  var startingState = useState(null);
   var failureState = useState(null);
   var inputErrorState = useState("");
   var ranState = useState(null); // what was checked, for marking and staleness
@@ -330,6 +436,13 @@ function TryIt(props) {
   var showResult = useRef(false);
   var interacted = useRef(false);
   var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
+
+  // Leaving the view ends a run that is still waiting for the checks to start.
+  useEffect(function () {
+    return function () {
+      beginRun();
+    };
+  }, []);
 
   function current() {
     return { mode: mode, text: textState[0], direction: directionState[0], tool: toolState[0], args: argsState[0] };
@@ -422,6 +535,7 @@ function TryIt(props) {
     if ((using && (trialKeyProblem(using) || trialProblem(using.overrides || {}, knownPaths(catalog && catalog.settings)))) || (trialOpenState[0] && advancedError && nextCandidate === undefined)) {
       beginRun();
       runningState[1](false);
+      startingState[1](null);
       resultState[1](null);
       baselineState[1](null);
       failureState[1](null);
@@ -438,24 +552,49 @@ function TryIt(props) {
     inputErrorState[1]("");
     failureState[1](null);
     runningState[1](true);
+    // Another input can take the place of a waiting one. What the old one had finished goes with it.
+    startingState[1](running && startingState[0] ? { seconds: startingState[0].seconds, half: null } : null);
     var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
     var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
-    var jobs = [call("/playground", { method: "POST", body: withSettings })];
-    if (using) jobs.push(call("/playground", { method: "POST", body: request }));
     var stamp = signature(input, using);
     var latest = beginRun();
+    var asked = using ? [withSettings, request] : [request];
+    var done = []; // the answers so far, by place in ``asked``
+    var seconds = null;
+    // One side of a comparison can finish long before the other. It is shown, never dropped.
+    function progress() {
+      if (!latest()) return;
+      var side = done[0] ? 0 : 1;
+      var half = asked.length > 1 && done[side] ? { trial: side === 0, answer: done[side] } : null;
+      startingState[1]({ seconds: seconds, half: half });
+    }
+    var jobs = asked.map(function (one, place) {
+      return askTrial(one, latest, function (soFar) {
+        if (!latest()) return;
+        seconds = soFar;
+        progress();
+        announceState[1]("The checks are still starting. This page keeps waiting for them.");
+      }).then(function (answer) {
+        done[place] = answer;
+        if (seconds !== null) progress();
+        return answer;
+      });
+    });
     Promise.all(jobs)
       .then(function (answers) {
         if (!latest()) return;
+        startingState[1](null);
         resultState[1](answers[0]);
         baselineState[1](answers[1] || null);
-        ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
+        ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using), paused: Boolean(using && using.enabled === false) });
         var outcome = answers[0].outcome || {};
         announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
         if (readStart().begun) writeStart({ tried: true });
       })
       .catch(function (failure) {
         if (!latest()) return;
+        if (done[0] || done[1]) progress();
+        else startingState[1](null);
         failureState[1](failure);
         resultState[1](null);
         baselineState[1](null);
@@ -466,7 +605,7 @@ function TryIt(props) {
       });
   }
 
-  // A check the person asked for brings its result into view when the result sits below the input.
+  // A check the person asked for brings its result into view when the start of the result does not show.
   function check() {
     showResult.current = true;
     run();
@@ -476,7 +615,9 @@ function TryIt(props) {
       if (!showResult.current || runningState[0]) return;
       showResult.current = false;
       var panel = document.getElementById("petasos-try-result");
-      if (panel && window.innerWidth <= 1100) revealInView(panel, "start");
+      if (!panel) return;
+      var top = panel.getBoundingClientRect().top;
+      if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
     },
     [resultState[0], failureState[0], runningState[0]]
   );
@@ -528,6 +669,7 @@ function TryIt(props) {
     Object.keys(next).forEach(function (key) {
       if (next[key] === "" || next[key] === undefined) delete next[key];
     });
+    keepRemovedWithPatch(next);
     setCandidate(Object.keys(next).length ? next : null);
   }
 
@@ -544,7 +686,9 @@ function TryIt(props) {
   var trial = trialNames(active, catalog);
   var chosen = exampleIn(examples, exampleState[0]);
   var running = runningState[0];
-  var checkLabel = running ? "Checking…" : active ? "Check with trial settings" : "Check";
+  // While the checks load, another input can take the place of the one that is waiting.
+  var busy = running && !startingState[0];
+  var checkLabel = busy ? "Checking…" : active ? "Check with trial settings" : "Check";
   var preview = (function () {
     var now = current();
     var text = "";
@@ -566,7 +710,7 @@ function TryIt(props) {
     h(
       "div",
       { className: "petasos-row-actions" },
-      h(Btn, { onClick: check, disabled: running || trialInvalid }, checkLabel),
+      h(Btn, { onClick: check, disabled: busy || trialInvalid }, checkLabel),
       checkNote ? h("p", { className: "petasos-secondary petasos-check-note" }, checkNote) : null
     ),
     trialInvalid ? h("p", { className: "petasos-secondary" }, "Fix the trial settings above to check with them.") : null,
@@ -745,12 +889,13 @@ function TryIt(props) {
           if (!candidate) return;
           beginRun();
           runningState[1](false);
+          startingState[1](null);
           // The live result for the same input was already computed beside the trial.
           var live = baselineState[0];
           var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
           if (live && same) {
             resultState[1](live);
-            ranState[1](Object.assign({}, ran, { signature: signature(current(), null), trial: false }));
+            ranState[1](Object.assign({}, ran, { signature: signature(current(), null), trial: false, paused: false }));
             announceState[1]("Showing the result with live settings: " + ((live.outcome && live.outcome.label) || "") + ".");
           } else {
             resultState[1](null);
@@ -763,6 +908,17 @@ function TryIt(props) {
   );
 
   var output;
+  var half = startingState[0] && startingState[0].half;
+  var halfDone = half
+    ? h(
+        Fragment,
+        null,
+        h("p", { className: "petasos-label" }, half.trial ? "With trial settings (not saved)" : "With your live settings"),
+        h(OutcomeHead, { outcome: half.answer.outcome }),
+        h("p", { className: "petasos-secondary" }, sentenceCase(matchWords(half.answer)) + "."),
+        h(ColdStart, { answer: half.answer })
+      )
+    : null;
   var live = h("p", { className: "sr-only", role: "status", "aria-live": "polite" }, announceState[0]);
   if (failureState[0]) {
     var failure = failureState[0];
@@ -780,7 +936,30 @@ function TryIt(props) {
         },
         h("p", null, failure.message),
         failedPath ? h("p", null, "Setting: ", rowLabel(byPath[failedPath] || { path: failedPath }), " ", h(Mono, { className: "petasos-faint" }, failedPath)) : null
-      )
+      ),
+      halfDone
+    );
+  } else if (startingState[0] && running) {
+    output = h(
+      Panel,
+      { title: "Result", id: "petasos-try-result" },
+      live,
+      h(
+        Notice,
+        {
+          tone: "info",
+          title: half ? "The run with " + (half.trial ? "your live" : "trial") + " settings is still starting" : "The checks are starting",
+        },
+        h(
+          "p",
+          null,
+          startingState[0].seconds < LONG_START_S
+            ? "The first check after Hermes starts loads the extra checks, which can take a minute or two. The result appears here when it is ready."
+            : "Petasos is still loading the extra checks, which is taking longer than it usually does. The result appears here when they are ready. This is about Try it only: Overview shows whether protection is on."
+        ),
+        startingState[0].seconds >= 5 ? h("p", { className: "petasos-secondary" }, "Loading for " + spanWords(startingState[0].seconds) + " so far.") : null
+      ),
+      halfDone
     );
   } else if (!result) {
     output = h(
@@ -813,14 +992,25 @@ function TryIt(props) {
     if (focus && ruleSeen) focusLine = "This rule matched.";
     else if (focus && incomplete) focusLine = why + ", so this run cannot say whether this rule matches.";
     else if (focus && result.findings_omitted) focusLine = "Not every match is listed, so this run cannot say whether this rule matched.";
+    else if (focus && ignoredIn(result).some(function (item) { return item.rule === focus.rule; }))
+      focusLine = "This rule recognises this text, but is turned off here.";
     else if (focus) focusLine = "This rule did not match this text.";
-    var trialPaused = Boolean(active && active.enabled === false);
+    // Paused by the trial that ran, or paused now for the agent. The second is true only while both still hold.
+    var trialPaused = Boolean(ran && ran.paused);
+    var pausedNow = !stale && props.detailsCurrent && props.verdict.code === "paused";
+    function pausedWords(run, byTrial) {
+      if (!run.paused_note || !(byTrial || pausedNow)) return "";
+      return byTrial
+        ? "The trial settings pause protection, so in use they would block nothing. This shows what Petasos would do without the pause."
+        : run.paused_note;
+    }
+    var liveIncomplete = Boolean(baseline && (baseline.timed_out || baseline.checks_incomplete));
     var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
     output = h(
       Panel,
       { title: ran && ran.trial ? "Trial result" : "Result", className: "petasos-result", id: "petasos-try-result" },
       live,
-      result.paused_note && !baseline && !stale && (trialPaused || (props.detailsCurrent && props.verdict.code === "paused"))
+      result.paused_note && !baseline && (trialPaused || pausedNow)
         ? h(Notice, { tone: "warning", title: trialPaused ? "Protection is paused in these trial settings" : "Protection is paused" }, result.paused_note)
         : null,
       stale
@@ -830,54 +1020,47 @@ function TryIt(props) {
         ? h(
             "div",
             { className: "petasos-compare", role: "group", "aria-label": "Trial and live results" },
-            h(
-              "div",
-              { className: "petasos-compare-cell", "data-petasos-run": "trial" },
-              h("p", { className: "petasos-label" }, "With trial settings (not saved)"),
-              h(Status, { tone: outcomeTone(result.outcome.code), large: true, state: result.outcome.code }, result.outcome.label || ""),
-              sameWords ? null : h("p", { className: "petasos-decision-text" }, result.outcome.sentence),
-              h("p", { className: "petasos-compare-note" }, sentenceCase(matchWords(result)) + "."),
-              result.paused_note ? h("p", { className: "petasos-compare-note" }, "Protection is paused in the trial settings. " + result.paused_note) : null
-            ),
-            h(
-              "div",
-              { className: "petasos-compare-cell", "data-petasos-run": "live" },
-              h("p", { className: "petasos-label" }, "With your live settings"),
-              h(Status, { tone: outcomeTone(baseline.outcome.code), large: true, state: baseline.outcome.code }, baseline.outcome.label || ""),
-              sameWords ? null : h("p", { className: "petasos-decision-text" }, baseline.outcome.sentence),
-              h(
-                "p",
-                { className: "petasos-compare-note" },
-                sentenceCase(matchWords(baseline)) +
-                  ((baseline.findings || []).length
-                    ? ": " +
-                      baseline.findings
-                        .map(function (finding) {
-                          return finding.sentence;
-                        })
-                        .join(" ")
-                    : ".")
-              ),
-              baseline.paused_note && !stale && props.detailsCurrent && props.verdict.code === "paused" ? h("p", { className: "petasos-compare-note" }, "Protection is paused now. " + baseline.paused_note) : null
-            )
+            h(CompareCell, {
+              run: result,
+              which: "trial",
+              label: "With trial settings (not saved)",
+              brief: sameWords,
+              paused: pausedWords(result, ran && ran.paused),
+            }),
+            h(CompareCell, {
+              run: baseline,
+              which: "live",
+              label: "With your live settings",
+              brief: sameWords,
+              paused: pausedWords(baseline, false),
+            })
           )
         : h(OutcomeHead, { outcome: result.outcome }),
+      h(ColdStart, { answer: result, prefix: baseline ? "With trial settings: " : "" }),
+      baseline ? h(ColdStart, { answer: baseline, prefix: "With your live settings: " }) : null,
       baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
-      incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
+      incomplete || liveIncomplete
         ? h(
             Notice,
             { tone: "warning", title: "This result is incomplete" },
-            (incomplete && baseline && (baseline.timed_out || baseline.checks_incomplete)
+            (incomplete && liveIncomplete
               ? "Neither run completed every check"
               : incomplete
                 ? baseline
                   ? why + " in the run with trial settings"
                   : why
                 : "The run with your live settings did not complete every check") +
-              ", so matches may be missing. “Checks in this run” shows which checks are confirmed."
+              ", so matches may be missing. " +
+              (!liveIncomplete
+                ? "“Checks in this run” shows"
+                : incomplete
+                  ? "“Checks in this run” and “Checks with your live settings” show"
+                  : "“Checks with your live settings” shows") +
+              " which checks are confirmed."
           )
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
+      ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: result.outcome.code === "allow" }) : null,
       (result.findings || []).length
         ? h(
             Fragment,
@@ -886,14 +1069,18 @@ function TryIt(props) {
             h(FindingList, { findings: result.findings, onQuiet: quiet, canQuiet: Boolean(catalog) && !trialInvalid }),
             result.findings_omitted ? h("p", { className: "petasos-secondary" }, plural(result.findings_omitted, "more match", "more matches") + " not shown.") : null
           )
-        : h(
+        : ignoredIn(result).length && !incomplete
+          ? null
+          : h(
             "p",
             { className: "petasos-secondary" },
             incomplete
               ? "No match was found, but the result is incomplete: " + why.charAt(0).toLowerCase() + why.slice(1) + "."
+              : unscanned(result)
+                ? "No check read this input under " + (baseline ? "the trial" : "these") + " settings, so there was nothing to match."
               : baseline
-                ? "Nothing in this input matched a rule with the trial settings."
-                : "Nothing in this input matched a rule."
+                ? "Nothing in this input counts as a match under the trial settings."
+                : "Nothing in this input counts as a match under these settings."
           ),
       h("h4", { className: "petasos-subhead" }, "Personal information"),
       h("p", { className: "petasos-secondary" }, result.anonymization.sentence),
@@ -908,6 +1095,14 @@ function TryIt(props) {
       ),
       h("h4", { className: "petasos-subhead" }, "Checks in this run"),
       h(ScannerTakePart, { scanners: result.scanners }),
+      liveIncomplete
+        ? h(
+            Fragment,
+            null,
+            h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
+            h(ScannerTakePart, { scanners: baseline.scanners })
+          )
+        : null,
       h(
         Disclosure,
         { label: "Technical detail", openLabel: "Hide technical detail", remember: "tryit-technical" },
@@ -954,6 +1149,7 @@ function TryIt(props) {
                   onClick: function () {
                     beginRun();
                     runningState[1](false);
+                    startingState[1](null);
                     setCandidate(null);
                     advancedState[1]("");
                     advancedErrorState[1]("");

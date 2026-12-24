@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.dashboard.activity import (
@@ -18,13 +19,14 @@ from petasos.hermes.dashboard.activity import (
     read_event,
     read_page,
 )
-from petasos.hermes.dashboard.catalog import read_settings
+from petasos.hermes.dashboard.catalog import read_settings, removals, stored_document
 from petasos.hermes.dashboard.changes import clear_overrides, preview, save_settings
 from petasos.hermes.dashboard.errors import ApiError, envelope, error_body
 from petasos.hermes.dashboard.examples import DEFAULT_EXAMPLE, examples
-from petasos.hermes.dashboard.playground import try_input
+from petasos.hermes.dashboard.playground import TrialScanners, try_input
 from petasos.hermes.dashboard.scope import active_home, load_home, require_plugin_dir
 from petasos.hermes.dashboard.status import status
+from petasos.hermes.dashboard.values import dig
 from petasos.hermes.dashboard.words import CHECK_NOTE
 from petasos.hermes.home import display_path
 from petasos.hermes.host import managed_keys
@@ -71,7 +73,9 @@ def build_router() -> Any:
     router.add_route("/settings", _wrap(_save), methods=["PUT"])
     router.add_route("/overrides", _wrap(_clear_all), methods=["DELETE"])
     router.add_route("/overrides/{path:path}", _wrap(_clear_one), methods=["DELETE"])
-    router.add_route("/playground", _wrap(_playground), methods=["POST"])
+    router.add_route(
+        "/playground", _wrap(partial(_playground, trials=TrialScanners())), methods=["POST"]
+    )
     router.add_route("/playground/examples", _wrap(_examples), methods=["GET"])
     router.add_route("/activity", _wrap(_activity), methods=["GET"])
     router.add_route("/activity/{scan_id}", _wrap(_one_event), methods=["GET"])
@@ -140,8 +144,28 @@ async def _save(request: Any) -> dict[str, Any]:
         secrets=state.secrets,
         managed=_managed(),
     )
-
+    await asyncio.to_thread(_confirm_removed, body, result["stored"], state.home)
     return await _after_write(result, state.home)
+
+
+def _confirm_removed(body: Mapping[str, Any], saved: Mapping[str, Any], home: Path) -> None:
+    """Read the settings back when entries were removed: a save that merged kept them."""
+    removed = removals(body)
+    fresh = load_home(home) if removed else None
+    if fresh is None or not fresh.readable:
+        return
+    for path, names in removed.items():
+        wanted = dig(saved["overrides"], path) or {}
+        held = dig(stored_document(fresh.stored)["overrides"], path) or {}
+        kept = [name for name in names if name in held and name not in wanted]
+        if kept:
+            raise ApiError(
+                "not_removed",
+                f"The save finished, but {kept[0]} is still stored. "
+                "Refresh to see what is saved now.",
+                path=path,
+                status=409,
+            )
 
 
 async def _clear_all(_request: Any) -> dict[str, Any]:
@@ -192,7 +216,7 @@ async def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
     return result
 
 
-async def _playground(request: Any) -> dict[str, Any]:
+async def _playground(request: Any, *, trials: TrialScanners | None = None) -> dict[str, Any]:
     state = load_home(active_home())
     if not state.readable:
         raise ApiError("unreadable", "The settings file could not be read, so no check was run.")
@@ -218,6 +242,7 @@ async def _playground(request: Any) -> dict[str, Any]:
         redactor=_redactor(),
         protected_paths=lambda: _protected(state.home),
         guardrail_surface=lambda: _guardrail_surface(state.home),
+        trials=trials,
     )
 
 

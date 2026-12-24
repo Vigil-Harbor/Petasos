@@ -590,11 +590,41 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
     assert "impossible" not in refused["summary"].casefold()
     assert asked["outcome"]["label"] == "Asked a person"
     changed = next(event for event in events if event["event_type"] == "settings_changed")
-    assert "tools.self_change" in changed["summary"]
+    assert "When the agent tries to change its own guardrails" in changed["summary"]
     assert changed["summary"].startswith("Changed ")
-    assert "No approval for a guardrail change was live" in changed["summary"]
+    assert "no approval to change guardrails" in changed["summary"]
     assert changed["review_action"] == "Review current settings"
     assert "attack" not in changed["summary"].casefold()
+
+
+@pytest.mark.parametrize(
+    ("event", "said"),
+    [
+        ({"paths": ["enabled"], "values": {"enabled": False}}, "Paused protection."),
+        ({"paths": ["enabled"], "values": {"enabled": True}}, "Turned protection back on."),
+        ({"paths": ["enabled"]}, "Changed "),
+        ({"paths": ["not.a.setting"], "values": {"not.a.setting": "x"}}, "not.a.setting"),
+        ({"paths": []}, "Changed the settings."),
+        ({"paths": "enabled", "values": 3}, "Changed the settings."),
+        (
+            {"paths": ["tools.self_change"], "values": {"tools.self_change": "never"}},
+            "guardrails” to “",
+        ),
+        (
+            {"paths": ["rules.suppress", "tools.exempt", "tools.aliases", "tools.enabled"]},
+            "and 1 more",
+        ),
+    ],
+)
+def test_a_settings_change_says_what_changed_in_words(event: dict[str, Any], said: str) -> None:
+    assert said in describe_event({"event_type": "settings_changed", **event})
+
+
+def test_an_unchecked_call_says_how_many_it_stands_for() -> None:
+    """The enforcer writes one entry per interval, with the conversation's running count."""
+    event = {"event_type": "bypassed_disarmed", "tool": "terminal"}
+    assert "41" in describe_event({**event, "bypassed_count": 41})
+    assert "unchecked call" not in describe_event({**event, "bypassed_count": 1})
 
 
 def test_search_finds_an_event_by_id_start_or_words(tmp_path: Path) -> None:

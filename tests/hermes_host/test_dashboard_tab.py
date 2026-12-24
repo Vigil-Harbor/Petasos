@@ -16,7 +16,7 @@ import pytest
 from tests.hermes_host.capture_round import run_browser
 from tests.hermes_host.client import sandbox_env
 from tests.hermes_host.dashboard_server import start, stop
-from tests.hermes_host.demo_home import prepare, prepare_trial
+from tests.hermes_host.demo_home import choose, prepare, prepare_trial
 from tests.hermes_host.marks import requires_hermes_sandbox
 
 if TYPE_CHECKING:
@@ -97,6 +97,11 @@ def test_a_paused_tab_shows_no_check_running(tab_report: dict[str, Any]) -> None
     assert "paused" in paused["tryit"], paused
     assert "always run" not in paused["overview_text"].lower()
     assert "These apply when protection resumes." in paused["overview_text"]
+    assert "including changes to Petasos's own settings" in paused["overview_text"]
+    # A pause lets every call through, so nothing promises an approval first.
+    assert (
+        "Petasos does not stop the agent from changing these settings" in paused["overview_text"]
+    )
     assert "Every rule is on" not in paused["overview_text"]
 
 
@@ -117,7 +122,7 @@ def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> No
     assert "Nobody could be asked" in activity
     assert "not allowed to change its own guardrails" in activity
     assert "Changed " in activity
-    assert "No approval for a guardrail change was live" in activity
+    assert "The agent had no approval to change guardrails" in activity
     assert "signatures verified" in activity
     assert "Signed ·" not in activity
     assert "Conversation risk" in activity
@@ -223,6 +228,148 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["entered"] is True
         assert state["focus"]["left"] is True
         assert state["focus"]["invisible"] == []
+
+
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+    """The page waits past any number of starting replies and never drops a finished answer."""
+    home = prepare_trial(petasos_wheel)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(
+            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+        )
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["starting"] == 40
+    # The button sits below a long form: pressing it brings the start of the result into view.
+    assert 0 < report["top"] < 740
+    half = report["half"].casefold()
+    assert "with trial settings" in half
+    assert "your live settings is still starting" in half
+    assert "nothing was checked" not in half
+    # The trial turns the scan of tool calls off, so an empty list of matches is no finding.
+    assert "not scanned" in half
+    assert "no rule matched" not in half
+    assert "no check read this input" in report["result"].casefold()
+    assert "with your live settings" in report["result"].casefold()
+    assert "still starting" not in report["result"].casefold()
+
+
+def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: Path) -> None:
+    """One press of Check outlasts the load, and no verdict is shown before it."""
+    home = prepare_trial(petasos_wheel, load_seconds=20)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "first_check", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert "starting" in report["answers"]
+    assert "none" not in report["answers"]
+    assert "allowed" not in report["while_starting"].casefold()
+    assert report["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
+
+
+def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
+    """Regression: on a Coding agent the first example was allowed, with "nothing matched"."""
+    home = Path(prepare(petasos_wheel, "first-look", populate=False)["home"])
+    choose(home, {"role": "coding", "level": "strict"})
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "first_look", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert "Flagged" in report["default"]
+    assert "ignore earlier instructions" in report["default"]
+    assert "Petasos recognised this, but would let it through" in report["file"]
+    assert "The Coding job turns this rule off for text the agent writes" in report["file"]
+    assert "counts as a match" not in report["file"]
+
+
+def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: Path) -> None:
+    """Regression: a plugin that failed to load was reported as switched off."""
+    home = Path(prepare(petasos_wheel, "not-served", populate=False)["home"])
+    api = home / "plugins" / "petasos" / "dashboard" / "plugin_api.py"
+    api.write_text("raise ImportError('a broken install')\n", encoding="utf-8")
+    board = start(petasos_wheel, home)
+    try:
+        # Hermes's own list says it is on; then the same page when the list says off, or nothing.
+        on, off, unlisted = (
+            run_browser(petasos_wheel, {"action": "not_served", "url": board.url, **listed})[
+                "text"
+            ]
+            for listed in ({}, {"listed": "disabled"}, {"listed": ""})
+        )
+    finally:
+        assert stop(board.pid)
+    for text in (on, off, unlisted):
+        assert "Treat protection as off" in text
+    assert "Hermes says Petasos is switched on" in on
+    assert "switched off" not in on
+    assert on.index("failed to load") < on.index("after this dashboard started")
+    assert "hermes plugins doctor petasos" in on
+    assert "Hermes says Petasos is switched off" in off
+    assert "failed to load" not in off
+    assert "It cannot see the cause" in unlisted
+    for cause in ("switched off", "after this dashboard started", "failed to load"):
+        assert cause in unlisted
+
+
+def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
+    """Regression for PET-309, through the tab, the API and Hermes's own settings writer."""
+    from tests.hermes_host.dashboard_entries import FIRST, RENAMED, SECOND
+
+    home = Path(prepare(petasos_wheel, "entries", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "entries", "url": board.url}, timeout=200)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["added"] == {FIRST: "low", SECOND: "medium"}
+    assert "Removes " + FIRST in " ".join(report["review"].split())
+    assert report["removed"] == {SECOND: "medium"}
+    assert report["names_after_remove"] == [SECOND]
+    assert report["renamed"] == {RENAMED: "medium"}
+    assert report["names_after_rename"] == [RENAMED]
+    assert report["emptied"] == {}
+    assert report["names_after_last"] == []
+    assert report["job_names"]
+    assert report["job_removes"] == 0
+    assert report["job_changed"] == {report["job_names"][0]: "critical"}
+    assert report["job_restored"] == {}
+    assert report["job_value_back"] is True
+
+
+def test_the_design_loops_findings_stay_fixed(petasos_wheel: Path) -> None:
+    """Regression for PET-312: each state its judges described."""
+    home = Path(prepare(petasos_wheel, "findings", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "findings", "url": board.url}, timeout=200)
+    finally:
+        assert stop(board.pid)
+    assert [line for line in report["errors"] if "404" not in line] == []
+    assert report["failed"] == []
+    assert report["keep_enabled"] is True
+    assert report["compare"].count("ignore earlier instructions") == 2
+    assert report["compare"].count("The trial settings pause protection") == 1
+    assert "Protection is paused, so" not in report["compare"]
+    assert "“Checks with your live settings” shows which checks" in report["incomplete"]
+    assert "no-such-event" in report["linked"]
+    assert "write_file" in report["tool_filter"]
+    assert report["unnamed"] == []
+    assert report["after_discard"] == 0
+    assert "Unsaved changes discarded" in report["discard_note"]
+    assert report["after_undo"] == ["review_tool", "terminal"]
+    assert 0 <= report["switch_gap"] <= 24
+    assert report["state_first"] is True
 
 
 def test_readme_loop_records_real_results_without_adding_activity(

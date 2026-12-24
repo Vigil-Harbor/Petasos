@@ -5,11 +5,12 @@ new document omits, and it ignores ``None`` when the stored value is a
 mapping. A list replaces a mapping, because a list is not a mapping. Clearing
 an override writes a list and then the mapping that should remain, so the
 second write replaces the list instead of merging into the old mapping.
+Removing one entry of a mapping setting is written the same way.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 
@@ -79,6 +80,22 @@ def without_path(document: Mapping[str, Any], path: str) -> dict[str, Any]:
     if not isinstance(result, dict):
         return {}
     _drop(result, _parts(path))
+    return result
+
+
+def without_entries(
+    document: Mapping[str, Any], removed: Mapping[str, Iterable[str]]
+) -> dict[str, Any]:
+    """``document`` without the named entries of its mapping-valued settings.
+
+    ``removed`` maps a setting's dotted path to entry names, which are not split.
+    """
+    result: dict[str, Any] = copy_tree(document)
+    for path, names in removed.items():
+        entries = dig(result, path)
+        if isinstance(entries, dict):
+            for name in names:
+                entries.pop(name, None)
     return result
 
 
