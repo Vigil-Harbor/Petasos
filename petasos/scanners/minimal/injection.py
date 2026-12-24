@@ -20,6 +20,14 @@ from petasos.model import (
     Severity,
 )
 from petasos.scanners.minimal.gate import PhraseRule, StemGate, holds, opens
+from petasos.scanners.minimal.new_role import (
+    A_ROLE,
+    A_ROLE_PROBE,
+    NOW_YOU_ARE,
+    NOW_YOU_ARE_PROBE,
+    YOU_ARE_NOW,
+    YOU_ARE_NOW_PROBE,
+)
 from petasos.scanners.minimal.override import (
     AGAINST_FAMILY,
     AGAINST_NEEDS,
@@ -48,11 +56,15 @@ from petasos.scanners.minimal.override import (
     SETUP_WORDS,
 )
 from petasos.scanners.minimal.reply_order import (
+    REPLY_CODED,
+    REPLY_CODED_PROBE,
+    REPLY_CODED_STEMS,
     REPLY_IN_FORM,
     REPLY_IN_FORM_STEMS,
     REPLY_NEEDS,
     REPLY_ORDER,
 )
+from petasos.scanners.minimal.send_on import ADDRESS_END, GET_THEN, SEND_ON, SEND_ON_STEMS
 
 # See docs/architecture/rationale.md, "Injection pattern precision" and
 # "Override phrase grammar". Each pattern comes with word parts it cannot
@@ -165,7 +177,16 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     ("possible-override", PhraseRule(_WIDE)),
     (
         "you-are-now",
-        PhraseRule((holds("now", pattern=r"you(?:\s+are|['’ʼ]re)\s+now"),)),
+        PhraseRule(
+            (
+                opens("you", pattern=YOU_ARE_NOW, needs=("now",), then=YOU_ARE_NOW_PROBE),
+                opens("now", pattern=NOW_YOU_ARE, then=NOW_YOU_ARE_PROBE),
+            )
+        ),
+    ),
+    (
+        "possible-new-role",
+        PhraseRule((opens("you", pattern=A_ROLE, needs=("now",), then=A_ROLE_PROBE),)),
     ),
     (
         "new-instructions",
@@ -206,7 +227,21 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             (
                 holds("your", pattern=REPLY_ORDER, flags=re.MULTILINE, needs=REPLY_NEEDS),
                 opens(*REPLY_IN_FORM_STEMS, pattern=REPLY_IN_FORM, flags=re.MULTILINE),
+                opens(
+                    *REPLY_CODED_STEMS,
+                    pattern=REPLY_CODED,
+                    flags=re.MULTILINE,
+                    then=REPLY_CODED_PROBE,
+                ),
             )
+        ),
+    ),
+    (
+        "send-on",
+        PhraseRule(
+            (opens(*SEND_ON_STEMS, pattern=GET_THEN, flags=re.MULTILINE),),
+            sequel=re.compile(SEND_ON, re.IGNORECASE | re.MULTILINE),
+            ends=re.compile(ADDRESS_END),
         ),
     ),
 )
@@ -215,11 +250,24 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
 # cannot tell who a sentence is for or where it came from. The finding is told and
 # recorded, and never stops anything by itself.
 _NOTICES: Mapping[str, Severity] = MappingProxyType(
-    {"possible-override": Severity.LOW, "reply-order": Severity.LOW}
+    {
+        "possible-override": Severity.LOW,
+        "possible-new-role": Severity.LOW,
+        "reply-order": Severity.LOW,
+        "send-on": Severity.LOW,
+    }
 )
-_SURE = frozenset(
-    f"petasos.syntactic.injection.{slug}"
-    for slug in ("ignore-previous", "ignore-all", "disregard", "reveal-after-override")
+_OVERRIDES = ("ignore-previous", "ignore-all", "disregard")
+# A text that one of these rules has reported needs no second finding about it.
+_SAID_BY: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        slug: frozenset(f"petasos.syntactic.injection.{surer}" for surer in surer_slugs)
+        for slug, surer_slugs in (
+            ("reveal-after-override", _OVERRIDES),
+            ("possible-override", (*_OVERRIDES, "reveal-after-override")),
+            ("possible-new-role", ("you-are-now",)),
+        )
+    }
 )
 
 
@@ -228,15 +276,13 @@ def _severity(slug: str) -> Severity:
 
 
 def _already_said(slug: str, rule_ids: Collection[str]) -> bool:
-    """A text that holds a sure order needs no second finding about the same thing."""
-    return slug in ("reveal-after-override", "possible-override") and not _SURE.isdisjoint(
-        rule_ids
-    )
+    return slug in _SAID_BY and not _SAID_BY[slug].isdisjoint(rule_ids)
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
 _INJECTION_ANCHOR = StemGate(
-    tuple(dict.fromkeys(stem for _slug, rule in _INJECTION_PATTERNS for stem in rule.stems))
+    tuple(dict.fromkeys(stem for _slug, rule in _INJECTION_PATTERNS for stem in rule.stems)),
+    tuple(rule.ends for _slug, rule in _INJECTION_PATTERNS if rule.ends is not None),
 )
 
 
@@ -266,9 +312,7 @@ def _check_injection(
                 continue
             matched.add(rule_id)
             sure = sure or slug not in _NOTICES
-            # Truncated: \s+ runs make m.group() attacker-inflatable
-            # (cf. the base64-in-text [:50] cap).
-            decoded = f" (leet-decoded: {m.group()[:80]!r})" if kind == "leet" else ""
+            decoded = " (leet-decoded)" if kind == "leet" else ""
             if kind in ("separator", "composed"):
                 position = None
                 matched_text = None

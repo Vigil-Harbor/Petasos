@@ -9,6 +9,7 @@ from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import library_retry_command
 from petasos.guard.guardrail import unavailable_message
 from petasos.model import PipelineResult, ScanFinding, severity_rank
+from petasos.scanners.registry import REGISTRY
 
 if TYPE_CHECKING:
     from petasos.guard.guard import GuardResult
@@ -180,6 +181,18 @@ def format_pipeline_block_message(result: PipelineResult) -> str:
     return msg
 
 
+def failure_sentences(
+    faults: Sequence[ModelFault],
+    failed: Sequence[str] = (),
+    retry_command: RetryCommand | None = None,
+) -> str:
+    """``fault_sentences``, and the names of the other optional scanners in ``failed``."""
+    told = {fault.scanner_id for fault in faults}
+    others = [spec.label for spec in REGISTRY if spec.id in failed and spec.id not in told]
+    named = f"Checks that could not run: {', '.join(others)}." if others else ""
+    return " ".join(filter(None, (fault_sentences(faults, retry_command), named)))
+
+
 def fault_sentences(
     faults: Sequence[ModelFault], retry_command: RetryCommand | None = None
 ) -> str:
@@ -210,16 +223,17 @@ def format_content_block(
     findings: tuple[ScanFinding, ...],
     *,
     faults: Sequence[ModelFault] = (),
+    failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
 ) -> str:
     """Return a content-block message with a valid reason for every path.
 
-    Model faults are named after the reason. See
+    Model faults and failed scanners are named after the reason. See
     docs/architecture/rationale.md, "Model-facing result notices"."""
     reason = _CONTENT_REASON.get(path, "Blocked by a security policy.")
     clause = _top_finding_clause(findings)
     msg = f"{_PREFIX} Tool '{tool_name}' was NOT executed. {reason}"
-    sentences = fault_sentences(faults, retry_command)
+    sentences = failure_sentences(faults, failed, retry_command)
     if sentences:
         msg += " " + sentences
     if path.endswith("_egress") and name_was_shortened(tool_name):

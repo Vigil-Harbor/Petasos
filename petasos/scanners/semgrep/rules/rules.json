@@ -48,6 +48,21 @@
         },
         {
           "pattern": "subprocess.call(..., shell=True, ...)"
+        },
+        {
+          "pattern": "subprocess.check_output(..., shell=True, ...)"
+        },
+        {
+          "pattern": "subprocess.check_call(..., shell=True, ...)"
+        },
+        {
+          "pattern": "subprocess.getoutput(...)"
+        },
+        {
+          "pattern": "subprocess.getstatusoutput(...)"
+        },
+        {
+          "pattern": "asyncio.create_subprocess_shell(...)"
         }
       ]
     },
@@ -99,6 +114,51 @@
         },
         {
           "pattern": "yaml.unsafe_load(...)"
+        },
+        {
+          "pattern": "yaml.load($DOC, yaml.Loader, ...)"
+        },
+        {
+          "pattern": "yaml.load($DOC, yaml.UnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all(..., Loader=yaml.Loader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all(..., Loader=yaml.UnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all($DOC, yaml.Loader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all($DOC, yaml.UnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.unsafe_load_all(...)"
+        },
+        {
+          "pattern": "yaml.load(..., Loader=yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load($DOC, yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all(..., Loader=yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all($DOC, yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load(..., Loader=yaml.CUnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load($DOC, yaml.CUnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all(..., Loader=yaml.CUnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all($DOC, yaml.CUnsafeLoader, ...)"
         }
       ]
     },
@@ -139,94 +199,117 @@
       },
       "pattern-either": [
         {
-          "pattern": "require(\"child_process\").exec(...)"
-        },
-        {
-          "pattern": "require(\"node:child_process\").exec(...)"
-        },
-        {
-          "pattern": "require(\"child_process\").execSync(...)"
-        },
-        {
-          "pattern": "require(\"node:child_process\").execSync(...)"
-        },
-        {
           "patterns": [
             {
-              "pattern-inside": "const $CP = require(\"child_process\"); ..."
+              "pattern-either": [
+                {
+                  "pattern": "require(\"=~/^(node:)?child_process$/\").$RUN(...)"
+                },
+                {
+                  "pattern": "(await import(\"=~/^(node:)?child_process$/\")).$RUN(...)"
+                }
+              ]
             },
             {
-              "pattern": "$CP.exec(...)"
+              "metavariable-regex": {
+                "metavariable": "$RUN",
+                "regex": "^(exec|execSync)$"
+              }
             }
           ]
         },
         {
           "patterns": [
             {
-              "pattern-inside": "import { exec as $RUN } from \"child_process\"; ..."
+              "pattern-either": [
+                {
+                  "pattern-inside": "const $CP = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "let $CP = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "var $CP = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "const $CP = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "let $CP = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "var $CP = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "import * as $CP from \"=~/^(node:)?child_process$/\"; ..."
+                },
+                {
+                  "pattern-inside": "import $CP from \"=~/^(node:)?child_process$/\"; ..."
+                }
+              ]
+            },
+            {
+              "pattern": "$CP.$RUN(...)"
+            },
+            {
+              "metavariable-regex": {
+                "metavariable": "$RUN",
+                "regex": "^(exec|execSync)$"
+              }
+            }
+          ]
+        },
+        {
+          "patterns": [
+            {
+              "pattern-either": [
+                {
+                  "pattern-inside": "const { ..., $RUN: $NAME, ... } = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "let { ..., $RUN: $NAME, ... } = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "var { ..., $RUN: $NAME, ... } = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "const { ..., $RUN: $NAME, ... } = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "let { ..., $RUN: $NAME, ... } = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "var { ..., $RUN: $NAME, ... } = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "import { $RUN as $NAME } from \"=~/^(node:)?child_process$/\"; ..."
+                }
+              ]
+            },
+            {
+              "pattern": "$NAME(...)"
+            },
+            {
+              "metavariable-regex": {
+                "metavariable": "$RUN",
+                "regex": "^(exec|execSync)$"
+              }
+            }
+          ]
+        },
+        {
+          "patterns": [
+            {
+              "pattern-inside": "import { $RUN } from \"=~/^(node:)?child_process$/\"; ..."
             },
             {
               "pattern": "$RUN(...)"
-            }
-          ]
-        },
-        {
-          "patterns": [
-            {
-              "pattern-inside": "const $CP = require(\"child_process\"); ..."
             },
             {
-              "pattern": "$CP.execSync(...)"
-            }
-          ]
-        },
-        {
-          "patterns": [
-            {
-              "pattern-inside": "import { execSync as $RUN } from \"child_process\"; ..."
-            },
-            {
-              "pattern": "$RUN(...)"
-            }
-          ]
-        },
-        {
-          "patterns": [
-            {
-              "pattern-inside": "const $CP = require(\"node:child_process\"); ..."
-            },
-            {
-              "pattern": "$CP.exec(...)"
-            }
-          ]
-        },
-        {
-          "patterns": [
-            {
-              "pattern-inside": "import { exec as $RUN } from \"node:child_process\"; ..."
-            },
-            {
-              "pattern": "$RUN(...)"
-            }
-          ]
-        },
-        {
-          "patterns": [
-            {
-              "pattern-inside": "const $CP = require(\"node:child_process\"); ..."
-            },
-            {
-              "pattern": "$CP.execSync(...)"
-            }
-          ]
-        },
-        {
-          "patterns": [
-            {
-              "pattern-inside": "import { execSync as $RUN } from \"node:child_process\"; ..."
-            },
-            {
-              "pattern": "$RUN(...)"
+              "metavariable-regex": {
+                "metavariable": "$RUN",
+                "regex": "^(exec|execSync)$"
+              }
             }
           ]
         }

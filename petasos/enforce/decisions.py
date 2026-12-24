@@ -7,13 +7,14 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from petasos.enforce.messages import (
     RetryCommand,
-    fault_sentences,
+    failure_sentences,
     format_block_message,
     format_content_block,
     format_result_notice,
@@ -21,6 +22,7 @@ from petasos.enforce.messages import (
 )
 from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import CommandJudge
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_credential, is_notice
@@ -43,6 +45,8 @@ _Recorded = Callable[[str], bool]
 _Excerpt = Callable[[], str]
 _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
+
+ONE_CALL = "An answer here covers this one call, also when it is given for the session."
 
 
 def _no_judge(_command: str) -> CommandJudge:
@@ -131,11 +135,6 @@ def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
     return not canon or canon not in non_ingesting
 
 
-def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
-    """True when the canonical tool name is a member of ``sinks``."""
-    return canonicalize_tool_name(tool_name) in sinks
-
-
 def match_source_namespace(tool_name: str, namespaces: frozenset[str]) -> str | None:
     """Return the longest declared source-namespace prefix, or ``None``.
 
@@ -161,21 +160,28 @@ def approve_message(
     excerpt: str,
     *,
     faults: Sequence[ModelFault] = (),
+    failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
+    detail: str = "",
 ) -> str:
     """The model-facing text for one approval ask.
 
-    For a degraded scan, each model fault is named with its repair command.
+    ``detail`` is a sentence that says what the command does. For a degraded
+    scan, each model fault is named with its repair command, and each other
+    scanner in ``failed`` by its name.
     """
     label = f"Command (from tool arguments): {excerpt}"
     if rule_key == "petasos.degraded":
-        sentences = fault_sentences(faults, retry_command)
+        sentences = failure_sentences(faults, failed, retry_command)
         detail = f"{sentences} " if sentences else ""
         return (
             f"Petasos asks for approval before running '{tool_name}'. "
             f"Parameter scan is unreliable (petasos.degraded). {detail}{label}"
         )
-    return f"Petasos asks for approval before running '{tool_name}'. Rule: {rule_key}. {label}"
+    said = f"{detail} " if detail else ""
+    return (
+        f"Petasos asks for approval before running '{tool_name}'. {said}Rule: {rule_key}. {label}"
+    )
 
 
 def approve_decision(
@@ -186,14 +192,25 @@ def approve_decision(
     *,
     logger: logging.Logger,
     faults: Sequence[ModelFault] = (),
+    failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
+    detail: str = "",
 ) -> Approve:
     """Ask the host to approve one call. Logs the ask on ``logger``."""
     logger.info("PETASOS_APPROVE tool=%s session=%s rule_key=%s", tool_name, session_id, rule_key)
     message = approve_message(
-        tool_name, rule_key, excerpt, faults=faults, retry_command=retry_command
+        tool_name,
+        rule_key,
+        excerpt,
+        faults=faults,
+        failed=failed,
+        retry_command=retry_command,
+        detail=detail,
     )
     return Approve(message, rule_key)
+
+
+_NOBODY_TO_ASK = " A person could approve this call, and nobody can be asked in this run."
 
 
 def _name_note(tool_name: str) -> str:
@@ -224,7 +241,9 @@ def dangerous_tool_decision(
     score: float | None = None,
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
+    own_file: bool = False,
     dangerous: bool = True,
+    nobody: bool = False,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
@@ -235,7 +254,8 @@ def dangerous_tool_decision(
     leaving through an egress sink, a degraded parameter scan, and command-rule
     findings are considered in that order. ``always_approved`` and
     ``degraded_recorded`` are host facts. ``excerpt_for`` runs only when the
-    decision is an approval.
+    decision is an approval. With ``nobody`` there to answer, a call that would
+    be asked about is refused, and its record says ``unattended``.
 
     A terminal command-rule finding is recorded and not decided here when the
     posture is ``approve``, the host would not grant that approval with nobody
@@ -244,8 +264,17 @@ def dangerous_tool_decision(
     A loaded ``command_checker`` owns the three execution
     rules in ``CHECKER_COMMAND_RULES``. Every remaining command finding must
     have an owner before standing aside. Anything else is decided as before.
+
+    An upload has one judge. Hermes's guardian judges it at every readable tier,
+    since asking here as well would be a second question when the guardian passes
+    it on. ``own_file`` marks an upload of Hermes's own file, which a guardian
+    never judges alone. With ``nobody`` there an upload is refused here, whoever
+    the host would put it to.
     """
-    approve_effective = posture == "approve" and approve_available and not yolo
+    asks = posture == "approve" and approve_available
+    approve_effective = asks and not yolo and not nobody
+    alone = asks and nobody
+    unattended = {"decision": "unattended"} if alone else {}
     # Severity does not decide for a credential: only the exit does.
     credentials = tuple(f for f in result.findings if is_credential(f))
     blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
@@ -343,16 +372,17 @@ def dangerous_tool_decision(
                 event_type="quarantine",
                 param_scan_degraded=True,
                 reason="param scan degraded",
+                **unattended,
             )
-            return Block(
-                format_content_block(
-                    "degraded",
-                    tool_name,
-                    tuple(blocking),
-                    faults=result.scanner_faults,
-                    retry_command=retry_command,
-                )
+            message = format_content_block(
+                "degraded",
+                tool_name,
+                tuple(blocking),
+                faults=result.scanner_faults,
+                failed=result.failed_scanners,
+                retry_command=retry_command,
             )
+            return Block(message + _NOBODY_TO_ASK if alone else message)
         elif degraded_recorded(session_id):
             pass
         else:
@@ -363,12 +393,14 @@ def dangerous_tool_decision(
                 excerpt_for(),
                 logger=logger,
                 faults=result.scanner_faults,
+                failed=result.failed_scanners,
                 retry_command=retry_command,
             )
 
     remaining = [f for f in command if not always_approved(f.rule_id)]
     if remaining:
         top = worst(remaining)
+        uploads = [f for f in remaining if f.rule_id == UPLOAD_RULE]
         command_text = _command_text(args)
         owners: list[str] = []
         host_refuses = False
@@ -377,6 +409,8 @@ def dangerous_tool_decision(
             and not result.param_scan_degraded
             and canonicalize_tool_name(tool_name) == "terminal"
             and command_text
+            # The host may ask in a chat nobody is reading, or let its guardian decide.
+            and not (nobody and uploads)
         ):
             judge = _host_judge(command_text, command_judge)
             checker = _checker_name(command_checker) if not yolo else None
@@ -391,7 +425,12 @@ def dangerous_tool_decision(
             elif unowned:
                 if judge is CommandJudge.PERSON and not yolo:
                     owners.append(command_prompt_name)
-                elif judge is CommandJudge.GUARDIAN and tier == "none" and not yolo:
+                elif (
+                    judge is CommandJudge.GUARDIAN
+                    and not yolo
+                    and not own_file
+                    and (tier == "none" or (tier is not None and uploads == unowned))
+                ):
                     owners.append(command_guardian_name)
                 else:
                     owners.clear()
@@ -425,9 +464,12 @@ def dangerous_tool_decision(
             return approve_decision(
                 tool_name,
                 session_id,
-                top.rule_id,
+                # A key of its own: the host remembers a session answer by it, and
+                # the next command may send another file, or this one elsewhere.
+                f"{UPLOAD_RULE}.{secrets.token_hex(4)}" if uploads else top.rule_id,
                 excerpt_for(),
                 logger=logger,
+                detail=f"{uploads[0].message} {ONE_CALL}" if uploads else "",
             )
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
@@ -443,8 +485,10 @@ def dangerous_tool_decision(
             severity=top.severity.name,
             rule_id=top.rule_id,
             reason=top.message,
+            **unattended,
         )
-        return Block(format_content_block("non_pii_param", tool_name, tuple(remaining)))
+        message = format_content_block("non_pii_param", tool_name, tuple(remaining))
+        return Block(message + _NOBODY_TO_ASK if alone else message)
     return None
 
 

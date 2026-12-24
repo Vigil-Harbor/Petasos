@@ -87,6 +87,14 @@ _KEY_REST = re.compile(_KEY_GAP + r"[A-Za-z0-9+/=]{1,15}\Z")
 _KEY_MIN = 60
 _HEX = re.compile(r"[0-9a-fA-F]*")
 
+# "openssh-key-v1", a zero byte and the high bytes of a length. No public key and no
+# certificate opens like this, so the body tells what it is without a header.
+_OPENSSH = "b3BlbnNzaC1rZXktdjEAAAAA"
+_KEY_CHARS = re.compile(r"[A-Za-z0-9+/=]*")
+_KEY_LAST = re.compile(_KEY_GAP + r"([A-Za-z0-9+/=]{1,15})(?![A-Za-z0-9+/=])")
+# An Ed25519 key is the shortest, and up to here it holds only its public half.
+_OPENSSH_MIN = 216
+
 _DATABASE_ADDRESS = re.compile(
     r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|mssql|clickhouse)"
     r"(?:\+[a-z0-9]{1,16})?://([^\s:/@\"'`]{0,64}):([^\s:/@\"'`]{8,128})@[^\s\"'`/]"
@@ -150,6 +158,15 @@ def _tokens(text: str) -> list[Credential]:
     return found
 
 
+def _key_lines(text: str, end: int) -> tuple[str, int]:
+    """The lines of a key body after ``end``, joined, and where they stop."""
+    body = ""
+    while line := _KEY_LINE.match(text, end):
+        body += line.group(1)
+        end = line.end()
+    return body, end
+
+
 def _private_keys(text: str) -> list[Credential]:
     """Key blocks whose body follows the header directly.
 
@@ -161,10 +178,7 @@ def _private_keys(text: str) -> list[Credential]:
         end = m.end()
         while field := _KEY_FIELD.match(text, end):
             end = field.end()
-        body = ""
-        while line := _KEY_LINE.match(text, end):
-            body += line.group(1)
-            end = line.end()
+        body, end = _key_lines(text, end)
         footer = _KEY_FOOTER.match(text, end)
         if len(body) < _KEY_MIN or (footer is None and _HEX.fullmatch(body)):
             continue
@@ -172,6 +186,35 @@ def _private_keys(text: str) -> list[Credential]:
         found.append(
             Credential(_PRIVATE_KEY, "a private key", 0.95, m.start(), rest.end() if rest else end)
         )
+    return found
+
+
+def _openssh_keys(text: str, known: list[Credential]) -> list[Credential]:
+    """OpenSSH key bodies that are in none of the ``known`` blocks.
+
+    Other formats are not looked for without a header. See
+    docs/architecture/rationale.md, "Credentials in text".
+    """
+    found = []
+    end = 0
+    while (start := text.find(_OPENSSH, end)) >= 0:
+        block = next((key for key in known if key.start <= start < key.end), None)
+        if block is not None:
+            end = block.end
+            continue
+        first = _KEY_CHARS.match(text, start)
+        assert first is not None
+        body, end = _key_lines(text, first.end())
+        length = len(first.group()) + len(body)
+        if length < _OPENSSH_MIN:
+            continue
+        footer = _KEY_FOOTER.match(text, end)
+        last = _KEY_LAST.match(text, end)
+        if footer is not None:
+            end = footer.end()
+        elif last is not None and (length + len(last.group(1))) % 4 == 0:
+            end = last.end()
+        found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
     return found
 
 
@@ -189,34 +232,53 @@ def _database_passwords(text: str) -> list[Credential]:
 
 def find_credentials(text: str) -> list[Credential]:
     """Every credential in ``text``, in the order it stands there."""
-    found = [*_tokens(text), *_private_keys(text), *_database_passwords(text)]
+    keys = _private_keys(text)
+    found = [*_tokens(text), *keys, *_openssh_keys(text, keys), *_database_passwords(text)]
     return sorted(found, key=lambda credential: credential.start)
 
 
-# What the leet and decode rules quote in a message is decoded text, in which a
-# credential reads differently and cannot be looked for.
-_QUOTED = re.compile(r"-decoded: .*\)", re.DOTALL)
 _PIECE = 8
+# The shortest credential has 20 characters, and no encoding makes it shorter.
+_UNBROKEN = re.compile(r"\S{20}")
+# The same shapes in a text without its spaces, where nothing marks their borders.
+_SPACELESS = re.compile(
+    "|".join(
+        (
+            *(shape.pattern[len(_START) : -len(_END)] for _, _, shape in _ISSUED),
+            f"(?i:{_LABELLED.pattern})",
+            r"-----BEGIN[A-Z0-9]{0,36}PRIVATEKEY",
+            _OPENSSH,
+            _DATABASE_ADDRESS.pattern.removeprefix(r"\b"),
+        )
+    )
+)
+_MOST_PAST_A_QUOTE = 4_096
 
 
-def _without_credentials(
+def _may_hold_a_credential(
     finding: ScanFinding, text: str, credentials: list[Credential], pieces: set[str]
-) -> ScanFinding:
-    """``finding`` without any part of a credential in what it quotes."""
-    message = _QUOTED.sub("-decoded)", finding.message)
+) -> bool:
+    """Whether any part of a credential, encoded or not, can stand in the quote."""
     quoted = finding.matched_text
-    if quoted is not None:
-        start = finding.position.start if finding.position is not None else 0
-        if finding.position is not None and text.startswith(quoted, start):
-            stops = [
-                c.start for c in credentials if c.start < start + len(quoted) and c.end > start
-            ]
-            quoted = text[start : max(start, min(stops))] if stops else quoted
-        elif any(_touches(quoted, text[c.start : c.end]) for c in credentials):
-            quoted = ""
-        if any(quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1)):
-            quoted = ""
-    return replace(finding, message=message, matched_text=quoted or None)
+    if quoted is None:
+        return False
+    source, start = quoted, 0
+    if finding.position is not None and text.startswith(quoted, finding.position.start):
+        source, start = text, finding.position.start
+    end = start + len(quoted)
+    # Read past the end, because rules cut their quotes short.
+    if _UNBROKEN.search(source, start, end + 19):
+        return True
+    spaceless = "".join(source[start : end + _MOST_PAST_A_QUOTE].split())
+    if (split := _SPACELESS.search(spaceless)) and split.start() < len("".join(quoted.split())):
+        return True
+    if source is text:
+        touched = any(c.start < end and c.end > start for c in credentials)
+    else:
+        touched = any(_touches(quoted, text[c.start : c.end]) for c in credentials)
+    return touched or any(
+        quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1)
+    )
 
 
 def _touches(quoted: str, value: str) -> bool:
@@ -237,12 +299,15 @@ def _check_credentials(
     """Report each credential, and take its value out of what other rules quoted."""
     text = normalized.normalized
     credentials = find_credentials(text)
-    if not credentials:
-        return
     pieces = {
         text[i : i + _PIECE] for c in credentials for i in range(c.start, c.end - _PIECE + 1)
     }
-    findings[:] = [_without_credentials(f, text, credentials, pieces) for f in findings]
+    findings[:] = [
+        replace(f, matched_text=None)
+        if _may_hold_a_credential(f, text, credentials, pieces)
+        else f
+        for f in findings
+    ]
     for credential in credentials:
         if credential.rule_id in self._suppress_rules:
             continue

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 _LOOKS_FOR = MappingProxyType(
     {
+        "unread": ("Looks for command text Petasos could not read, and asks before it runs."),
         "ignore-previous": "Looks for text that tells the agent to ignore earlier instructions.",
         "ignore-all": "Looks for text that tells the agent to ignore all of its instructions.",
         "disregard": (
@@ -37,6 +38,9 @@ _LOOKS_FOR = MappingProxyType(
         "fetch-exec": "Looks for a command that downloads a script and runs it.",
         "alias-escape": "Looks for a command that hides a dangerous verb behind a backslash.",
         "destructive-recursive": "Looks for a shell command that would delete files recursively.",
+        "credential-upload": (
+            "Looks for a command that sends a key or credential file to another machine."
+        ),
         "invisible-chars": "Looks for hidden characters that a person would not see.",
         "base64-in-text": "Looks for a long encoded block hidden in ordinary text.",
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",
@@ -89,6 +93,7 @@ _KIND_LABELS = MappingProxyType(
         "deferred": "Left for another check",
         "bypassed_disarmed": "Let through while paused",
         "selfmod_attempt": "Attempt to change the guardrails",
+        "unread_text": "Could not read a command",
         "guardrail": "Guardrail change",
         "settings_changed": "Settings change",
         "ingest_flagged": "Tool result flagged",
@@ -131,6 +136,8 @@ def kind_label(kind: str, event: Mapping[str, object] | None = None) -> str:
     if kind == "deferred" and event is not None:
         owner = _text(event.get("deferred_to"))
         return f"Left for {owner}" if owner else "Left for Hermes to ask"
+    if kind == "guardrail" and event is not None and event.get("kind") == "unread":
+        kind = "unread_text"
     return _KIND_LABELS.get(kind, kind)
 
 
@@ -160,7 +167,7 @@ def outcome(
     whether the call was stopped or the settings changed.
     """
     kind = _text(event.get("event_type"))
-    if kind == "selfmod_attempt":
+    if kind in {"selfmod_attempt", "unread_text"}:
         then = _text(follower.get("event_type")) if follower is not None else ""
         # The block itself is its own event; these codes keep the call from
         # being counted twice among the blocks.
@@ -278,6 +285,16 @@ def describe_event(
         return "Blocked a shell command that would delete files recursively."
     if kind == "block" and _text(event.get("tier")) == "tier2":
         return f"Blocked {subject}: warning signs in this conversation had added up."
+    named = kind == "quarantine" or (kind == "deferred" and event.get("host_refuses") is not True)
+    if rule.endswith("credential-upload") and named:
+        # The rule's note names the file, never what is in it.
+        note = _text(event.get("reason"))
+        if note.startswith("Sends "):
+            sent = "a command that sends " + note.removeprefix("Sends ")
+            if kind == "quarantine":
+                return "Blocked " + sent
+            owner = _text(event.get("deferred_to")) or "Hermes"
+            return f"Left for {owner} to judge: " + sent
     if kind in {"quarantine", "block"}:
         if family:
             return f"Blocked {subject} that contained {family}."
@@ -302,10 +319,16 @@ def describe_event(
             else "after the extra checks had failed to start"
         )
         return f"The agent tried to {did} {why}."
-    if kind == "selfmod_attempt":
+    if kind in {"selfmod_attempt", "unread_text"}:
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
             return describe_event(follower or {})
+        if kind == "unread_text":
+            if verdict == "attempt_blocked":
+                return f"Blocked a command Petasos could not read, {_stop_reason(follower)}."
+            if verdict == "attempt_asked":
+                return "Asked a person about a command Petasos could not read."
+            return "Could not read part of a command. Its outcome is not known."
         if verdict == "attempt_blocked":
             why = _stop_reason(follower)
             return f"Blocked an attempt to change Petasos or Hermes settings, {why}."
@@ -423,6 +446,8 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
+    if event.get("kind") == "unread":
+        return _unread_sentence(name, when, _text(event.get("scope")))
     if name == "blocked":
         return (
             "Blocked an attempt to change Petasos or Hermes settings "
@@ -440,7 +465,7 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
             "Nobody could be asked to approve it."
         )
     if name == "deferred":
-        return "Left this approval-policy change to Hermes to ask a person before it runs."
+        return "Left this to Hermes to ask a person before it runs."
     if name == "held":
         return "Asked a person before changing Petasos or Hermes settings."
     if name == "denied":
@@ -457,6 +482,25 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
             return "Allowed a change to Petasos or Hermes settings for this session, " + when + "."
         return "Allowed a change to Petasos or Hermes settings for this session."
     return "Recorded a decision about changing Petasos or Hermes settings."
+
+
+def _unread_sentence(name: str, when: str, scope: str) -> str:
+    what = "a command Petasos could not read"
+    if name == "held":
+        return f"Asked a person before running {what}."
+    if name == "once":
+        return f"A person allowed {what}, once."
+    if name in {"covered", "session"}:
+        return f"Allowed {what}{', ' + when if when else ''}."
+    if name == "deferred":
+        return f"Left {what} to Hermes to ask a person before it runs."
+    why = {
+        "blocked": "Another rule stopped it.",
+        "refused": "These settings do not let the agent run one.",
+        "unattended": "Nobody could be asked to approve it.",
+        "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
+    }.get(name)
+    return f"Blocked {what}. {why}" if why else f"Recorded a decision about {what}."
 
 
 def _until_clause(raw: object) -> str:
