@@ -28,7 +28,8 @@ from petasos.hermes.doctor_install import (
 )
 from petasos.hermes.doctor_model import Check, HermesView, Report
 from petasos.hermes.doctor_pin import pin_report
-from petasos.hermes.doctor_settings import secret_checks, settings_check
+from petasos.hermes.doctor_profiles import other_profiles_check, profile_name
+from petasos.hermes.doctor_settings import old_settings_check, secret_checks, settings_check
 from petasos.hermes.doctor_support import (
     at_path,
     paths_summary,
@@ -146,10 +147,18 @@ def _build(
             )
         )
     checks.append(settings_line)
+    unconverted = old_settings_check(document, home) if resolved is not None else None
+    if unconverted is not None:
+        checks.append(unconverted)
     session, hashed, secrets = secret_checks(home, resolved)
     checks.extend((session, hashed))
     scanner_lines, suggestions, scanner_rows = scanner_report(resolved, registry=registry)
     checks.extend(scanner_lines)
+    if legacy and resolved is not None and unconverted is None:
+        suggestions += (
+            f"The old petasos: section in {home / 'config.yaml'} is not read any more. "
+            "Delete it when you no longer need it.",
+        )
     hermes_available = hermes.version is not None or hermes.status == "ok"
     checks.append(approval_check(resolved, hermes_available=hermes_available))
     checks.append(rewriter_check(document))
@@ -200,6 +209,9 @@ def _build(
             )
         )
     checks.extend(pin_checks)
+    others = other_profiles_check(home)
+    if others is not None:
+        checks.append(others)
     detail = _detail(
         home,
         document=document,
@@ -249,6 +261,7 @@ def _detail(
         hermes_disabled = PLUGIN_ID in disabled_names
         hermes_enabled = PLUGIN_ID in enabled_names and not hermes_disabled
     return {
+        "profile": profile_name(home),
         "petasos_version": petasos.__version__,
         "python": sys.version.split()[0],
         "python_path": sys.executable,

@@ -159,7 +159,7 @@ def test_install_output_names_the_development_route(
     assert code == 0
     assert "development install" in out
     assert wheel_filename() in out
-    assert "released" in out
+    assert "published release" in out
     assert "Dry run" in out
 
 

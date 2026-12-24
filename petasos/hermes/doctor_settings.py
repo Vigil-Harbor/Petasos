@@ -11,6 +11,7 @@ from petasos.config.schema import ConfigError, leaves, to_mapping
 from petasos.config.sections import PetasosConfig
 from petasos.hermes.doctor_model import Check, Status
 from petasos.hermes.doctor_support import (
+    ask_hermes,
     at_path,
     expansions,
     legacy_present,
@@ -92,9 +93,7 @@ def settings_check(
                     "This Python cannot read Hermes's config file. "
                     "Hermes's own Python can. Settings were not checked."
                 ),
-                next_step=(
-                    f"Run {command('doctor', registered=True)}, which uses Hermes's own Python."
-                ),
+                next_step=ask_hermes(),
             ),
             False,
             facts,
@@ -184,14 +183,6 @@ def settings_check(
         actions.append(
             "Turn protection on in Hermes's plugin settings. The switch is called enabled."
         )
-    if legacy:
-        if status != "fail":
-            status = "warn"
-        lines.append(
-            "An old petasos: section is still in the config. Petasos does not read it. "
-            "The settings in this report are the ones in use, not that section."
-        )
-        actions.append(migrate_command(home))
     if found:
         if status != "fail":
             status = "warn"
@@ -216,6 +207,27 @@ def settings_check(
     )
 
 
+def old_settings_check(document: object, home: Path) -> Check | None:
+    """The 0.5 settings nobody converted. None when there are none left to convert.
+
+    Settings stored under the plugin mean the conversion ran, or that the
+    person has chosen new ones since. The old section is then only clutter.
+    """
+    if not legacy_present(document) or settings_mapping(document, PLUGIN_ID):
+        return None
+    return Check(
+        id="old_settings",
+        status="warn",
+        summary="Your settings from Petasos 0.5 are not in use.",
+        meaning=(
+            "They are in the old petasos: section of the config. Petasos does not read it, "
+            "and uses its usual settings instead. The command below shows what they become, "
+            "and stores that when you add --write."
+        ),
+        next_step=migrate_command(home),
+    )
+
+
 def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, dict[str, str]]:
     """The session secret and the hash key, read through Hermes. Values are never included."""
     found = profile_secrets(home)
@@ -224,11 +236,11 @@ def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, 
             Check(
                 id=key,
                 status="warn",
-                summary="This check could not run: Hermes could not be asked for the secrets.",
+                summary=f"The {name} was not checked, because Hermes could not be asked for it.",
                 meaning="Petasos reads its secrets only through Hermes. Values are not shown.",
-                next_step=f"Run {command('doctor', registered=True)} so Hermes can answer.",
+                next_step=ask_hermes(),
             )
-            for key in ("session_secret", "hash_key")
+            for key, name in (("session_secret", "session secret"), ("hash_key", "hash key"))
         )
         return checks[0], checks[1], {"session_secret": "unknown", "hash_key": "unknown"}
     session_raw = secret_value(found, SESSION_ENV)

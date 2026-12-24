@@ -122,9 +122,10 @@ options:
                      profile.
   --dry-run          Show what would change, and change nothing.
   --force            Replace a plugin directory that is not already Petasos.
-  --released         Print Hermes's install command for the published plugin instead of
-                     writing files.
-  --run              With --released, run Hermes's installer from this Python.
+  --released         Print the README's install command, for this home, instead of
+                     writing files. A normal install runs that command directly and does
+                     not need this option.
+  --run              With --released, run that command from this Python.
 ```
 
 ## `petasos config`
@@ -359,9 +360,10 @@ options:
                      profile.
   --dry-run          Show what would change, and change nothing.
   --force            Replace a plugin directory that is not already Petasos.
-  --released         Print Hermes's install command for the published plugin instead of
-                     writing files.
-  --run              With --released, run Hermes's installer from this Python.
+  --released         Print the README's install command, for this home, instead of
+                     writing files. A normal install runs that command directly and does
+                     not need this option.
+  --run              With --released, run that command from this Python.
 ```
 
 ## `hermes petasos config`

@@ -300,12 +300,15 @@ def _parser() -> argparse.ArgumentParser:
     install.add_argument(
         "--released",
         action="store_true",
-        help="Print Hermes's install command for the published plugin instead of writing files.",
+        help=(
+            "Print the README's install command, for this home, instead of writing files. "
+            "A normal install runs that command directly and does not need this option."
+        ),
     )
     install.add_argument(
         "--run",
         action="store_true",
-        help="With --released, run Hermes's installer from this Python.",
+        help="With --released, run that command from this Python.",
     )
     install.set_defaults(command="hermes", hermes_command="install")
 
@@ -436,12 +439,15 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
     install.add_argument(
         "--released",
         action="store_true",
-        help="Print Hermes's install command for the published plugin instead of writing files.",
+        help=(
+            "Print the README's install command, for this home, instead of writing files. "
+            "A normal install runs that command directly and does not need this option."
+        ),
     )
     install.add_argument(
         "--run",
         action="store_true",
-        help="With --released, run Hermes's installer from this Python.",
+        help="With --released, run that command from this Python.",
     )
     config = sub.add_parser("config", help="Work with Petasos settings.")
     config_sub = config.add_subparsers(dest="config_command")

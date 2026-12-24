@@ -15,7 +15,7 @@ from petasos.config.layers import resolve
 from petasos.config.migrate import Migration, migrate
 from petasos.config.schema import ConfigError
 from petasos.hermes import semgrep_host
-from petasos.hermes.doctor_support import use_home
+from petasos.hermes.doctor_support import install_command, use_home
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import (
     HASH_ENV,
@@ -281,7 +281,7 @@ def _store(home: Path, result: Migration) -> tuple[bool, str]:
         return False, (
             "The new settings were not stored. The Petasos plugin is not installed "
             f"for this profile, and Hermes reads the plugin description from {manifest}. "
-            f"Run {command('hermes install')} first, then {command('config migrate')} --write."
+            f"Run {install_command(home)} first, then {command('config migrate')} --write."
         )
     try:
         resolved = resolve(result.settings)

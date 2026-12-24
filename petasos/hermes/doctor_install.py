@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import petasos
 from petasos.hermes.doctor_model import Check, HermesView
 from petasos.hermes.doctor_support import (
+    ask_hermes,
     enable_advice,
     install_command,
     plugin_lists,
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _INIT_IMPORT = "from petasos.hermes.plugin import register"
+_OLD_INIT_IMPORT = "from petasos._types import"
 _DASHBOARD_IMPORT = "from petasos.hermes.dashboard import build_router"
 _FORBIDDEN_INIT = (
     "MemoryProvider",
@@ -43,15 +45,10 @@ def hermes_view() -> HermesView:
             status="warn",
             summary="Hermes is not installed in this Python.",
             meaning=(
-                "The checks that read the profile files still ran. "
-                "Loading the plugin, and whether Hermes would ask a person "
-                "before a dangerous tool call, were not checked."
+                "Some checks need Hermes itself, so they did not run here. "
+                "Hermes offers the command below once the plugin is turned on."
             ),
-            next_step=(
-                f"Run {command('doctor', registered=True)}, which uses Hermes's own Python. "
-                "Hermes offers that command once the plugin is turned on. "
-                f"This Python is {sys.executable}."
-            ),
+            next_step=ask_hermes(),
         )
     version = _hermes_version(manifest)
     if version is None:
@@ -88,7 +85,7 @@ def plugin_load_view(plugin_dir: Path) -> Check:
             status="warn",
             summary="The plugin was not loaded, because Hermes is not in this Python.",
             meaning="The files were checked on disk. Hermes itself did not load them.",
-            next_step=f"Run {command('doctor', registered=True)} to confirm the plugin loads.",
+            next_step=ask_hermes(),
         )
     try:
         report = validate(plugin_dir)
@@ -116,10 +113,7 @@ def plugin_load_view(plugin_dir: Path) -> Check:
         status="fail",
         summary="Hermes did not accept the plugin, so it will not check tool calls.",
         meaning=detail,
-        next_step=(
-            f"Run {command('hermes install', registered_available=False)} "
-            "again so the plugin files match this version."
-        ),
+        next_step=install_command(plugin_dir.parents[1], registered_available=False),
     )
 
 
@@ -183,13 +177,24 @@ def files_check(plugin_dir: Path, home: Path) -> Check:
             meaning=str(exc),
             next_step=install_command(home, registered_available=False),
         )
+    if _OLD_INIT_IMPORT in text:
+        return Check(
+            id="plugin_files",
+            status="fail",
+            summary="The plugin in this profile is from Petasos 0.5, and cannot run any more.",
+            meaning=(
+                "Hermes may still list it as enabled, but it is not checking tool calls. "
+                "Your old settings stay in the config, and Petasos can convert them afterwards."
+            ),
+            next_step=install_command(home, registered_available=False),
+        )
     if _INIT_IMPORT not in text:
         return Check(
             id="plugin_files",
             status="fail",
             summary="The plugin directory is not Petasos's.",
             meaning="Hermes would load whatever is there instead of Petasos.",
-            next_step=(f"{command('hermes install', registered=False, home=home)} --force"),
+            next_step=install_command(home, registered_available=False, force=True),
         )
     forbidden = [word for word in _FORBIDDEN_INIT if word in text]
     if forbidden:

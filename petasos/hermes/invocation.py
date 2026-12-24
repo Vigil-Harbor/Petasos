@@ -111,13 +111,28 @@ def command(
     return f"petasos {tail}"
 
 
-def released_command(home: Path | None = None) -> str:
-    """Hermes's published installer, scoped to the home being discussed."""
-    if home is None:
-        return RELEASED_COMMAND
+def released_command(home: Path | None = None, *, replace: bool = False) -> str:
+    """The README's install command, scoped to the home being discussed.
+
+    Hermes refuses to install over an existing plugin directory unless told to
+    ``replace`` it.
+    """
+    line = f"{RELEASED_COMMAND} --force" if replace else RELEASED_COMMAND
+    return line if home is None else in_home(home, line)
+
+
+def in_home(home: Path, line: str) -> str:
+    """``line``, a Hermes command with no home flag, pasted as one line for ``home``.
+
+    The home is left out when a fresh shell reaches it anyway. The Windows
+    form is PowerShell's, and holds for the rest of that window.
+    """
+    if fresh_shell_home(home) is None:
+        return line
     if os.name == "nt":
-        return f"{RELEASED_COMMAND}, with HERMES_HOME set to {home}"
-    return f"HERMES_HOME={quote_path(home)} {RELEASED_COMMAND}"
+        quoted = str(home).replace("'", "''")
+        return f"$env:HERMES_HOME = '{quoted}'; {line}"
+    return f"HERMES_HOME={quote_path(home)} {line}"
 
 
 def quote_path(path: Path | str, *, shell: Literal["posix", "powershell"] | None = None) -> str:

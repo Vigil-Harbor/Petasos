@@ -8,8 +8,11 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from petasos.hermes.doctor_model import EXIT_NOT_PROTECTED
+from petasos.hermes.invocation import command
+
 if TYPE_CHECKING:
-    from petasos.hermes.doctor_model import Report, Status
+    from petasos.hermes.doctor_model import Check, Report, Status
 
 _MARK = {"ok": "[ok]", "warn": "[~~]", "fail": "[!!]", "info": "[??]"}
 _COLOUR = {"ok": "32", "warn": "33", "fail": "31", "info": "36"}
@@ -49,10 +52,79 @@ def render_json(report: Report) -> str:
 def render_text(report: Report, *, verbose: bool, color: bool) -> str:
     """The report a person reads. Colour is applied only to the marks.
 
-    The protected-path list is printed only when ``verbose`` is true. The
-    default output keeps ``paths_summary``.
+    The default is the verdict, what is wrong with the command that fixes it,
+    and what is in use. Every check, passed or not, and the protected-path
+    list are printed only when ``verbose`` is true.
     """
-    lines = [headline(report), f"Home: {report.home} ({report.home_reason})", ""]
+    lines = [
+        headline(report),
+        f"Profile: {report.detail.get('profile')}",
+        f"Home: {report.home} ({report.home_reason})",
+    ]
+    # The check lines below repeat each explanation, so verbose steps leave it out.
+    lines.extend(_steps(report, explain=not verbose))
+    protected = report.exit_code != EXIT_NOT_PROTECTED
+    if verbose:
+        lines.append("")
+        lines.extend(_check_lines(report, color=color))
+    elif protected:
+        lines.append("")
+        lines.extend(
+            check.summary
+            for check in report.checks
+            if check.id == "settings" or (check.id == "pin" and check.status == "ok")
+        )
+        lines.append(f"Checks in use: {', '.join(_running(report))}.")
+        for check in report.checks:
+            if check.id == "other_profiles":
+                lines.extend(("", "Other profiles", check.summary, f"Next: {check.next_step}"))
+    if report.suggestions and (protected or verbose):
+        lines.extend(("", "Suggestions"))
+        lines.extend(f"- {suggestion}" for suggestion in report.suggestions)
+    lines.append("")
+    if verbose:
+        lines.extend(_verbose_lines(report))
+    else:
+        lines.append(f"To see every check, run {command('doctor --verbose')}")
+    return "\n".join(lines) + "\n"
+
+
+def _steps(report: Report, *, explain: bool) -> list[str]:
+    """What is wrong, worst first. Problems with one fix are one step."""
+    problems = [check for check in report.checks if check.status in {"warn", "fail"}]
+    if not problems:
+        return []
+    problems.sort(key=lambda check: check.status != "fail")
+    steps: dict[str, list[Check]] = {}
+    for check in problems:
+        if check.next_step:
+            steps.setdefault(check.next_step, []).append(check)
+    lines = ["", "What to do" if steps else "What to know"]
+    for number, (next_step, checks) in enumerate(steps.items(), start=1):
+        first, *others = checks
+        lines.append(f"{number}. {first.summary}")
+        if explain:
+            lines.extend(f"   {text}" for text in first.meaning.splitlines())
+        lines.extend(f"   Also: {check.summary}" for check in others)
+        lines.append(f"   Next: {next_step}")
+    for check in problems:
+        # A warning with nothing to run is still a reason for the verdict.
+        if not check.next_step:
+            lines.append(f"- {check.summary}")
+            if explain:
+                lines.extend(f"  {text}" for text in check.meaning.splitlines())
+    return lines
+
+
+def _running(report: Report) -> list[str]:
+    rows = report.detail.get("scanners")
+    if not isinstance(rows, list):
+        return []
+    return [str(row["label"]) for row in rows if row.get("state") == "active"]
+
+
+def _check_lines(report: Report, *, color: bool) -> list[str]:
+    lines: list[str] = []
     if not any(report.paths_summary in check.meaning for check in report.checks):
         lines.extend((report.paths_summary, ""))
     guardrail = next((check for check in report.checks if check.id == "guardrail"), None)
@@ -67,39 +139,16 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
         if repeated and check.id == "guardrail":
             continue
         lines.append(f"{_paint(_MARK[check.status], check.status, color=color)}  {check.summary}")
-        if check.meaning:
-            for extra in check.meaning.splitlines():
-                lines.append(f"      {extra}")
-        if verbose:
-            for extra in check.detail:
-                lines.append(f"      {extra}")
-        if verbose and (check.id == "guardrail" or (repeated and check.id == "pin")):
+        for extra in (*check.meaning.splitlines(), *check.detail):
+            lines.append(f"      {extra}")
+        if check.id == "guardrail" or (repeated and check.id == "pin"):
             if report.protected_paths:
                 lines.append("      Paths protected today:")
                 for path in report.protected_paths:
                     lines.append(f"      - {path}")
             else:
                 lines.append("      No protected paths could be listed.")
-    if report.suggestions:
-        lines.append("")
-        lines.append("Suggestions")
-        for suggestion in report.suggestions:
-            lines.append(f"- {suggestion}")
-    problems = [
-        check for check in report.checks if check.status in {"warn", "fail"} and check.next_step
-    ]
-    if problems:
-        lines.append("")
-        lines.append("What to do")
-        for check in problems:
-            lines.append(f"- {check.summary}")
-            if check.meaning:
-                lines.append(f"  {check.meaning}")
-            lines.append(f"  Next: {check.next_step}")
-    if verbose:
-        lines.append("")
-        lines.extend(_verbose_lines(report))
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def headline(report: Report) -> str:

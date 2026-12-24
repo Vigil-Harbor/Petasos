@@ -195,7 +195,7 @@ def _development(
         "This is the development install, for a copy of Petasos that is not the "
         "published package. It writes the plugin files and this copy's wheel, and "
         "Hermes installs that wheel into the environment a new Hermes process runs.",
-        f"For a published release, run: {command('hermes install --released', home=home)}",
+        f"For the published release, run: {released_command(home)}",
         "",
         "It will write:",
         f"  {target / 'plugin.yaml'}",

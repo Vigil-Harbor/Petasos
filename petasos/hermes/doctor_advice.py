@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from petasos.hermes import semgrep_host
 from petasos.hermes.doctor_model import Check, Status
-from petasos.hermes.doctor_support import join_reasons, paths_summary
+from petasos.hermes.doctor_support import ask_hermes, join_reasons, paths_summary
 from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
 from petasos.hermes.scanner_paths import scanner_paths
@@ -104,7 +104,7 @@ def scanner_report(
             summary=(
                 "The built-in text checks are paused, with the rest of protection."
                 if paused
-                else "The built-in text checks are running. They look for hidden instructions."
+                else "The built-in text checks are running. They look for known attack phrases."
             ),
         )
     ]
@@ -201,7 +201,7 @@ def approval_check(resolved: Resolved | None, *, hermes_available: bool) -> Chec
                 "This Python cannot see Hermes, so it cannot tell whether Hermes "
                 "would ask, refuse, or allow the call without asking."
             ),
-            next_step=f"Run {command('doctor', registered=True)}, which uses Hermes's own Python.",
+            next_step=ask_hermes(),
         )
     from petasos.hermes.host import GUARDIAN_NAME, approval_grant, approval_mode
 

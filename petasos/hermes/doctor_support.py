@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING
 
-from petasos.hermes.invocation import command
+from petasos.hermes.invocation import command, in_home, released_command
 from petasos.hermes.invocation import quote_path as quote_path
 
 if TYPE_CHECKING:
@@ -39,9 +39,33 @@ def join_reasons(parts: list[str]) -> str:
     return ", ".join(parts[:-1]) + f", and {parts[-1]}"
 
 
-def install_command(home: Path, *, registered_available: bool = True) -> str:
-    """The install command for ``home``."""
-    return command("hermes install", home=home, registered_available=registered_available)
+def install_command(home: Path, *, registered_available: bool = True, force: bool = False) -> str:
+    """The command that puts the plugin of ``home`` right.
+
+    It is the README's command, except for someone who works from a checkout or
+    has a profile whose plugin a checkout wrote. ``force`` replaces a directory
+    that belongs to another plugin.
+    """
+    if not _from_checkout(home):
+        return released_command(home, replace=(home / "plugins" / "petasos").exists())
+    line = command("hermes install", home=home, registered_available=registered_available)
+    return f"{line} --force" if force else line
+
+
+def _from_checkout(home: Path) -> bool:
+    from petasos.hermes.dashboard.manifest import DASHBOARD_DIR, tab_source
+    from petasos.hermes.home import profile_directories
+    from petasos.hermes.target import profile_home
+    from petasos.hermes.wheel import wheel_source
+
+    if tab_source() == DASHBOARD_DIR:
+        return True
+    # Every profile runs the same environment, so one local wheel decides for all.
+    base = profile_home(home, "default")
+    return any(
+        wheel_source(each / "plugins" / "petasos" / "pyproject.toml") is not None
+        for each in (base, *profile_directories(base))
+    )
 
 
 def enable_command(home: Path) -> str:
@@ -50,9 +74,7 @@ def enable_command(home: Path) -> str:
     It also installs the wheel beside the plugin files, which a Python
     without Hermes cannot do.
     """
-    if os.name == "nt":
-        return f"hermes plugins enable petasos, with HERMES_HOME set to {home}"
-    return f"HERMES_HOME={quote_path(home)} hermes plugins enable petasos"
+    return in_home(home, "hermes plugins enable petasos")
 
 
 def enable_advice(home: Path, document: object) -> str:
@@ -88,14 +110,14 @@ def enable_advice(home: Path, document: object) -> str:
     )
 
 
+def ask_hermes() -> str:
+    """The step for a check that only Hermes's own Python can answer."""
+    return command("doctor", registered=True)
+
+
 def refresh_command(home: Path) -> str:
     """The command that admits a saved development wheel through Hermes."""
-    if os.name == "nt":
-        refresh = command("hermes refresh", registered=True, home=False)
-        return f"{refresh}, with HERMES_HOME set to {home}"
-    return (
-        f"HERMES_HOME={quote_path(home)} {command('hermes refresh', registered=True, home=False)}"
-    )
+    return in_home(home, command("hermes refresh", registered=True, home=False))
 
 
 def migrate_command(home: Path) -> str:
