@@ -33,8 +33,9 @@ GLANCE = 0.2
 class ModelNote:
     """What the report says about one scanner's model.
 
-    ``unfinished`` means the read is still going on, so nothing is known to be
-    wrong. Otherwise the scanner cannot run, and ``fix`` is what repairs it.
+    ``unfinished`` means the read of a scanner in use is still going on, so
+    nothing is known to be wrong. Otherwise the scanner cannot run, and ``fix``
+    is what repairs it, or finds out why.
     """
 
     summary: str
@@ -93,7 +94,13 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
         until = max(read.started + wait, asked + min(wait, GLANCE))
         read.join(max(0.0, until - time.monotonic()))
         if read.is_alive() and read.status.state != "active":
-            notes[scanner_id] = _repair(read.status, "missing")
+            # A file this account may not read looks missing until the look at it ends.
+            notes[scanner_id] = ModelNote(
+                f"{read.status.label} is installed but cannot use its model, and doctor "
+                "could not finish checking why.",
+                "Reading the model's files took too long.",
+                f"Run {command('doctor')} again.",
+            )
         elif read.is_alive():
             notes[scanner_id] = ModelNote(
                 f"{read.status.label} is in use, but its model was not checked for damage.",
