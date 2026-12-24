@@ -80,10 +80,12 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     (row,) = [row for row in rows if row["event_type"] == "stop_lifted"]
     assert row["session_id"] == key and row["by"]
 
-    # With the guard paused, the command itself refuses an agent. This comes last: the
-    # agent's shell does not know this test's wheel, so Hermes installs the published one.
+    # With the guard paused, the command itself refuses an agent. This comes last, because
+    # the agent's shell does not know this test's wheel. The full path is there because the
+    # plain name in that shell can lead to a launcher another test wrote.
+    lift = f"{installed.root}/venv/bin/{request['command']}"
     before = (installed.home / "petasos-stops.jsonl").read_bytes()
-    tried = call(installed, {**request, "paused": True}, harness=_HARNESS)
+    tried = call(installed, {**request, "command": lift, "paused": True}, harness=_HARNESS)
     print("tried while paused", tried)
     assert "Not lifted." in tried["told"]
     assert (installed.home / "petasos-stops.jsonl").read_bytes() == before

@@ -93,6 +93,9 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
                 "context_length": 200000,
             },
             "compression": {"in_place": False},
+            # Hermes adds its default plugins in the background, from a process that
+            # does not know this test's wheel and puts the published one in its place.
+            "security": {"allow_lazy_installs": False},
         }
     )
     # The limits stand close together, so that reading alone reaches the last one.
