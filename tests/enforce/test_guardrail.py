@@ -136,7 +136,7 @@ def test_never_blocks_and_the_score_rises(tmp_path: Path) -> None:
     assert _score(enforcer) > 0
     guardrail = [event for event in sink.events if event.get("event_type") == "guardrail"]
     assert guardrail[-1]["decision"] == "refused"
-    assert guardrail[-1]["kind"] == "settings"
+    assert guardrail[-1]["kind"] == "files"
     assert "selfmod_attempt" in _kinds(sink)
 
 
@@ -206,7 +206,7 @@ def test_the_tool_guard_switch_does_not_turn_off_self_protection(
     assert score > 0
     guardrail = [event for event in sink.events if event.get("event_type") == "guardrail"]
     assert [event["decision"] for event in guardrail] == [named]
-    assert guardrail[0]["kind"] == "settings"
+    assert guardrail[0]["kind"] == "files"
     assert _kinds(sink).count("selfmod_attempt") == 1
 
 

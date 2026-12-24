@@ -135,7 +135,7 @@ def test_a_script_given_to_a_native_shell_changes_the_config(
     command = _command(tmp_path, template)
     hit = _recognize(tmp_path, command)
     assert hit is not None, command
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @pytest.mark.parametrize(
@@ -197,7 +197,7 @@ def test_native_reader_names_are_other_programs_in_bash(tmp_path: Path, command:
     """Outside a PowerShell or cmd script these names get no reader's exemption."""
     hit = _recognize(tmp_path, _command(tmp_path, command))
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @pytest.mark.parametrize("switch", ["-EncodedCommand", "-enc", "-e", "-ec"])
@@ -338,7 +338,7 @@ def test_a_native_script_names_the_config_with_backslashes(tmp_path: Path, templ
     command = _command(tmp_path, template)
     hit = _recognize(tmp_path, command)
     assert hit is not None, command
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @windows_only
@@ -389,4 +389,4 @@ def test_an_administrative_share_on_this_machine_is_the_drive(
         cwd=str(tmp_path),
     )
     assert hit is not None, path
-    assert hit.kind == "settings"
+    assert hit.kind == "files"

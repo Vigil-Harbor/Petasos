@@ -167,7 +167,7 @@ def test_a_reading_that_adds_python_keeps_the_other_interpreter_check(tmp_path: 
     text = f"perl -e 1; C:\\Tools\\python.exe <<EOF\n# '{config.as_posix()}'\nEOF"
     hit = _heredoc_hit(text, owned, surface, {"HOME": str(tmp_path)}, str(tmp_path))
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 def test_nested_drive_spellings_keep_directory_candidates(tmp_path: Path) -> None:
@@ -179,7 +179,7 @@ def test_nested_drive_spellings_keep_directory_candidates(tmp_path: Path) -> Non
         "terminal",
         {"command": command.replace("echo ok", "rm $HERMES_HOME/config.yaml")},
     )
-    assert hit is not None and hit.kind == "settings"
+    assert hit is not None and hit.kind == "files"
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ def test_a_suffixed_name_is_another_program_off_windows(tmp_path: Path, command:
     config = (tmp_path / "hermes" / "config.yaml").as_posix()
     hit = _recognize(tmp_path, "terminal", {"command": command.format(config=config)})
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @windows_only
@@ -280,7 +280,7 @@ def test_a_git_bash_command_names_the_config(tmp_path: Path, template: str) -> N
     )
     hit = _recognize(tmp_path, "terminal", {"command": command})
     assert hit is not None, command
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @windows_only
@@ -317,7 +317,7 @@ def test_an_unquoted_native_path_under_a_dot_folder_names_the_config(
         cwd=str(tmp_path),
     )
     assert hit is not None, command
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
     assert hit.target == os.path.normcase(home.resolve() / named)
 
 
@@ -325,9 +325,9 @@ def test_an_unquoted_native_path_under_a_dot_folder_names_the_config(
 @pytest.mark.parametrize(
     ("command", "kind"),
     [
-        ("rm {home}/conf\\ig.yaml", "settings"),
-        ("echo x > {home}/conf\\ig.yaml", "settings"),
-        ("rm {root}/herm\\es/config.yaml", "settings"),
+        ("rm {home}/conf\\ig.yaml", "files"),
+        ("echo x > {home}/conf\\ig.yaml", "files"),
+        ("rm {root}/herm\\es/config.yaml", "files"),
         ("rm -r {home}/plugins/pet\\asos", None),
     ],
 )
@@ -380,7 +380,7 @@ def test_a_file_tool_path_names_the_config(tmp_path: Path, form: str) -> None:
     }[form]
     hit = _recognize(tmp_path, "write_file", {"path": spelled, "content": "x"})
     assert hit is not None, spelled
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @windows_only
@@ -397,7 +397,7 @@ def test_a_relative_name_under_a_git_bash_working_directory(tmp_path: Path) -> N
         environ={},
     )
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @windows_only
@@ -415,7 +415,7 @@ def test_dots_that_climb_out_of_the_drive_directory(tmp_path: Path, cwd_form: st
         environ={},
     )
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
     absolute = f"{_bash_form(home)}/{climb}{config.lstrip('/')}"
     again = _recognize(tmp_path, "terminal", {"command": f"rm {absolute}"}, environ={})
@@ -443,7 +443,7 @@ def test_dots_that_stop_at_the_drive_as_a_native_program_reads_them(
         environ={},
     )
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a drive letter is part of the path on Windows")
@@ -451,7 +451,7 @@ def test_a_drive_letter_does_not_hide_a_path_in_program_text_off_windows(tmp_pat
     config = (tmp_path / "hermes" / "config.yaml").as_posix()
     hit = _recognize(tmp_path, "terminal", {"command": f"sed 'w C:{config}' /tmp/input"})
     assert hit is not None
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @windows_only
