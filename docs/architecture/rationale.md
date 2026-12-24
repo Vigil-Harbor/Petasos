@@ -184,10 +184,10 @@ rule is about text the reader cannot see. The finding stays LOW, and the decoded
 text goes through the injection rules separately. It names the place and quotes nothing,
 because whoever reads the quote could decode a key from it. Up to 0.5.0 it held the first
 50 characters. Base32 is not decoded, and the body of a private key without its header is
-random bytes to this rule. With the header, the credential rule reports it, and an encoded
-run inside what that rule reports is no second finding: the comment in an OpenSSH key is
-readable text, and reading such a file twelve times used to add up to a stopped command.
-A run too long to decode is reported all the same.
+random bytes to this rule. An encoded run inside what the credential rule reports as a key
+is no second finding: the comment in an OpenSSH key is readable text, and reading such a file
+twelve times used to add up to a stopped command. A run too long to decode is reported all
+the same.
 
 ## Control bytes
 
