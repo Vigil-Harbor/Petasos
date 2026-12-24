@@ -7,8 +7,12 @@ import sys
 import unicodedata
 import warnings
 from types import ModuleType
+from typing import TYPE_CHECKING
 
 from petasos.model import NormalizedText
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Iterable
 
 RTL_OVERRIDES = frozenset(
     [
@@ -53,6 +57,7 @@ INVISIBLE_CHARS = frozenset(
 )
 
 _STRIP_CATEGORIES: frozenset[str] = frozenset({"Cf"})
+_ASKED = _STRIP_CATEGORIES | {"Mn"}
 
 # See docs/architecture/rationale.md, "Normalization views".
 INVISIBLE_NON_CF: frozenset[str] = frozenset(
@@ -83,19 +88,63 @@ def _is_strippable(ch: str) -> bool:
     return unicodedata.category(ch) in _STRIP_CATEGORIES or ch in INVISIBLE_NON_CF
 
 
-def _replace_strippable_runs_with_space(text: str) -> str:
-    """Collapse each maximal run of ``_is_strippable`` characters to one U+0020."""
-    out: list[str] = []
-    in_run = False
-    for ch in text:
-        if _is_strippable(ch):
-            if not in_run:
-                out.append(" ")
-                in_run = True
-        else:
-            out.append(ch)
-            in_run = False
-    return "".join(out)
+class _Kinds:
+    """The invisible characters and combining marks met in one call of ``normalize``.
+
+    Python is asked about each different character once, not at each place it stands.
+    Nothing is kept after the call. See docs/architecture/rationale.md, "Normalization
+    views"."""
+
+    def __init__(self) -> None:
+        self.strippable: set[str] = set()
+        self.marks: set[str] = set()
+        self._met: set[str] = set()
+
+    def meet(self, text: str) -> None:
+        if text.isascii():  # ASCII holds neither kind.
+            return
+        chars: Iterable[str] = text
+        # With very many different characters, telling which are new costs more than asking.
+        if len(self._met) < 50_000:
+            chars = new = set(text) - self._met
+            self._met |= new
+        kind = unicodedata.category
+        either = {ch for ch in chars if kind(ch) in _ASKED or ch in INVISIBLE_NON_CF}
+        self.marks = {*self.marks, *(ch for ch in either if kind(ch) == "Mn")}
+        self.strippable = {*self.strippable, *filter(_is_strippable, either)}
+
+
+def _replaced(text: str, found: Collection[str], by: str) -> str:
+    """The text with ``by`` in place of every character in ``found``."""
+    if len(found) > 16:  # From here one pass that looks up each character is quicker.
+        return text.translate(dict.fromkeys(map(ord, found), by))
+    for ch in found:
+        text = text.replace(ch, by)
+    return text
+
+
+def _without_invisible(text: str) -> str:
+    kinds = _Kinds()
+    kinds.meet(text)
+    return _replaced(text, kinds.strippable, "")
+
+
+def _runs_as_space(text: str, found: Collection[str]) -> str:
+    """The text with each longest run of characters in ``found`` as one U+0020."""
+    if not found:
+        return text
+    one = next(iter(found))
+    text = _replaced(text, found, one)
+    while one + one in text:
+        text = text.replace(one + one, one)
+    return text.replace(one, " ")
+
+
+def _folded(text: str, table: dict[int, str]) -> str:
+    """``text.translate(table)``, for a table that gives no character it also takes."""
+    for code, letter in table.items():
+        text = text.replace(chr(code), letter)
+    return text
 
 
 _HOMOGLYPH_TABLE = str.maketrans(
@@ -151,6 +200,11 @@ _HOMOGLYPH_TABLE = str.maketrans(
         "ɡ": "g",
     }
 )
+
+
+def _without_homoglyphs(text: str) -> str:
+    return text if text.isascii() else _folded(text, _HOMOGLYPH_TABLE)
+
 
 # See docs/architecture/rationale.md, "Hermes tool-name shapes".
 _NAMESPACE_PREFIX_RE = re.compile(r"^(?:mcp__[a-zA-Z0-9_]+?__|hermes__)")
@@ -208,10 +262,10 @@ _LEET_TABLE_L = str.maketrans({**_LEET_COMMON, ord("1"): "l"})
 
 def _leet_fold(text: str) -> tuple[str, ...]:
     """Return distinct i-then-l leet views, or none when no character folds."""
-    view_i = text.translate(_LEET_TABLE_I)
+    view_i = _folded(text, _LEET_TABLE_I)
     if view_i == text:
         return ()
-    view_l = text.translate(_LEET_TABLE_L)
+    view_l = _folded(text, _LEET_TABLE_L)
     return (view_i,) if view_l == view_i else (view_i, view_l)
 
 
@@ -238,18 +292,18 @@ def normalize(
     transforms: list[str] = []
 
     # RTL detection precedes stripping so removed controls remain observable.
-    rtl_detected = detect_rtl and bool(RTL_OVERRIDES & set(text))
+    rtl_detected = detect_rtl and any(ch in text for ch in RTL_OVERRIDES)
     if rtl_detected:
         transforms.append("rtl_override_detected")
 
     stripped_count = 0
+    kinds = _Kinds()
     if strip_zero_width:
-        stripped_count = sum(1 for ch in text if _is_strippable(ch))
+        kinds.meet(text)
+        text_after_strip = _replaced(text, kinds.strippable, "")
+        stripped_count = len(text) - len(text_after_strip)
         if stripped_count > 0:
-            text_after_strip = "".join(ch for ch in text if not _is_strippable(ch))
             transforms.append("invisible_chars_stripped")
-        else:
-            text_after_strip = text
     else:
         text_after_strip = text
 
@@ -262,21 +316,20 @@ def normalize(
 
     # NFKC can introduce strippable characters, requiring a second stripping pass.
     if strip_zero_width and nfkc:
-        restrip_count = sum(1 for ch in text_after_nfkc if _is_strippable(ch))
+        kinds.meet(text_after_nfkc)
+        text_after_restrip = _replaced(text_after_nfkc, kinds.strippable, "")
+        restrip_count = len(text_after_nfkc) - len(text_after_restrip)
         if restrip_count > 0:
-            text_after_restrip = "".join(ch for ch in text_after_nfkc if not _is_strippable(ch))
             stripped_count += restrip_count
             transforms.append("nfkc_restrip_applied")
-        else:
-            text_after_restrip = text_after_nfkc
     else:
         text_after_restrip = text_after_nfkc
 
     if nfkc:
         text_nfd = unicodedata.normalize("NFD", text_after_restrip)
-        mn_count = sum(1 for ch in text_nfd if unicodedata.category(ch) == "Mn")
-        if mn_count > 0:
-            text_stripped_mn = "".join(ch for ch in text_nfd if unicodedata.category(ch) != "Mn")
+        kinds.meet(text_nfd)
+        text_stripped_mn = _replaced(text_nfd, kinds.marks, "")
+        if len(text_stripped_mn) < len(text_nfd):
             text_after_mn = unicodedata.normalize("NFC", text_stripped_mn)
             transforms.append("combining_marks_stripped")
         else:
@@ -285,7 +338,7 @@ def normalize(
         text_after_mn = text_after_restrip
 
     if map_homoglyphs:
-        text_after_homoglyph = text_after_mn.translate(_HOMOGLYPH_TABLE)
+        text_after_homoglyph = _without_homoglyphs(text_after_mn)
         if text_after_homoglyph != text_after_mn:
             transforms.append("homoglyph_mapped")
     else:
@@ -300,19 +353,18 @@ def normalize(
     separator_views: tuple[str, ...] = ()
     composed_views: tuple[str, ...] = ()
     if stripped_count > 0:
-        view = _replace_strippable_runs_with_space(original)
+        view = _runs_as_space(original, kinds.strippable)
         if nfkc:
             view = unicodedata.normalize("NFKC", view)
-            view = _replace_strippable_runs_with_space(view)
+            kinds.meet(view)
+            view = _runs_as_space(view, kinds.strippable)
             view_nfd = unicodedata.normalize("NFD", view)
-            mn_count = sum(1 for ch in view_nfd if unicodedata.category(ch) == "Mn")
-            if mn_count > 0:
-                view = unicodedata.normalize(
-                    "NFC",
-                    "".join(ch for ch in view_nfd if unicodedata.category(ch) != "Mn"),
-                )
+            kinds.meet(view_nfd)
+            view_stripped_mn = _replaced(view_nfd, kinds.marks, "")
+            if len(view_stripped_mn) < len(view_nfd):
+                view = unicodedata.normalize("NFC", view_stripped_mn)
         if map_homoglyphs:
-            view = view.translate(_HOMOGLYPH_TABLE)
+            view = _without_homoglyphs(view)
         if view != text_after_homoglyph:
             separator_views = (view,)
             if fold_leet:
