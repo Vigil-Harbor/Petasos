@@ -444,7 +444,7 @@ def profile_secrets(home: Path, names: Collection[str]) -> Mapping[str, str] | N
     if not isinstance(found, Mapping):
         return None
     kept = {name: found[name] for name in names if isinstance(found.get(name), str)}
-    if len(kept) < len(names) and _unreadable(home / ".env"):
+    if len(kept) < len(names) and _unreadable(home):
         # Hermes reads a file it may not open as an empty one.
         return None
     return kept
@@ -463,7 +463,9 @@ def _serves(module: _SecretScope, home: Path) -> bool:
         return False
 
 
-def _unreadable(path: Path) -> bool:
+def _unreadable(home: Path) -> bool:
+    """Whether the profile has a secrets file this process may not open. It is not opened."""
+    path = home / ".env"
     return path.exists() and not os.access(path, os.R_OK)
 
 
