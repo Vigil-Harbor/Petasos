@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from petasos.scanners.minimal.taxonomy import _AGENT_DIRECTIVE_RULE_IDS
 from petasos.scanners.minimal.views import (
     _DecodeCandidate,
+    _decoded_position,
     _family_search_views,
     _separator_extras,
 )
@@ -193,18 +194,6 @@ def _rescan_agent_directive(
         hit = _agent_directive_line_hit(scan_text)
         if hit is None:
             continue
-        start, end = hit
-        extra = idx > 0
-        if cand.position is not None:
-            assert cand.matched_text is not None
-            position: Position | None = cand.position
-            matched_text: str | None = cand.matched_text
-        elif extra:
-            position = None
-            matched_text = None
-        else:
-            position = Position(start=start, end=end)
-            matched_text = cand.origin_text[start:end]
         message = f"Agent-directed fetch/install directive detected ({cand.carrier}-decoded)"
         findings.append(
             ScanFinding(
@@ -214,8 +203,7 @@ def _rescan_agent_directive(
                 confidence=1.0,
                 message=message,
                 scanner_name=self.name,
-                position=position,
-                matched_text=matched_text,
+                position=_decoded_position(cand, hit, extra=idx > 0),
             )
         )
         return True
