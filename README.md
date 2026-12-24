@@ -10,7 +10,7 @@ Install it from your terminal, then restart Hermes:
 hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos --enable --yes-deps
 ```
 
-Needs Hermes 0.23.1 or newer. Free, MIT licensed, no account and no telemetry.
+Needs Hermes 0.23.1 or newer. Free, MIT licensed, no account and no telemetry. Coming from Petasos 0.5? Follow [upgrading](docs/usage/upgrading.md) instead.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Vigil-Harbor/Petasos/master/assets/petasos-demo-loop.webp" alt="Petasos in Hermes: scan a tool result, reveal a hidden instruction and its risk, then review recorded activity" width="900"/>
@@ -72,7 +72,7 @@ The Checks panel in the Petasos tab shows which checks are running.
 - **Everyday use.** [Getting started](docs/usage/getting-started.md), [everyday commands](docs/usage/commands.md) and the [settings reference](docs/reference/settings.md), which gives defaults, choices and restart requirements.
 - **Who can change protection.** Hermes decides whether the plugin loads, and Pause protection in the tab pauses Petasos's checks. Read [guardrail integrity](docs/usage/guardrail-integrity.md) before unattended work.
 - **Hardening.** Pair detection with [deployment hardening](docs/deployment/hardening.md).
-- **Installing a checkout.** Run `petasos hermes install` from the checkout's Python environment so Hermes gets that build. The published package may contain a different build; see [getting started](docs/usage/getting-started.md).
+- **Working on Petasos itself.** `petasos hermes install` is only for a checkout of this repository: it gives Hermes the build you are working on. [Getting started](docs/usage/getting-started.md#install-a-checkout) explains it.
 
 ## Use as a Python library
 
