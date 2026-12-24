@@ -67,6 +67,53 @@ def _hit(layout: Path, tool: str, cwd: str = "work", **params: object) -> Guardr
     )
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mkdir plugins",
+        "rm -rf plugins",
+        "make plugins",
+        "git add plugins",
+        "tar czf p.tgz plugins",
+        'cmd /c "for %i in (abc) do hermes plugins disable %i"',
+        'cmd /c "set p=abc&& call hermes plugins disable %p%"',
+    ],
+)
+def test_another_folder_named_plugins_is_not_the_linked_one(layout: Path, command: str) -> None:
+    assert _hit(layout, "terminal", command=command) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "cwd"),
+    [
+        ("rm -rf plugins", "hermes"),
+        ("mv plugins old", "hermes"),
+        ("rm -rf hermes/plugins", "."),
+        ("rm -rf ../hermes/plugins", "work"),
+        ("rm @/hermes/plugins", "work"),
+        ("cd ../hermes; rm -rf plugins", "work"),
+        ("rm config.yaml", "work"),
+        ("rm -rf plugins/petasos", "work"),
+        ('cmd /c "for %i in (petasos) do hermes plugins disable %i"', "work"),
+    ],
+)
+def test_the_linked_plugins_folder_is_still_protected(
+    layout: Path, command: str, cwd: str
+) -> None:
+    assert _hit(layout, "terminal", cwd, command=command) is not None
+
+
+def test_a_linked_settings_file_named_from_any_folder_is_a_change(layout: Path) -> None:
+    config = layout / "hermes" / "config.yaml"
+    config.rename(layout / "store" / "config.yaml")
+    try:
+        config.symlink_to(layout / "store" / "config.yaml")
+    except OSError:
+        pytest.skip("this account may not make a link to a file")
+    for command in ("rm config.yaml", "unlink config.yaml", "ln -sf other config.yaml"):
+        assert _hit(layout, "terminal", command=command) is not None, command
+
+
 _LINKED = "@/env/site-packages/linked"
 
 

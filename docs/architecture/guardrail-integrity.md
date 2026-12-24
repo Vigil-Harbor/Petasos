@@ -814,6 +814,8 @@ A path is compared by where it leads and by the links it crosses:
   changes.
 - A link that a protected path itself goes through (a `plugins` folder linked
   to another disk) is protected as a link: removing or replacing it asks.
+  A bare `plugins` means that folder only from the Hermes home, as it does
+  when the folder is not a link, so `mkdir plugins` in a project is quiet.
   Passing through it to a file that is not protected does not, and neither
   does copying another plugin into the folder it leads to. A slash after the
   source (`cp -r notes/ ~/.hermes/plugins/`) is read the same way for a plain
