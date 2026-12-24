@@ -50,7 +50,7 @@ from petasos.model import (
 )
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
-from petasos.pipeline.findings import _is_floor_rule, is_turned_off, risk_rule_ids
+from petasos.pipeline.findings import _is_floor_rule, is_credential, is_turned_off, risk_rule_ids
 from petasos.scanners.registry import (
     REGISTRY,
     BuildContext,
@@ -527,8 +527,11 @@ async def _text(
         message = _OUTCOMES["none"]["sentence"]
     elif inbound and flagged:
         decision = "flag"
-        top = worst(flagged)
-        message = format_result_notice("findings", _ANY_TOOL, top, len(flagged))
+        serious = tuple(item for item in flagged if not is_credential(item))
+        top = worst(serious or flagged)
+        message = format_result_notice(
+            "findings" if serious else "credential", _ANY_TOOL, top, len(serious or flagged)
+        )
     elif not inbound and unsafe:
         decision = "block"
         message = format_content_block("non_pii_param", _ANY_TOOL, blocking or findings)
@@ -546,6 +549,11 @@ async def _text(
         redactor,
         subject="text_out" if way == "outbound" else "text_in",
     )
+    if decision == "flag" and all(is_credential(item) for item in flagged):
+        body["outcome"]["sentence"] = (
+            "The agent would get this text with a notice above it that asks it not to repeat "
+            "the key. It adds nothing to the conversation's risk score."
+        )
     body["checks_incomplete"] = _errored(result)
     body["turned_off"] = await _turned_off(resolved, text, way or resolved.config.direction)
     body.update(_hidden_text(resolved.config, result, statuses, timed_out, redactor))

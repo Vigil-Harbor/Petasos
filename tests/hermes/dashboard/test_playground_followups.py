@@ -342,6 +342,8 @@ def test_a_key_adds_no_risk_here_as_in_a_conversation() -> None:
     )
     assert [finding["rule"] for finding in body["findings"]] == ["custom.key"]
     assert body["risk"]["score"] == 0.0
+    assert "adds nothing to the conversation's risk score" in body["outcome"]["sentence"]
+    assert "Do not repeat it" in body["message"]
 
 
 def test_a_listed_tool_that_only_reads_stops_personal_information() -> None:
