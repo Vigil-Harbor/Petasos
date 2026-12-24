@@ -49,6 +49,16 @@ def test_a_stop_after_a_compaction_reaches_a_running_helper(installed: Sandbox) 
         assert "BLOCKED by Petasos" in report["reads"][agent], report
 
 
+@pytest.mark.parametrize("stop", ["parent", ""])
+def test_a_stop_outlasts_the_link_to_a_helper(installed: Sandbox, stop: str) -> None:
+    """The helpers' next calls come after ``tools.lineage.edge_ttl_seconds`` has passed."""
+    report = call(installed, {"stop": stop, "link_seconds": 4}, harness=_HARNESS)
+    assert report["finished"], report
+    expected = "BLOCKED by Petasos" if stop else "NOTE-WAS-READ"
+    for agent in ("nested", "helper"):
+        assert expected in report["reads"][agent], (agent, report)
+
+
 def test_a_stopped_helper_that_compacts_stays_stopped(installed: Sandbox) -> None:
     """Its next call has a new session and its parent's conversation, which is not stopped."""
     report = call(installed, {"stop": "helper", "rotate": True}, harness=_HARNESS)

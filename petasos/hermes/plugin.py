@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -39,6 +40,7 @@ from petasos.hermes.host import (
     approval_grant,
     approval_policy_command,
     approve_directive_available,
+    branch_ancestors,
     command_judge,
     hermes_token,
     in_a_chat,
@@ -84,8 +86,13 @@ _registration_lock = threading.Lock()
 # Ids one registration remembers, as many as the links to helpers a session store keeps by
 # default. The one unused for longest goes first.
 _MAX_IDS = 10_000
-# How the ``task_id`` of every helper Hermes starts begins.
-_HELPER_TASK = "sa-"
+# How the ``task_id`` of every helper Hermes starts begins. The second is Hermes's fallback.
+_HELPER_TASK = ("sa-", "subagent-")
+
+# How long a conversation's first call waits to hear whether it is a branch, in seconds.
+# A healthy store answers in well under a tenth of this. Hermes allows a hook 30 by
+# default; where that is set lower, the wait is a fifth of it.
+_BRANCH_WAIT = 2.0
 
 
 class PluginContext(Protocol):
@@ -169,6 +176,11 @@ class _Registration:
         # A helper's session maps to itself, any other id to its conversation.
         self._ids: dict[str, str] = {}
         self._ids_lock = threading.Lock()
+        # Conversations whose first call has been seen, oldest first: whether the look for
+        # a stopped original has finished, and until when a call waits for it.
+        self._seen: dict[str, tuple[threading.Event, float]] = {}
+        self._seen_lock = threading.Lock()
+        self._stopped_at: dict[str, float] = {}
 
     def conversation(
         self, session_id: str, *, root: str = "", task_id: str = "", helper: bool = False
@@ -184,10 +196,15 @@ class _Registration:
         """
         name = session_id or task_id
         with self._ids_lock:
-            known = self._ids.get(name, "")
-            own = next((k for k in (known, self._ids.get(task_id, "")) if self._is_helper(k)), "")
-            # A helper sent to another profile starts in the first one, so its start is not seen.
-            if not own and (helper or task_id.startswith(_HELPER_TASK)):
+            known, by_task = self._ids.get(name, ""), self._ids.get(task_id, "")
+            own = known if self._is_helper(known) else ""
+            if not own and not helper and session_id and (known or session_id == root):
+                # A conversation's own session. A helper's ``task_id`` must not change whose it is.
+                task_id = "" if self._is_helper(by_task) else task_id
+            elif not own and self._is_helper(by_task):
+                own = by_task
+            elif not own and (helper or task_id.startswith(_HELPER_TASK)):
+                # A helper sent to another profile starts in the first, so its start is not seen.
                 own = name
             key = own or root or known or name
             # The key goes last: it must not be forgotten before the ids that lead to it.
@@ -206,6 +223,64 @@ class _Registration:
         # A forgotten id would start clean, so every id of a stopped conversation goes last.
         spare = (n for n, k in self._ids.items() if not self._stopped(k))
         del self._ids[next(spare, next(iter(self._ids)))]
+
+    def inherit_stop(self, key: str) -> None:
+        """At a conversation's first call, stop it if it is a branch of a stopped one.
+
+        A branch copies the text that caused the stop. Never raises. A lookup that
+        takes too long goes on by itself: the call is judged as a clean
+        conversation's, the log says so, and a stop found later holds from then on.
+        """
+        if not key or self._is_helper(key):
+            return
+        with self._seen_lock:
+            seen = self._seen.get(key)
+            first = seen is None
+            if seen is None:
+                wait = min(_BRANCH_WAIT, (_result_timeout() or math.inf) / 4)
+                seen = self._seen[key] = (threading.Event(), time.monotonic() + wait)
+                if len(self._seen) > _MAX_IDS:
+                    del self._seen[next(iter(self._seen))]
+        done, until = seen
+        if first:
+            # A thread of its own, because Hermes suspends a hook that overruns for the
+            # whole profile, and a store read cannot be interrupted.
+            threading.Thread(
+                target=self._look_up, args=(key, done), name="petasos-branch", daemon=True
+            ).start()
+        # A call beside the first one waits for the same answer, and no longer.
+        if not done.wait(max(0.0, until - time.monotonic())) and first:
+            self._unchecked(key, "Hermes's session store did not answer in time")
+
+    def _look_up(self, key: str, done: threading.Event) -> None:
+        try:
+            for session_id, copied in branch_ancestors(self.home_key, key, patience=_BRANCH_WAIT):
+                parent = self.conversation(session_id)
+                # A stop of unknown age counts: its text may be in the copy.
+                if self._stopped(parent) and self._stopped_at.get(parent, 0.0) <= copied:
+                    self.enforcer.session_branched(key, parent)
+                    break
+        except Exception as exc:
+            self._unchecked(key, repr(exc))
+        finally:
+            done.set()
+
+    def _unchecked(self, key: str, why: str) -> None:
+        logger.warning(
+            "PETASOS_BRANCH_UNCHECKED conversation=%s error=%s "
+            "(could not check whether it is a branch of a stopped conversation)",
+            key,
+            why,
+        )
+
+    def note_stop(self, key: str) -> None:
+        """Remember when ``key`` was first seen stopped."""
+        if key in self._stopped_at or not self._stopped(key):
+            return
+        with self._seen_lock:
+            self._stopped_at.setdefault(key, time.time())
+            if len(self._stopped_at) > _MAX_IDS:
+                del self._stopped_at[next(iter(self._stopped_at))]
 
     def _is_helper(self, key: str) -> bool:
         return bool(key) and self._ids.get(key) == key
@@ -238,7 +313,11 @@ class _Registration:
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
             call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
-            return directive(reg.enforcer.tool_call(call))
+            if call.host_session:
+                reg.inherit_stop(call.session)
+            decision = reg.enforcer.tool_call(call)
+            reg.note_stop(call.session)
+            return directive(decision)
         except Exception:
             logger.exception("Petasos pre_tool_call failed")
             return {"action": "block", "message": _INTERNAL_BLOCK}
@@ -257,7 +336,9 @@ class _Registration:
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
             call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
-            return reg.enforcer.tool_result(call, result, timeout=_result_timeout())
+            replaced = reg.enforcer.tool_result(call, result, timeout=_result_timeout())
+            reg.note_stop(call.session)
+            return replaced
         except Exception:
             logger.exception("Petasos transform_tool_result failed")
             return None

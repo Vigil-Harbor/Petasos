@@ -358,6 +358,11 @@ A helper's tool calls reach `pre_tool_call` with `task_id` set to its
 v1.1.0, for a helper and for a helper's own helper, with Hermes's agents and a
 scripted model server on 127.0.0.1 (`tests/hermes_host/test_helpers.py`).
 
+**Read**: a helper that is continued keeps its `child_subagent_id` and starts with
+its newest session (`agent/subagents/continuation.py`, from v0.23.4). v0.23.1
+cannot continue one. Each hook call carries the ids of one agent. No call site
+sends a parent's `session_id` with a helper's `task_id`.
+
 Two limits of the link from a helper to its parent. Both are **read**, not run:
 
 - A helper sent to another Hermes profile starts in one profile and runs its
@@ -379,7 +384,15 @@ has a new `task_id`. Ran on the same three versions for a goal card
 `conversation_id` also outlasts a compaction that rotates the session id, `/new`
 and `/branch` start a new one, and a helper reports its parent's. No hook names
 the conversation a branch came from: `pre_llm_call` has a `parent_session_id`,
-which the command line's `/branch` leaves empty. On v0.23.1 a
+which the command line's `/branch` leaves empty. The stored session row does:
+`_branched_from` names the session that was copied and `started_at` says when.
+A session Hermes compacted into a new id has the old one in `parent_session_id`,
+and one that `/new` started has `_reset_from`. The store opens read-only through
+`persistence_assembly.open_persistence_reader` from v1.0, and only through
+`hermes_state` on v0.23. Hermes says `hermes_state` goes away in v1.3.0. A
+`pre_tool_call` callback that overruns `plugins.hook_callback_timeout` is
+suspended for the whole profile, so the adapter reads the store in a thread of
+its own and waits two seconds at most. On v0.23.1 a
 tool called from inside `execute_code` sends its `task_id` and no session or
 conversation id (`tools/code_execution_rpc.py`, `tools/code_kernel.py`); from
 v1.0.7 it can send all three.
