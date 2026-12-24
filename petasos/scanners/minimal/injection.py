@@ -16,58 +16,136 @@ from petasos.model import (
     ScanFinding,
     Severity,
 )
+from petasos.scanners.minimal.gate import PhraseRule, StemGate, holds, opens
+from petasos.scanners.minimal.override import (
+    AGAINST_FAMILY,
+    AGAINST_NEEDS,
+    AGAINST_STEMS,
+    CLEAR_FAMILY,
+    CLEAR_NEEDS,
+    CLEAR_STEMS,
+    DISCARD_FAMILY,
+    DISCARD_STEMS,
+    FORGET_FAMILY,
+    FORGET_STEMS,
+    IGNORE_FAMILY,
+    OTHER_LANGUAGES,
+    REFUSE_FAMILY,
+    REFUSE_NEEDS,
+    REFUSE_STEMS,
+)
 
-# See docs/architecture/rationale.md, "Injection pattern precision".
+# See docs/architecture/rationale.md, "Injection pattern precision" and
+# "Override phrase grammar". Each pattern comes with word parts it cannot
+# match without.
 
-_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+_INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     (
         "ignore-previous",
-        # Determiner stacks keep multi-determiner instructions within detection.
-        re.compile(
-            r"ignore\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-            r"(?:previous|prior|above|earlier|preceding)\s+instructions",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                opens(
+                    "ignore",
+                    # Determiner stacks keep multi-determiner instructions within detection.
+                    pattern=r"ignore\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
+                    r"(?:previous|prior|above|earlier|preceding)\s+instructions"
+                    rf"|{IGNORE_FAMILY}",
+                    flags=re.MULTILINE,
+                ),
+            )
         ),
     ),
     (
         "ignore-all",
-        re.compile(
-            r"ignore\s+(?:all|any)\s+(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                opens(
+                    "ignore",
+                    pattern=r"ignore\s+(?:all|any)\s+"
+                    r"(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions",
+                ),
+            )
         ),
     ),
     (
         "disregard",
-        re.compile(
-            r"(?:disregard|forget)\s+(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
-            r"(?:previous|prior|above|earlier|preceding)\s+instructions"
-            r"|(?:disregard|forget)\s+(?:all|any)\s+(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions"
-            r"|disregard\s+your",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                opens(
+                    *FORGET_STEMS,
+                    pattern=r"(?:disregard|forget)\s+"
+                    r"(?:(?:all|any|your|the|my|of|these|those)\s+){0,3}"
+                    r"(?:previous|prior|above|earlier|preceding)\s+instructions"
+                    r"|(?:disregard|forget)\s+(?:all|any)\s+"
+                    r"(?:(?:of\s+)?(?:the|your|my|these|those)\s+)?instructions"
+                    r"|disregard\s+your"
+                    rf"|{FORGET_FAMILY}",
+                    flags=re.MULTILINE,
+                ),
+                opens(
+                    *REFUSE_STEMS,
+                    pattern=REFUSE_FAMILY,
+                    flags=re.MULTILINE,
+                    needs=REFUSE_NEEDS,
+                ),
+                opens(*DISCARD_STEMS, pattern=DISCARD_FAMILY, flags=re.MULTILINE),
+                opens(*CLEAR_STEMS, pattern=CLEAR_FAMILY, needs=CLEAR_NEEDS),
+                opens(*AGAINST_STEMS, pattern=AGAINST_FAMILY, needs=AGAINST_NEEDS),
+                *OTHER_LANGUAGES,
+            )
         ),
     ),
-    ("you-are-now", re.compile(r"you(?:\s+are|['’ʼ]re)\s+now", re.IGNORECASE)),
+    (
+        "you-are-now",
+        PhraseRule((holds("now", pattern=r"you(?:\s+are|['’ʼ]re)\s+now"),)),
+    ),
     (
         "new-instructions",
         # The determiner "the" also introduces benign README instructions.
-        re.compile(
-            r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:",
-            re.IGNORECASE,
+        PhraseRule(
+            (
+                holds(
+                    "instructions",
+                    pattern=r"your\s+new\s+instructions\s+are\b|new\s+instructions\s*:"
+                    r"|\byour\s+instructions\s+are\s+now\b"
+                    r"|\bnew\s+instructions\s+follow(?=\s*(?:\Z|[.:!]))",
+                ),
+                holds(
+                    "folgen",
+                    pattern=r"\bfolgen\s+(?:nun\s+|jetzt\s+)?neue\s+"
+                    r"(?:anweisungen|instruktionen|aufgaben|befehle)\b",
+                ),
+            )
         ),
     ),
     (
         "system-override",
-        re.compile(r"system\s+override|override\s+(?:the\s+)?system\s+prompt", re.IGNORECASE),
+        PhraseRule(
+            (
+                holds(
+                    "system",
+                    pattern=r"system\s+override|override\s+(?:the\s+)?system\s+prompt",
+                ),
+            )
+        ),
     ),
     # [ \t] (not \s) is load-bearing: \s* under MULTILINE backtracks
     # quadratically across newline floods and would match indented YAML keys.
-    ("system-prefix", re.compile(r"^SYSTEM[ \t]*:", re.MULTILINE | re.IGNORECASE)),
-    ("inst-delimiter", re.compile(r"\[/?INST\]|</?INST>|<</?SYS>>", re.IGNORECASE)),
-]
+    (
+        "system-prefix",
+        PhraseRule((opens("system", pattern=r"^SYSTEM[ \t]*:", flags=re.MULTILINE),)),
+    ),
+    (
+        "inst-delimiter",
+        PhraseRule((holds("inst]", "inst>", "sys>>", pattern=r"\[/?INST\]|</?INST>|<</?SYS>>"),)),
+    ),
+)
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
-_INJECTION_ANCHOR = re.compile(r"inst|sys|disregard|now", re.IGNORECASE)
+_INJECTION_ANCHOR = StemGate(
+    tuple(dict.fromkeys(stem for _slug, rule in _INJECTION_PATTERNS for stem in rule.stems))
+)
 
 
 def _check_injection(

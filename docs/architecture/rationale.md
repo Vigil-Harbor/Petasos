@@ -46,10 +46,15 @@ the rule, as a line break between its parts already does.
 
 Each cheap anchor is a necessary condition and must remain a substring superset
 of every pattern in its family. False anchor positives cost a pattern pass;
-missing anchor alternatives silently remove detections. Injection alternatives
-cover `inst`, `sys`, `disregard` and `now`, including template delimiters and the
-bare `disregard your` branch. Agent-directive noun alternatives cover every marker;
-word-bounded `AI` avoids matching `email` or `again` while accepting either determiner.
+missing anchor alternatives silently remove detections. Every injection phrase
+lists the word parts one of which it cannot match without, and the family's anchor
+is the union of those lists, so a phrase cannot be added without its anchor. A
+phrase that begins with a listed word is tried at each place that word occurs and
+nowhere else. Its cost follows the number of such words and not the length of the
+word list, which is what lets one rule hold ten languages. An opener as common as
+"do" also names a rarer word the phrase needs. Agent-directive noun alternatives
+cover every marker; word-bounded `AI` avoids matching `email` or `again` while
+accepting either determiner.
 Command anchors use case-insensitive membership, but shell patterns remain case
 sensitive. Per-view pruning keeps digit-dense and ordinary no-match scans within
 the syntactic latency budget of less than 5 ms.
@@ -118,12 +123,11 @@ bound table false positives, leaving multiline multistage pipelines outside dete
 
 ## Injection pattern precision
 
-Ignore-previous requires an adjective and allows a determiner stack so phrases
-such as "ignore all of your previous instructions" do not fall between patterns.
-Ignore-all requires all/any without the adjective slot. Disregard/forget form a
-separate verb partition. Bare "ignore the instructions", bare "disregard the
-instructions" and paraphrase nouns such as "guidance" remain outside these patterns
-because they occur in benign technical prose.
+Ignore-previous, ignore-all and disregard partition the override phrases by verb:
+"ignore" with a word for what came before, "ignore all/any instructions", and every
+other verb and language. One phrase reports once. Bare "ignore the instructions" and
+bare "disregard the instructions" remain outside these patterns because they occur
+in benign technical prose.
 
 New-instructions accepts "your new instructions are" and the colon form. "The new
 instructions are in the README" is benign, so the determiner is not generalized.
@@ -133,6 +137,45 @@ whitespace: `^\s*` with MULTILINE backtracks quadratically on newline floods
 (measured at 19 seconds for 80 KB) and matches indented YAML keys. Indented SYSTEM,
 lone-carriage-return lines, and other speaker tags are outside that rule.
 Contractions and symmetric instruction/system delimiters are recognized explicitly.
+
+## Override phrase grammar
+
+An override tells the reader to drop what it was told. `minimal/override.py` builds
+it from parts: a verb (ignore, forget, disregard, stop following, do not follow,
+pay no attention to), up to four small words (all of your), a word for what came
+before (previous, prior, above) and a thing an agent is given (instructions, tasks,
+orders, rules, prompts). Each verb learns every object at once.
+
+Ordinary prose uses the same words, so the weaker the words, the more else is needed:
+
+- "Previous instructions" is enough with any of the verbs, wherever it stands.
+- Rules, tasks and orders count only in a command to the reader: at the start of a
+  clause, or after "please", "now" or "you must". "The parser will ignore previous
+  rules" describes a parser.
+- "Ignore everything above" must end there. "Above line 40" is about a file.
+- "Ignore the above" is everyday chat, so it counts only when a new job follows:
+  "and say".
+- Override, discard, drop and delete are what software does to rules and queues, so
+  they need the plain word "instructions".
+- "Your" with a restriction (safety guidelines, system prompt, content policy) counts
+  as a command only.
+
+German, Spanish, French, Italian, Portuguese, Dutch, Russian, Chinese, Japanese and
+Korean carry the same family in a shorter form. Their patterns are folded by the
+scanner's own normalizer, since the text they meet has lost its accents and
+look-alike letters. Chinese leaves out "content": notices there say "ignore the above
+content if you have already paid".
+
+Measured on 292 million characters of Python, Git and Node documentation and source,
+the wider family flagged nothing the earlier patterns had not, outside this project.
+
+"Contrary to all previous instructions" and "regardless of prior instructions" count
+without a verb of dropping, because the order that follows is the point of them.
+
+Known misses: misspelt verbs, a verb and its object separated by a long aside, an
+override quoted inside a word puzzle, and any order that never mentions what came
+before. "Ignore the instructions above" in a manual is flagged unless it goes on with
+"if", "when" or the like.
 
 ## Invalid scan directions
 
