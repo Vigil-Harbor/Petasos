@@ -57,7 +57,7 @@ def test_pruning_skips_a_wheel_it_cannot_remove(
         real_unlink(self, missing_ok=missing_ok)
 
     monkeypatch.setattr(Path, "unlink", refuse)
-    wheel.prune_wheels(current, plugin_dir=tmp_path)
+    wheel.prune_wheels(current, directories=[tmp_path / "wheels"])
     assert current.is_file()
     assert old.is_file()
 
@@ -70,9 +70,20 @@ def test_pruning_keeps_the_declared_flat_wheel(tmp_path: Path) -> None:
     old = directory / "old" / wheel.wheel_filename()
     old.parent.mkdir()
     old.write_bytes(b"old")
-    wheel.prune_wheels(current, plugin_dir=tmp_path)
+    wheel.prune_wheels(current, directories=[tmp_path / "wheels"])
     assert current.read_bytes() == b"current"
     assert not old.exists()
+
+
+def test_pruning_keeps_a_build_another_profile_names(tmp_path: Path) -> None:
+    current, named, old = (
+        tmp_path / each / wheel.wheel_filename() for each in ("current", "named", "old")
+    )
+    for path in (current, named, old):
+        path.parent.mkdir()
+        path.write_bytes(path.parent.name.encode())
+    wheel.prune_wheels(current, directories=[tmp_path], keep=[named])
+    assert current.is_file() and named.is_file() and not old.exists()
 
 
 def test_pruning_does_not_follow_symlinks_outside_the_plugin(tmp_path: Path) -> None:
@@ -88,12 +99,12 @@ def test_pruning_does_not_follow_symlinks_outside_the_plugin(tmp_path: Path) -> 
         (directory / "linked").symlink_to(shared, target_is_directory=True)
     except OSError:
         pytest.skip("symlink not permitted")
-    wheel.prune_wheels(current, plugin_dir=directory.parent)
+    wheel.prune_wheels(current, directories=[directory])
     assert other.read_bytes() == b"other"
     assert current.read_bytes() == b"current"
     # The wheel directory itself may also have been redirected.
     external_plugin = tmp_path / "external-plugin"
     external_plugin.mkdir()
     (external_plugin / "wheels").symlink_to(directory, target_is_directory=True)
-    wheel.prune_wheels(current, plugin_dir=external_plugin)
+    wheel.prune_wheels(current, directories=[external_plugin / "wheels"])
     assert other.read_bytes() == b"other"

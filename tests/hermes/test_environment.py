@@ -155,7 +155,7 @@ def test_doctor_compares_the_committed_build_to_the_plugin_source(
     source.parent.mkdir(parents=True)
     source.write_bytes(b"new")
     (target / "pyproject.toml").write_text(
-        render_project(source.relative_to(target / "wheels").as_posix()), encoding="utf-8"
+        render_project(source.relative_to(target).as_posix()), encoding="utf-8"
     )
     older = source.with_name("old.whl")
     older.write_bytes(b"old")
