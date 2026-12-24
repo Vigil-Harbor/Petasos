@@ -199,6 +199,29 @@ def test_a_serious_key_does_not_make_a_low_finding_count(make: Callable[..., Enf
     assert _score(enforcer) == 0.0
 
 
+def test_a_broad_weight_pattern_does_not_make_a_key_a_risk(make: Callable[..., Enforcer]) -> None:
+    weights = {"petasos.syntactic.*": 3}
+    enforcer = make(level="strict", overrides={"frequency": {"weights": weights}})
+    for _ in range(9):
+        enforcer.tool_result(_call("read_file", {"path": ".env"}), f"GITHUB_TOKEN={_VALUE}")
+    assert _score(enforcer) == 0.0
+    assert isinstance(enforcer.tool_call(_call("terminal", {"command": "ls"})), Allow)
+
+
+def test_a_key_does_not_take_away_the_risk_of_what_it_overlaps(
+    make: Callable[..., Enforcer],
+) -> None:
+    # Long encoded text, as in the body of a private key, counts under strict.
+    encoded = _VALUE.partition("-")[2] + "Ab3dEf6hIj9kLm2nOp5q" * 20
+    scores = []
+    for text in (encoded, f"madeup-{encoded}"):
+        enforcer = make(level="strict")
+        told = [enforcer.tool_result(_call("read_file"), text) for _ in range(9)][0]
+        assert (_TOLD in (told or "")) is (_VALUE in text)
+        scores.append(_score(enforcer))
+    assert scores[0] == scores[1] > 0
+
+
 def test_an_approval_does_not_show_the_command_that_holds_a_key(
     make: Callable[..., Enforcer],
 ) -> None:
