@@ -15,6 +15,7 @@ from petasos.guard.bounds import (
     _UNREADABLE,
 )
 from petasos.guard.environments import _without_examined, environment_hit
+from petasos.guard.file_calls import _file_script
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -1076,4 +1077,13 @@ def _judge_code(
         # An incomplete reading of Python is reported even when none of its
         # readable commands matched. Only text read as Python is read this way.
         return GuardrailHit("settings", _TOO_LONG)
+    script = _file_script(text, env)
+    if script is None:
+        return GuardrailHit("settings", _TOO_LONG)
+    if script:
+        if depth >= _MAX_DEPTH:
+            return GuardrailHit("settings", _TOO_DEEP)
+        hit = _command_change(script, owned, surface, env, cwd, depth=depth + 1)
+        if hit is not None:
+            return hit
     return _code_names_path(visible, owned, env, cwd)
