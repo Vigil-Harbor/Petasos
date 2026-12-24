@@ -76,7 +76,7 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Each one is recorded in Activity.",
+      reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {

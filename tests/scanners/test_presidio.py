@@ -19,6 +19,7 @@ from petasos.model import (
     Scanner,
     Severity,
 )
+from petasos.scanners import presidio
 from petasos.scanners.presidio import (
     _SEVERITY_MAP,
     PresidioScanner,
@@ -73,6 +74,7 @@ class TestAvailabilityProbe:
         assert reason is not None
         assert "pip install" in reason
 
+    @pytest.mark.usefixtures("nothing_shared")
     def test_terminal_error_returns_unavailable(self) -> None:
         scanner = PresidioScanner()
         scanner._load_error = RuntimeError("broken")
@@ -81,6 +83,12 @@ class TestAvailabilityProbe:
         assert avail is False
         assert reason is not None
         assert "broken" in reason
+
+
+@pytest.fixture
+def nothing_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No other scanner has loaded the analyzer, so a planted load failure stands."""
+    monkeypatch.setattr(presidio, "_SHARED", None)
 
 
 async def test_cold_load_does_not_block_timeout_or_analyze_cancelled_text(
@@ -113,6 +121,74 @@ async def test_cold_load_does_not_block_timeout_or_analyze_cancelled_text(
     assert await asyncio.to_thread(loaded.wait, 5)
     assert (await scanner.scan("next caller")).error is None
     assert seen == ["next caller"]
+
+
+class _Held:
+    """Analyses that wait until let go, so a test decides what is running."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._monkeypatch = monkeypatch
+        self.release = threading.Event()
+        self.seen: list[str] = []
+
+    def scanner(self) -> PresidioScanner:
+        made = PresidioScanner()
+        made._loaded = True
+
+        def analyze(text: str, entities: list[str] | None = None) -> list[ScanFinding]:
+            self.seen.append(text)
+            assert text.startswith("quick") or self.release.wait(10)
+            return []
+
+        self._monkeypatch.setattr(made, "_scan_sync", analyze)
+        return made
+
+    async def started(self, count: int) -> None:
+        while len(self.seen) < count:
+            await asyncio.sleep(0.01)
+
+
+async def test_a_busy_scanner_holds_up_neither_another_nor_its_own_short_texts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _Held(monkeypatch)
+    busy, other = held.scanner(), held.scanner()
+    long = "x" * (presidio._LONG_TEXT + 1)
+    try:
+        running = [asyncio.create_task(busy.scan(f"{long}{i}")) for i in range(3)]
+        await held.started(presidio._SLOTS)
+        # Each would time out here if it waited for the long texts to finish.
+        for scanner in (other, busy):
+            quick = await asyncio.wait_for(scanner.scan("quick"), timeout=5)
+            assert quick.error is None
+        other_long = asyncio.create_task(other.scan(long))
+        await asyncio.wait_for(held.started(presidio._SLOTS + 3), timeout=5)
+        assert held.seen[-1] == long
+    finally:
+        held.release.set()
+    results = await asyncio.gather(*running, other_long)
+    assert [r.error for r in results] == [None] * 4
+
+
+async def test_a_scan_that_gave_up_frees_its_slot_and_is_not_analyzed_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _Held(monkeypatch)
+    scanner = held.scanner()
+    try:
+        running = [asyncio.create_task(scanner.scan(f"running {i}")) for i in range(2)]
+        await held.started(2)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(scanner.scan("gave up waiting"), timeout=0.1)
+        # Nothing can stop the analysis itself, but nobody waits behind it.
+        running[0].cancel()
+        after = await asyncio.wait_for(scanner.scan("quick"), timeout=5)
+        assert after.error is None
+    finally:
+        held.release.set()
+    assert (await running[1]).error is None
+    assert (await scanner.scan("quick last")).error is None
+    assert sorted(held.seen) == ["quick", "quick last", "running 0", "running 1"]
 
 
 class TestSeverityMapping:
@@ -167,12 +243,9 @@ class TestScannerProtocol:
 
 class TestLazyLoadFailure:
     async def test_import_error_returns_errored_result(self) -> None:
+        presidio._reset_for_tests()
         scanner = PresidioScanner()
         with patch.dict("sys.modules", {"presidio_analyzer": None}):
-            scanner._loaded = False
-            scanner._load_error = None
-            scanner._analyzer = None
-            scanner._anonymizer = None
             result = await scanner.scan("test")
             assert result.error is not None
             assert "presidio not installed" in result.error
@@ -554,6 +627,7 @@ class TestAnonymizeIntegration:
             assert "*" in masked
 
 
+@pytest.mark.usefixtures("nothing_shared")
 def test_availability_names_a_crash_a_missing_package_and_a_present_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -591,6 +665,7 @@ def test_availability_names_a_crash_a_missing_package_and_a_present_one(
     assert (ok, reason, cause) == (True, None, None)
 
 
+@pytest.mark.usefixtures("nothing_shared")
 def test_a_retryable_load_is_retried_and_a_crash_is_raised(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -796,14 +871,144 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
     assert scanner.availability() == (True, None, None)
 
 
+def _seen(scanner: PresidioScanner, text: str) -> list[tuple[str, Position | None, float]]:
+    result = _scan(scanner, text)
+    assert result.error is None, result.error
+    return [(f.rule_id, f.position, f.confidence) for f in result.findings]
+
+
+@requires_presidio
+def test_scanners_share_one_engine_and_keep_their_own_settings() -> None:
+    text = "Dr. Alice Johnson wrote to jane.doe@example.com from 10.0.0.12 today."
+    default = PresidioScanner()
+    people = PresidioScanner(entities=["PERSON"])
+    strict = PresidioScanner(entities=["EMAIL_ADDRESS", "IP_ADDRESS"], score_threshold=0.99)
+
+    assert {rule for rule, _, _ in _seen(default, text)} == {
+        "petasos.presidio.email_address",
+        "petasos.presidio.ip_address",
+    }
+    assert {rule for rule, _, _ in _seen(people, text)} == {"petasos.presidio.person"}
+    assert {rule for rule, _, _ in _seen(strict, text)} == {"petasos.presidio.email_address"}
+    assert default._analyzer is people._analyzer is strict._analyzer
+
+
+@requires_presidio
+def test_scanners_sharing_an_engine_agree_with_one_scan_at_a_time() -> None:
+    """Different scopes at once, from several threads, over the one engine."""
+    texts = [
+        f"Customer name: Dr. Alice Johnson{i}, mail user{i}@example.com, host 10.0.{i}.7, "
+        f"card 4111-1111-1111-1111, call 212-555-{1000 + i}."
+        for i in range(12)
+    ]
+    scanners = [
+        PresidioScanner(),
+        PresidioScanner(entities=["PERSON", "EMAIL_ADDRESS"]),
+        PresidioScanner(entities=["IP_ADDRESS"], score_threshold=0.5),
+    ]
+    jobs = [(scanner, text) for text in texts for scanner in scanners]
+    alone = [_seen(scanner, text) for scanner, text in jobs]
+    assert all(alone)
+
+    async def together() -> list[Any]:
+        return await asyncio.gather(*(scanner.scan(text) for scanner, text in jobs))
+
+    for _ in range(3):
+        results = asyncio.run(together())
+        assert [r.error for r in results] == [None] * len(jobs)
+        assert [
+            [(f.rule_id, f.position, f.confidence) for f in r.findings] for r in results
+        ] == alone
+
+
+@requires_presidio
+def test_a_load_that_outlives_its_caller_serves_the_next_scanner() -> None:
+    """Try it builds a scanner per request, with less time than a cold load takes."""
+    presidio._reset_for_tests()
+
+    async def give_up() -> None:
+        await asyncio.wait_for(PresidioScanner().scan("mail a@example.com"), timeout=0.01)
+
+    # asyncio.run joins the worker thread, so the abandoned load has finished.
+    with pytest.raises(TimeoutError):
+        asyncio.run(give_up())
+    held = presidio._SHARED
+    assert held is not None
+    following = PresidioScanner()
+    assert _seen(following, "mail jane.doe@example.com")
+    assert following._analyzer is held.engine
+
+
+@requires_presidio
+def test_a_failed_scanner_recovers_once_another_has_loaded_the_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import spacy
+
+    presidio._reset_for_tests()
+    text = "mail jane.doe@example.com"
+    first = PresidioScanner(allow_model_download=False)
+
+    def unreadable(*_args: object, **_kwargs: object) -> Any:
+        raise OSError("read failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(spacy, "load", unreadable)
+        assert _scan(first, text).error is not None
+    # On its own a failed load is final, so a broken install is not retried per scan.
+    assert _scan(first, text).error is not None
+    assert first.availability()[0] is False
+
+    assert _seen(PresidioScanner(allow_model_download=False), text)
+    assert first.availability() == (True, None, None)
+    assert _seen(first, text)
+
+
+@requires_presidio
+def test_a_loaded_engine_does_not_hide_an_altered_or_removed_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.scanners.presidio_model import MODEL_ALTERED, MODEL_MISSING
+
+    model = _copied_model(tmp_path, monkeypatch)
+    running = PresidioScanner(allow_model_download=False)
+    text = "Write to jane.doe@example.com today."
+    before = _seen(running, text)
+
+    config = (model / "config.cfg").read_bytes()
+    (model / "config.cfg").write_bytes(config + b"\n")
+    assert _scan(PresidioScanner(allow_model_download=False)).error == MODEL_ALTERED
+    # Every scanner built while the folder is as it is reports it, unscanned.
+    assert PresidioScanner(allow_model_download=False).availability() == (
+        False,
+        MODEL_ALTERED,
+        None,
+    )
+    # The scanner that loaded the verified files keeps working.
+    assert _seen(running, text) == before
+
+    (model / "config.cfg").write_bytes(config)
+    restored = PresidioScanner(allow_model_download=False)
+    assert _seen(restored, text) == before
+    # The same bytes as the engine in memory: nothing is loaded a second time.
+    assert restored._analyzer is running._analyzer
+
+    model.rename(model.with_name("moved"))
+    assert _scan(PresidioScanner(allow_model_download=False)).error == MODEL_MISSING
+
+
 @requires_presidio
 @pytest.mark.skipif(not _POSIX_USER, reason="POSIX permissions as an ordinary user")
+@pytest.mark.parametrize("warm", [False, True])
 def test_an_unreadable_model_file_is_refused_until_access_returns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: bool
 ) -> None:
     model = _copied_model(tmp_path, monkeypatch)
     target = model / "meta.json"
     before = target.stat()
+    if warm:
+        # An engine already in memory must not vouch for files nobody can read.
+        assert _scan(PresidioScanner(allow_model_download=False)).error is None
     scanner = PresidioScanner(allow_model_download=False)
     target.chmod(0)
     try:
