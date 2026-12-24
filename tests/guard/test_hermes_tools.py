@@ -1,9 +1,9 @@
 """Every tool Hermes ships that runs something on this machine is read by the guard.
 
 ``hermes_tools.json`` names the tools of each version, with those of the plugins it
-loads by itself. ``tests/hermes_host`` holds it against a real Hermes, so a tool that
-is new there fails a test until it is listed here as one the guard reads, or with the
-reason it is not.
+loads by itself. It was written by hand from the source of Hermes 0.23.4 and 1.1.0 on
+2026-12-24, and nothing here compares it with a real Hermes. Every tool on it is listed
+below as one the guard reads, or with the reason it is not.
 """
 
 from __future__ import annotations

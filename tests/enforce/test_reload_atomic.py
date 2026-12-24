@@ -38,10 +38,9 @@ def _state(enforcer: Enforcer, engine: Engine) -> tuple[object, ...]:
 
 
 @pytest.mark.parametrize("failure", ["delegate", "weights", "late"])
-def test_rejected_reload_preserves_all_state_and_can_recover(
-    failure: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_rejected_reload_preserves_all_state_and_can_recover(failure: str) -> None:
     config = PetasosConfig()
+    refusal = pytest.MonkeyPatch()
     snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
     enforcer = Enforcer(lambda: snapshot, host=HostInfo(subagent_hooks=True), registry=())
     enforcer.start()
@@ -71,7 +70,7 @@ def test_rejected_reload_preserves_all_state_and_can_recover(
                 raise ValueError("weight parse refused")
             original_parse(tracker, new)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(engine.tracker.__class__, "apply_config", bad_weights)
+        refusal.setattr(engine.tracker.__class__, "apply_config", bad_weights)
     else:
         original = engine.taint.apply_config
 
@@ -79,7 +78,7 @@ def test_rejected_reload_preserves_all_state_and_can_recover(
             original(new)
             raise RuntimeError("late reload failure")
 
-        monkeypatch.setattr(engine.taint, "apply_config", refuse)
+        refusal.setattr(engine.taint, "apply_config", refuse)
     snapshot = SettingsSnapshot(armed=False, config=proposed, secrets=Secrets(), token=2)
     try:
         enforcer.refresh()
@@ -87,7 +86,7 @@ def test_rejected_reload_preserves_all_state_and_can_recover(
         # Observation without refresh must not install rejected switches either.
         enforcer.status()
         assert _state(enforcer, engine) == before
-        monkeypatch.undo()
+        refusal.undo()
         snapshot = SettingsSnapshot(
             armed=True,
             config=replace(config, normalization=proposed.normalization),
@@ -100,6 +99,7 @@ def test_rejected_reload_preserves_all_state_and_can_recover(
         assert enforcer._core._token == 3
         assert enforcer.tool_call(ToolCall("read_file", session="child")) is not None
     finally:
+        refusal.undo()
         enforcer.close()
 
 

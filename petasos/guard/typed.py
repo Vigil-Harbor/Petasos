@@ -19,8 +19,12 @@ EDITS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]|(?<=\S)\t")
 
 
 def typed_text(tool: str, params: Mapping[str, object]) -> str | None:
-    """What the call types into a running process, as the lines its shell gets."""
-    if _program(tool) not in _TYPING_TOOLS or params.get("action") not in {"write", "submit"}:
+    """What the call types into a running process, as the lines its shell gets.
+
+    Hermes compares the action exactly and types ``str(data)``, so a list is typed
+    as Python writes it.
+    """
+    if _program(tool) not in _TYPING_TOOLS or params.get("action") not in ("write", "submit"):
         return None
     kept: list[str] = []
     for char in _LINE_ENDS.sub("\n", _PASTED.sub("", str(params.get("data") or ""))):
