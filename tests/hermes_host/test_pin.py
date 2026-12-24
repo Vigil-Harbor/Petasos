@@ -162,13 +162,23 @@ def test_turning_off_a_pinned_published_install_never_leaves_calls_unchecked(
     assert (
         "cannot check anything" in after["read"] and "cannot check anything" in after["turn_off"]
     )
-    assert "plugins disable" not in after["read"]
     doctor = run("hermes", "petasos", "doctor")
     assert doctor.returncode == 2 and "cannot check anything" in doctor.stdout, _said(doctor)
     unpin = run("hermes", "petasos", "unpin", "--write")
     assert unpin.returncode == 2 and "cannot check anything" in unpin.stdout, _said(unpin)
     fix = re.search(r"Run (hermes .+?) and restart", doctor.stdout)
     assert fix is not None, doctor.stdout
+
+    # The way out when the package cannot be had: edit the file it names.
+    pin = managed / "config.yaml"
+    assert f"take petasos out of plugins.enabled in {pin}" in doctor.stdout
+    kept = pin.read_text(encoding="utf-8")
+    document = json.loads(kept)
+    document["plugins"]["enabled"].remove("petasos")
+    pin.write_text(json.dumps(document), encoding="utf-8")
+    assert run("hermes", "plugins", "disable", "petasos").returncode == 0
+    assert probe() == {"read": "", "turn_off": ""}
+    pin.write_text(kept, encoding="utf-8")
 
     fixed = run(*shlex.split(fix.group(1)))
     assert fixed.returncode == 0, _said(fixed)

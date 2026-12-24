@@ -124,21 +124,24 @@ def test_a_package_that_fails_while_it_starts_blocks_and_says_why(
     assert "petasos" in ctx.commands
 
 
-def test_a_pinned_plugin_is_not_told_to_turn_itself_off(
+def test_a_pinned_plugin_says_where_the_pin_is(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Turning a pinned plugin off is what takes its package away."""
+    """Turning a pinned plugin off takes its package away and leaves the pin."""
     entry = _load(tmp_path)
     _package(monkeypatch, version=None)
     scope = types.ModuleType("hermes_cli.managed_scope")
     scope.load_managed_config = lambda: {"plugins": {"enabled": ["petasos"]}}  # type: ignore[attr-defined]
+    scope.get_managed_dir = lambda: tmp_path  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
     monkeypatch.setitem(sys.modules, "hermes_cli.managed_scope", scope)
     ctx = _Ctx()
     entry.register(ctx)
     message = ctx.hooks["pre_tool_call"]()["message"]
-    assert "plugins disable" not in message
     assert "hermes petasos unpin removes the pin" in message
+    before, _, after = message.partition(f"plugins.enabled in {tmp_path / 'config.yaml'}")
+    assert "plugins disable" not in before
+    assert "run hermes plugins disable petasos and restart Hermes" in after
 
 
 def test_a_package_with_the_adapter_is_bound(

@@ -57,24 +57,30 @@ def _explain(exc: Exception) -> str:
     )
 
 
-def _pinned() -> bool:
-    """True when a machine-level list keeps this plugin on, whatever a profile says."""
+def _pin_file() -> Path | None:
+    """The machine-level file that keeps this plugin on, whatever a profile says."""
     try:
-        from hermes_cli.managed_scope import load_managed_config
+        from hermes_cli.managed_scope import get_managed_dir, load_managed_config
 
-        return "petasos" in load_managed_config()["plugins"]["enabled"]
+        if "petasos" in load_managed_config()["plugins"]["enabled"]:
+            return Path(get_managed_dir()) / "config.yaml"
     except Exception:
-        return False
+        pass
+    return None
 
 
 def _without_petasos() -> str:
     """How to work without Petasos. Turning a pinned plugin off does not."""
-    if _pinned():
-        return (
-            "Petasos is pinned on for this machine. "
-            f"After that restart, {_hermes('petasos unpin')} removes the pin."
-        )
-    return f"To work without Petasos, run {_hermes('plugins disable petasos')} and restart Hermes."
+    disable = f"run {_hermes('plugins disable petasos')} and restart Hermes."
+    pin = _pin_file()
+    if pin is None:
+        return f"To work without Petasos, {disable}"
+    return (
+        "Petasos is pinned on for this machine. "
+        f"After that restart, {_hermes('petasos unpin')} removes the pin. "
+        "To work without Petasos before that, take petasos out of plugins.enabled in "
+        f"{pin}, {disable}"
+    )
 
 
 def _register_unusable(ctx: Any, problem: str) -> None:
