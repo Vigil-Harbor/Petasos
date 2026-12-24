@@ -1,8 +1,12 @@
-"""Drop inherited HERMES_* variables so a bench run measures default settings."""
+"""Isolate a bench run from the account Hermes home and inherited settings."""
 
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import Path
+
+_CACHE = Path(__file__).resolve().parents[1] / ".bench-cache"
 
 
 def drop_hermes_variables() -> tuple[str, ...]:
@@ -22,3 +26,54 @@ def hermes_env_record(dropped: tuple[str, ...]) -> str:
     if not dropped:
         return "none set"
     return "dropped before the run: " + ", ".join(dropped)
+
+
+def isolate_bench_home(*, home: Path | None = None) -> tuple[tuple[str, ...], Path]:
+    """Point the account folders at one empty throwaway and drop HERMES_*.
+
+    Unsetting HERMES_HOME is not enough: with no home handed in, Petasos
+    resolves the Hermes root from LOCALAPPDATA on Windows and from HOME
+    elsewhere. Model caches are pinned to this worktree before those folders
+    move, so a PromptGuard or Presidio run still finds the snapshot it was
+    given. The Hugging Face cache is never the operator's.
+    """
+    dropped = drop_hermes_variables()
+    _pin_model_caches()
+    throwaway = home if home is not None else Path(tempfile.mkdtemp(prefix="petasos-bench-home-"))
+    throwaway.mkdir(parents=True, exist_ok=True)
+    local = throwaway / "AppData" / "Local"
+    roaming = throwaway / "AppData" / "Roaming"
+    local.mkdir(parents=True, exist_ok=True)
+    roaming.mkdir(parents=True, exist_ok=True)
+    os.environ["HOME"] = str(throwaway)
+    os.environ["USERPROFILE"] = str(throwaway)
+    os.environ["LOCALAPPDATA"] = str(local)
+    os.environ["APPDATA"] = str(roaming)
+    assert_hermes_root_inside(throwaway)
+    return dropped, throwaway
+
+
+def assert_hermes_root_inside(throwaway: Path) -> None:
+    """Stop if the Hermes root, or the account home, sits outside the throwaway."""
+    base = throwaway.resolve()
+    account = Path.home().resolve()
+    if not _is_inside(account, base):
+        raise RuntimeError("account home resolved outside the throwaway")
+    try:
+        from petasos.hermes.home import hermes_root
+    except ImportError:
+        return
+    root = hermes_root().resolve()
+    if not _is_inside(root, base):
+        raise RuntimeError("Hermes root resolved outside the throwaway")
+
+
+def _pin_model_caches() -> None:
+    """Keep model files on this worktree cache, never the operator's home."""
+    os.environ["PETASOS_MODEL_DIR"] = str(_CACHE / "models")
+    os.environ["HF_HOME"] = str(_CACHE / "huggingface")
+    os.environ["HF_HUB_CACHE"] = str(_CACHE / "huggingface" / "hub")
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents

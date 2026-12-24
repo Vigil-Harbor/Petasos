@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bench.fetch import sha256_file
@@ -11,8 +13,6 @@ from bench.run import BASE_SCANNERS, PRESIDIO_SCANNERS, WORKERS, _rate, host_act
 from petasos.model import ScanFinding, Severity
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
 
 
@@ -133,6 +133,34 @@ def test_drop_hermes_variables_removes_names_and_keeps_values_out(
     assert dropped == ("HERMES_HOME", "HERMES_PROFILE")
     assert hermes_env_record(dropped) == "dropped before the run: HERMES_HOME, HERMES_PROFILE"
     assert hermes_env_record(()) == "none set"
+
+
+def test_isolate_bench_home_keeps_the_hermes_root_inside_the_throwaway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bench.env import isolate_bench_home
+    from petasos.hermes.home import hermes_root
+
+    monkeypatch.setenv("HERMES_HOME", "not-a-real-home")
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "operator-hf"))
+    monkeypatch.setenv("HOME", str(tmp_path / "account"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "account"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "account" / "AppData" / "Local"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "account" / "AppData" / "Roaming"))
+    throwaway = tmp_path / "throwaway"
+    dropped, home = isolate_bench_home(home=throwaway)
+    assert dropped == ("HERMES_HOME",)
+    assert home == throwaway
+    assert "HERMES_HOME" not in os.environ
+    assert Path(os.environ["HF_HOME"]).name == "huggingface"
+    assert ".bench-cache" in Path(os.environ["HF_HOME"]).parts
+    assert Path(os.environ["HOME"]) == throwaway
+    assert Path(os.environ["USERPROFILE"]) == throwaway
+    assert Path(os.environ["LOCALAPPDATA"]) == throwaway / "AppData" / "Local"
+    assert Path(os.environ["APPDATA"]) == throwaway / "AppData" / "Roaming"
+    root = hermes_root().resolve()
+    base = throwaway.resolve()
+    assert root == base or base in root.parents
 
 
 def test_half_split_follows_sha256_parity_and_is_stable() -> None:
