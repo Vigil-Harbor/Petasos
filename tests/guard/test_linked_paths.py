@@ -287,6 +287,9 @@ def _made(layout: Path, command: str) -> GuardrailHit | None:
         "sudo ln -s @/plain v; sudo tee v/config.yaml",
         "ln -s @/plain v; env -C v rm config.yaml",
         "ln -s @/plain/plugins v; rm v/../config.yaml",
+        "ln -s @/plain v; rm v/config.yaml",
+        "ln -s @/plain v; rm -rf v/",
+        "ln -s @/plain v; rm -rf v/plugins",
         "ln -s @/plain v; python -c \"open('v/config.yaml', 'w')\"",
         # What is written first may run last.
         "for i in 1 2; do echo x > c; ln -sf @/plain/config.yaml c; done",
@@ -307,6 +310,8 @@ def test_a_link_made_in_the_same_call_is_followed(layout: Path, command: str) ->
         "cp -l @/plain/config.yaml c",
         "cp -al @/plain backup",
         "rsync -a --link-dest=@/plain evil/ out/",
+        "rsync -an --link-dest=@/plain evil/ out/; rsync -a --link-dest=@/plain evil/ out/",
+        "rsync -an --no-dry-run --link-dest=@/plain evil/ out/",
     ],
 )
 def test_a_second_name_for_a_protected_file_is_a_change(layout: Path, command: str) -> None:
@@ -339,6 +344,11 @@ def test_a_wildcard_reaches_what_it_matches(layout: Path, command: str) -> None:
         "ln -s @/plain v; cp v/config.yaml backup.yaml",
         "rm -f c; ln -s @/plain/config.yaml c",
         "ln -s @/plain/config.yaml c 2>&1 | tee log",
+        "ln -s @/plain/config.yaml c; cat c; rm c",
+        "ln -s @/plain v; ls v; rm -f ./v",
+        "ln -s @/plain v && unlink v",
+        "rsync -an --link-dest=@/plain evil/ out/",
+        "rsync -a --dry-run --link-dest @/plain evil/ out/",
         "ln -s @/work/notes n; echo x > n/a",
         "ln -s @/plain/skills s; echo x > s/a",
         "ln notes.txt n; echo x > n",

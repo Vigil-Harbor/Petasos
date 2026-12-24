@@ -354,6 +354,7 @@ _LAYER = {
     "model": 0,
     "coverage": 0,
     "limits": 0,
+    "moved": 0,
     "normalize": 0,
     "profile_lint": 0,
     "config": 1,

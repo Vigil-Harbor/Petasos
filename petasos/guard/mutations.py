@@ -13,6 +13,7 @@ from petasos.guard.paths import (
     _is_folder,
     _links_carried,
     _match_path,
+    _names_made_link,
     _note_link,
     _Owned,
     _Unreadable,
@@ -115,7 +116,7 @@ _LAUNCHERS = frozenset(
     {"gdb", "hyperfine", "ionice", "ltrace", "parallel", "strace", "taskset", "valgrind"}
     | {"watch", "xargs"}
 )
-_COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St"}
+_COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St", "rsync": "BefMT"}
 # Programs that take a directory with everything beneath it. ``rm``, ``find``
 # and the copies are read by their options (see ``_takes_whole``, ``_copy_hit``).
 _WHOLE = frozenset(
@@ -148,6 +149,9 @@ _WHOLE = frozenset(
         "trash-put",
     }
 )
+_GIO_READS = frozenset({"cat", "help", "info", "list", "monitor", "open", "tree", "version"})
+_MOVE_SOURCES = frozenset({"-path", "-literalpath"})
+_MOVE_SWITCHES = frozenset({"-force", "-passthru", "/y", "/-y"})
 _FIND_NAMES = frozenset({"name", "iname", "path", "ipath", "wholename", "regex", "iregex"})
 # PowerShell read cmdlets. A write cmdlet in the same command is not a read.
 _PS_READS = frozenset(
@@ -221,10 +225,17 @@ def _mutation(
         words = [word for word in words if _written_as_path(word)]
     untouched = _untouched(program, argv)
     whole = _takes_whole(program, argv)
+    left, landing = _left_in_place(program, argv) if whole else (frozenset[str](), None)
+    if landing is not None:
+        hit = _match_path(landing, owned, env, cwd, above=True, hedge=False, tree=True)
+        if hit is not None:
+            return hit
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
-        tree = whole and not (program == "rm" and _above_home(word, env, cwd))
-        hit = _match_path(word, owned, env, cwd, above=True, links=links, tree=tree)
+        tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
+        # Removing a link this call made leaves what it leads to alone.
+        made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
+        hit = _match_path(word, owned, env, cwd, above=True, links=links, made=made, tree=tree)
         if hit is not None:
             return hit
     if program in _INTERPRETERS:
@@ -246,12 +257,45 @@ def _takes_whole(program: str, argv: tuple[str, ...]) -> bool:
             word.startswith("--r") if word.startswith("--") else not {"r", "R"}.isdisjoint(word)
             for word in flags
         )
+    if program == "gio":
+        return argv[1:2] != () and argv[1].lower() not in _GIO_READS
     if program != "find":
         return program in _WHOLE
     if any(word.lstrip("-") in _FIND_NAMES for word in argv if word.startswith("-")):
         return False
     started = {_program(argv[at + 1]) for at, word in enumerate(argv[:-1]) if word in _FIND_STARTS}
     return "-delete" in argv or not started.isdisjoint(_WHOLE | {"rm", "mv"})
+
+
+def _left_in_place(program: str, argv: tuple[str, ...]) -> tuple[frozenset[str], str | None]:
+    """Words a program in ``_WHOLE`` names without taking the folder away.
+
+    These are the file whose mode is copied (``--reference``) and the folder
+    something is moved into. The second value is where the moved thing lands.
+    A line that could be read another way leaves nothing out, and neither does
+    a word that is named twice.
+    """
+    if program in {"chgrp", "chmod", "chown"}:
+        pairs = list(zip(argv, (*argv[1:], ""), strict=True))
+        models = {word.partition("=")[2] for word in argv if word.startswith("--ref")}
+        models.update(
+            after for word, after in pairs if word.startswith("--ref") and "=" not in word
+        )
+        named = [after for word, after in pairs if not word.startswith("--ref")]
+        return frozenset(models.difference(named)), None
+    start = 2 if program == "gio" and argv[1].lower() == "move" else 1
+    if program not in {"mi", "move", "move-item"} and start == 1:
+        return frozenset(), None
+    words = [word for word in argv[start:] if word.lower() not in _MOVE_SWITCHES]
+    names = [word.lower() for word in words]
+    if len(words) == 4 and names[0] in _MOVE_SOURCES and names[2] == "-destination":
+        words = [words[1], words[3]]
+    elif len(words) == 3 and names[1] == "-destination":
+        words = [words[0], words[2]]
+    if len(words) != 2 or words[0] == words[1] or any(word.startswith("-") for word in words):
+        return frozenset(), None
+    source, folder = words
+    return frozenset({folder}), os.path.join(folder, os.path.basename(source.rstrip("/\\")))
 
 
 def _above_home(word: str, env: Mapping[str, str], cwd: str) -> bool:
@@ -389,7 +433,7 @@ def _copy_hit(
     doubled = sources if moves or removes_source or linking == "hard" else []
     if moves and destination is not None and (not sources or _swaps(argv, destination)):
         doubled = [*sources, destination]
-    if _program(argv[0]) == "rsync":
+    if _program(argv[0]) == "rsync" and not _dry_run(argv):
         # Files that match one there are linked to it, not copied.
         pairs = zip(argv, (*argv[1:], ""), strict=True)
         doubled = [
@@ -412,7 +456,11 @@ def _copy_hit(
     if hit is not None:
         return hit
     # ``rsync --delete`` removes what the source does not have.
-    mirrors = _program(argv[0]) == "rsync" and any(word.startswith("--del") for word in argv)
+    mirrors = (
+        _program(argv[0]) == "rsync"
+        and any(word.startswith("--del") for word in argv)
+        and not _dry_run(argv)
+    )
     for source in sources:
         landed = os.path.join(destination, os.path.basename(source))
         hit = _match_path(
@@ -493,6 +541,12 @@ def _short_letters(argv: tuple[str, ...]) -> frozenset[str]:
                 if letter in valued:
                     break
     return frozenset(letters)
+
+
+def _dry_run(argv: tuple[str, ...]) -> bool:
+    """Whether ``rsync`` is only asked what it would do (``-n``, ``--dry-run``)."""
+    asked = "n" in _short_letters(argv) or "--dry-run" in argv
+    return asked and not any(word.startswith("--no-") for word in argv)
 
 
 def _replaces_link(argv: tuple[str, ...]) -> bool:
