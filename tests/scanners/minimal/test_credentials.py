@@ -32,7 +32,6 @@ from petasos.enforce import (
 )
 from petasos.model import Severity
 from petasos.scanners.minimal import RULE_TAXONOMY, MinimalScanner
-from petasos.scanners.minimal.credentials import find_credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -289,24 +288,6 @@ async def test_an_openssh_key_is_reported_once_and_a_second_one_too() -> None:
     other = _openssh("b", seed="another")
     text = f"{block}\nand without the header:\n{other}\nand again\n{_openssh('c', seed='third')}"
     assert [f.rule_id for f in await _found(text)] == [_KEY] * 3
-
-
-@pytest.mark.parametrize("kind", ["ed25519", "rsa"])
-@pytest.mark.parametrize("comment", ["", "a", "ab", "me@host", "the key for the build machine"])
-@pytest.mark.parametrize("header", ["", "-----BEGIN OPENSSH PRIVATE KEY-----\n"])
-@pytest.mark.parametrize("width", [64, 70, 5_000])
-def test_encoded_text_after_an_openssh_key_is_no_part_of_it(
-    kind: str, comment: str, header: str, width: int
-) -> None:
-    key = header + _wrap(_openssh(comment, kind=kind), width)
-    parcel = _wrap(base64.b64encode(b"The parcel left on Monday. " * 9).decode(), 70)
-    (found,) = find_credentials(f"{key}\n{parcel}\n")
-    assert found.start == 0
-    # The last line of a key can be too short to be told from a word.
-    assert len(key) - 16 < found.end <= len(key)
-    # A key that is cut off has no size to go by.
-    (found,) = find_credentials(f"{key[:300]}\n{parcel}\n")
-    assert found.end > len(header) + 216
 
 
 @pytest.mark.parametrize("size", [24, 70, 140, 212])

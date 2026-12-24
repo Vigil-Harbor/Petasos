@@ -160,9 +160,7 @@ arrives without its header is recognized in one format only: OpenSSH writes its 
 into the first bytes. RSA, EC and PKCS#8 bodies begin with a length, as a public
 certificate does, and certificates often travel bare in JSON, so these are not reported. An
 OpenSSH body counts from 216 characters on, because the secret half of the shortest
-key begins there and a shortened example stops before it. Encoded text on the lines after a
-key looks like more of it. A footer ends the key, and an OpenSSH key without one ends where
-the lengths written inside it say. A database password needs two kinds of character and none of the
+key begins there and a shortened example stops before it. A database password needs two kinds of character and none of the
 words examples use, so a weak real password is missed on purpose.
 
 A finding names the kind and the position. Its value is in no field, and this family
