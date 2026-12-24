@@ -229,6 +229,8 @@ def _clean(text: str) -> str:
 
 
 def _resolved(cleaned: str) -> str:
+    if disk._elsewhere(cleaned):
+        return os.path.normcase(os.path.normpath(cleaned))
     try:
         path = Path(cleaned)
         if path.is_absolute():
@@ -240,6 +242,8 @@ def _resolved(cleaned: str) -> str:
 
 def _look(path: str) -> str | None:
     """Where ``path`` leads, or ``None`` when nothing stands there. Its folder is resolved."""
+    if disk._elsewhere(path):
+        return _resolved(path)
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -292,6 +296,8 @@ def _leads(written: str, places: dict[str, str | None], work: _Work) -> str:
 
 def _link_text(path: str) -> str | None:
     """What the link at ``path`` says, or ``None`` when it is not a link or nothing is there."""
+    if disk._elsewhere(path):
+        return None
     try:
         return os.readlink(path)
     except (OSError, ValueError):
@@ -451,7 +457,7 @@ def _surely_folder(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) ->
         place = _leads(written, owned.places, owned.work)
         parts = _parts(place)
         above = (os.path.join(*parts[:index]) for index in range(1, len(parts) + 1))
-        if place in owned.born or disk.look(owned.work, os.path.isdir, written, False):
+        if place in owned.born or disk.look(owned.work, disk._is_folder_here, written, False):
             return owned.gone.isdisjoint(above)
     return False
 
@@ -485,8 +491,8 @@ def _note_carried(
             origins = [
                 item
                 for item in origins
-                if disk.look(owned.work, os.path.isdir, item, False)
-                or disk.look(owned.work, os.path.islink, item, False)
+                if disk.look(owned.work, disk._is_folder_here, item, False)
+                or disk.look(owned.work, disk._is_link_here, item, False)
             ]
         # A plain file is one look at the disk. Only a folder or a link is followed.
         if not owned.work.spend_path(len(written) if origins else 8):
@@ -712,6 +718,8 @@ def _wild_links(written: str, owned: _Owned) -> list[str]:
             continue
         folder = os.path.join(folder, *rest[:at])
         try:
+            if disk._elsewhere(folder):
+                continue
             entries = disk.look(owned.work, os.scandir, folder, None)
             if entries is None:
                 return found
@@ -765,7 +773,7 @@ def _links_carried(
 
 def _is_folder(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) -> bool:
     return any(
-        disk.look(owned.work, os.path.isdir, item, False)
+        disk.look(owned.work, disk._is_folder_here, item, False)
         for item in _written_paths(raw, env, cwd, hedge=False)
     )
 
@@ -1067,7 +1075,8 @@ def _find_variant(
                 and not rest
                 and place in owned.links
                 and not (
-                    links == "entered" and disk.look(owned.work, os.path.isdir, candidate, True)
+                    links == "entered"
+                    and disk.look(owned.work, disk._is_folder_here, candidate, True)
                 )
             ):
                 located = owned.links[place], place
@@ -1090,7 +1099,7 @@ def _find_variant(
 def _led_to(written: str, links: _Links, owned: _Owned) -> str:
     """``written`` resolved, except that a link to be removed is its own place."""
     folder, name = os.path.split(written)
-    if links == "removed" and name and disk.look(owned.work, os.path.islink, written, False):
+    if links == "removed" and name and disk.look(owned.work, disk._is_link_here, written, False):
         return os.path.join(_leads(folder, owned.places, owned.work), name)
     return _leads(written, owned.places, owned.work)
 

@@ -62,8 +62,22 @@ _NOT_PATHS = {
     ("literals", "resolve"): "process_calls: the same",
 }
 # The guard's own functions that look, and so are only passed to ``disk.look``.
-_LOOKERS = frozenset({"_is_link", "_link_text", "_look", "_resolved", "normalize_path_text"})
+_LOOKERS = frozenset(
+    {
+        "_is_folder_here",
+        "_is_link",
+        "_is_link_here",
+        "_link_text",
+        "_look",
+        "_resolved",
+        "normalize_path_text",
+    }
+)
 _ALLOWED = {
+    ("disk.py", "_elsewhere"): "asks for the account's home, not for a file",
+    ("disk.py", "_own_hosts"): "the folders this process works in, which no call names",
+    ("disk.py", "_is_folder_here"): "a look, made through disk.look",
+    ("disk.py", "_is_link_here"): "a look, made through disk.look",
     ("paths.py", "_resolved"): "a look, made through disk.look",
     ("paths.py", "_look"): "a look, made through disk.look",
     ("paths.py", "_link_text"): "a look, made through disk.look",
