@@ -349,7 +349,8 @@ Changes from the 0.5 flat config:
 - `profile_name` is replaced by `role` (section 4), which is not part of the
   tree.
 - A `rules` entry that reaches a floor is an error. `rules.suppress` may not name a structural or
-  self-modification rule, and may name an injection rule only when
+  self-modification rule, and may name an injection rule, or all of them as
+  `petasos.syntactic.injection.*`, only when
   `rules.injection_floor_scope` is `inbound`. `rules.severity_overrides` may
   not target a structural rule at all. A self-modification rule may not be set
   below the severity the guard or the console gives it (`config_write` and
@@ -487,7 +488,7 @@ Roles, replacing the five profiles:
 | Role | Was | Sets | Suggests |
 |---|---|---|---|
 | `general` | general | dangerous posture `approve` | balanced |
-| `coding` | code_generation | suppressions for code-shaped text, confidence floor 0.6, PromptGuard injection downgraded, injection floor scoped to inbound, dangerous posture `approve` | balanced |
+| `coding` | code_generation | suppressions for code-shaped text and for the hidden-instruction family, confidence floor 0.6, PromptGuard injection downgraded, injection floor scoped to inbound, dangerous posture `approve` | balanced |
 | `research` | research | encoding suppressions, confidence floor 0.7 | relaxed |
 | `support` | customer_service | injection openers raised to critical, extra PII entities | balanced |
 | `admin` | admin | extra PII entities PERSON, EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, IBAN_CODE | strict |
@@ -768,7 +769,29 @@ once per session when a scanner fails inside the check, while the scanners are
 starting, or after they failed to start. In the last two cases it is also
 written for an acting call that has no arguments to scan and is let through.
 There `cold_start_degraded` and `init_failed` mark only calls whose arguments
-went to the syntactic scan. Settings that are read but not applied are a
+went to the syntactic scan. An acting call that a failed scanner left partly
+checked and that still goes ahead, under `open` or on an earlier approval, is
+`passed_unchecked` as well, once per session and apart from the one for reads.
+It is written after every other check, so a call that something refused, or that
+a person is asked about, does not get one.
+
+Hidden-instruction text that does not stop a call or a result is still told to
+the agent and recorded. `noticed_in_call` is the event for text the agent sent
+in a call that was not blocked: a hidden-instruction rule matched and the
+settings turn it off for text going out, as the coding role does, or it matched
+at low or info severity. The agent is told in front of that call's own result,
+except where Petasos would otherwise leave the result of `write_file`, `patch` or
+`skill_manage` alone: there the record is the only notice. A read-only call is not
+noticed for its arguments, and a host without call ids can lose the notice of one
+of two overlapping calls to the same tool, though not its record.
+`noticed_in_result` is the event for a tool result whose only
+hidden-instruction findings are low or info; its notice goes where the one for
+`ingest_flagged` goes. It is given beside the warning that a scanner was
+unavailable or that part of a long result was not scanned, never instead of it.
+Neither adds risk by itself. Both go by the rule family,
+`petasos.syntactic.injection.`, not by single rule ids.
+
+Settings that are read but not applied are a
 `settings_rejected` event beside the rate-limited `PETASOS_RELOAD_FAILED` line.
 It is not repeated while the reason stays the same. Settings that stop the
 pipeline from being built at startup are recorded the same way. `tool_result`

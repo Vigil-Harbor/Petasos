@@ -16,6 +16,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any, cast
 
+from petasos.config.floors import INJECTION_PREFIX
 from petasos.enforce.approvals import command_excerpt, degraded_pending_key
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import (
@@ -37,11 +38,17 @@ from petasos.enforce.guardrail import (
     refused_message,
     ruling_for,
 )
-from petasos.enforce.messages import format_block_message, format_content_block
+from petasos.enforce.messages import (
+    format_block_message,
+    format_call_notice,
+    format_content_block,
+    shorten_rule_id,
+)
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.tools import READ_ONLY_TOOLS
 from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.findings import is_notice
 from petasos.pipeline.ingest import _acquire_inspect_lock
 
 if TYPE_CHECKING:
@@ -137,8 +144,23 @@ def _basic_checked(call: ToolCall) -> bool:
         return True  # The gate tries, fails and says so.
 
 
-def _partly_checked_reason(why: str) -> str:
-    return f"read-only tool; arguments not fully scanned: {why}"
+def _note_partly_checked(core: Core, call: ToolCall, session_id: str) -> None:
+    """Record a call that goes ahead although a scanner failed on its arguments.
+
+    A scanner that stays down fails every call, so once a session is enough, for
+    calls that read and for calls that act.
+    """
+    reads = _read_only(call.tool)
+    reason = "arguments not fully scanned: a scanner failed"
+    _marker(
+        core,
+        latch=_latch_key(call, session_id),
+        session_id=session_id,
+        tool=call.tool,
+        event_type="passed_unchecked",
+        reason=f"read-only tool; {reason}" if reads else reason,
+        cause=":scanner:read" if reads else ":scanner:act",
+    )
 
 
 def _noting_unchecked(
@@ -165,6 +187,74 @@ def _noting_unchecked(
             reason=f"{kind}: {why}",
         )
     return decision
+
+
+def _notice_key(call: ToolCall, session_id: str) -> tuple[str, str]:
+    # Without the host's call id, the next result of the same tool in the
+    # conversation is the best match there is.
+    who = _latch_key(call, session_id) or ""
+    return who, call.tool_call_id or f"tool:{canonicalize_tool_name(call.tool)}"
+
+
+def _note_own_text(
+    core: Core, call: ToolCall, session_id: str, result: Any, decision: Decision
+) -> None:
+    """Record hidden-instruction text the agent sent and that did not stop the call.
+
+    The agent may be told with the call's own result: see :func:`add_call_notice`.
+    Text a read-only tool was given is a query, not something the agent wrote.
+    """
+    rules: list[str] = []
+    if not isinstance(decision, Block) and not _read_only(call.tool):
+        rules = [
+            match.rule_id
+            for match in getattr(result, "suppressed", ())
+            if match.setting == "rules.suppress" and match.rule_id.startswith(INJECTION_PREFIX)
+        ]
+        rules += [f.rule_id for f in result.findings if is_notice(f)]
+    core.book.set_noticed(_notice_key(call, session_id), bool(rules))
+    if rules:
+        names = ", ".join(shorten_rule_id(rule) for rule in rules)
+        core.emit(
+            session_id=session_id,
+            tool=call.tool,
+            event_type="noticed_in_call",
+            rule_id=rules[0],
+            reason=f"hidden-instruction wording in the arguments, not stopped: {names}",
+            tool_call_id=call.tool_call_id,
+            turn_id=call.turn_id,
+        )
+
+
+# A host reads these results itself to learn whether the change landed, and keeps
+# one plugin's version of a result. See docs/architecture/rationale.md,
+# "Findings that are only a notice".
+_SAVES_TEXT = frozenset(
+    canon
+    for canon in (canonicalize_tool_name(name) for name in ("write_file", "patch", "skill_manage"))
+    if canon
+)
+
+
+def add_call_notice(
+    core: Core, call: ToolCall, result: object, annotated: str | None
+) -> str | None:
+    """Put the notice a call left behind in front of its result, once.
+
+    ``annotated`` is the result as the result scan leaves it, or ``None`` for
+    unchanged. A result that is not text cannot carry the notice. The result of
+    a tool that saves the agent's text gets it only when Petasos changes that
+    result anyway; the record is written either way.
+    """
+    session_id = core.book.session_id(call.session, call.agent)
+    if not core.book.take_noticed(_notice_key(call, session_id)):
+        return annotated
+    if not core.armed or not isinstance(result, str):
+        return annotated
+    if annotated is None and canonicalize_tool_name(call.tool) in _SAVES_TEXT:
+        return None
+    text = result if annotated is None else annotated
+    return f"{format_call_notice(call.tool)}\n\n{text}"
 
 
 def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
@@ -425,12 +515,18 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 tool=call.tool,
                 event_type="passed_unchecked",
                 param_scan_degraded=True,
-                reason=_partly_checked_reason(reason),
+                reason=f"read-only tool; arguments not fully scanned: {reason}",
             )
         return decision
 
     try:
-        return _decide_evaluated(core, call, session_id, result)
+        decision = _decide_evaluated(core, call, session_id, result)
+        # Last, so a call that something else stopped is not recorded as let through.
+        # A person who is asked about one call has a record of that.
+        if isinstance(decision, Allow) and getattr(result, "param_scan_incomplete", False) is True:
+            _note_partly_checked(core, call, session_id)
+        _note_own_text(core, call, session_id, result, decision)
+        return decision
     except Exception:
         held = _held_finding(core, call, result) if core.fail_mode == "open" else None
         if held is None:
@@ -533,17 +629,6 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
 
 def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: object) -> Decision:
     if not _dangerous(call.tool):
-        if getattr(result, "param_scan_degraded", False) is True:
-            # A scanner that stays down fails every read, so once a session is enough.
-            _marker(
-                core,
-                latch=_latch_key(call, session_id),
-                session_id=session_id,
-                tool=call.tool,
-                event_type="passed_unchecked",
-                reason=_partly_checked_reason("a scanner failed"),
-                cause=":scanner",
-            )
         return Allow()
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
@@ -596,9 +681,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
             session_id,
             degraded_pending_key(call.host_session, call.turn_id, call.tool_call_id),
         )
-    if decision is None:
-        return Allow()
-    return decision
+    return decision or Allow()
 
 
 def _guardrail_or_fallback(

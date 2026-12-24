@@ -18,8 +18,10 @@ from petasos.hermes.dashboard.words import (
     BASIC_CHECKS_COVER,
     CAPABILITY_WORDS,
     CHECKS_NOTE,
+    OPEN_WHILE_PAUSED,
     OPERATING_WORDS,
     PIN_SCOPE,
+    PIN_WHILE_PAUSED,
     PROTECTION_SCOPE,
     WHO_CAN_CHANGE,
     WITHOUT_CHECK,
@@ -145,7 +147,7 @@ def status(
         ),
         scanners=scanners,
         coverage=coverage(scanners, list(report.suggestions), registry=registry),
-        who_can_change=_who(report),
+        who_can_change=_who(report, paused=loaded and paused),
         pin=detail.get("pin", {"state": "unknown", "known": False}),
         record_signing=record_signing(
             secrets,
@@ -166,8 +168,13 @@ def status(
     return body
 
 
-def _who(report: object) -> dict[str, str]:
-    """Who can change settings. The agent line is the profile's guardrail state."""
+def _who(report: object, *, paused: bool) -> dict[str, str]:
+    """Who can change settings. The agent line is the profile's guardrail state.
+
+    While paused, a call is let through before anything looks at what it changes. A pin
+    is applied when the settings are read, so a pause does not lift it. One this account
+    can write holds nothing while nobody checks what the agent edits.
+    """
     who = dict(WHO_CAN_CHANGE)
     checks = getattr(report, "checks", ())
     for check in checks:
@@ -184,11 +191,16 @@ def _who(report: object) -> dict[str, str]:
         break
     detail = getattr(report, "detail", {})
     pin = detail.get("pin")
-    if isinstance(pin, dict) and pin.get("state") not in {"unknown", "unpinned"}:
+    state = pin.get("state") if isinstance(pin, dict) else "unknown"
+    if state not in {"unknown", "unpinned"}:
         check = next((item for item in checks if getattr(item, "id", "") == "pin"), None)
         if check is not None:
             who["agent"] = f"{check.summary} {check.meaning}"
             who["administrator"] = f"{check.summary} {PIN_SCOPE}"
+    if paused and state in {"pinned", "partly_pinned"}:
+        who["agent"] = f"{PIN_WHILE_PAUSED} {who['agent']}"
+    elif paused:
+        who["agent"] = f"{OPEN_WHILE_PAUSED} {who['agent']}"
     return who
 
 
