@@ -498,7 +498,7 @@ def annotate_ingestion(
     event for the cause and its cadence. That banner, and the one for findings,
     names each model fault and its repair command. PII findings produce no
     banner. A scan that hit the length ceiling and found nothing serious
-    yields the ceiling banner. ``count_notice`` is called for a notice and
+    yields the ceiling banner. ``count_notice`` is called for noticed wording and
     answers how many there have been within ``window_s`` when that is worth saying.
     """
 
@@ -520,7 +520,8 @@ def annotate_ingestion(
             len(possible),
             coverage="full" if regime == "full" else None,
         )
-        many = count_notice()
+        # Only wording adds up. A key is not a sign of a hidden instruction.
+        many = count_notice() if path == "possible" else 0
         if many:
             emit(
                 session_id=session_id,

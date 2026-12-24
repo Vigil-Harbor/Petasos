@@ -225,6 +225,18 @@ def test_a_key_does_not_take_away_the_risk_of_what_it_overlaps(
     assert scores[0] == scores[1] > 0
 
 
+def test_keys_do_not_add_up_to_a_hidden_instruction_warning(
+    make: Callable[..., Enforcer], events: _Events
+) -> None:
+    enforcer = make()
+    for number in range(12):
+        told = enforcer.tool_result(_call("read_file"), f"file {number}: {_VALUE}")
+        assert told is not None
+        assert "hidden instruction" not in told
+    assert len(events.of("noticed_in_result")) == 12
+    assert not events.of("notices_added_up")
+
+
 def test_an_approval_does_not_show_the_command_that_holds_a_key(
     make: Callable[..., Enforcer],
 ) -> None:
