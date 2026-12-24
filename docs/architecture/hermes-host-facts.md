@@ -1639,6 +1639,28 @@ with Hugging Face offline flags and empty token variables, successfully
 imported torch 2.14.1 and transformers 5.20.2. This is only a package-install
 observation; PromptGuard inference, weights and gated access were not tested.
 
+## 23. Hermes v1.0.7, 2026-12-23
+
+Tag `v1.0.7`, commit `364f6582`, run in a sandbox with the harness on Linux.
+"First seen" compares the source of tags v0.23.5, v0.23.6, v1.0.0 and v1.0.7.
+Nothing here stopped Petasos from working; each item changed what the harness
+had to do or expect.
+
+| What Hermes now does | First seen | Effect |
+|---|---|---|
+| The tool dispatcher lives in `tools/calls.py`. `model_tools` still exports it, and old module paths are served by `hermes_agent/compat`. | v0.23.6 | Patch the module the function came from, not the one it was imported from. |
+| The message for a hook that timed out names the plugin and says to disable or fix it. | v1.0.0 | The call is still blocked. |
+| `hermes dashboard` starts a gateway of its own. It is detached, outlives the dashboard, and exits after ten idle minutes. | v1.0.0 | `dashboard.sessions: legacy` in the home's `config.yaml` prevents it. |
+| The dashboard calls itself deprecated, in favour of `hermes webapp` and Hermes Desktop. | v1.0.0 | The Petasos tab still loads in the dashboard. It was not looked for in the other two. |
+| Dashboard pages no longer carry the session token. A one-use link from `POST /api/webapp/window-ticket` signs in one browser tab, and the token is kept in that tab's session storage. | after v1.0.0 | Clearing session storage signs the tab out. |
+| A home gets four plugins of Hermes's own (google, hermes-mobile-app-connector, qqbot, weixin) from a detached process. They are enabled in `config.yaml` and recorded under `_default_plugins_installed`. | seen on v1.0.7 | Each one can rebuild the home's environment. `HERMES_DISABLE_LAZY_INSTALLS=1` or `security.allow_lazy_installs: false` prevents it. |
+| Every environment built for a home keeps the package index the first one recorded for a package. | seen on v1.0.7 | An extra index has to be set before the first install. On v0.23.1 setting it later was enough. |
+
+The rebuild matters to anyone trying an unreleased Petasos. A plugin folder that
+asks for `petasos` from PyPI gets the published release on the next rebuild, even
+if a newer wheel was put into the interpreter by hand. `petasos hermes install`
+does not have this problem: it records the wheel it installs from.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.
