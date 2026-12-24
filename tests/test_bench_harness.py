@@ -192,7 +192,14 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
     assert report["code"]["petasos_commit"]
     assert report["base_scanners"] == ["minimal"]
     assert report["presidio_scanners"] == ["minimal", "presidio"]
-    for column in ("base", "presidio"):
+    assert report["prompt_guard_scanners"] == ["prompt_guard"]
+    assert report["minimal_prompt_guard_scanners"] == ["minimal", "prompt_guard"]
+    assert report["prompt_guard_model"]["revision"] == "a8ded8e697ce7c355e395a0df51f94adb4a2fd27"
+    assert report["prompt_guard_machine"]["workers"] == 1
+    assert report["prompt_guard_hermes_env"]
+    assert report["machine"]
+    assert report["hermes_env"]
+    for column in ("base", "presidio", "prompt_guard", "minimal_prompt_guard"):
         block = report[column]
         assert set(block["halves"]) == {"dev", "heldout"}
         assert block["halves"]["dev"]["n"] + block["halves"]["heldout"]["n"] == block["n"]
@@ -299,6 +306,21 @@ def test_published_pages_name_the_recorded_commits() -> None:
             + "` and Petasos commit",
         )
         == jobs["code"]["petasos_commit"]
+    )
+    prompt = results["prompt_guard_code"]
+    assert _hash_after(readme, "These PromptGuard figures were run on commit") == prompt["head"]
+    assert (
+        _hash_after(readme, "`results.json` records PromptGuard bench commit")
+        == prompt["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`results.json` records PromptGuard bench commit `"
+            + prompt["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == prompt["petasos_commit"]
     )
     assert "1,469 ordinary texts" in root
     assert "noticed 10 of those texts" in root

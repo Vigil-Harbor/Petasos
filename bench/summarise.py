@@ -34,7 +34,7 @@ def main() -> int:
         "user_message rows are Pipeline.inspect library verdicts. "
         "Hermes does not scan a chat message."
     )
-    for column in ("base", "presidio"):
+    for column in ("base", "presidio", "prompt_guard", "minimal_prompt_guard"):
         block = report.get(column)
         print(f"== {column} ==")
         if not isinstance(block, dict):

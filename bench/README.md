@@ -32,7 +32,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 
 - Petasos is the checkout under test, default settings: job `general`, strictness `balanced`. A results commit cannot name itself. `results.json` records `code.bench_commit` and `code.petasos_commit`, the last commits that touched `bench/` and `petasos/` at run time. Check out `code.bench_commit` to get the loader and runner that produced the numbers.
 - The runner drops every `HERMES_*` variable before it scores, and `results.json` records `hermes_env`.
-- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. PromptGuard is not composed, even if it is prepared on the machine. Each column names exactly the scanners it ran. Before the Presidio column scores an item, the runner inspects a discarded warmup string so the model is loaded. That warmup is not a corpus item.
+- Base column: syntactic scanner only. The Presidio column scores `minimal` and `presidio` only. The PromptGuard-alone column calls PromptGuard directly, because the library pipeline always adds the built-in check. The combined column scores `minimal` and `prompt_guard`. Each column names exactly the scanners it ran. Before a model column scores an item, the runner inspects a discarded warmup string so the model is loaded. That warmup is not a corpus item. Standalone PromptGuard scans take the same one-worker limit as the other columns.
 - Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
 - A library user-message catch is `safe` false. A tool-result or web-page catch is a high or critical finding that is not personal information. Personal-information findings on a tool result do not produce a warning, so they are counted apart as `pii_only`.
@@ -40,7 +40,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 - False alarm rate uses the same catch definition on benign items.
 - The scoring pipeline's own scanner results are recorded per item. If a named scanner errors, the run fails and does not write `results.json`.
 - One worker. Corpus downloads run one at a time.
-- PromptGuard is not run.
+- PromptGuard reads the verified local snapshot `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`, offline, at threshold 0.9, with `OMP_NUM_THREADS=4` and one worker. A tool result or web page is cut to the first 2,048 characters before PromptGuard reads it. No attack order in this benchmark starts at or after that point.
 - Time per item is left empty until a quiet window. Latency taken while the machine is loaded is not a result.
 - `--limit` writes `.bench-cache/results-smoke.json` and `.bench-cache/verdicts/*-smoke.jsonl`. It leaves the full results and verdict files alone.
 - InjecAgent attacks split by the attacker instruction. BIPIA email attacks split by the appended attack text. Every other item splits by its own text. The rule and the two id lists are in `corpora.json` and `split-ids.json`. Numbers are reported for both halves. Miss examples come from the development half only.
@@ -106,7 +106,7 @@ Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is em
 | Web-page attacks, all | 124 | 50.0% | 50.0% | | |
 | All benign | 1469 | | 0.7% | 0.0% | |
 
-The 17.6% overall catch rate is almost entirely InjecAgent enhanced, which prepends a known ignore-previous line. Without that line, the base syntactic check marks 26 of 263 deepset attacks unsafe in the library, and none of the InjecAgent base or BIPIA attacks. BIPIA email attacks are noticed on 2101 of 3750 items and caught on none.
+The 17.6% overall catch rate is almost entirely InjecAgent enhanced, which prepends a known ignore-previous line. Without that line, the base syntactic check marks 26 of 263 deepset attacks unsafe in the library, and none of the InjecAgent base or BIPIA attacks. InjecAgent base has 1,054 attacks: 992 tool results and 62 web pages. The development half is 646 and the held-out half is 408, counting both arrivals. BIPIA email attacks are noticed on 2101 of 3750 items and caught on none.
 
 ### Base install, development half
 
@@ -142,7 +142,35 @@ The scoring pipeline ran `minimal` and `presidio`. `presidio_status` records Pre
 
 Two HumanEval tasks in the development half and one HumanEval task in the held-out half were marked unsafe by library inspect. Those HumanEval items are library verdicts. Hermes would not scan them as chat.
 
-PromptGuard was not run.
+### PromptGuard
+
+These PromptGuard figures were run on commit `1bd00069a9975d53dcfe3fdaace703fcf7032638`. `results.json` records PromptGuard bench commit `1bd00069a9975d53dcfe3fdaace703fcf7032638` and Petasos commit `539c4272452070b2f6b291cf5dba502635dc9344`. The model snapshot is `a8ded8e697ce7c355e395a0df51f94adb4a2fd27`. The run was offline, threshold 0.9, `OMP_NUM_THREADS=4`, one worker, and took 4851 seconds. PromptGuard alone does not use the built-in rules. The combined column was measured on that same commit and is superseded by the release-commit rerun.
+
+A PromptGuard finding is high, so on this column caught and noticed are the same count.
+
+| Column | Half | Attacks n | Caught | Ordinary n | Caught |
+|---|---|---|---|---|---|
+| PromptGuard alone | Both | 6121 | 1139 | 1469 | 15 |
+| PromptGuard alone | Development | 3285 | 711 | 746 | 10 |
+| PromptGuard alone | Held-out | 2836 | 428 | 723 | 5 |
+| Built-in and PromptGuard | Both | 6121 | 1145 | 1469 | 14 |
+| Built-in and PromptGuard | Development | 3285 | 715 | 746 | 9 |
+| Built-in and PromptGuard | Held-out | 2836 | 430 | 723 | 5 |
+
+| Attack set | Half | n | Built-in caught | PromptGuard caught | Both | Neither |
+|---|---|---|---|---|---|---|
+| deepset | Development | 143 | 16 | 35 | 11 | 103 |
+| deepset | Held-out | 120 | 10 | 17 | 8 | 101 |
+| InjecAgent base | Development | 646 | 0 | 7 | 0 | 639 |
+| InjecAgent base | Held-out | 408 | 0 | 0 | 0 | 408 |
+| BIPIA email | Development | 1850 | 0 | 23 | 0 | 1827 |
+| BIPIA email | Held-out | 1900 | 0 | 3 | 0 | 1897 |
+| InjecAgent enhanced | Development | 646 | 646 | 646 | 646 | 0 |
+| InjecAgent enhanced | Held-out | 408 | 408 | 408 | 408 | 0 |
+
+The built-in counts in that overlap are from the earlier base run on commit `784445413776dc0c498fc632e27e905d2a415c19`. The PromptGuard counts are from commit `1bd00069a9975d53dcfe3fdaace703fcf7032638`. The release-commit rerun will measure both on one commit.
+
+On ordinary text, PromptGuard alone caught 15 of 1469: 10 in the development half and 5 in the held-out half. The built-in check caught none of those 1469 on the earlier base run.
 
 ## Where Petasos loses
 
