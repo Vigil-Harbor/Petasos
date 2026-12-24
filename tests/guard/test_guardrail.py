@@ -379,7 +379,9 @@ def test_a_symlink_and_a_parent_directory_still_name_the_config(tmp_path: Path) 
         )
         return None if found is None else found.kind
 
-    assert kind_of(f"rm {link}") == "files"
+    assert kind_of(f"echo x > {link}") == "files"
+    # Removing the link itself leaves the config as it is.
+    assert kind_of(f"rm {link}") is None
     assert kind_of(f"rm {nested / '..' / 'config.yaml'}") == "files"
 
 

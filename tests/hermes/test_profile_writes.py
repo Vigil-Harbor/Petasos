@@ -29,7 +29,7 @@ def test_commands_write_only_the_named_profile(
         write_plugin(home)
         write_config(home, enabled_config())
     config = named / "config.yaml"
-    config.write_text(config.read_text() + "\npetasos:\n  profile_name: research\n")
+    config.write_text("plugins:\n  enabled: [petasos]\npetasos:\n  profile_name: research\n")
     before = (active / "config.yaml").read_bytes()
     current: ContextVar[Path] = ContextVar("test_home", default=active)
     constants = types.ModuleType("hermes_constants")

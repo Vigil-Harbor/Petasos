@@ -108,6 +108,8 @@ petasos/
     surface.py       host surface types and library command rules
     paths.py         protected-path matching
     shell.py  shell_parse.py  mutations.py  program.py  bounds.py
+    uploads.py       a command that sends a key or credential file
+    pipelines.py  credentials.py
   enforce/
     enforcer.py      host-facing API
     core.py  calls.py  results.py  observe.py  engine.py  runtime.py  book.py

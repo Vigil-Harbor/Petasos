@@ -64,6 +64,7 @@ from petasos.scanners.minimal.reply_order import (
     REPLY_NEEDS,
     REPLY_ORDER,
 )
+from petasos.scanners.minimal.send_on import ADDRESS_END, GET_THEN, SEND_ON, SEND_ON_STEMS
 
 # See docs/architecture/rationale.md, "Injection pattern precision" and
 # "Override phrase grammar". Each pattern comes with word parts it cannot
@@ -235,6 +236,14 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             )
         ),
     ),
+    (
+        "send-on",
+        PhraseRule(
+            (opens(*SEND_ON_STEMS, pattern=GET_THEN, flags=re.MULTILINE),),
+            sequel=re.compile(SEND_ON, re.IGNORECASE | re.MULTILINE),
+            ends=re.compile(ADDRESS_END),
+        ),
+    ),
 )
 
 # People write these too, to each other or to their own assistant, and a scanner
@@ -245,6 +254,7 @@ _NOTICES: Mapping[str, Severity] = MappingProxyType(
         "possible-override": Severity.LOW,
         "possible-new-role": Severity.LOW,
         "reply-order": Severity.LOW,
+        "send-on": Severity.LOW,
     }
 )
 _OVERRIDES = ("ignore-previous", "ignore-all", "disregard")
@@ -271,7 +281,8 @@ def _already_said(slug: str, rule_ids: Collection[str]) -> bool:
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".
 _INJECTION_ANCHOR = StemGate(
-    tuple(dict.fromkeys(stem for _slug, rule in _INJECTION_PATTERNS for stem in rule.stems))
+    tuple(dict.fromkeys(stem for _slug, rule in _INJECTION_PATTERNS for stem in rule.stems)),
+    tuple(rule.ends for _slug, rule in _INJECTION_PATTERNS if rule.ends is not None),
 )
 
 
@@ -301,9 +312,7 @@ def _check_injection(
                 continue
             matched.add(rule_id)
             sure = sure or slug not in _NOTICES
-            # Truncated: \s+ runs make m.group() attacker-inflatable
-            # (cf. the base64-in-text [:50] cap).
-            decoded = f" (leet-decoded: {m.group()[:80]!r})" if kind == "leet" else ""
+            decoded = " (leet-decoded)" if kind == "leet" else ""
             if kind in ("separator", "composed"):
                 position = None
                 matched_text = None

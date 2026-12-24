@@ -237,30 +237,48 @@ def find_credentials(text: str) -> list[Credential]:
     return sorted(found, key=lambda credential: credential.start)
 
 
-# What the leet and decode rules quote in a message is decoded text, in which a
-# credential reads differently and cannot be looked for.
-_QUOTED = re.compile(r"-decoded: .*\)", re.DOTALL)
 _PIECE = 8
+# The shortest credential has 20 characters, and no encoding makes it shorter.
+_UNBROKEN = re.compile(r"\S{20}")
+# The same shapes in a text without its spaces, where nothing marks their borders.
+_SPACELESS = re.compile(
+    "|".join(
+        (
+            *(shape.pattern[len(_START) : -len(_END)] for _, _, shape in _ISSUED),
+            f"(?i:{_LABELLED.pattern})",
+            r"-----BEGIN[A-Z0-9]{0,36}PRIVATEKEY",
+            _OPENSSH,
+            _DATABASE_ADDRESS.pattern.removeprefix(r"\b"),
+        )
+    )
+)
+_MOST_PAST_A_QUOTE = 4_096
 
 
-def _without_credentials(
+def _may_hold_a_credential(
     finding: ScanFinding, text: str, credentials: list[Credential], pieces: set[str]
-) -> ScanFinding:
-    """``finding`` without any part of a credential in what it quotes."""
-    message = _QUOTED.sub("-decoded)", finding.message)
+) -> bool:
+    """Whether any part of a credential, encoded or not, can stand in the quote."""
     quoted = finding.matched_text
-    if quoted is not None:
-        start = finding.position.start if finding.position is not None else 0
-        if finding.position is not None and text.startswith(quoted, start):
-            stops = [
-                c.start for c in credentials if c.start < start + len(quoted) and c.end > start
-            ]
-            quoted = text[start : max(start, min(stops))] if stops else quoted
-        elif any(_touches(quoted, text[c.start : c.end]) for c in credentials):
-            quoted = ""
-        if any(quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1)):
-            quoted = ""
-    return replace(finding, message=message, matched_text=quoted or None)
+    if quoted is None:
+        return False
+    source, start = quoted, 0
+    if finding.position is not None and text.startswith(quoted, finding.position.start):
+        source, start = text, finding.position.start
+    end = start + len(quoted)
+    # Read past the end, because rules cut their quotes short.
+    if _UNBROKEN.search(source, start, end + 19):
+        return True
+    spaceless = "".join(source[start : end + _MOST_PAST_A_QUOTE].split())
+    if (split := _SPACELESS.search(spaceless)) and split.start() < len("".join(quoted.split())):
+        return True
+    if source is text:
+        touched = any(c.start < end and c.end > start for c in credentials)
+    else:
+        touched = any(_touches(quoted, text[c.start : c.end]) for c in credentials)
+    return touched or any(
+        quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1)
+    )
 
 
 def _touches(quoted: str, value: str) -> bool:
@@ -281,12 +299,15 @@ def _check_credentials(
     """Report each credential, and take its value out of what other rules quoted."""
     text = normalized.normalized
     credentials = find_credentials(text)
-    if not credentials:
-        return
     pieces = {
         text[i : i + _PIECE] for c in credentials for i in range(c.start, c.end - _PIECE + 1)
     }
-    findings[:] = [_without_credentials(f, text, credentials, pieces) for f in findings]
+    findings[:] = [
+        replace(f, matched_text=None)
+        if _may_hold_a_credential(f, text, credentials, pieces)
+        else f
+        for f in findings
+    ]
     for credential in credentials:
         if credential.rule_id in self._suppress_rules:
             continue
