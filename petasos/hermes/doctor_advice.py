@@ -15,8 +15,8 @@ from petasos.hermes.invocation import command
 from petasos.hermes.plugin import protected_paths
 from petasos.hermes.scanner_paths import scanner_paths
 from petasos.hermes.scanner_setup import host_registry
-from petasos.scanners.presidio_model import MODEL_MISSING
-from petasos.scanners.prompt_guard import _prerequisite_message
+from petasos.model import ScanResult
+from petasos.scanners.model_check import fault_of
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, fix_for
 
 if TYPE_CHECKING:
@@ -59,7 +59,9 @@ def scanner_report(
             (_syntactic_row(),),
         )
     try:
-        composition = compose(resolved.config, BuildContext(), registry=host_registry(registry))
+        composition = compose(
+            resolved.config, BuildContext(check_models=True), registry=host_registry(registry)
+        )
     except Exception as exc:
         row: dict[str, object] = {
             "id": "scanners",
@@ -404,10 +406,11 @@ def _scanner_line(
             f"It would check for {job}. It is required and cannot run. {consequence['sentence']}",
             f"Add it: {_add_command(status.id)}. Or turn it off in Settings.",
         )
-    if _model_missing(status):
+    model_problem = _model_problem(status)
+    if model_problem is not None:
         return (
             "warn",
-            _model_missing_summary(status),
+            model_problem,
             str(consequence["sentence"]) if not paused else "Protection is paused.",
             _add_command(status.id),
         )
@@ -486,15 +489,16 @@ def _hermes_reason(status: ScannerStatus) -> str | None:
         return semgrep_host.SEMGREP_CANNOT_RUN
     if status.reason == _HOST_ONLY:
         return "Semgrep cannot run in this process yet."
-    if _model_missing(status):
-        return _model_missing_summary(status)
+    model_problem = _model_problem(status)
+    if model_problem is not None:
+        return model_problem
     if _package_missing(status):
         return f"{status.label} is not installed."
     return status.reason
 
 
 def _hermes_fix(status: ScannerStatus) -> str | None:
-    if _model_missing(status):
+    if _model_problem(status) is not None:
         return _add_command(status.id)
     text = fix_for(status)
     if text is None:
@@ -506,13 +510,12 @@ def _hermes_fix(status: ScannerStatus) -> str | None:
     return text
 
 
-def _model_missing(status: ScannerStatus) -> bool:
-    return (status.id == "presidio" and status.reason == MODEL_MISSING) or (
-        status.id == "prompt_guard"
-        and status.reason == _prerequisite_message(allow_model_download=False)
-    )
-
-
-def _model_missing_summary(status: ScannerStatus) -> str:
+def _model_problem(status: ScannerStatus) -> str | None:
+    """What is wrong with the scanner's model, or None. Adding it again repairs either."""
+    fault = fault_of(ScanResult(status.id, (), error=status.reason))
+    if fault is None:
+        return None
     model = "English model" if status.id == "presidio" else "model"
-    return f"{status.label} is installed but its {model} is missing."
+    if fault.cause == "missing":
+        return f"{status.label} is installed but its {model} is missing."
+    return f"{status.label} is installed but a file of its {model} is damaged or was changed."
