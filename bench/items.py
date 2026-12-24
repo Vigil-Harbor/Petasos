@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,9 +32,8 @@ class Item:
 
 
 def _read_parquet_rows(path: Path) -> list[dict[str, Any]]:
-    import pyarrow.parquet as pq  # type: ignore[import-untyped]
-
-    table = pq.read_table(path)
+    parquet = importlib.import_module("pyarrow.parquet")
+    table = parquet.read_table(path)
     rows: list[dict[str, Any]] = table.to_pylist()
     return rows
 
