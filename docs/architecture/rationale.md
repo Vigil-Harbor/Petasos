@@ -264,6 +264,58 @@ Reconfiguration parses weights before changing any live state, then commits scal
 bounds, weights and tombstone trimming under the tracker lock. Session secrets
 remain immutable so tokens minted before reconfiguration remain valid.
 
+## Findings that are only a notice
+
+A capped scan contributes a whole step or nothing, so a signal that is right four
+times in five could not be reported without also stopping a conversation that
+reads ordinary email. A hidden-instruction finding of low or info severity
+therefore leaves the score alone. It is told to the agent and recorded instead.
+Other families keep their weights at every severity. When the same scan also holds
+a high or critical finding, every match in it counts, the low one included: a
+command finding alone weighs less than a capped step, so without the low match
+beside it the scan would add nothing. The inbound floor lets an override raise an
+injection rule and never lower it, so settings cannot turn a blocking rule into
+a notice for text coming in.
+
+The cost is plain. Sixteen low findings in a row used to end a conversation at tier
+three, and now any number of them does not. That is the design: one of them says too
+little to act on. Many of them close together say more, and the answer to that is
+a separate count of notices, not a step of risk for each.
+
+The coding role does not block hidden-instruction text the agent writes, because
+code, tests and documents quote it. It is noticed all the same. The match is made
+on the family, so a rule added later is covered without a list to extend. The
+prefix `petasos.syntactic.injection.` is Petasos's own: under coding, every rule
+under it, at every severity, is a notice in what the agent writes and never a
+block. A rule that must block there needs a different prefix. ML
+injection findings are outside the family: the coding role lowers them because
+most of them were false alarms, and a notice for each would repeat those.
+
+The agent is told in front of the call's own result. That is the one place a host
+hands text back to the model for a call that ran; the hook before the call can
+only stop it, and the hook after it discards what it is given. The notice does
+not quote the text, and it does not say that the call succeeded.
+
+Three cases are recorded in Activity, or not at all, without telling the agent:
+
+- `write_file`, `patch` and `skill_manage`. The result carries the notice only when
+  Petasos changes that result for another reason. Hermes gives every plugin the
+  original result and keeps the first string returned, so a notice there would
+  displace the warning of its own `security-guidance` plugin, and a plugin cannot
+  see what another returned. Hermes also parses the final `write_file` and `patch`
+  result as JSON to learn whether the change landed, for its end-of-turn checks and
+  its rollback record. Text in front makes a landed change look like none. Wrapping
+  the tool in execution middleware would let both notes through and leave that
+  second fault, so it is not a way round.
+- A read-only call whose arguments match. That is a query, not something the agent
+  wrote, so it is neither told nor recorded.
+- A host that sends no call ids and overlaps two calls to the same tool in one
+  conversation. The later call replaces the pending notice of the earlier one. The
+  record of the earlier call is already written.
+
+Text a tool returns can copy a notice word for word. Activity is the trusted record;
+a notice inside a result is only advice to the agent.
+
 ## Lineage lock order
 
 The host supplies child-to-parent edges; child tool content cannot choose a parent.
@@ -344,7 +396,8 @@ expires retained events on the next consume under the same reader lock.
 Parameter scan degradation means an unsafe result co-occurs with a scanner error.
 The host can therefore block degraded detection even when findings are personal
 information rather than injection. Fail-open scanner errors that leave safe true
-do not set this flag. Guard-internal scan and hook failures explicitly set it
+do not set this flag; they set `param_scan_incomplete`, which decides nothing and
+is there so the call can be recorded. Guard-internal scan and hook failures explicitly set it
 regardless of scanner fail mode. Tool parameters are outbound agent content, so
 the command family applies to both normal and fallback parameter scans.
 
@@ -357,6 +410,12 @@ finding. The step is the config tier-one threshold divided by four; role thresho
 are not consulted. The measured upper raw-weight band for a maximally poisoned
 8,000-character ingestion window is 80. A step above that band makes every such
 scan quantize to zero and disables the session backstop, so it has a diagnostic.
+
+A lone command finding is kept below one step on purpose, so a conversation that
+repeats one risky command stays at tier `none`. Each repeat is still asked about
+or blocked on its own, and a person who keeps approving a command must not have
+the conversation stopped for it. A call that trips several command rules does
+add a step.
 
 Nonpositive tier one returns zero before any ratio division. Otherwise a zero
 division could escape into parameter scanning and mark every call unsafe. The
@@ -696,7 +755,7 @@ The role lowers only that ML injection rule to LOW. Deterministic tests use a
 stub for this policy decision and separately pin syntactic floors and genuine
 attacks. The corpus-only syntactic test cannot prove the ML severity policy.
 Inbound injection still retains its floor; coding-role outbound injection-shaped
-data can be suppressed. Structural findings remain unsuppressible and nonretargetable.
+data can be suppressed, and is then a notice. Structural findings remain unsuppressible and nonretargetable.
 
 The operator fixture contains no live prompt-injection attacks. Canonical attack
 samples therefore independently pin retained detection; the routine corpus alone
@@ -764,8 +823,8 @@ library configurations without provenance still receive diagnostics.
 ## Missing and malformed Hermes settings (PET-295)
 
 After one good load, a settings block that is gone or malformed is a rejected
-reload: the last good settings stay in force and `PETASOS_RELOAD_FAILED` is
-logged. Hermes Desktop's model switcher is known to wipe config sections on
+reload: the last good settings stay in force, `PETASOS_RELOAD_FAILED` is logged
+and a `settings_rejected` event is recorded. Hermes Desktop's model switcher is known to wipe config sections on
 Windows, and a wipe or a typo must not quietly loosen a strict profile. Only a
 first start with no block uses the defaults. The accepted cost is that deleting
 the block no longer resets a running Hermes; the operator restarts or writes the
