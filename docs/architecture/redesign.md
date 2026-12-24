@@ -319,7 +319,7 @@ tools
   self_change (approve | never), self_change_minutes (1 to 1440, default 30)
   lineage            enabled, max_depth, max_edges, edge_ttl_seconds
   fanout             enabled, max_per_window, window_seconds
-egress               sink_tools, taint_namespaces, taint_min_span_length
+egress               sink_tools, recognise_tools, taint_namespaces, taint_min_span_length
 audit                enabled, verbosity, emit_findings
 alerting             enabled plus the fourteen existing thresholds, unprefixed
 sessions             max, ttl_seconds, max_new_per_minute, max_tombstones
@@ -1378,7 +1378,9 @@ it, so "on" never reads as complete coverage, and names a missing check by
 what it adds before the product. `who_can_change` holds three sentences (`agent`, `you`,
 `switches`); the agent's says that an attempt is recorded and is not
 stopped by being recorded. `record_signing` is `signed`, the profile's
-`env_file`, and, when unsigned, the `steps` to start signing.
+`env_file`, when unsigned the `steps` to start signing, and
+`doctor_command`, the doctor for this profile as a command to paste. It names
+the home when a plain command would look at another one.
 
 `doctor.verdict` also requires the plugin files. `protection` does not: it
 is only the two switches and whether the settings resolve. A profile whose
