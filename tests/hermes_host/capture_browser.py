@@ -602,6 +602,7 @@ def main() -> None:
         first_look,
         not_served,
         own_text,
+        person_there,
         saved_side,
     )
 
@@ -622,6 +623,7 @@ def main() -> None:
         "entries": edit_entries,
         "findings": check_findings,
         "own_text": own_text,
+        "person_there": person_there,
         "compare_while_loading": check_compare_while_loading,
         "saved_side": saved_side,
     }

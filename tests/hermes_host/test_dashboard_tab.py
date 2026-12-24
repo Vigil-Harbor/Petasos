@@ -7,6 +7,7 @@ Without it the test is skipped with that reason.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -359,6 +360,30 @@ def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel
     assert "Allowed" in report["missed"]
     assert "only for the way you picked" in report["missed"]
     assert "if the agent runs it as a command, and" in report["missed"]
+
+
+def test_try_it_never_tells_the_dashboard_that_a_person_is_there(petasos_wheel: Path) -> None:
+    """Try it asks Hermes about a conversation with a person, from the dashboard's own process."""
+    home = Path(prepare(petasos_wheel, "person-there", populate=False)["home"])
+    dashboard = home / "plugins" / "petasos" / "dashboard"
+    probe = Path(__file__).with_name("person_probe.py")
+    shutil.copyfile(probe, dashboard / probe.name)
+    with (dashboard / "plugin_api.py").open("a", encoding="utf-8") as api:
+        api.write(
+            "\nimport runpy\nfrom pathlib import Path\n"
+            'runpy.run_path(str(Path(__file__).with_name("person_probe.py")))["add_to"](router)\n'
+        )
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "person_there", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    # Only an answer for a person in the conversation says this, so Hermes was asked for one.
+    assert "In a conversation, Hermes's smart approval" in report["said"]
+    nobody = {"request": False, "thread": False, "workers": [False]}
+    assert report["before"] == report["after"] == nobody
+    assert report["during"]
+    assert all(reading == nobody for reading in report["during"])
 
 
 def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
