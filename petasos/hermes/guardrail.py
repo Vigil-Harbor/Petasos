@@ -99,7 +99,13 @@ _GLOBAL_FLAGS = frozenset(
 _PROFILE_OPTIONS = frozenset({"--profile", "-p"})
 # ``hermes update`` restarts the processes that run agents unless the flag
 # makes the invocation read-only. See hermes-host-facts.md.
-_UPDATE_READS = ("--check", "--plan", "--list-venv-holders", "--install-id")
+_UPDATE_READS = (
+    "--check",
+    "--check-state-compat",
+    "--plan",
+    "--list-venv-holders",
+    "--install-id",
+)
 
 
 def hermes_surface(
