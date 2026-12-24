@@ -3,11 +3,13 @@
 Run ``python tests/guard/compare_trees.py <base checkout> <your checkout> [commands.txt ...]``
 before pushing a change to the guard. It takes about a minute. Nothing is run
 and no Hermes home is read. ``QUIET`` lists what the base asks about and yours
-does not, and ``RAISED`` what your reader failed on: both must be empty.
+does not, ``VAGUE`` where the base names a change and yours only says it could
+not read the call, and ``RAISED`` what your reader failed on: all three must be
+empty.
 ``NEW`` lists what only yours asks about, to be read one by one.
 
 An extra file holds one command per line, plain or as a JSON string.
-The exit code is 1 when ``QUIET`` or ``RAISED`` is not empty.
+The exit code is 1 when one of the three is not empty.
 """
 
 from __future__ import annotations
@@ -19,6 +21,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# What the guard answers when it could not read a call in full.
+_NOT_READ = (
+    "command nested too deeply to inspect",
+    "command too long to inspect",
+    "command that runs text the guard cannot read",
+    "path cannot be inspected",
+)
 
 
 def strings(checkout: Path, extra: list[str]) -> list[str]:
@@ -99,15 +109,20 @@ def main(before: str, yours: str, extra: list[str]) -> int:
                 raise SystemExit("a reader failed, see above")
     rows = list(zip(commands, *answers, strict=True))
     quiet = [(c, a) for c, a, b in rows if a and not b]
+    vague = [
+        (c, f"{a} -> {b}")
+        for c, a, b in rows
+        if a and b and b.endswith(_NOT_READ) and not a.endswith(_NOT_READ)
+    ]
     raised = [(c, b) for c, _, b in rows if b and b.startswith("RAISED")]
     new = [(c, b) for c, a, b in rows if b and not a]
-    for title, found in (("QUIET", quiet), ("RAISED", raised), ("NEW", new)):
+    for title, found in (("QUIET", quiet), ("VAGUE", vague), ("RAISED", raised), ("NEW", new)):
         for command, answer in found:
             print(f"{title:7}{answer} | {command[:200]!a}")
     asks = [sum(bool(answer) for answer in tree) for tree in answers]
     print(f"{len(rows)} commands. The base asks {asks[0]}, yours {asks[1]}.", end=" ")
-    print(f"QUIET {len(quiet)}, RAISED {len(raised)}, NEW {len(new)}")
-    return 1 if quiet or raised else 0
+    print(f"QUIET {len(quiet)}, VAGUE {len(vague)}, RAISED {len(raised)}, NEW {len(new)}")
+    return 1 if quiet or vague or raised else 0
 
 
 if __name__ == "__main__":

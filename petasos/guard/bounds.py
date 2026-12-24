@@ -3,12 +3,16 @@
 Recognition reads every command in the text; its cost is linear in the
 text's length. These bound how deep it follows text inside text, and how
 much work one recognition may do. Text past a bound is never silently
-allowed: it is reported as a change.
+allowed: a person is asked about it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from petasos.guard.surface import GuardrailHit
 
 # Text inside text is followed this many levels deep. One count runs through
 # every step into nested text: a script handed to a shell, ``eval``, Python,
@@ -34,6 +38,9 @@ _UNREAD = "command that runs text the guard cannot read"
 # A word whose path the system refused to work out, such as ``~name`` with
 # a NUL in the account name. It is reported as a change, not allowed unread.
 _UNREADABLE = "path cannot be inspected"
+# Every answer that says what could not be read, not what would change. A person
+# is asked, and what they answer is about such commands only.
+_QUESTIONS = frozenset({_TOO_DEEP, _TOO_LONG, _UNREAD, _UNREADABLE})
 # Answers about a path that was not worked out. A reading that filters or
 # replaces the uses it found keeps these, wherever they stand.
 _UNWORKED = frozenset({_TOO_LONG, _UNREADABLE})
@@ -57,6 +64,8 @@ class _Work:
     # Set once a path could not be worked out (``_UNREADABLE``). Like a spent
     # budget, it turns a recognition that found nothing into a report.
     unreadable: bool = field(default=False, init=False)
+    # The first question met (see ``_QUESTIONS``), kept while the reading goes on.
+    question: GuardrailHit | None = field(default=None, init=False)
     # Variables some text of this recognition sets. A script inside another
     # does not know the values, but the text around it is read for them.
     named: set[str] = field(default_factory=set, init=False)
@@ -70,6 +79,18 @@ class _Work:
         """Spend ``count`` path characters. False once the budget is gone."""
         self.path_chars -= count
         return self.path_chars >= 0
+
+    def set_aside(self, hit: GuardrailHit | None) -> GuardrailHit | None:
+        """``hit`` when it ends the reading, or ``None`` when the reading goes on.
+
+        A question is kept and the text after it is still read, so a part that
+        cannot be read never hides a change that can. Once a budget is spent
+        nothing more is read, and the question is the answer.
+        """
+        if hit is None or hit.target not in _QUESTIONS or self.spent:
+            return hit
+        self.question = self.question or hit
+        return None
 
     @property
     def spent(self) -> bool:

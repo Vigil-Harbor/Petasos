@@ -209,18 +209,21 @@ def _shell_change(
         hit = _shell_readings(
             reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
         )
+        hit = owned.work.set_aside(hit)
         if hit is not None:
             return hit
         for script in dict.fromkeys(_quoted_substitutions(reading)):
             if depth > _MAX_DEPTH:
-                return GuardrailHit("settings", _TOO_DEEP)
-            hit = _nested(script, owned, surface, rules, env, cwd, depth)
+                hit = owned.work.set_aside(GuardrailHit("settings", _TOO_DEEP))
+                break
+            hit = owned.work.set_aside(_nested(script, owned, surface, rules, env, cwd, depth))
             if hit is not None:
                 return hit
-        if not written_out:
+        if hit is None and not written_out:
             hit = _unread_change(reading, owned, surface, rules, env, cwd, depth=depth)
-            if hit is not None:
-                return hit
+            hit = owned.work.set_aside(hit)
+        if hit is not None:
+            return hit
     return None
 
 
@@ -283,10 +286,12 @@ def _shell_readings(
                 if index and not owned.work.spend_words(1):
                     return GuardrailHit("settings", _TOO_LONG)
                 hit = _heredoc_hit(text, owned, surface, env, directory, depth)
+                hit = owned.work.set_aside(hit)
                 if hit is not None:
                     break
         if hit is None and quoted:
             hit = _quoted_hit(commands, owned, surface, rules, depth=depth, plain=plain)
+            hit = owned.work.set_aside(hit)
         if hit is not None:
             return hit
         if not any(opener in text for opener in ("#", "<<", "$'", '$"', "\\\n")):
@@ -331,9 +336,10 @@ def _quoted_hit(
             for words in (command.argv,) if spelled is None else (command.argv, spelled.argv):
                 for index, word in enumerate(words):
                     if words is command.argv and _names_writer(word, rules):
-                        if level >= _MAX_QUOTE_DEPTH:
-                            return GuardrailHit("settings", _TOO_DEEP)
-                        pending.append((_spelled(word), level + 1))
+                        if level < _MAX_QUOTE_DEPTH:
+                            pending.append((_spelled(word), level + 1))
+                        elif deep := work.set_aside(GuardrailHit("settings", _TOO_DEEP)):
+                            return deep
                     starts = _writer_starts(words, index, surface, rules)
                     if not starts:
                         continue
@@ -470,6 +476,7 @@ def _each_command(
                 plain=plain,
                 continued=continued,
             )
+            hit = owned.work.set_aside(hit)
             if hit is None and spelled is not None:
                 hit = _one_command(
                     spelled,
@@ -482,6 +489,7 @@ def _each_command(
                     plain=plain,
                     checks_only=True,
                 )
+                hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
             isolated = piped or command.ending in {"|", "&"}
@@ -571,7 +579,9 @@ def _heredoc_hit(
         if checks and depth >= _MAX_DEPTH:
             # Nothing past the limit is read; only a body with text is left unread.
             if body.strip():
-                return GuardrailHit("settings", _TOO_DEEP)
+                deep = owned.work.set_aside(GuardrailHit("settings", _TOO_DEEP))
+                if deep is not None:
+                    return deep
             continue
         hit = None
         if "python" in checks:
@@ -585,6 +595,7 @@ def _heredoc_hit(
                         script, owned, surface, env, cwd, depth=depth + 1
                     ),
                 )
+        hit = owned.work.set_aside(hit)
         if hit is not None:
             return hit
     return None
@@ -1090,6 +1101,7 @@ def _native(
                     hit = _mutation((), command.redirects, owned, env, directory)
                 else:
                     hit = _one_command(command, owned, surface, rules, env, directory, depth=depth)
+                hit = owned.work.set_aside(hit)
                 evaluates = (
                     shell != "cmd"
                     and bool(argv)
@@ -1097,9 +1109,13 @@ def _native(
                 )
                 if hit is None and evaluates and len(argv) > 1:
                     if depth >= _MAX_DEPTH:
-                        return GuardrailHit("settings", _TOO_DEEP)
-                    rest = " ".join(argv[1:])
-                    hit = _native(rest, shell, owned, surface, rules, env, directory, depth + 1)
+                        hit = GuardrailHit("settings", _TOO_DEEP)
+                    else:
+                        rest = " ".join(argv[1:])
+                        hit = _native(
+                            rest, shell, owned, surface, rules, env, directory, depth + 1
+                        )
+                    hit = owned.work.set_aside(hit)
                 if hit is not None:
                     return hit
                 moved: tuple[str, ...] | None = (directory,)
@@ -1173,20 +1189,24 @@ def _judge_code(
     for decoded in texts:
         # Any of it may be what the program runs next.
         hit = _judge_code(decoded, owned, surface, env, cwd, depth=depth + 1)
+        hit = owned.work.set_aside(hit)
         if hit is not None:
             return hit
     visible = _strip_python_comments(text)
     pieces, unread = _embedded(visible, text)
+    question: GuardrailHit | None = None
     for piece in pieces:
         if depth >= _MAX_DEPTH:
-            return GuardrailHit("settings", _TOO_DEEP)
+            question = question or GuardrailHit("settings", _TOO_DEEP)
+            break
         hit = _command_change(piece, owned, surface, env, cwd, depth=depth + 1)
         if hit is not None:
             return hit
     if unread:
         # An incomplete reading of Python is reported even when none of its
         # readable commands matched. Only text read as Python is read this way.
-        return GuardrailHit("settings", _TOO_LONG)
-    if runs_decoded(visible):
-        return GuardrailHit("settings", _UNREAD)
-    return _code_names_path(visible, owned, env, cwd)
+        question = question or GuardrailHit("settings", _TOO_LONG)
+    if question is None and runs_decoded(visible):
+        question = GuardrailHit("settings", _UNREAD)
+    question = owned.work.set_aside(question)
+    return question or _code_names_path(visible, owned, env, cwd)
