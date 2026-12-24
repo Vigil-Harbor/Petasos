@@ -30,6 +30,7 @@ from petasos.enforce import (
 from petasos.enforce.decisions import Approve
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 
@@ -250,6 +251,29 @@ def test_host_methods_do_not_raise_when_a_boundary_fails(tmp_path: Path) -> None
     enforcer.status()
     enforcer.session_tier("s")
     enforcer.close()
+
+
+def test_an_approval_row_names_the_conversation_its_call_was_recorded_under(
+    tmp_path: Path,
+) -> None:
+    """``session_id`` stays the host's own, and is the conversation unless the row says so."""
+    from petasos.enforce import ApprovalNotice
+
+    rows: list[dict[str, object]] = []
+
+    class _Sink:
+        def emit(self, event: Mapping[str, object]) -> bool:
+            rows.append(dict(event))
+            return True
+
+    enforcer = _enforcer(tmp_path, _Source(_snapshot()), events=_Sink())
+    enforcer.approval_requested(ApprovalNotice(session_id="host", conversation="kept"))
+    enforcer.approval_answered(ApprovalNotice(session_id="host", choice="once"))
+    enforcer.approval_requested(ApprovalNotice(session_id="host", conversation="host"))
+    enforcer.close()
+    approvals = [row for row in rows if row["event_type"] == "approval"]
+    assert [row["session_id"] for row in approvals] == ["host"] * 3
+    assert [row.get("conversation") for row in approvals] == ["kept", None, None]
 
 
 def test_two_enforcers_do_not_share_decisions(tmp_path: Path) -> None:
