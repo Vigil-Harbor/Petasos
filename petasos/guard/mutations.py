@@ -8,7 +8,6 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
-from petasos.guard.environments import _without_examined
 from petasos.guard.paths import (
     _BraceLimit,
     _holds_home,
@@ -214,7 +213,6 @@ def _mutation(
             return hit
     if not argv:
         return None
-    argv = _without_examined(argv)
     program = _program(argv[0])
     if program in _TEXT_ONLY or _powershell_reads(program, argv):
         return None
