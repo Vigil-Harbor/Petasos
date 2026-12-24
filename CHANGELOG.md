@@ -257,6 +257,17 @@ Found by an outside review of the redesign before release.
   this. A Petasos rule that you allowed permanently in Hermes stays allowed in
   every turn, except for changes to the agent's protection and commands it
   cannot read.
+- When another plugin checks tool calls before Petasos does, Hermes could show
+  a person that plugin's question in place of Petasos's, and a yes would let
+  the call through. Petasos now refuses three kinds of call in that case and
+  asks nobody: a change to the agent's protection, a command that sends a key
+  or credential file, and a command it cannot read. An earlier "for this
+  session" answer still covers changes of its kind. The refusal names the
+  plugin when its name is plain, and says how you can do it yourself, outside
+  the agent. It holds even when the other plugin never asks, because Petasos
+  cannot tell. A default install of Hermes has no such plugin switched on. Of
+  the plugins that come with Hermes, this applies to `disk-cleanup` once you
+  switch it on. `security-guidance` loads after Petasos and changes nothing.
 - The guard reads commands that are put together while they run: held in
   variables, aliases, functions or encoded text, written to a script or a list
   of arguments by the same command, or handed to another shell or to `node`,
@@ -356,8 +367,15 @@ Found by an outside review of the redesign before release.
   terminal command counts as a tool that acts, also one that only reads, such
   as `cat notes.txt`. A tool that only reads, such as `read_file`, goes ahead
   and is recorded, unless the conversation has been stopped. For a command it
-  flags, Petasos can also ask Hermes who would judge it. That step is not part
-  of the fifteen seconds, and takes longer the longer the command is.
+  flags, Petasos can also ask Hermes who would judge it. That is part of the
+  fifteen seconds, and a call whose answer comes later is refused. Petasos
+  does not put a flagged command of more than 10,000 characters to Hermes,
+  because that could take many seconds. It asks a person itself, and Hermes
+  may then ask again. This is the exception to not being asked twice.
+- Log lines, warnings and messages no longer hold a long dash. A log line with
+  a `PETASOS_` marker has a hyphen between spaces where it had the dash, and
+  its fields are unchanged. A log search that includes the dash needs the
+  hyphen now.
 - A newline inside a nested tool argument is read as a line break, so a command
   on its own line there is matched.
 - A tool argument that is a list or an object is checked as plain text is, keys
@@ -678,11 +696,18 @@ Found by an outside review of the redesign before release.
 - Try it waits while the scanners load, says that they are starting, and shows a
   verdict only when the input has been checked. When the first live call after a
   restart can get a different answer, because a check is still loading, it says
-  so.
+  so. It uses the time limits of a live call, and says that a result is
+  incomplete when a check did not finish.
 
-- Try it says when a rule recognised the input but is turned off, and whether
-  the job or your own settings turned it off. It also says when no check read
-  the input. It opens on an example that every job catches.
+- Try it says when a match is ignored, because its rule is turned off or
+  because it is less certain than the settings ask for, and whether the job or
+  your own settings chose that. It also says when no check read the input.
+
+- Try it opens on an empty box for your own text, up to 200,000 characters. You
+  pick whether the agent reads it, writes it or runs it as a shell command, or
+  you name a tool and its arguments. The match is marked in the text. When the
+  answer is Allowed, Try it also says if the same text would be caught in one of
+  the other uses.
 
 - When Hermes serves none of the tab's data, the tab asks Hermes whether Petasos
   is on, names the causes that are left, and shows the command that explains a
@@ -719,7 +744,7 @@ Found by an outside review of the redesign before release.
 
 - Reference pages generated from the settings schema, layer tables, scanner registry and command parsers; rewritten Hermes and library guides with executable examples and relative-link checks.
 
-- Try it shows the pipeline's text with selected personal information hidden, a redacted preview, and this input's conversation risk with the tried thresholds; each trial stays private and disposable. The Petasos tab shows its version beside Checked and Refresh.
+- Try it shows what a text looks like with the personal information your settings select taken out. In Hermes the agent still gets the text as it is. It also shows this input's conversation risk with the tried thresholds. Each trial stays private and disposable. The Petasos tab shows its version beside Checked and Refresh.
 
 ### Changed
 
@@ -929,7 +954,8 @@ Found by an outside review of the redesign before release.
   a `session_secret` or `hash_key` for which Hermes has no value. For a secret
   it says where to save it, and never shows it. It does not compare the two
   values: when Hermes holds another one, copy the old one before you delete
-  the old section. `--proceed` stores everything else, unless the new settings
+  the old section. `petasos doctor` warns, too, while the old section holds
+  one of these and Hermes has no value for it. `--proceed` stores everything else, unless the new settings
   refuse a value. The command keeps what you have changed since the upgrade.
   Hermes saves one setting at a time, so a save can still stop half way. The
   command then says what was stored.

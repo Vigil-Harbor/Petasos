@@ -34,7 +34,7 @@ The jobs are `general`, `coding`, `research`, `support` and `admin`. The strictn
 
 Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` looks for reworded attacks with a model from Meta, which will miss some, and needs a Hugging Face account. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
 
-For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice.
+For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice. The exception is a command of more than 10,000 characters: Petasos asks you itself, and Hermes may ask again.
 
 ## What Petasos does on your machine
 
@@ -65,7 +65,7 @@ For terminal commands that Hermes will judge itself, Petasos records what it fou
 ### Long-running background processes
 
 - Inside the Hermes process the plugin starts one thread that loads the checks (`petasos-init`), one that checks tool calls (`petasos-async`) and, the first time a tool result is scanned, one that scans results (`petasos-ingest`). The last two stay until Hermes stops.
-- In the dashboard, the first Try it check starts one more thread (`petasos-trial`), which stays until the dashboard stops.
+- In the dashboard, opening Try it starts one more thread (`petasos-trial`), which loads the extra checks and stays until the dashboard stops.
 - Semgrep's engine runs only outside Hermes. Under Hermes, Petasos refuses to turn Semgrep on.
 
 ### Stored credentials
