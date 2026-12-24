@@ -135,6 +135,30 @@
         },
         {
           "pattern": "yaml.unsafe_load_all(...)"
+        },
+        {
+          "pattern": "yaml.load(..., Loader=yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load($DOC, yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all(..., Loader=yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all($DOC, yaml.CLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load(..., Loader=yaml.CUnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load($DOC, yaml.CUnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all(..., Loader=yaml.CUnsafeLoader, ...)"
+        },
+        {
+          "pattern": "yaml.load_all($DOC, yaml.CUnsafeLoader, ...)"
         }
       ]
     },
@@ -177,7 +201,14 @@
         {
           "patterns": [
             {
-              "pattern": "require(\"=~/^(node:)?child_process$/\").$RUN(...)"
+              "pattern-either": [
+                {
+                  "pattern": "require(\"=~/^(node:)?child_process$/\").$RUN(...)"
+                },
+                {
+                  "pattern": "(await import(\"=~/^(node:)?child_process$/\")).$RUN(...)"
+                }
+              ]
             },
             {
               "metavariable-regex": {
@@ -199,6 +230,15 @@
                 },
                 {
                   "pattern-inside": "var $CP = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "const $CP = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "let $CP = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "var $CP = await import(\"=~/^(node:)?child_process$/\"); ..."
                 },
                 {
                   "pattern-inside": "import * as $CP from \"=~/^(node:)?child_process$/\"; ..."
@@ -231,6 +271,15 @@
                 },
                 {
                   "pattern-inside": "var { ..., $RUN: $NAME, ... } = require(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "const { ..., $RUN: $NAME, ... } = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "let { ..., $RUN: $NAME, ... } = await import(\"=~/^(node:)?child_process$/\"); ..."
+                },
+                {
+                  "pattern-inside": "var { ..., $RUN: $NAME, ... } = await import(\"=~/^(node:)?child_process$/\"); ..."
                 },
                 {
                   "pattern-inside": "import { $RUN as $NAME } from \"=~/^(node:)?child_process$/\"; ..."
