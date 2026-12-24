@@ -23,7 +23,7 @@ from petasos.config.layers import LEVELS, ROLES, resolve
 from petasos.config.schema import ConfigError
 from petasos.config.secrets import Secrets
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.decisions import Approve, Block
+from petasos.enforce.decisions import COMMAND_RULE_PREFIX, Approve, Block
 from petasos.enforce.types import HostInfo, Limits, ToolCall
 from petasos.guard.params import PARAM_SCAN_DIRECTION
 from petasos.hermes.dashboard.catalog import combine
@@ -38,15 +38,18 @@ from petasos.hermes.dashboard.words import (
     rule_family,
     saves_text,
 )
+from petasos.hermes.home import display_path
 from petasos.hermes.host import (
     GUARDIAN_NAME,
     approval_grant,
+    approval_mode,
     approval_policy_command,
     command_judge,
 )
+from petasos.hermes.plugin import _places as _delivers_to
 from petasos.hermes.plugin import _result_timeout, command_checker, retry_command, sends
 from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
-from petasos.limits import HEAD_CHARS
+from petasos.limits import HEAD_CHARS, MAX_PARAM_TEXT_LEN
 from petasos.model import (
     _TIMEOUT_ERROR_PREFIX,
     Direction,
@@ -55,7 +58,7 @@ from petasos.model import (
     ScanResult,
     Severity,
 )
-from petasos.normalize import normalize
+from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline.findings import _is_floor_rule
 from petasos.pipeline.ingest import CHUNK_CHARS
 from petasos.scanners.registry import (
@@ -80,7 +83,6 @@ MAX_CHARS = 200_000
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
 _KEEP_EACH = 2
-_DISPLAY_LIMIT = 500
 
 # What each decision means, in words. ``sentence`` is said of a tool call, and
 # ``text_in`` of text the agent reads.
@@ -419,18 +421,21 @@ async def _try(
         call, output = ToolCall("read_file", {}, session=SESSION), text
     host = _host(redactor, paths, guardrail_surface)
 
+    def ask(scanners: Mapping[str, Scanner]) -> dict[str, Any]:
+        ready = _ready(specs, scanners)
+
+        def of(asked: HostInfo) -> dict[str, Any]:
+            return _answer(
+                resolved, ready, composition.statuses, asked, call, output, redactor, time_budget
+            )
+
+        body = of(host)
+        if output is None and not sends(call.tool, call.args) and host.sends(call.tool, call.args):
+            _name_the_terminal(body, of(replace(host, sends=sends)))
+        return body
+
     async def answer(scanners: Mapping[str, Scanner]) -> dict[str, Any]:
-        return await asyncio.to_thread(
-            _answer,
-            resolved,
-            _ready(specs, scanners),
-            composition.statuses,
-            host,
-            call,
-            output,
-            redactor,
-            time_budget,
-        )
+        return await asyncio.to_thread(ask, scanners)
 
     built = {scanner.name: scanner for scanner in composition.scanners}
     body = await answer(built)
@@ -493,6 +498,8 @@ def _host(
     """The plugin's own account of Hermes, for the home the page shows.
 
     Nothing is counted as already allowed for good: the page answers for a first call.
+    The page cannot know where the agent will be. It answers as in a chat with nobody
+    there to ask, the stricter reading of each, and says where another place differs.
     """
     return HostInfo(
         approve_directive=True,
@@ -504,13 +511,49 @@ def _host(
         command_guardian_name=GUARDIAN_NAME,
         subagent_hooks=False,
         redactor=redactor,
+        display_path=display_path,
         protected_paths=lambda: frozenset(protected_paths()),
         retry_command=retry_command,
         guardrail_surface=(
             plugin_guardrail_surface if guardrail_surface is None else guardrail_surface
         ),
-        sends=sends,
+        sends=_sends_from_a_chat,
     )
+
+
+def _sends_from_a_chat(tool: str, args: Mapping[str, object]) -> bool:
+    """``sends``, for a call made in a chat.
+
+    A scheduled job that names no place, or names its origin, reports back to that chat.
+    """
+    if sends(tool, args) or canonicalize_tool_name(tool) != "cronjob_manage":
+        return sends(tool, args)
+    named = _delivers_to(args.get("deliver"))
+    to_origin = "origin" in named | _delivers_to(args.get("failure_deliver"))
+    unnamed = not named and args.get("action") != "update"
+    return (to_origin or unnamed) and sends(tool, {**args, "deliver": "the chat"})
+
+
+def _name_the_terminal(body: dict[str, Any], there: dict[str, Any]) -> None:
+    """Say how the answer differs where a scheduled job has no chat to report to."""
+    if there["outcome"]["label"] != body["outcome"]["label"]:
+        body["outcome"]["sentence"] += (
+            " That is the answer in a chat, because the job would report back to it. In the "
+            "terminal the job's output stays on this machine, and the answer is: "
+            f"{there['outcome']['label']}."
+        )
+
+
+def _with_a_person(decision: str, kinds: Mapping[str, Mapping[str, object]], ask: bool) -> str:
+    """How Hermes settles a command it checks too, when a person is in the conversation."""
+    if kinds.get("deferred", {}).get("host_refuses") is True and approval_mode() != "off":
+        return " That is so where nobody can be asked. A person in the conversation is asked."
+    if decision == "approve" and ask and approval_mode() == "smart":
+        return (
+            f" In a conversation, {GUARDIAN_NAME} may judge the command first, and can let it "
+            "run without asking."
+        )
+    return ""
 
 
 def _answer(
@@ -608,6 +651,11 @@ def _answer(
                 "allow": "With these settings the tool call would run anyway.",
             }[decision]
         )
+    elif canonicalize_tool_name(call.tool) == "terminal" and output is None:
+        # A guardrail change or an unfinished check is Petasos's own question, always.
+        dangerous = any(f.rule_id.startswith(COMMAND_RULE_PREFIX) for f in seen.findings)
+        own = body["guardrail"] or body["checks_incomplete"]
+        body["outcome"]["sentence"] += _with_a_person(decision, kinds, dangerous and not own)
     body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
     body["risk"] = _risk(config, seen.tracker, seen.timed_out)
     return body
@@ -662,8 +710,13 @@ def _name_the_notice(body: dict[str, Any], tool: str, noticed: set[str]) -> None
     words = "Petasos would not stop this."
     if "credential" in noticed:
         words += (
-            " It would note in Activity that this holds what looks like a key, token or "
-            "password. It stops a call that sends one out."
+            " It would note in Activity that this holds what looks like a key, token or password. "
+        )
+        words += (
+            "This call can pass it on to a website."
+            if canonicalize_tool_name(tool).startswith(("browser_", "web_"))
+            else "It stops one that a sending tool carries, such as a message or an email. "
+            "A browser or web tool is not one unless you list it in Settings."
         )
     if noticed - {"credential"}:
         told = "." if saves_text(tool) else " and tell the agent."
@@ -1063,7 +1116,7 @@ def _argument_text(arguments: Mapping[str, Any]) -> str:
 def _show(value: str, redactor: _Redactor | None) -> str:
     if not value:
         return ""
-    shown, _status = redact_display_text(value, _DISPLAY_LIMIT, redact=redactor)
+    shown, _status = redact_display_text(value, MAX_PARAM_TEXT_LEN, redact=redactor)
     return shown
 
 
