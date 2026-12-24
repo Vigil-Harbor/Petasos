@@ -335,6 +335,7 @@ def test_waiting_for_access_leaves_no_check_that_cannot_run(
     assert project.read_bytes() == before
     assert ("was not added" in out) is undone
     assert (f"scanner remove presidio --home {tmp_path}" in out) is not undone
+    assert ("is added and waits for" in out) is listed
 
 
 def _set_to_required(home: Path) -> None:

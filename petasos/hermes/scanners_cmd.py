@@ -37,7 +37,11 @@ _AFTER = {
 }
 # What a person cannot put right by running the command again at once: Meta may
 # take days to answer, and a new token has to be made first.
-_NEEDS_ACCESS = frozenset({"needs_token", "terms_required", "token_rejected"})
+_NEEDS_ACCESS = {
+    "needs_token": "a token",
+    "terms_required": "access to its model",
+    "token_rejected": "a token that works",
+}
 # The packages are not there, the model is, or nobody knows.
 _MODEL_NOT_JUDGED = frozenset({"not_installed", "runtime_missing", "check_stopped", "stopped"})
 _RESTART = (
@@ -97,6 +101,10 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
                 return _taken_back(home, spec, project, before, prepared.sentence), 2
             lines.append(prepared.sentence)
             if not prepared.ready:
+                if prepared.state in _NEEDS_ACCESS:
+                    lines[0] = (
+                        f"{spec.label} is added and waits for {_NEEDS_ACCESS[prepared.state]}."
+                    )
                 if prepared.state not in _MODEL_NOT_JUDGED:
                     lines.append(_half_done(home, spec))
                 return "\n".join(lines) + "\n", 2
