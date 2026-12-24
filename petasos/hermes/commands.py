@@ -10,7 +10,7 @@ import argparse
 import contextlib
 import json
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor import examine, render_json, render_text
@@ -21,6 +21,9 @@ from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
 from petasos.hermes.scanners_cmd import change_scanner
 from petasos.hermes.target import resolve_target
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @invocation(registered=False)
@@ -99,6 +102,16 @@ def _doctor(args: argparse.Namespace) -> int:
         return 2
 
 
+def _tell(text: str) -> None:
+    """Print ``text`` now, so a person can read it before the next write."""
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def _tell_home(home: Path, reason: str) -> None:
+    _tell(f"Home: {home} ({reason})\n")
+
+
 def _install(args: argparse.Namespace) -> int:
     if args.run and not args.released:
         print(
@@ -121,6 +134,7 @@ def _install(args: argparse.Namespace) -> int:
         released=bool(args.released),
         run=bool(args.run),
         color=_color(False),
+        tell=_tell,
     )
     sys.stdout.write(result.text)
     return result.exit_code
@@ -132,6 +146,7 @@ def _refresh(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     result = refresh_plugin(home, home_reason=reason, color=_color(False))
     sys.stdout.write(result.text)
     return result.exit_code
@@ -147,10 +162,11 @@ def _refresh_parser(sub: Any) -> None:
 
 def _pin(args: argparse.Namespace, *, remove: bool) -> int:
     try:
-        home, _reason = resolve_target(home=args.home, profile=args.profile)
+        home, reason = resolve_target(home=args.home, profile=args.profile)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     text, code = change_pin(
         home,
         remove=remove,
@@ -183,10 +199,11 @@ def _scanner(args: argparse.Namespace) -> int:
         )
         return 2
     try:
-        home, _reason = resolve_target(home=args.home, profile=args.profile)
+        home, reason = resolve_target(home=args.home, profile=args.profile)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     text, code = change_scanner(home, str(args.name), present=action == "add")
     sys.stdout.write(text)
     return code
@@ -229,10 +246,11 @@ def _config(args: argparse.Namespace) -> int:
 
 def _config_set(args: argparse.Namespace) -> int:
     try:
-        home, _reason = resolve_target(home=args.home, profile=args.profile)
+        home, reason = resolve_target(home=args.home, profile=args.profile)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     text, code = set_one(home, str(args.key), str(args.value))
     sys.stdout.write(text)
     return code
@@ -244,6 +262,8 @@ def _migrate(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    if args.write:
+        _tell_home(home, reason)
     result = migrate_profile(
         home,
         home_reason=reason,

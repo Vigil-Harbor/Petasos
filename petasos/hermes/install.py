@@ -40,6 +40,7 @@ from petasos.hermes.wheel import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 _NAME_LINE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
@@ -69,10 +70,17 @@ def install_plugin(
     released: bool,
     run: bool,
     color: bool,
+    tell: Callable[[str], None] | None = None,
 ) -> InstallResult:
-    """Install or refresh Petasos for ``home`` and return the text to print."""
+    """Install or refresh Petasos for ``home`` and return the text to print.
+
+    ``tell`` is given the home and what will be written to it before the first
+    write. The returned text then leaves that part out.
+    """
     if released:
-        return _released(home, home_reason=home_reason, dry_run=dry_run, run=run, color=color)
+        return _released(
+            home, home_reason=home_reason, dry_run=dry_run, run=run, color=color, tell=tell
+        )
     try:
         return _development(
             home,
@@ -80,6 +88,7 @@ def install_plugin(
             dry_run=dry_run,
             force=force,
             color=color,
+            tell=tell,
         )
     except (OSError, UnicodeError) as exc:
         detail = " ".join(str(exc).splitlines())
@@ -121,6 +130,14 @@ def plugin_dir(home: Path) -> Path:
     return home / "plugins" / PLUGIN_ID
 
 
+def _told(lines: list[str], tell: Callable[[str], None] | None) -> list[str]:
+    """Hand ``lines`` to ``tell`` now, and return the lines still to be printed."""
+    if tell is None:
+        return lines
+    tell("\n".join(lines) + "\n")
+    return []
+
+
 def _sharing_plugins(home: Path) -> list[Path]:
     """The plugin directories of the other profiles that run a local Petasos wheel."""
     base = profile_home(home, "default")
@@ -157,6 +174,7 @@ def _development(
     dry_run: bool,
     force: bool,
     color: bool,
+    tell: Callable[[str], None] | None,
 ) -> InstallResult:
     target = plugin_dir(home)
     if target.is_symlink() or not target.resolve().is_relative_to(home.resolve()):
@@ -229,6 +247,7 @@ def _development(
         text += "\nCurrent check, before any change:\n\n"
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=0, report=report)
+    lines = _told(lines, tell)
     try:
         wheel, problem = place_wheel(wheels)
     except OSError as exc:
@@ -429,6 +448,7 @@ def _released(
     dry_run: bool,
     run: bool,
     color: bool,
+    tell: Callable[[str], None] | None,
 ) -> InstallResult:
     lines = [
         f"Profile: {home} ({home_reason}).",
@@ -449,6 +469,7 @@ def _released(
         )
         text = "\n".join(lines) + "\n"
         return InstallResult(text=text, exit_code=0, report=None)
+    lines = _told(lines, tell)
     with use_home(home):
         ok, message = run_released_install(home=home)
     if ok:

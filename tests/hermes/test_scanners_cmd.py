@@ -103,8 +103,9 @@ def test_add_semgrep_is_refused_inside_hermes(
     code, out = _run(["scanner", "add", "semgrep", "--home", str(tmp_path)], capsys)
 
     assert code == 2
-    assert out == (
-        "Semgrep cannot run inside Hermes yet, so it was not added. It would not check any code.\n"
+    assert out.endswith(
+        ")\nSemgrep cannot run inside Hermes yet, so it was not added. "
+        "It would not check any code.\n"
     )
     assert "risky code" not in out
     assert project.read_text(encoding="utf-8") == before
