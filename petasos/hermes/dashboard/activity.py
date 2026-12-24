@@ -178,6 +178,8 @@ def read_page(
         max_bytes = MAX_SUMMARY_BYTES if parsed is None else MAX_PAGE_BYTES
     try:
         located, complete = _collect(spool, rotated, max_bytes, position, boundary)
+        # An answer is written after the row it belongs to, so it can be on a newer page.
+        newer = [] if position is None else _newer(spool, rotated, position, boundary)
         if not _boundary_valid(spool, rotated, boundary):
             raise _BoundaryChanged
         if parsed is not None and not any(
@@ -193,8 +195,6 @@ def read_page(
         ) from exc
 
     located = _guard_rows(located, key, redactor)
-    # An answer is written after the row it belongs to, so it can be on a newer page.
-    newer = [] if position is None else _newer(spool, rotated, position, boundary)
     followers = _followers([*_guard_rows(newer, key, redactor), *located])
     eligible = [
         item

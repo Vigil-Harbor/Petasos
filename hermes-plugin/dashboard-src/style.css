@@ -1730,6 +1730,11 @@
   border-left: 1px solid var(--color-border);
 }
 
+.petasos-message {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
 .petasos-message,
 .petasos-marked {
   margin: 0;
