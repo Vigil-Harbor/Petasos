@@ -77,6 +77,7 @@ class ParamScan(NamedTuple):
     faults: tuple[ModelFault, ...] = ()
     incomplete: bool = False
     suppressed: tuple[SuppressedMatch, ...] = ()
+    failed: tuple[str, ...] = ()
 
 
 async def _scan_params(
@@ -136,23 +137,26 @@ async def _scan_params(
             for fault in (fault_of(scan) for scan in result.scanner_results)
             if fault is not None
         )
+        failed = tuple(
+            scan.scanner_name for scan in result.scanner_results if scan.error is not None
+        )
         if result.errors and not result.findings:
             _logger.warning(
                 "param scan errored without findings, marking unsafe; error_count=%d",
                 len(result.errors),
             )
-            return ParamScan((), True, True, faults, True, result.suppressed)
+            return ParamScan((), True, True, faults, True, result.suppressed, failed)
 
         param_scan_unsafe = not result.safe
-        scanner_errored = any(r.error is not None for r in result.scanner_results)
-        param_scan_degraded = param_scan_unsafe and scanner_errored
+        param_scan_degraded = param_scan_unsafe and bool(failed)
         return ParamScan(
             result.findings,
             param_scan_unsafe,
             param_scan_degraded,
             faults,
-            scanner_errored,
+            bool(failed),
             result.suppressed,
+            failed,
         )
     except Exception:
         _logger.exception("_scan_params failed unexpectedly, marking unsafe")
