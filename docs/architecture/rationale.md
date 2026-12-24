@@ -254,7 +254,14 @@ may be left in it, and the agent is told that the result could not be checked; i
 is nothing to turn back and nothing is said. Of 567 public ordinary results none is more than
 one deep. Inside three more, as a host, a gateway and a web service may add, 18 would have
 been told as unchecked with a limit of three, and none is with four. These are not turned
-back: JSON Lines, JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+back: JSON on a line with other text, and longer results. An escaped backslash before `u0001` is text.
+
+JSON Lines in a result is read the same way, also in a string of JSON. The JSON the text
+starts with is turned back, one document or several, and after it every line that is JSON as
+a whole. Each line is judged by itself, so a record after a line that is not JSON is turned
+back too, and the line that is not JSON is read as it is written. So is a document spread over
+several lines when a line that is not JSON comes before it, and JSON Lines over 1,000,000
+characters. A phrase split over two records is not put together, as it is not in plain text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
