@@ -187,9 +187,21 @@ def test_a_plugin_whose_package_is_too_old_says_so_and_the_command_it_names_fixe
     fix = re.search(r"Run (hermes .+?) and restart", doctor.stdout)
     assert fix is not None, doctor.stdout
 
+    fix_command = shlex.split(fix.group(1))
+    assert "may not be out yet" in doctor.stdout
+
+    # Before a release there is nothing newer to install, and the message says so.
+    release.run(petasos_wheel, home, fix_command, index=False)
+    assert _any_call(petasos_wheel, home) == blocked
+
+    # The plugin asks for the release first, and PyPI gets it a little later.
     project.write_text(ready, encoding="utf-8")
     release.commit("release")
-    fixed = release.run(petasos_wheel, home, shlex.split(fix.group(1)))
+    early = release.run(petasos_wheel, home, fix_command, index=False)
+    assert early.returncode != 0, _said(early)
+    assert _any_call(petasos_wheel, home) == blocked
+
+    fixed = release.run(petasos_wheel, home, fix_command)
     assert fixed.returncode == 0, _said(fixed)
     release.assert_source_of(home)
     _assert_protected(petasos_wheel, home, release.version)

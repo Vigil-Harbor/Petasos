@@ -72,6 +72,7 @@ def test_a_package_that_cannot_serve_the_plugin_blocks_and_names_the_fix(
     decision = ctx.hooks["pre_tool_call"](tool_name="read_file", args={"path": "a"}, task_id="t")
     assert decision["action"] == "block"
     assert f"Run {RELEASED_COMMAND} --force and restart" in decision["message"]
+    assert "may not be out yet" in decision["message"]
     assert "hermes plugins disable petasos" in decision["message"]
     setup, run = ctx.commands["petasos"]
     parser = argparse.ArgumentParser()

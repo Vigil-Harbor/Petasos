@@ -16,7 +16,8 @@ from typing import Any
 __all__ = ["register"]
 
 # The README's command, run again. "hermes plugins update" is not enough: it
-# leaves the package alone when this directory is already current.
+# leaves the package alone when this directory is already current. Running it
+# again helps only when PyPI holds the package the newest plugin asks for.
 _REINSTALL = (
     "plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos "
     "--enable --yes-deps --force"
@@ -42,7 +43,10 @@ def _explain(exc: ImportError) -> str:
             cause = f"the installed petasos package ({version}) is too old for this plugin"
     return (
         f"Petasos is turned on but cannot check anything, because {cause}. "
-        f"Run {_hermes(_REINSTALL)} and restart Hermes."
+        f"Run {_hermes(_REINSTALL)} and restart Hermes. "
+        "If the command fails or this message comes back, the petasos release this "
+        "plugin needs may not be out yet: look at https://pypi.org/project/petasos/ "
+        "and run the command again after the next release."
     )
 
 
