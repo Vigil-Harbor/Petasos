@@ -477,6 +477,20 @@ def test_the_settings_named_beside_a_key_have_those_names() -> None:
     assert f'"{labels["tools.enabled"]}"' in _CHECKS
 
 
+def test_a_long_command_is_not_put_to_hermes_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: Hermes took 25 seconds over 70,000 characters, and the page waited."""
+    asked: list[str] = []
+    _install(monkeypatch, mode=lambda: "smart", presence=lambda _callback=None: (None, 0, 0, 0))
+    context = sys.modules["tools.approval_context"]
+    monkeypatch.setattr(context, "set_hermes_interactive_context", asked.append, raising=False)
+    short = _ask("terminal", command="rm -rf ~/projects")["outcome"]["sentence"]
+    assert len(asked) == 1
+    assert "too long" not in short
+    long = _ask("terminal", command="rm -rf ~/projects " + "a" * 20_000)["outcome"]["sentence"]
+    assert len(asked) == 1
+    assert "too long for the page to ask Hermes" in long
+
+
 @pytest.mark.parametrize("yolo", [False, True])
 @pytest.mark.parametrize("mode", ["manual", "smart", "off"])
 @pytest.mark.parametrize("unread", [False, True])
