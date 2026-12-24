@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from tests.hermes_host.client import Sandbox, call
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import hermes_at_least, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
@@ -56,9 +56,14 @@ def test_pre_tool_call_raise_and_timeout(standin: Sandbox) -> None:
     assert "on_pre_tool_call" in message
 
     timed = call(standin, {"action": "timeout_probe"}, timeout=60)
-    assert timed["decision"]["host"]["block"] == (
-        "pre_tool_call plugin callback timed out or is still running"
+    # Hermes names the plugin from v1.0.0.
+    expected = (
+        "pre_tool_call plugin 'standin-hostfacts' timed out or is still running "
+        "(disable or fix plugin 'standin-hostfacts' if tools remain blocked)"
+        if hermes_at_least((1, 0, 0))
+        else "pre_tool_call plugin callback timed out or is still running"
     )
+    assert timed["decision"]["host"]["block"] == expected
     assert timed["elapsed_s"] < 15
 
 
