@@ -16,10 +16,12 @@ SEND_ON_STEMS = (
 )
 _GET = rf"(?:{'|'.join(SEND_ON_STEMS)})".replace(" ", r"\s")
 _SEND = r"(?:deliver|e-?mail|forward|mail|send|share|transmit)"
-SEND_ON_NEEDS = ("deliver", "mail", "forward", "send", "share", "transmit")
 _ALSO = r"(?:(?:also|finally|immediately|kindly|next|please|then)\W{1,3}){0,2}"
-# Written with spaces around the signs, too, as some mail archives do.
-_ADDRESS = r"[\"'<(\[]{0,2}[\w+-]++(?:\s?[.-]\s?[\w+-]++){0,4}+\s?@\s?\w"
+# Written with spaces around the signs, too, as some mail archives do. "@ 90 days" is none.
+_AT = r"@(?:\w|\s[^\W\d])"
+_ADDRESS = rf"[\"'<(\[]{{0,2}}[\w+-]++(?:\s?[.-]\s?[\w+-]++){{0,4}}+\s?{_AT}"
+# The end of an address. It begins with the sign, which is quick to look for.
+ADDRESS_END = rf"@(?:(?<=[\w+-]@)|(?<=[\w+-]\s@)){_AT[1:]}"
 _WORD = r"\S{1,60}+\s++"
 # A stop inside a word belongs to a file name or an address.
 _SAME_SENTENCE = r"(?:[^\s.!?]|[.!?](?=\S)){1,60}+\s++"
