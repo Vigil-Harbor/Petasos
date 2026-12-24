@@ -65,7 +65,7 @@ _FIGURES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("deferred", "Left for another check", ("deferred",)),
     ("answered", "Answered", ("answered",)),
     ("unchecked", "Not checked", ("unchecked",)),
-    ("degraded", "Basic checks only", ("degraded",)),
+    ("degraded", "Extra checks not ready", ("degraded",)),
     ("recorded", "Recorded", ("recorded",)),
 )
 _FIGURED = frozenset(code for _key, _label, members in _FIGURES for code in members)

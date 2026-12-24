@@ -14,7 +14,7 @@ import pytest
 from petasos.enforce.events import EventSpool, verification_key
 from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
 from petasos.hermes.dashboard.errors import ApiError
-from petasos.hermes.dashboard.words import describe_event
+from petasos.hermes.dashboard.words import describe_event, kind_label, outcome
 
 _OFF = "No session secret is set, so events are not signed and cannot be checked."
 
@@ -374,6 +374,35 @@ def test_outcome_figures_add_up_for_an_arbitrary_mix(tmp_path: Path) -> None:
     assert "declined" in codes
     assert "unchecked" in codes
     assert "degraded" in codes
+
+
+def test_a_call_let_through_without_a_check_is_listed_as_not_checked(tmp_path: Path) -> None:
+    """Filtering for unchecked calls finds the call nothing looked at."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(
+        live,
+        [
+            {"event_type": "passed_unchecked", "tool": "terminal"},
+            {"event_type": "settings_changed", "origin": "dashboard"},
+        ],
+    )
+    page = read_page(
+        live,
+        _rot(live),
+        key=None,
+        verification=_OFF,
+        query=ActivityQuery(outcomes=("unchecked",)),
+    )
+    assert [event["event_type"] for event in page["events"]] == ["passed_unchecked"]
+
+
+@pytest.mark.parametrize("kind", ["init_failed", "cold_start_degraded"])
+def test_a_start_up_marker_does_not_claim_a_check_ran(kind: str) -> None:
+    """The marker is written before the scan, and a read-only tool is not scanned at all."""
+    event = {"event_type": kind, "tool": "read_file"}
+    said = " ".join((describe_event(event), outcome(event)["label"], kind_label(kind))).lower()
+    assert "basic checks" not in said
+    assert "extra checks" in said
 
 
 def test_a_deferred_command_says_hermes_will_ask(tmp_path: Path) -> None:
