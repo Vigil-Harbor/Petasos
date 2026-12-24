@@ -14,7 +14,7 @@ import pytest
 from petasos.config.schema import leaves
 from petasos.config.sections import PetasosConfig
 from petasos.hermes.invocation import RELEASED_COMMAND
-from tests.hermes_host.client import Sandbox, call, fresh_home
+from tests.hermes_host.client import Sandbox, call, untouched_home
 from tests.hermes_host.marks import requires_hermes_sandbox
 from tests.hermes_host.test_released_install import _Release, _said
 from tests.hermes_host.test_released_install import release as release
@@ -133,7 +133,7 @@ def test_turning_off_a_pinned_published_install_never_leaves_calls_unchecked(
     turning the plugin off cannot remove it.
     """
     release.commit("release")
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     managed = home / "managed"
     managed.mkdir()
 

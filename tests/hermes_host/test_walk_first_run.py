@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.hermes_host.client import fresh_home, sandbox_env
+from tests.hermes_host.client import sandbox_env, untouched_home
 from tests.hermes_host.dashboard_server import TOKEN, start, stop
 from tests.hermes_host.marks import requires_hermes_sandbox
 
@@ -311,7 +311,7 @@ def _assert_protected_walk(sandbox: Path, home: Path) -> None:
 
 def test_development_install_protects_a_fresh_home(petasos_wheel: Path, request: Any) -> None:
     """The landing development install protects a fresh home through Activity."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, "development install failed.\n" + _detail(installed)
     _assert_protected_walk(petasos_wheel, home)
@@ -319,7 +319,7 @@ def test_development_install_protects_a_fresh_home(petasos_wheel: Path, request:
 
 def test_readme_install_command_succeeds(hermes_sandbox: Path, request: Any) -> None:
     """The README install command itself finishes and leaves the plugin enabled."""
-    home = fresh_home(hermes_sandbox, request.node.name)
+    home = untouched_home(hermes_sandbox, request.node.name)
     installed = _hermes(
         hermes_sandbox,
         home,
@@ -341,7 +341,7 @@ def test_readme_install_command_succeeds(hermes_sandbox: Path, request: Any) -> 
 
 def test_readme_install_registers_doctor(hermes_sandbox: Path, request: Any) -> None:
     """After the README install, hermes petasos doctor reports a protected home."""
-    home = fresh_home(hermes_sandbox, request.node.name)
+    home = untouched_home(hermes_sandbox, request.node.name)
     installed = _hermes(
         hermes_sandbox,
         home,
@@ -357,7 +357,7 @@ def test_readme_install_registers_doctor(hermes_sandbox: Path, request: Any) -> 
 
 def test_readme_install_protects_when_doctor_registers(hermes_sandbox: Path, request: Any) -> None:
     """Once doctor registers, the README install must block and record the hidden instruction."""
-    home = fresh_home(hermes_sandbox, request.node.name)
+    home = untouched_home(hermes_sandbox, request.node.name)
     installed = _hermes(
         hermes_sandbox,
         home,

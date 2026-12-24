@@ -35,12 +35,12 @@ def sandbox_path() -> Path:
     return Path(raw).resolve()
 
 
-def fresh_home(sandbox: Path, label: str) -> Path:
-    """Create a new Hermes home under ``<sandbox>/homes`` and return it.
+def untouched_home(sandbox: Path, label: str) -> Path:
+    """Create an empty Hermes home under ``<sandbox>/homes`` and return it.
 
-    The directory is empty. Hermes keeps its managed environments under the
-    home (``installs/``), so a new home is a new environment too. The run
-    that made the home removes it (``homes.py``).
+    For a test of what a person's own install does. Hermes keeps its managed
+    environments under the home (``installs/``), so a new home is a new
+    environment too. The run that made the home removes it (``homes.py``).
     """
     root = sandbox.resolve()
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", label).strip("-")[:60] or "home"
@@ -49,6 +49,18 @@ def fresh_home(sandbox: Path, label: str) -> Path:
         raise RuntimeError(f"refusing Hermes home outside the sandbox: {home}")
     home.mkdir(parents=True)
     homes.record(root, home)
+    return home
+
+
+def fresh_home(sandbox: Path, label: str) -> Path:
+    """An ``untouched_home`` where Hermes installs nothing by itself.
+
+    Hermes adds its default plugins to a new home from a detached process. That
+    rebuilds the environment, and a published Petasos can replace the wheel under test.
+    """
+    home = untouched_home(sandbox, label)
+    setting = "security:\n  allow_lazy_installs: false\n"
+    (home / "config.yaml").write_text(setting, encoding="utf-8")
     return home
 
 

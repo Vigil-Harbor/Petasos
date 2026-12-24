@@ -198,11 +198,16 @@ not write a home outside `<sandbox>/homes`.
 - `installed` — a fresh home with the Petasos plugin directory and the
   test wheel. Use it when the test drives the real plugin through the
   harness (`petasos_harness.py`).
-- `petasos_wheel` plus `fresh_home` — a fresh empty home whose sandbox
+- `petasos_wheel` plus `fresh_home` — a fresh home whose sandbox
   interpreter can already run `python -m petasos`. Use it when the test
   itself is what installs the plugin. `petasos hermes install` puts the
   wheel where a later `hermes` process imports it. A test that enables the
   plugin some other way calls `ensure_wheel` before that `hermes` command.
+  Hermes adds nothing to such a home by itself
+  (`security.allow_lazy_installs: false`). Its default plugins would rebuild
+  the environment, and a published Petasos can then replace the test wheel.
+- `untouched_home`: an empty home, as a person has it. Use it only when the
+  test is about what an install or an upgrade does there.
 - A module fixture that calls `fresh_home` once — only when several tests
   share one process, as the dashboard tests share one server. Stop that
   process in the fixture's `finally`, and `remember_pid` so the session

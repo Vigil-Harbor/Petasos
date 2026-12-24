@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 import petasos
-from tests.hermes_host.client import fresh_home, sandbox_env
+from tests.hermes_host.client import sandbox_env, untouched_home
 from tests.hermes_host.marks import requires_hermes_at_least, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
@@ -165,7 +165,7 @@ def test_development_install_enforces_in_a_new_process(
     petasos_wheel: Path, request: pytest.FixtureRequest
 ) -> None:
     """After the development install, a new Hermes process blocks an injection."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
     assert "development install" in installed.stdout
@@ -182,7 +182,7 @@ def test_same_version_refresh_changes_the_build_a_new_hermes_process_imports(
     petasos_wheel: Path, request: pytest.FixtureRequest, legacy_source: bool
 ) -> None:
     """A changed wheel source re-resolves without disabling Petasos (PET-265)."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
     before = _enforcing(petasos_wheel, home)
@@ -294,7 +294,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     one-time disable/enable transition described in the host facts.
     """
     sandbox = petasos_wheel
-    home = fresh_home(sandbox, request.node.name)
+    home = untouched_home(sandbox, request.node.name)
     installed = _petasos(sandbox, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
     before_config = _config(sandbox, home)
@@ -373,7 +373,7 @@ def test_doctor_catches_a_stale_environment_and_names_the_fix(
     petasos_wheel: Path, request: pytest.FixtureRequest
 ) -> None:
     """A committed environment without Petasos is not protection, and install puts it back."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:]
     state = _enforcing(petasos_wheel, home)
@@ -398,7 +398,7 @@ def test_a_rebuilt_environment_keeps_the_development_wheel(
     petasos_wheel: Path, request: pytest.FixtureRequest
 ) -> None:
     """Enabling another plugin rebuilds the environment and Petasos is still imported."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:]
     other = home / "plugins" / "other-probe"
@@ -458,7 +458,7 @@ def test_scanner_add_and_remove_change_the_next_process(
     Since cc2ae5eb ``scanner add prompt_guard`` asks for the token first and
     installs nothing without one, so the home has a placeholder that is never sent.
     """
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     # See docs/architecture/rationale.md, "Sandbox package indexes".
     index, server = _index(
         petasos_wheel / "tmp" / f"scanner-index-{home.name}",
@@ -549,7 +549,7 @@ def test_released_install_uses_a_private_index(
     petasos_wheel: Path, request: pytest.FixtureRequest, plugin: str
 ) -> None:
     """Hermes's own installer puts the indexed wheel into the committed environment."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     repo = petasos_wheel / "tmp" / f"released-{home.name}"
     if repo.exists():
         shutil.rmtree(repo)

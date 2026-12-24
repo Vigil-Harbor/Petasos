@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from petasos.hermes.invocation import RELEASED_COMMAND
-from tests.hermes_host.client import fresh_home
+from tests.hermes_host.client import untouched_home
 from tests.hermes_host.marks import requires_hermes_sandbox
 from tests.hermes_host.test_environment import _enforcing, _hermes, _run
 from tests.hermes_host.test_released_install import (
@@ -56,7 +56,7 @@ petasos:
 @pytest.fixture
 def old_home(petasos_wheel: Path, request: pytest.FixtureRequest) -> Path:
     """A home where Petasos 0.5.0 is turned on and checks tool calls."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     plugin = home / "plugins" / "petasos"
     plugin.mkdir(parents=True)
     for name in ("__init__.py", "plugin.yaml"):

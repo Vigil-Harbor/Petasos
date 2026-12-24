@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
-from tests.hermes_host.client import fresh_home
+from tests.hermes_host.client import untouched_home
 from tests.hermes_host.marks import requires_hermes_sandbox
 from tests.hermes_host.test_environment import _hermes, _process, _project_wheel, _serve_wheel
 
@@ -74,7 +74,7 @@ def test_the_upgrade_guide_carries_a_0_5_profile_over(
     petasos_wheel: Path, request: pytest.FixtureRequest
 ) -> None:
     """Following the page leaves a protected profile that kept its own stricter settings."""
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     old = home / "plugins" / "petasos"
     old.mkdir(parents=True)
     (old / "plugin.yaml").write_text("name: petasos\nversion: 1.0.0\n", encoding="utf-8")

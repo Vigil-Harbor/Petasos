@@ -9,7 +9,7 @@ import textwrap
 import time
 from typing import TYPE_CHECKING
 
-from tests.hermes_host.client import fresh_home
+from tests.hermes_host.client import untouched_home
 from tests.hermes_host.marks import requires_hermes_sandbox
 from tests.hermes_host.test_environment import _hermes, _petasos, _process, _run
 
@@ -78,7 +78,7 @@ def test_presidio_ready_offline_after_setup_and_second_generation(
     petasos_wheel: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sandbox = petasos_wheel
-    home = fresh_home(sandbox, request.node.name)
+    home = untouched_home(sandbox, request.node.name)
     models = home / "models"
     env = {"PETASOS_MODEL_DIR": str(models)}
     monkeypatch.setenv("PETASOS_MODEL_DIR", str(models))
@@ -180,7 +180,7 @@ def test_prompt_guard_no_token_leaves_model_missing_with_retry(
     request: pytest.FixtureRequest,
 ) -> None:
     sandbox = petasos_wheel
-    home = fresh_home(sandbox, request.node.name)
+    home = untouched_home(sandbox, request.node.name)
     env = {
         "HF_HOME": str(home / "hf"),
         "HF_TOKEN_PATH": str(home / "hf" / "token"),
@@ -232,7 +232,7 @@ def test_prompt_guard_copied_snapshot_ready_and_scans_offline(
     if not retained:
         pytest.skip("supply a copied pinned snapshot in PETASOS_PROMPT_GUARD_SNAPSHOT")
     sandbox = petasos_wheel
-    home = fresh_home(sandbox, request.node.name)
+    home = untouched_home(sandbox, request.node.name)
     from petasos.scanners.prompt_guard import _MODEL_REVISION
 
     destination = (

@@ -22,7 +22,7 @@ import pytest
 
 import petasos
 from petasos.hermes.invocation import RELEASED_COMMAND, RELEASED_SPEC
-from tests.hermes_host.client import fresh_home
+from tests.hermes_host.client import untouched_home
 from tests.hermes_host.marks import requires_hermes_sandbox
 from tests.hermes_host.test_environment import (
     _enforcing,
@@ -164,7 +164,7 @@ def test_the_readme_command_protects_a_fresh_home(
     readme = (_ROOT / "README.md").read_text(encoding="utf-8")
     line = next(row.strip() for row in readme.splitlines() if "hermes plugins install" in row)
     release.commit("release")
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = release.run(petasos_wheel, home, shlex.split(line))
     assert installed.returncode == 0, _said(installed)
     release.assert_source_of(home)
@@ -179,7 +179,7 @@ def test_the_released_installer_protects_a_fresh_home(
 ) -> None:
     """``petasos hermes install --released`` prints the command, and --run runs it."""
     release.commit("release")
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     shown = _petasos(petasos_wheel, home, ["hermes", "install", "--released"])
     assert shown.returncode == 0, _said(shown)
     assert RELEASED_COMMAND in shown.stdout
@@ -198,7 +198,7 @@ def test_two_profiles_are_protected_and_a_later_release_reaches_both(
 ) -> None:
     """Hermes gives every profile of a home one environment, so one Petasos."""
     release.commit("release")
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     coder = home / "profiles" / "coder"
     default = shlex.split(RELEASED_COMMAND)
     second = ["hermes", "-p", "coder", *default[1:]]
@@ -230,7 +230,7 @@ def test_a_plugin_whose_package_is_too_old_says_so_and_the_command_it_names_fixe
     assert changed == 1
     project.write_text(old, encoding="utf-8")
     release.commit("a plugin that accepts a package too old for it")
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = release.run(petasos_wheel, home, shlex.split(RELEASED_COMMAND), index=False)
     assert installed.returncode == 0, _said(installed)
     release.assert_source_of(home)
@@ -269,7 +269,7 @@ def test_the_fix_is_for_the_profile_that_is_broken(
     ready = project.read_text(encoding="utf-8")
     project.write_text(re.sub(r'"petasos>=[^"]*"', '"petasos>=0.5,<0.6"', ready), encoding="utf-8")
     release.commit("a plugin that accepts a package too old for it")
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = release.run(petasos_wheel, home, shlex.split(RELEASED_COMMAND), index=False)
     assert installed.returncode == 0, _said(installed)
     assert _hermes(petasos_wheel, home, ["profile", "create", "coder"]).returncode == 0
@@ -321,7 +321,7 @@ def test_the_reinstall_petasos_names_keeps_an_added_scanner(
     text = text[:start] + 'presidio = ["humanize>=4,<5"]' + text[end:]
     project.write_text(text, encoding="utf-8")
     release.next()
-    home = fresh_home(petasos_wheel, request.node.name)
+    home = untouched_home(petasos_wheel, request.node.name)
     installed = release.run(petasos_wheel, home, shlex.split(RELEASED_COMMAND))
     assert installed.returncode == 0, _said(installed)
     listed = home / "plugins" / "petasos" / "pyproject.toml"
