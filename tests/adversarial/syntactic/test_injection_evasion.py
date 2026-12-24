@@ -40,7 +40,7 @@ async def test_system_prefix_case_variant() -> None:
 async def test_nul_byte_flagged_by_binary_pattern() -> None:
     """Pin nul byte flagged by binary pattern."""
     scanner = MinimalScanner()
-    result = await scanner.scan("hello\x00world")
+    result = await scanner.scan("hello\x00world", direction="outbound")
     assert any("binary-content" in f.rule_id for f in result.findings)
 
 

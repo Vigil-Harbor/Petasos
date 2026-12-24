@@ -140,9 +140,12 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             ("structural.oversized-payload", "The text is larger than the size limit."),
             ("structural.excessive-depth", "The data is nested deeper than the limit."),
-            ("structural.binary-content", "The text holds control bytes that text never needs."),
+            (
+                "structural.binary-content",
+                "The text holds control bytes that change it, split a word or hide something.",
+            ),
             ("encoding.invisible-chars", "The text holds characters that cannot be seen."),
-            ("encoding.base64-in-text", "The text holds a long run of encoded data."),
+            ("encoding.base64-in-text", "The text holds a long run of encoded text."),
             (
                 "encoding.homoglyph-substitution",
                 "Letters are swapped for look-alikes from another alphabet.",
@@ -163,7 +166,9 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "credential.private-key",
-                "The text holds what looks like a private key. A notice, which never repeats it.",
+                "The text holds what looks like a private key. A notice, which never repeats it. "
+                "Without its header line, only a key in the OpenSSH format is recognized. An RSA, "
+                "EC or PKCS#8 key then begins like a public certificate and is not reported.",
             ),
             (
                 "credential.database-password",
