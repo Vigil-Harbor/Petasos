@@ -140,6 +140,19 @@ def test_a_model_file_without_read_permission_is_not_called_damaged(
     assert row["fix"] == check.next_step and not suggestions
 
 
+@pytest.mark.parametrize("at_start", [False, True])
+def test_a_scanner_that_cannot_read_its_model_is_not_told_to_prepare_it_again(
+    at_start: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _snapshot(tmp_path, monkeypatch)
+    if at_start:
+        # The scanner's own look at the folder already failed.
+        monkeypatch.setattr("tests.hermes.test_doctor_models._MISSING", pg._UNREADABLE)
+    line, row, _ = _line(_registry(lambda: pg._UNREADABLE, missing=at_start), model_wait=20)
+    assert "cannot be read" in line.summary and "permission to read" in line.next_step
+    assert "scanner add" not in line.next_step and row["state"] == "unavailable"
+
+
 @pytest.mark.skipif(
     os.name != "posix" or getattr(os, "geteuid", lambda: 0)() == 0,
     reason="needs file permissions that bind this account",

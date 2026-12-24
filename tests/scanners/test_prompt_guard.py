@@ -5,8 +5,10 @@ See docs/architecture/rationale.md, "Inherited guard tiers"."""
 from __future__ import annotations
 
 import asyncio
+import builtins
 import hashlib
 import importlib.util
+import io
 import logging
 import math
 import os
@@ -684,9 +686,14 @@ class TestPromptGuardSharing:
         assert scanner.check_model() is None
         _complete_snapshot(tmp_path)
         assert scanner.check_model() is None
+        # Asked again about the same files, it opens none: a stalled disk that
+        # still answers for sizes and times cannot hold up the report.
+        with monkeypatch.context() as stalled:
+            for module in (io, builtins):
+                stalled.setattr(module, "open", lambda *_a, **_k: pytest.fail("opened a file"))
+            assert scanner.check_model() is None
 
         damaged = _snapshot_dir(tmp_path / "hf" / "hub") / _SNAPSHOT_NAMES[0]
-        # Access can go, and come back, without changing size or time.
         if _POSIX_USER:
             damaged.chmod(0)
             assert scanner.check_model() == pg._UNREADABLE
@@ -700,6 +707,35 @@ class TestPromptGuardSharing:
         # Asked again about the same files, it does not read them again.
         monkeypatch.setattr(pg, "file_matches", lambda *_: pytest.fail("read again"))
         assert scanner.check_model() == pg._altered_message(allow_model_download=False)
+
+    @pytest.mark.skipif(not _POSIX_USER, reason="POSIX permissions as an ordinary user")
+    @pytest.mark.parametrize("closed", ["file", "snapshot", "parent"])
+    async def test_a_model_this_account_may_not_read_gets_one_diagnosis(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, closed: str
+    ) -> None:
+        _fake_packages(monkeypatch)
+        _complete_snapshot(tmp_path)
+        calls = _counting_load(monkeypatch, "loaded")
+        monkeypatch.setattr(pg, "_score", lambda text: 0.1)
+        snapshot = _snapshot_dir(tmp_path / "hf" / "hub")
+        target = {
+            "file": snapshot / _SNAPSHOT_NAMES[0],
+            "snapshot": snapshot,
+            "parent": snapshot.parent,
+        }[closed]
+        mode = target.stat().st_mode
+        target.chmod(0)
+        try:
+            for allowed in (False, True):
+                scanner = pg.PromptGuardScanner(allow_model_download=allowed)
+                report = scanner.availability()[1] or scanner.check_model()
+                assert report == pg._UNREADABLE
+                assert (await scanner.scan(_BENIGN)).error == pg._UNREADABLE
+        finally:
+            target.chmod(mode)
+        # Nothing was remembered against it: access is the whole repair.
+        assert (await scanner.scan(_BENIGN)).error is None
+        assert calls == [True]
 
     @pytest.mark.parametrize("exc", [OSError("disk"), MemoryError("ram")])
     async def test_local_transient_failure_retries_after_the_cooldown(

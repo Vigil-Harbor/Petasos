@@ -32,6 +32,7 @@ from petasos.scanners.model_check import (
     ModelFile,
     Signature,
     file_matches,
+    out_of_reach,
     signature,
 )
 
@@ -189,6 +190,22 @@ def _altered_message(*, allow_model_download: bool = True) -> str:
 _UNREADABLE = "PromptGuard's model is there but could not be read; check who may read its folder."
 
 
+def _absent_message(*, allow_model_download: bool = True) -> str:
+    """Why the snapshot is not complete: files are missing, or this account may not look."""
+    folder = Path(_snapshot_dir())
+    if out_of_reach(folder / file.name for file in MODEL_FILES):
+        return _UNREADABLE
+    return _prerequisite_message(allow_model_download=allow_model_download)
+
+
+def _read_failure(exc: Exception, *, allow_model_download: bool) -> str:
+    """What a failed read of a complete snapshot means."""
+    if isinstance(exc, FileNotFoundError):
+        # It went between the two looks.
+        return _absent_message(allow_model_download=allow_model_download)
+    return _UNREADABLE
+
+
 def _window(text: str) -> str:
     """The text the model is offered: normalized, whitespace-collapsed, head only.
 
@@ -319,7 +336,7 @@ def _availability(
         if spec is None or spec.origin is None:
             return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
     if not allow_model_download and not _snapshot_complete():
-        return (False, _prerequisite_message(allow_model_download=False), None)
+        return (False, _absent_message(allow_model_download=False), None)
     failure = _LOAD_ERROR
     if failure is not None and failure.signature is not None:
         if _snapshot_signature() == failure.signature:
@@ -327,10 +344,12 @@ def _availability(
             return (False, failure.message, None)
     elif failure is not None and (failure.retry_at is None or time.monotonic() < failure.retry_at):
         return (False, failure.message, AVAILABILITY_CAUSE_LOAD_FAILED)
-    if not _snapshot_complete() and (_offline() or not _has_token()):
+    if not _snapshot_complete():
         # Installed but unusable, not absent: the registry keeps the scanner
         # registered, so its failure reaches the fail mode instead of vanishing.
-        return (False, _prerequisite_message(), None)
+        reason = _absent_message()
+        if reason == _UNREADABLE or _offline() or not _has_token():
+            return (False, reason, None)
     return (True, None, None)
 
 
@@ -365,9 +384,9 @@ def _check_snapshot(*, allow_model_download: bool) -> None:
     try:
         current = _snapshot_signature()
         matches = _snapshot_matches(folder)
-    except Exception:
-        missing = _prerequisite_message(allow_model_download=allow_model_download)
-        raise _ScanRefused(altered if folder.is_dir() else missing) from None
+    except Exception as exc:
+        reason = _read_failure(exc, allow_model_download=allow_model_download)
+        raise _ScanRefused(reason) from None
     if not matches:
         _LOAD_ERROR = _LoadFailure(altered, None, current)
         raise _ScanRefused(altered)
@@ -518,7 +537,9 @@ class PromptGuardScanner:
 
         Reads every file, about a gigabyte, once per snapshot signature. ``None``
         too when the model is not complete, which ``availability`` reports, and
-        when this process has already loaded it.
+        when this process has already loaded it. A snapshot checked before is
+        answered for from memory, without opening a file. Anything else can wait
+        on a slow disk, so a report calls this with a deadline.
         """
         global _REPORTED
         if _MODEL is not None or not _snapshot_complete():
@@ -526,16 +547,12 @@ class PromptGuardScanner:
         folder = _snapshot_dir()
         altered = _altered_message(allow_model_download=self._allow_model_download)
         current = _snapshot_signature()
+        if _REPORTED is not None and _REPORTED[:2] == (folder, current):
+            return None if _REPORTED[2] else altered
         try:
-            for file in MODEL_FILES:
-                # Access can go without changing the signature.
-                with open(os.path.join(folder, file.name), "rb"):
-                    pass
-            if _REPORTED is not None and _REPORTED[:2] == (folder, current):
-                return None if _REPORTED[2] else altered
             matches = _snapshot_matches(Path(folder))
-        except OSError:
-            return _UNREADABLE
+        except OSError as exc:
+            return _read_failure(exc, allow_model_download=self._allow_model_download)
         _REPORTED = (folder, current, matches)
         return None if matches else altered
 

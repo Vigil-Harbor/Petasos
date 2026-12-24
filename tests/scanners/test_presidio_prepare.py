@@ -40,6 +40,9 @@ _CONTEXT = PrepareContext(retry_command="petasos scanner prepare presidio")
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+_POSIX_USER = os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0
+
+
 def _archive(entries: dict[str, bytes]) -> bytes:
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as wheel:
@@ -156,19 +159,23 @@ def test_a_damaged_model_is_reported_before_anything_loads_it(
     scanner = presidio.PresidioScanner(allow_model_download=False)
     presidio._reset_for_tests()
     try:
-        monkeypatch.setattr(presidio_model, "prepared_release", lambda: None)
+        folder = presidio_model._destination(release)
+        monkeypatch.setattr(presidio_model, "model_folder", lambda: (folder, release))
         assert scanner.check_model() is None
 
         assert _prepare(server, release).ready
-        folder = next(model_root.rglob("config.cfg")).parent
-        monkeypatch.setattr(presidio_model, "prepared_release", lambda: (folder, release))
         assert scanner.check_model() is None
+        # Asked again about the same files, it opens none: a stalled disk that
+        # still answers for sizes and times cannot hold up the report.
+        with monkeypatch.context() as stalled:
+            stalled.setattr(io, "open", lambda *_a, **_k: pytest.fail("opened a file"))
+            assert scanner.check_model() is None
 
-        # Access can go, and come back, without changing size or time.
-        with monkeypatch.context() as denied:
-            denied.setattr("petasos.scanners.model_check.readable", lambda path: False)
+        if _POSIX_USER:
+            (folder / "config.cfg").chmod(0)
             assert scanner.check_model() == presidio_model.MODEL_UNREADABLE
-        assert scanner.check_model() is None
+            (folder / "config.cfg").chmod(0o600)
+            assert scanner.check_model() is None
 
         # The same size, so only the contents tell.
         (folder / "config.cfg").write_bytes(b"DATA")
@@ -181,6 +188,63 @@ def test_a_damaged_model_is_reported_before_anything_loads_it(
         monkeypatch.undo()
     finally:
         presidio._reset_for_tests()
+
+
+@pytest.mark.skipif(not _POSIX_USER, reason="POSIX permissions as an ordinary user")
+@pytest.mark.parametrize("closed", ["marker", "folder", "parent"])
+def test_a_model_this_account_may_not_look_at_is_not_called_missing(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch, closed: str
+) -> None:
+    release = _release(server)
+    folder = presidio_model._destination(release)
+    monkeypatch.setattr(presidio_model, "model_folder", lambda: (folder, release))
+    assert presidio_model.absent_reason() == presidio_model.MODEL_MISSING
+    assert _prepare(server, release).ready
+    target = {"marker": folder / ".petasos-verified", "folder": folder, "parent": folder.parent}
+    mode = target[closed].stat().st_mode
+    target[closed].chmod(0)
+    try:
+        assert presidio_model.prepared_model() is None
+        assert presidio_model.absent_reason() == presidio_model.MODEL_UNREADABLE
+    finally:
+        target[closed].chmod(mode)
+    assert presidio_model.prepared_model() == folder
+
+
+def test_a_repair_that_cannot_download_keeps_the_copy_it_would_replace(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _prepare(server).ready
+    folder = presidio_model._destination(_release(server))
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    # Stands in for a file this account may not read: undamaged, and refused.
+    with monkeypatch.context() as denied:
+        denied.setattr(presidio_model, "_intact", lambda *_: False)
+        with monkeypatch.context() as down:
+            down.setattr(server, "open", _refuse)
+            assert _prepare(server).state == "offline"
+        assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+        # A new copy that cannot take the old one's place leaves it there too.
+        original = os.replace
+
+        def stuck(source: Path, destination: Path) -> None:
+            if "-staging-" in source.name:
+                raise PermissionError(13, "in use", str(destination))
+            original(source, destination)
+
+        with monkeypatch.context() as busy:
+            busy.setattr("petasos.scanners.model_store.os.replace", stuck)
+            assert _prepare(server).state == "storage_error"
+        assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+        (folder / "old").touch()
+        assert _prepare(server).ready
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+    assert [p.name for p in folder.parent.iterdir() if p.is_dir()] == [folder.name]
+
+
+def _refuse(_request: urllib.request.Request) -> Any:
+    raise urllib.error.URLError("no network")
 
 
 def test_a_download_is_announced_before_it_starts_and_a_ready_model_is_quiet(
@@ -537,8 +601,19 @@ def test_stopping_the_removal_of_a_damaged_model_does_not_call_it_in_place(
     def stop(path: Path) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("petasos.scanners.presidio_model.shutil.rmtree", stop)
-    assert _prepare(server).state == "interrupted"
+    folder = presidio_model._destination(_release(server))
+    with monkeypatch.context() as patched:
+        patched.setattr(presidio_model, "fetch_verified", lambda *_a, **_k: stop(folder))
+        assert _prepare(server).state == "interrupted"
+    # Stopped again while the old copy is deleted, with the new one in place.
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "petasos.scanners.model_store.shutil.rmtree", lambda *_a, **_k: stop(folder)
+        )
+        assert _prepare(server).state == "interrupted"
+    assert (folder / "config.cfg").read_bytes() == b"data"
+    assert _prepare(server).ready
+    assert [p.name for p in folder.parent.iterdir() if p.is_dir()] == [folder.name]
 
 
 def test_disk_full_has_own_state(

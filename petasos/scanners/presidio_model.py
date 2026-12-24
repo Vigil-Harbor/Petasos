@@ -6,7 +6,6 @@ import errno
 import http.client
 import importlib.metadata
 import re
-import shutil
 import ssl
 import time
 import urllib.error
@@ -14,7 +13,7 @@ import zipfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from petasos.scanners.model_check import tree_digest
+from petasos.scanners.model_check import MARKER, out_of_reach, tree_digest
 from petasos.scanners.model_store import (
     HashMismatch,
     InsecureDownload,
@@ -25,6 +24,7 @@ from petasos.scanners.model_store import (
     model_directory,
     model_lock,
     open_https,
+    remove_replaced,
     require_room,
     unpack_model,
 )
@@ -132,10 +132,19 @@ def _destination(release: ModelRelease) -> Path:
     )
 
 
+def model_folder() -> tuple[Path, ModelRelease] | None:
+    """Where this environment's model belongs, whether or not it is there."""
+    try:
+        release = release_for(installed_spacy())
+        return None if release is None else (_destination(release), release)
+    except (OSError, importlib.metadata.PackageNotFoundError):
+        return None
+
+
 def _complete(path: Path, release: ModelRelease) -> bool:
     try:
         return (
-            (path / ".petasos-verified").read_text(encoding="ascii") == release.sha256
+            (path / MARKER).read_text(encoding="ascii") == release.sha256
             and (path / "config.cfg").is_file()
             and (path / "meta.json").is_file()
         )
@@ -145,15 +154,8 @@ def _complete(path: Path, release: ModelRelease) -> bool:
 
 def prepared_release() -> tuple[Path, ModelRelease] | None:
     """The complete prepared model and its release, without imports or network."""
-    try:
-        release = release_for(installed_spacy())
-        if release is not None:
-            path = _destination(release)
-            if _complete(path, release):
-                return path, release
-    except (OSError, importlib.metadata.PackageNotFoundError):
-        pass
-    return None
+    found = model_folder()
+    return found if found is not None and _complete(*found) else None
 
 
 def prepared_model() -> Path | None:
@@ -176,10 +178,33 @@ MODEL_MISSING = (
 MODEL_ALTERED = (
     "Presidio's English model failed its hash check; run petasos scanner prepare presidio."
 )
-
 MODEL_UNREADABLE = (
     "Presidio's English model is there but could not be read; check who may read its folder."
 )
+MODEL_FAULTS = frozenset({MODEL_MISSING, MODEL_ALTERED, MODEL_UNREADABLE})
+
+
+def absent_reason() -> str:
+    """Why ``prepared_model`` found none: it is not there, or this account may not look."""
+    found = model_folder()
+    if found is None:
+        return MODEL_MISSING
+    marker = found[0] / MARKER
+    try:
+        with marker.open("rb"):
+            pass
+    except (FileNotFoundError, NotADirectoryError):
+        return MODEL_MISSING
+    except OSError:
+        return MODEL_UNREADABLE
+    names = ("config.cfg", "meta.json")
+    return MODEL_UNREADABLE if out_of_reach(found[0] / n for n in names) else MODEL_MISSING
+
+
+def read_failure(exc: Exception) -> str:
+    """What a failed read of the prepared model's files means."""
+    # Not found: it went between the two looks.
+    return absent_reason() if isinstance(exc, FileNotFoundError) else MODEL_UNREADABLE
 
 
 def _validate_model(path: Path) -> None:
@@ -267,11 +292,14 @@ def prepare_presidio(
             if _intact(path, release) and _loads(path, validate):
                 # Left behind when a setup stopped between publishing and cleanup.
                 archive.unlink(missing_ok=True)
+                remove_replaced(path)
                 return PrepareResult("ready", "Presidio's English model is ready.")
             if path.exists():
-                # Never load or merge a directory that is partial or does not load.
+                # Never loaded or merged, and kept until its replacement is
+                # verified: a copy that only cannot be read is not lost offline.
                 in_place = None
-                shutil.rmtree(path)
+                if path.resolve() != path.parent.resolve() / path.name:
+                    raise OSError("the model folder is a link")
             if not archive.is_file():
                 partial = archive.with_suffix(".partial")
                 kept = partial.stat().st_size if partial.exists() else 0
@@ -297,7 +325,8 @@ def prepare_presidio(
                     raise RuntimeError("model files do not match the shipped digest")
                 validate(stage)
 
-            in_place = path
+            if not path.exists():
+                in_place = path
             unpack_model(archive, path, release.prefix, release.sha256, validate=checked)
             # The published directory is the copy that is used; the archive would
             # only double the space the model takes.
@@ -385,10 +414,14 @@ def prepare_presidio(
 
 __all__ = [
     "MODEL_ALTERED",
+    "MODEL_FAULTS",
     "MODEL_MISSING",
     "MODEL_UNREADABLE",
+    "absent_reason",
+    "model_folder",
     "model_matches",
     "prepare_presidio",
     "prepared_model",
     "prepared_release",
+    "read_failure",
 ]

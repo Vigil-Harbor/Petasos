@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from petasos.hermes.invocation import command, quote_path
 from petasos.model import ScanResult
 from petasos.scanners import presidio_model, prompt_guard
-from petasos.scanners.model_check import fault_of
+from petasos.scanners.model_check import fault_of, is_unreadable
 
 if TYPE_CHECKING:
     from petasos.scanners.registry import Composition, ScannerStatus
@@ -93,7 +93,7 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
         until = max(read.started + wait, asked + min(wait, GLANCE))
         read.join(max(0.0, until - time.monotonic()))
         if read.is_alive() and read.status.state != "active":
-            notes[scanner_id] = _repair(read.status, "missing")
+            notes[scanner_id] = _repair(read.status, _cause(read.status, read.status.reason))
         elif read.is_alive():
             notes[scanner_id] = ModelNote(
                 f"{read.status.label} is in use, but its model was not checked for damage.",
@@ -107,6 +107,8 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
 
 
 def _cause(status: ScannerStatus, reason: str | None) -> str | None:
+    if is_unreadable(status.id, reason):
+        return "unreadable"
     fault = fault_of(ScanResult(status.id, (), error=reason))
     return None if fault is None else fault.cause
 
@@ -131,8 +133,16 @@ def _look(status: ScannerStatus, scanner: object) -> ModelNote | None:
     return _repair(status, cause)
 
 
-def _repair(status: ScannerStatus, cause: str) -> ModelNote:
+def _repair(status: ScannerStatus, cause: str | None) -> ModelNote:
     model = "its English model" if status.id == "presidio" else "its model"
+    if cause == "unreadable":
+        places = _folders(status.id)
+        where = "the model's folder" if places is None else str(places[1])
+        return ModelNote(
+            f"{status.label} is installed but a file of {model} cannot be read.",
+            "The file may be undamaged.",
+            f"Give this account permission to read {where}, then run {command('doctor')} again.",
+        )
     wrong = (
         f"{model} is missing"
         if cause == "missing"
@@ -148,12 +158,8 @@ def _folders(scanner_id: str) -> tuple[Path, Path] | None:
     if scanner_id == "prompt_guard":
         # On Linux and macOS the snapshot holds links into the repository folder.
         return Path(prompt_guard._snapshot_dir()), Path(prompt_guard.repository_directory())
-    try:
-        release = presidio_model.release_for(presidio_model.installed_spacy())
-        folder = None if release is None else presidio_model._destination(release)
-    except Exception:
-        return None
-    return None if folder is None else (folder, folder)
+    found = presidio_model.model_folder()
+    return None if found is None else (found[0], found[0])
 
 
 def _blocked(folder: Path) -> Path | None:
