@@ -44,7 +44,14 @@ from petasos.guard.native_shell import (
     _ps_home,
 )
 from petasos.guard.options import _asks_help, _readings
-from petasos.guard.paths import UNSEEN, _entered, _expand_path, _Owned, _Unreadable
+from petasos.guard.paths import (
+    UNSEEN,
+    _entered,
+    _expand_path,
+    _Owned,
+    _unknown_folder,
+    _Unreadable,
+)
 from petasos.guard.process_calls import _Listed
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
@@ -641,6 +648,7 @@ def _after_cd(
         for name in (target, *(f"{base}/{target}" for base in bases)):
             if not owned.work.spend_path(len(name) + len(cwd)):
                 return (cwd,)
+            found.update(dict.fromkeys(_unknown_folder(name, env)))
             entered = _entered(name, env, cwd, native=native, shell=True, owned=owned)
             found.update(dict.fromkeys(entered))
         return tuple(found)
@@ -843,7 +851,8 @@ def _one_command(
         if not owned.work.spend_path(len(directory) + len(cwd)):
             return GuardrailHit("settings", _TOO_LONG)
         try:
-            cwd = _entered(directory, env, cwd, native=shell is not None, owned=owned)[0]
+            entered = _entered(directory, env, cwd, native=shell is not None, owned=owned)
+            cwd = (_unknown_folder(directory, env) or entered[:1])[-1]
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     if cwd != start:

@@ -74,6 +74,8 @@ def test_a_folder_the_shell_works_out_is_unknown(tmp_path: Path, folder: str) ->
         'cd "$X/.hermes/plugins/petasos"; rm plugin.yaml',
         "env -C $X rm -rf plugins",
         'git -C "$X" rm -r plugins',
+        'git -C "$X/sub" rm -r plugins',
+        "env -C $X/sub rm -rf plugins",
         "cmd /c 'cd %X% && rmdir /s plugins'",
         "cmd /c 'cd /d @ && rmdir /s /q plugins'",
         "cmd /c 'chdir @ && rmdir /s /q plugins'",

@@ -379,11 +379,8 @@ def _entered(
     ``cd`` (``shell``) also takes ``..`` back out of the link as written,
     where the system goes above the link's target: both are returned when
     they differ. Raises ``_Unreadable`` as ``_expand_path`` does. What a look
-    at the disk found is kept in ``owned``. A folder only the shell can work out
-    is not known (see ``UNSEEN``).
+    at the disk found is kept in ``owned``.
     """
-    if unknown := _unknown_folder(raw, env):
-        return unknown
     places, targets, work = owned.places, owned.targets, owned.work
     written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
     resolved = _leads(written, places, work)
