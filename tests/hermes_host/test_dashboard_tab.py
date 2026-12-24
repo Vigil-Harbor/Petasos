@@ -70,10 +70,11 @@ def test_each_view_takes_and_gives_focus_well(tab_report: dict[str, Any], view: 
     """Tab reaches the view's controls, shows a ring on each, and moves on past them.
 
     A view that grabs focus when it opens, a control that takes focus without a
-    visible ring, or a trap that keeps Tab inside the tab fails here.
+    visible ring, or a trap that keeps Tab inside the tab fails here. Try it is
+    the one view that starts in a control: its box, so a person can type at once.
     """
     focus = tab_report["focus"][view]
-    assert focus["stolen"] is False, focus
+    assert focus["stolen"] is (view == "tryit"), focus
     assert focus["entered"] is True, focus
     assert focus["distinct"] >= 4, focus
     assert focus["invisible"] == [], focus
