@@ -87,16 +87,82 @@ Some things have no replacement: LLM Guard's toxicity, topic and secret detector
 
 ## Library changes
 
-`pip install petasos` still has no third-party dependencies. `petasos[all]` is Presidio and PromptGuard. The `console`, `llm-guard` and `llamafirewall` extras are gone.
+`pip install petasos` still has no third-party dependencies. `petasos[all]` is Presidio and PromptGuard. The `console`, `llm-guard` and `llamafirewall` extras and the `petasos-console` command are gone.
+
+Run your program once with `python -W default::DeprecationWarning`. Petasos names each old import that still works and gives the new one. An old name or setting that no longer works raises an error that says what to write instead.
+
+### Settings
+
+Settings are a tree now. Build one with `resolve`:
+
+```python
+from petasos import Pipeline, resolve
+
+config = resolve(
+    {
+        "role": "coding",
+        "level": "strict",
+        "overrides": {"escalation": {"tier1": 12.0}},
+    }
+).config
+pipeline = Pipeline(config=config)
+```
+
+To convert a whole 0.5 configuration, pass it to `migrate` and read the notes, which list what is not carried over:
+
+```python
+from petasos import resolve
+from petasos.config.migrate import migrate
+
+old = {"profile_name": "code_generation", "tier1_threshold": 12.0}
+result = migrate(old)
+print(result.notes)
+config = resolve(result.settings).config
+```
 
 | In 0.5 | Now |
 |---|---|
-| `PetasosConfig(fail_mode=..., tier1_threshold=...)`, flat | A tree. Build it with `resolve({"role": "coding", "level": "strict", "overrides": {...}}).config`. |
-| `ProfileResolver`, `profile=` on `Pipeline` and `inspect` | `resolve` with a role. A pipeline is bound to one config. |
-| `session_secret` and `hash_key` as config fields | `Secrets`, passed beside the config. |
-| `ToolCallGuard` with your own glue | `Enforcer`, or `petasos.guard.guard.ToolCallGuard`. |
+| `PetasosConfig(tier1_threshold=...)`, flat | `resolve`, as above. The error for an old name gives the new form. |
+| `config.tier1_threshold` | `config.escalation.tier1`, and so on for each group. The [settings reference](../reference/settings.md) lists them. |
+| `PetasosConfig.from_dict`, `to_dict`, `copy` | `from_mapping(PetasosConfig, data)` and `to_mapping(config)` from `petasos.config`. A config cannot be changed after it is built, so it needs no copy. |
+| `session_secret` and `hash_key` as config fields | `Secrets`, passed beside the config. A session secret also needs `host_id`. |
+| `profile=` on `Pipeline`, `inspect` and `ToolCallGuard` | A role in `resolve`. A pipeline is bound to one config. |
+
+### Names that moved
+
+These still import from `petasos`, with a warning. That will stop in a later release.
+
+| Name | Import it from |
+|---|---|
+| `Alert`, `AuditEvent`, `NormalizedText` | `petasos.model` |
+| `CoverageSpan`, `ScanCoverage` | `petasos.coverage` |
+| `AlertManager`, `AuditEmitter`, `FrequencyTracker`, `FrequencyUpdateResult`, `LineageRegistry`, `SessionToken`, `max_tier` | `petasos.session` |
+| `SessionTaintStore` | `petasos.session.taint` |
+| `GuardResult`, `ToolCallGuard` | `petasos.guard` |
+| `IngestionScanResult`, `scan_ingestion_result` | `petasos.pipeline.ingest` |
+| `format_block_message`, `format_content_block`, `format_pipeline_block_message`, `format_result_notice`, `shorten_rule_id` | `petasos.enforce.messages` |
+| `normalize` | `petasos.normalize` |
+| `RULE_TAXONOMY` | `petasos.scanners.minimal` |
+| `SemgrepScanner`, `SemgrepLifecycleOwner`, `SemgrepCloseResult`, `SemgrepCleanupError`, `close_semgrep_runtime` | `petasos.scanners.semgrep` |
+
+If you wrote your own code around `ToolCallGuard`, look at `Enforcer` first: it does that work. [Library use](library.md) shows it.
+
+### Names that are gone
+
+| In 0.5 | Now |
+|---|---|
+| `ProfileResolver`, `ResolvedProfile`, `Pipeline.default_profile`, `Pipeline.list_profiles` | `resolve` with a role |
+| `TierThresholds` | `escalation.tier1`, `escalation.tier2` and `escalation.tier3` in the settings |
+| `LicenseClaims`, `LicenseState`, `LicenseValidator`, `validate_license`, `Pipeline.activate`, `Pipeline.deactivate` | Delete the call. No feature needs a license. |
 | `build_scanners` | `compose` in `petasos.scanners.registry` |
 | `LlmGuardScanner`, `LlamaFirewallScanner` | `PromptGuardScanner`, for injection only |
-| `Pipeline.activate`, `LicenseValidator` | Removed |
 
-The root package exports the [names listed in library use](library.md#public-imports). Everything else moved to the module that owns it; the [changelog](../../CHANGELOG.md) has the table of old and new import paths.
+### Modules that are gone
+
+Importing one of these fails with Python's ordinary "No module named" error, so search your code for them:
+
+- `petasos._types`, `petasos._coverage`, `petasos._limits`, `petasos.console`
+- `petasos.session.guard`, `.ingest`, `.formatting`, `.license`, `.profiles`
+- `petasos.scanners.bootstrap`, `.llm_guard`, `.llama_firewall`
+
+The names they held are in the tables above. The root package's own exports are listed in [library use](library.md#public-imports), and the [changelog](../../CHANGELOG.md) has the rest of the moves.
