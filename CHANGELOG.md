@@ -64,6 +64,23 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   `LineageRegistry` and `AlertManager` take an optional `monotonic` callable
   for the same purpose. Without one, they keep the system's monotonic clock.
 
+- For library users: names that 0.5 exported from `petasos` or
+  `petasos.session` and that have moved still import from there, with a
+  `DeprecationWarning` that gives the new import. A removed name raises an
+  `ImportError` that says what replaced it. A 0.5 setting name given to
+  `PetasosConfig` or `resolve`, or stored in a configuration, is answered with
+  the form to write now.
+
+- A [public benchmark](bench/README.md) of the built-in check, alone and with
+  Presidio, on published attacks and ordinary text, with the steps to rerun it.
+  It lists what Petasos misses.
+
+- The [hardening guide](docs/deployment/hardening.md) gives the steps to take
+  before leaving an agent unattended, and the
+  [guardrail guide](docs/usage/guardrail-integrity.md) starts with what
+  Petasos can miss. The plugin README lists what Petasos downloads, reads and
+  starts.
+
 ### Security
 
 - The guard now protects the scanner models and the plugin's Python
@@ -163,6 +180,13 @@ Found by an outside review of the redesign before release.
   plugin's files. Doctor reads a setting from Hermes's older `config` block
   when `settings` lacks it, as the running plugin does, so a profile paused
   there is no longer reported as protected.
+- A read-only flag, a help flag or a plugin name exempts a Hermes command from
+  the guardrail rules only when Hermes certainly receives that word. Commands
+  that `find` starts are checked by every guardrail rule, and a search for
+  Hermes's own words under `find` or `xargs` does not ask.
+- An approval given while a scanner is failing covers only the conversation
+  that asked for it. When two conversations ask under the same ids, neither
+  answer is remembered and both are asked again.
 
 ### Fixed
 
@@ -248,6 +272,22 @@ Found by an outside review of the redesign before release.
   repeat earlier claims as current, and an absent signing check is shown as
   unconfirmed. Try it reports a check as checked only when this request's scan
   result confirms it ran.
+
+- Presidio loads its English model once per process, so several profiles, or
+  repeated use of Try it, no longer load a copy each. Each profile's Presidio
+  reads at most two short and two long texts at once, so a busy profile does
+  not make another profile's scans run out of time.
+
+- Ordinary sentences such as "You are allowed to" and "If you are a seasoned
+  engineer" are no longer reported as a role switch. Text in Russian, Greek or
+  another language with letters that look Latin is no longer reported as a
+  letter swap; a Latin word with such letters hidden in it still is.
+
+- Activity says a call was tried while the extra checks were starting, and does
+  not claim that the basic checks ran. A call or tool result let through
+  without every check is listed as "Not fully checked". While protection is
+  paused, the tab says that Activity gets a note from time to time with a
+  count.
 
 ### Added
 
@@ -769,6 +809,7 @@ Found by an outside review of the redesign before release.
   closure from `petasos.scanners.semgrep`; ingestion helpers from
   `petasos.pipeline.ingest`; session managers, tokens, tier helpers and stores
   from their `petasos.session` submodules; `normalize` from `petasos.normalize`.
+  Importing one from its old place still works, with a `DeprecationWarning`.
   The root adds `Settings`, `resolve`, `ConfigError`, `Secrets`, `Enforcer`,
   `Decision`, `Allow`, `Block`, `Approve`, and `ToolCall`.
 
