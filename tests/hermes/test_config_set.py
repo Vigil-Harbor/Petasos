@@ -10,7 +10,7 @@ import pytest
 
 from petasos.cli import main
 from petasos.hermes.commands import install_registered_cli, run_registered
-from tests.hermes.conftest import write_plugin
+from tests.hermes.conftest import write_config, write_plugin
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -146,7 +146,8 @@ def test_a_setting_name_from_0_5_leads_to_a_command_that_stores_it(
     assert calls == []
     printed = capsys.readouterr().out.split("Next: ")[1].strip()
     assert main(shlex.split(printed, posix=False)[1:5]) == 0
-    assert stored in (calls[0]["values"]["overrides"], calls[0]["values"]["role"])
+    # Only that setting is sent, so one nobody chose does not look chosen.
+    assert list(calls[0]["values"].values()) == [stored]
 
 
 @pytest.mark.parametrize(
@@ -166,3 +167,22 @@ def test_a_name_with_nothing_to_run_says_why(
     assert main(["config", "set", old, value, "--home", str(tmp_path)]) == 2
     said = capsys.readouterr().out
     assert says in said and "Next:" not in said
+
+
+def test_an_old_value_that_does_not_fit_yet_gets_a_step_that_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """0.5 took 60 with a third tier of 70. The new third tier is 50 until that is carried over."""
+    _home(tmp_path)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    assert main(["config", "set", "tier2_threshold", "60"]) == 2
+    said = capsys.readouterr().out
+    assert "Next:" not in said
+    assert "tier3 50.0" in said and "Change the others first" in said
+
+    write_config(tmp_path, "petasos:\n  tier2_threshold: 60\n  tier3_threshold: 70\n")
+    assert main(["config", "set", "tier2_threshold", "60"]) == 2
+    step = capsys.readouterr().out.split("Next: ")[1].strip()
+    assert main([*shlex.split(step, posix=False)[1:3], "--write"]) == 2
+    # Hermes is not here to store it, and nothing else is in the way.
+    assert "Hermes did not store the settings" in capsys.readouterr().out

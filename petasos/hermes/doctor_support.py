@@ -69,7 +69,7 @@ def _added(home: Path) -> list[str]:
 
 def _from_checkout(home: Path) -> bool:
     from petasos.hermes.dashboard.manifest import DASHBOARD_DIR, tab_source
-    from petasos.hermes.home import profile_directories
+    from petasos.hermes.home import leads_outside, profile_directories
     from petasos.hermes.target import profile_home
     from petasos.hermes.wheel import wheel_source
 
@@ -80,6 +80,7 @@ def _from_checkout(home: Path) -> bool:
     return any(
         wheel_source(each / "plugins" / "petasos" / "pyproject.toml") is not None
         for each in (base, *profile_directories(base))
+        if not leads_outside(base, each)
     )
 
 

@@ -12,6 +12,7 @@ import pytest
 import petasos
 from petasos.cli import main
 from petasos.config.layers import LEVELS, ROLES
+from petasos.config.migrate import migrate
 from petasos.enforce.types import ApprovalGrant
 from petasos.hermes.doctor import examine, hermes_view, render_json, render_text
 from tests.hermes.conftest import enabled_config, healthy_home, write_config, write_plugin
@@ -205,13 +206,27 @@ def test_old_settings_that_were_converted_stop_being_a_problem(
 ) -> None:
     """The step that converts them must not be asked for again once it worked."""
     home = healthy_home(tmp_path, monkeypatch)
-    text = enabled_config() + "petasos:\n  enabled: true\n  profile_name: general\n"
-    write_config(home, text)
+    old = {"enabled": True, "profile_name": "general", "fail_mode": "closed"}
+    config: dict[str, Any] = {
+        "plugins": {"enabled": ["petasos"], "entries": {"petasos": {"settings": {}}}},
+        "petasos": old,
+    }
+    stored = config["plugins"]["entries"]["petasos"]
+    stored["settings"] = dict(migrate(old).settings)
+    write_config(home, json.dumps(config))
     code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
-
     assert code == 0
     assert "config migrate" not in out
     assert "is not read any more" in out
+
+    # Something chosen since the upgrade is not the conversion.
+    stored["settings"] = {"overrides": {"scanners": {"timeout_seconds": 5.0}}}
+    write_config(home, json.dumps(config))
+    code, out = _run(monkeypatch, ["doctor", "--home", str(home)], capsys)
+    assert code == 1
+    assert "Some of your settings from Petasos 0.5 are not in use" in out
+    assert "fail_mode" in out and "is not read any more" not in out
+    assert f"Next: petasos config migrate --home {home}" in out
 
 
 def test_a_plugin_from_0_5_is_named_and_the_step_replaces_it(

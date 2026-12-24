@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -134,8 +135,43 @@ def test_an_old_plugin_given_the_new_package_says_so_and_names_the_fix(
 
     started = _hermes(petasos_wheel, old_home, ["plugins", "doctor", "petasos"])
     said = " ".join((started.stdout + started.stderr).split())
-    fix = re.search(r"Run (hermes -p default plugins install .+?) and restart", said)
+    fix = re.search(r"Run (hermes plugins install .+?) and restart", said)
     assert fix is not None, said
     fixed = release.run(petasos_wheel, old_home, shlex.split(fix.group(1)))
     assert fixed.returncode == 0, _said(fixed)
     _assert_protected(petasos_wheel, old_home, release.version)
+
+
+def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
+    petasos_wheel: Path, release: _Release, old_home: Path
+) -> None:
+    """Every profile runs one environment, so upgrading one stops the old entry in the rest."""
+    release.commit("release")
+    work = old_home / "profiles" / "work"
+    created = _hermes(petasos_wheel, old_home, ["profile", "create", "work"])
+    assert created.returncode == 0, _said(created)
+    shutil.copytree(old_home / "plugins" / "petasos", work / "plugins" / "petasos")
+    (work / "config.yaml").write_text(_OLD_SETTINGS, encoding="utf-8")
+    turned = _hermes(petasos_wheel, old_home, ["-p", "work", "plugins", "enable", "petasos"])
+    assert turned.returncode == 0, _said(turned)
+    assert _enforcing(petasos_wheel, work)["version"] == "0.5.0"
+
+    upgraded = release.run(petasos_wheel, old_home, shlex.split(f"{RELEASED_COMMAND} --force"))
+    assert upgraded.returncode == 0, _said(upgraded)
+    _assert_protected(petasos_wheel, old_home, release.version)
+    assert "Petasos 0.5" in _enforcing(petasos_wheel, work)["error"]
+    checks = _doctor(petasos_wheel, old_home)["checks"]
+    others = next(row for row in checks if row["id"] == "other_profiles")
+    assert "Profile work still has the plugin from Petasos 0.5" in others["summary"]
+    assert "work" in others["next_step"]
+
+    # Hermes checks a copy in a temporary home, and the command is still for work.
+    checked = _hermes(petasos_wheel, old_home, ["-p", "work", "plugins", "doctor", "petasos"])
+    said = " ".join((checked.stdout + checked.stderr).split())
+    fix = re.search(r"Run (hermes -p work plugins install .+?) and restart", said)
+    assert fix is not None, said
+    fixed = release.run(petasos_wheel, old_home, shlex.split(fix.group(1)))
+    assert fixed.returncode == 0, _said(fixed)
+    _assert_protected(petasos_wheel, work, release.version)
+    checks = _doctor(petasos_wheel, old_home)["checks"]
+    assert all(row["id"] != "other_profiles" for row in checks)

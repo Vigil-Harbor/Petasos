@@ -14,6 +14,7 @@ from petasos.hermes.doctor_support import (
     ask_hermes,
     at_path,
     expansions,
+    join_reasons,
     legacy_present,
     migrate_command,
     sentence,
@@ -21,7 +22,14 @@ from petasos.hermes.doctor_support import (
 )
 from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
-from petasos.hermes.settings import HASH_ENV, PLUGIN_ID, SESSION_ENV, secret_value
+from petasos.hermes.migrate_cmd import not_carried
+from petasos.hermes.settings import (
+    HASH_ENV,
+    PLUGIN_ID,
+    SESSION_ENV,
+    pinned_settings,
+    secret_value,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -210,10 +218,28 @@ def settings_check(
 def old_settings_check(document: object, home: Path) -> Check | None:
     """The 0.5 settings nobody converted. None when there are none left to convert.
 
-    Settings stored under the plugin mean the conversion ran, or that the
-    person has chosen new ones since. The old section is then only clutter.
+    One is left while the settings under the plugin hold nothing in its place.
+    Once they do, the conversion ran or the person has chosen since, and the
+    old section is only clutter.
     """
-    if not legacy_present(document) or settings_mapping(document, PLUGIN_ID):
+    if not legacy_present(document) or pinned_settings() is not None:
+        return None
+    stored = settings_mapping(document, PLUGIN_ID)
+    left = not_carried(document["petasos"], stored) if isinstance(document, dict) else ()
+    if stored and left:
+        return Check(
+            id="old_settings",
+            status="warn",
+            summary="Some of your settings from Petasos 0.5 are not in use.",
+            meaning=(
+                f"The old petasos: section of the config still holds {join_reasons(list(left))}, "
+                "and the new settings have nothing in its place. The command below shows the "
+                "result of adding them, and stores that when you add --write. What you have "
+                "chosen since is kept. If you do not want the old ones, delete that section."
+            ),
+            next_step=migrate_command(home),
+        )
+    if stored:
         return None
     return Check(
         id="old_settings",

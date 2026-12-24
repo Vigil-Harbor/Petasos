@@ -13,7 +13,7 @@ Using Petasos as a Python library without Hermes? Go to [library changes](#libra
 
 ## Move one Hermes profile
 
-Run these in your own terminal. For a named profile, put `--profile NAME` straight after `hermes` in every command, and repeat the steps for each profile that had Petasos.
+Run these in your own terminal. For a named profile, put `--profile NAME` straight after `hermes` in every command, and repeat the steps for each profile that had Petasos. Upgrade them all before you start Hermes again. The profiles share one Petasos package, so once the first is upgraded, a profile that still has the 0.5 plugin is not checked at all.
 
 1. Remove the old plugin. Your `petasos:` settings stay in `config.yaml`.
 
@@ -39,7 +39,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
    hermes petasos config migrate --write
    ```
 
-   If a value cannot be used, the command says which and stores nothing. Correct or remove that value in the old `petasos:` block, then run the command again.
+   If a value cannot be used, the command says which and stores nothing. Correct or remove that value in the old `petasos:` block, then run the command again. If something has no place in the new settings, such as `host_id`, the command lists it and stops. Add `--proceed` after `--write` to store everything else. Settings you have already changed in the new version are kept.
 
 5. Open the profile's `config.yaml` and delete the old `petasos:` block. Leave the `plugins:` block as it is.
 
@@ -76,7 +76,7 @@ Run these in your own terminal. For a named profile, put `--profile NAME` straig
 | LLM Guard and LlamaFirewall | PromptGuard, for injection only. |
 | License keys, `PETASOS_LICENSE_KEY` | Nothing. Every feature was and is free. |
 
-Some things have no replacement: LLM Guard's toxicity, topic and secret detectors, LlamaFirewall's alignment check and CodeShield, the console's list of past refusals, and editing one profile from another profile's dashboard. The full list of console features is in [console retirement](../architecture/console-retirement.md).
+Some things have no replacement: LLM Guard's toxicity and topic detectors, LlamaFirewall's alignment check and CodeShield, the console's list of past refusals, and editing one profile from another profile's dashboard. The full list of console features is in [console retirement](../architecture/console-retirement.md).
 
 ## What behaves differently
 

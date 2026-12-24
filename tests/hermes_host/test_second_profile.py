@@ -8,6 +8,7 @@ import shlex
 import shutil
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,7 +26,6 @@ from tests.hermes_host.test_environment import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 pytestmark = requires_hermes_sandbox
 
@@ -121,8 +121,10 @@ def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
         assert fixed.returncode == 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
     else:
         # A checkout's own Python cannot ask Hermes to build, so it says what is left.
-        checkout = [sys.executable, "-m", "petasos", *shlex.split(fix.group(1))]
-        fixed = _run(petasos_wheel, new, checkout)
+        # With no packages at all (-S) it cannot read Hermes's config either.
+        checkout = [sys.executable, "-S", "-m", "petasos", *shlex.split(fix.group(1))]
+        source = {"PYTHONPATH": str(Path(__file__).resolve().parents[2])}
+        fixed = _run(petasos_wheel, new, checkout, extra_env=source)
         assert fixed.returncode != 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
         left = fixed.stdout.rstrip().splitlines()[-1]
         assert left.startswith("Next: "), fixed.stdout[-3000:]

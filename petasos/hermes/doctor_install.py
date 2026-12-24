@@ -146,6 +146,14 @@ def petasos_check() -> Check:
     )
 
 
+def from_0_5(entry: Path) -> bool:
+    """Whether this plugin entry file is the one people copied from Petasos 0.5."""
+    try:
+        return _OLD_INIT_IMPORT in entry.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+
+
 def files_check(plugin_dir: Path, home: Path) -> Check:
     """Whether the plugin directory is present and is Petasos's."""
     if not plugin_dir.is_dir():
