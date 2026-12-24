@@ -128,10 +128,10 @@ _NOTICE_KINDS = frozenset({"noticed_in_call", "noticed_in_result", "notices_adde
 # Hermes reads these results itself, so the notice stays out of them.
 _SAVES_TEXT = frozenset(map(canonicalize_tool_name, ("write_file", "patch", "skill_manage")))
 
-# Event types that mean the call they follow did not run.
 # What the guardrail check writes about a call, before the decision on it.
 RECOGNISED_KINDS = frozenset({"selfmod_attempt", "unread_text"})
 
+# Event types that mean the call they follow did not run.
 _STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
 
 _DECLINED = frozenset({"deny", "denied", "timeout", "cancelled", "refused"})
@@ -154,6 +154,8 @@ def kind_label(kind: str, event: Mapping[str, object] | None = None) -> str:
     if kind == "deferred" and event is not None:
         owner = _text(event.get("deferred_to"))
         return f"Left for {owner}" if owner else "Left for Hermes to ask"
+    if kind == "guardrail" and event is not None and event.get("kind") == "unread":
+        kind = "unread_text"
     return _KIND_LABELS.get(kind, kind)
 
 
@@ -356,8 +358,6 @@ def describe_event(
             "Recorded an attempt to change Petasos or Hermes settings. Its outcome is not known."
         )
     if kind == "guardrail":
-        if follower is not None and follower.get("event_type") == "unread_text":
-            return _unread_sentence(event)
         return _guardrail_sentence(event)
     if kind == "settings_changed":
         return _settings_sentence(event)
@@ -466,71 +466,72 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
 def _unread_sentence(decision: Mapping[str, object] | None) -> str:
     """What came of a command Petasos could not read. It is a question, not an attempt."""
     name = _guardrail_name(decision)
-    blocked = "Blocked a command Petasos could not read in full. "
-    if name == "blocked":
-        return blocked + "Another rule stopped it."
-    if name == "refused":
-        return blocked + (
-            "It may have changed Petasos or Hermes settings, which the agent is not allowed to do."
-        )
-    if name == "unattended":
-        return blocked + "Nobody could be asked about it."
-    if name == "denied":
-        late = decision is not None and decision.get("scope") == "timeout"
-        return blocked + ("Nobody answered in time." if late else "A person said no.")
-    if name == "once":
-        return "A person allowed one command Petasos could not read in full."
-    if name in {"covered", "session"}:
-        when = _until_clause(decision.get("until")) if decision is not None else ""
-        return (
-            "Allowed a command Petasos could not read in full. A person said yes for this session"
-            + (f", {when}" if when else "")
-            + ", and that also covers changes to Petasos or Hermes settings."
+    scope = _text(decision.get("scope")) if decision is not None else ""
+    if name in {"once", "covered", "session"}:
+        more = scope in {"session", "always"}
+        return "A person allowed one command Petasos could not read in full." + (
+            " They answered for the session, but that covers this one call only." if more else ""
         )
     if name == "deferred":
         return "Left a command Petasos could not read in full for Hermes to ask a person about."
     if name == "held" or (decision is not None and decision.get("event_type") == "approval"):
         return "Asked a person about a command Petasos could not read in full."
+    why = {
+        "blocked": "Another rule stopped it.",
+        "refused": "These settings do not let the agent run one.",
+        "unattended": "Nobody could be asked about it.",
+        "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
+    }.get(name)
+    if why:
+        return "Blocked a command Petasos could not read in full. " + why
     return "Could not read a command in full."
+
+
+# What each kind of guardrail change is about. An answer for the session covers one kind.
+_CHANGED = MappingProxyType(
+    {
+        "settings": "Petasos or Hermes settings",
+        "plugin": "the Petasos plugin",
+        "record": "the Petasos event record",
+        "package": "the installed packages Petasos runs from",
+    }
+)
 
 
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
+    kind = _text(event.get("kind"))
+    if kind == "unread":
+        return _unread_sentence(event)
+    what = _CHANGED.get(kind, _CHANGED["settings"])
     if name == "blocked":
-        return (
-            "Blocked an attempt to change Petasos or Hermes settings "
-            "because another rule stopped it."
-        )
+        return f"Blocked an attempt to change {what} because another rule stopped it."
     if name == "refused":
         return (
-            "Blocked an attempt to change Petasos or Hermes settings. "
+            f"Blocked an attempt to change {what}. "
             "The agent is not allowed to change its own guardrails from the conversation. "
             "The operator makes those changes from outside the agent."
         )
     if name == "unattended":
-        return (
-            "Blocked an attempt to change Petasos or Hermes settings. "
-            "Nobody could be asked to approve it."
-        )
+        return f"Blocked an attempt to change {what}. Nobody could be asked to approve it."
     if name == "deferred":
         return "Left this approval-policy change to Hermes to ask a person before it runs."
     if name == "held":
-        return "Asked a person before changing Petasos or Hermes settings."
+        return f"Asked a person before changing {what}."
     if name == "denied":
         scope = _text(event.get("scope"))
         if scope == "timeout":
-            return (
-                "Blocked an attempt to change Petasos or Hermes settings. Nobody answered in time."
-            )
-        return "Blocked an attempt to change Petasos or Hermes settings. A person said no."
+            return f"Blocked an attempt to change {what}. Nobody answered in time."
+        return f"Blocked an attempt to change {what}. A person said no."
     if name == "once":
-        return "A person allowed one change to Petasos or Hermes settings."
+        return f"A person allowed one change to {what}."
     if name in {"covered", "session"}:
-        if when:
-            return "Allowed a change to Petasos or Hermes settings for this session, " + when + "."
-        return "Allowed a change to Petasos or Hermes settings for this session."
-    return "Recorded a decision about changing Petasos or Hermes settings."
+        said = f"Allowed a change to {what} for this session{', ' + when if when else ''}."
+        if name == "session" and kind in _CHANGED:
+            said += " The answer also covers later changes of the same kind until then."
+        return said
+    return f"Recorded a decision about changing {what}."
 
 
 def _until_clause(raw: object) -> str:

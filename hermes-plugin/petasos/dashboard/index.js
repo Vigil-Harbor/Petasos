@@ -2706,7 +2706,8 @@
           "A session secret is set, but Petasos cannot make a signing key from it, so this page cannot tell which records are genuine." +
             (integrity.reason ? " " + sentenceCase(integrity.reason).replace(/\.?$/, ".") : "")
         ),
-        h("p", null, "Running hermes petasos doctor names what is wrong with the secret.")
+        h("p", null, "To see what is wrong with the secret, run:"),
+        signing.doctor_command ? h(Command, { value: signing.doctor_command }) : null
       );
     }
     if (integrity.mode === "off") {
@@ -6374,7 +6375,12 @@
                   : props.status.record_signing && props.status.record_signing.signed
                   ? "Set and usable. New activity records are signed; Activity shows whether each one still matches."
                   : sessionCheck && (sessionCheck.status === "warn" || sessionCheck.status === "fail")
-                    ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
+                    ? h(
+                        Fragment,
+                        null,
+                        "Set, but Petasos cannot make a signing key from it, so records are not signed. To see what is wrong with it, run:",
+                        h(Command, { value: props.status.record_signing.doctor_command })
+                      )
                     : "Set. Petasos has not confirmed whether it can sign new activity records.",
           ],
           ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The secrets could not be checked through Hermes."],

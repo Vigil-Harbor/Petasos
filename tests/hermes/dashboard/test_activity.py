@@ -774,6 +774,15 @@ def test_a_key_the_agent_handled_is_not_called_a_hidden_instruction(tmp_path: Pa
         assert event["rule_sentence"] == "Looks for access tokens and API keys."
 
 
+@pytest.mark.parametrize("tool", ["mcp__acme__write_file", "Write_File", "PATCH"])
+def test_a_file_write_is_known_by_any_name_hermes_gives_it(tmp_path: Path, tool: str) -> None:
+    """The live check withholds the notice for these too, so the row must not say it was given."""
+    live = tmp_path / "events.jsonl"
+    rule = "petasos.syntactic.injection.ignore-previous"
+    _emit(live, [{"event_type": "noticed_in_call", "tool": tool, "rule_id": rule}])
+    assert "not usually told" in _page(live)["events"][0]["summary"]
+
+
 def test_a_notice_is_told_apart_from_a_flag_and_from_a_stop(tmp_path: Path) -> None:
     """A weak sign of a hidden instruction says it stopped nothing and may be wrong."""
     live = tmp_path / "events.jsonl"
@@ -1065,6 +1074,7 @@ def _decision(name: str, call: str | None = None, **more: Any) -> dict[str, Any]
     return {
         "event_type": "guardrail",
         "decision": name,
+        "kind": "unread",
         "tool": "terminal",
         "session_id": "s",
         **ids,
@@ -1090,11 +1100,20 @@ def _decision(name: str, call: str | None = None, **more: Any) -> dict[str, Any]
             "Approval timed out",
             "Nobody answered in time.",
         ),
-        ([_decision("refused", "c")], "attempt_blocked", "Blocked", "not allowed to do."),
+        (
+            [
+                _decision("held", "c", rule_id="petasos.guardrail.1.s"),
+                _decision("once", rule_id="petasos.guardrail.1.s", scope="session"),
+            ],
+            "approved",
+            "Allowed once",
+            "that covers this one call only.",
+        ),
+        ([_decision("refused", "c")], "attempt_blocked", "Blocked", "let the agent run one."),
         ([_decision("blocked", "c")], "attempt_blocked", "Blocked", "Another rule stopped it."),
         ([], "recorded", "Recorded", "Could not read a command in full."),
     ],
-    ids=["asked", "timed-out", "refused", "other-rule", "no-decision"],
+    ids=["asked", "timed-out", "for-the-session", "refused", "other-rule", "no-decision"],
 )
 def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
     tmp_path: Path, after: list[dict[str, Any]], code: str, label: str, sentence: str
@@ -1111,11 +1130,23 @@ def test_a_command_petasos_could_not_read_is_not_called_an_attempt(
     assert "cannot read in full" in unread["rule_sentence"]
     for event in page["events"]:
         assert "attempt" not in event["summary"]
-        assert "a command" in event["summary"]
+        assert "command Petasos could not read" in event["summary"] or event is unread
     summary = read_page(live, _rot(live), key=None, verification=_OFF, query=ActivityQuery())[
         "summary"
     ]
     assert summary["finding"] is None
+
+
+def test_an_answer_for_the_session_says_which_later_changes_it_covers(tmp_path: Path) -> None:
+    """A yes to a plugin change is not a yes to a settings change."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    answer = _decision("session", kind="plugin", until=1_700_000_000, scope="session")
+    _emit(live, [answer, {**answer, "kind": ""}])
+    unnamed, plugin = (event["summary"] for event in _page(live)["events"])
+    assert "a change to the Petasos plugin for this session" in plugin
+    assert "covers later changes of the same kind until then" in plugin
+    # A record from before the kind was kept claims no more than it holds.
+    assert "same kind" not in unnamed
 
 
 def test_a_conversation_stays_whole_after_hermes_shortens_it(tmp_path: Path) -> None:
