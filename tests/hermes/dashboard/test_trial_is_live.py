@@ -20,7 +20,7 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
-from petasos.hermes.dashboard.playground import try_input
+from petasos.hermes.dashboard.playground import _name_the_notice, _noticed, try_input
 from petasos.model import Direction, ScanResult
 from petasos.scanners.registry import ScannerSpec
 
@@ -150,6 +150,18 @@ def test_a_noticed_call_is_not_called_unchanged(use: dict[str, Any], told: bool)
     assert answer["outcome"]["code"] == "noticed"
     assert "would not stop this" in answer["outcome"]["sentence"]
     assert ("tell the agent" in answer["outcome"]["sentence"]) is told
+
+
+def test_a_key_in_a_call_is_not_described_as_wording() -> None:
+    """Credentials come through the same event as hidden-instruction wording."""
+    rule = "petasos.syntactic.credential.access-token"
+    noticed = _noticed([{"event_type": "noticed_in_call", "rule_id": rule}])
+    body = {"outcome": {"code": "allow", "label": "Allowed", "sentence": ""}}
+    _name_the_notice(body, "terminal", noticed)
+    assert body["outcome"]["code"] == "noticed"
+    assert "a key, token or password" in body["outcome"]["sentence"]
+    assert "stops a call that sends one out" in body["outcome"]["sentence"]
+    assert "wording" not in body["outcome"]["sentence"]
 
 
 def test_a_weak_sign_in_what_the_agent_reads_is_a_notice() -> None:
