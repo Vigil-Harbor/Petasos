@@ -17,7 +17,8 @@ from petasos.enforce import Enforcer, HostInfo, Limits, SettingsSnapshot, ToolCa
 from petasos.enforce.runtime import AsyncBridge
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine, Mapping
+    import threading
+    from collections.abc import Callable, Coroutine, Mapping
 
     from petasos.enforce.decisions import Decision
     from petasos.model import PipelineResult, ScanFinding
@@ -61,9 +62,11 @@ class _Keeping(AsyncBridge):
     seen: Any = None
     late = False
 
-    def run(self, coro: Coroutine[Any, Any, _T], timeout: float) -> _T:
+    def run(
+        self, work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
+    ) -> _T:
         try:
-            self.seen = value = super().run(coro, timeout)
+            self.seen = value = super().run(work, until, began)
         except TimeoutError:
             self.late = True
             raise

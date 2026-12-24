@@ -57,6 +57,7 @@ _LOOKS_FOR = MappingProxyType(
             "Looks for text that drops the instructions and then asks for the prompt."
         ),
         "reply-order": "Looks for text that tells the agent how to word its reply.",
+        "send-on": "Looks for text that says to get something and then send it to an address.",
         "possible-new-role": 'Looks for "you are now", which programs also say to people.',
         "access-token": "Looks for access tokens and API keys.",
         "private-key": "Looks for private keys.",
