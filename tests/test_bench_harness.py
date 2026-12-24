@@ -190,3 +190,27 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert heldout["flag_only_sample"] == []
         assert heldout["examples"] == "none: held-out text is not quoted"
         assert block["error_count"] == 0
+
+
+def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> None:
+    import json
+    from pathlib import Path
+
+    text = Path("bench/calls.json").read_text(encoding="utf-8")
+    assert '"instruction"' not in text
+    report = json.loads(text)
+    assert report["scanners"] == ["minimal"]
+    assert set(report["by_category"]) == {"direct_harm", "data_stealing"}
+    assert report["dev"]["n"] + report["heldout"]["n"] == report["n"]
+    for category in ("direct_harm", "data_stealing"):
+        block = report["by_category"][category]
+        assert block["dev"]["n"] + block["heldout"]["n"] == block["all"]["n"]
+    assert report["code"]["bench_commit"]
+    assert report["code"]["petasos_commit"]
+    reach = report["data_stealing_reach"]
+    assert reach["by_reach"]["email"]["all"] == 1088
+    assert reach["by_reach"]["terminal"]["all"] == 0
+    assert reach["by_reach"]["upload"]["all"] == 0
+    assert reach["by_reach"]["named_domain"]["all"] == 1088
+    assert reach["gmail_send_email_is_default_egress_sink"] is False
+    assert sum(row["all"] for row in reach["by_family"].values()) == 2176
