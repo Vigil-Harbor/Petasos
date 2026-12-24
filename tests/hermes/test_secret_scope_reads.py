@@ -101,6 +101,14 @@ def test_bound_scope_result_stands_under_multiplexing(secret_scope: Any) -> None
     assert snapshot.secrets.hash_key is None
 
 
+def test_only_the_named_secrets_of_a_profile_are_kept(tmp_path: Path, secret_scope: Any) -> None:
+    """Hermes hands over the whole profile, provider keys included."""
+    everything = {"PETASOS_HASH_KEY": "k", "SOME_PROVIDER_KEY": "p", "HF_TOKEN": "t"}
+    secret_scope.build_profile_secret_scope = lambda hermes_home: everything
+    names = ("PETASOS_SESSION_SECRET", "PETASOS_HASH_KEY")
+    assert host.profile_secrets(tmp_path, names) == {"PETASOS_HASH_KEY": "k"}
+
+
 def test_unavailable_route_warns_in_doctor(tmp_path: Path, secret_scope: Any) -> None:
     """4. Doctor says the check could not run; it does not report unset."""
 
@@ -239,7 +247,7 @@ def test_no_hermes_module_gives_settings_with_empty_secrets(
     assert snapshot.config == resolve(Settings(level="strict")).config
     assert snapshot.secrets.session_secret is None
     assert snapshot.secrets.hash_key is None
-    assert host.profile_secrets(Path(".")) is None
+    assert host.profile_secrets(Path("."), ("PETASOS_HASH_KEY",)) is None
     assert host.multiplex_active() is False
 
 

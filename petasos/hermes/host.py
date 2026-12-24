@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
@@ -418,8 +418,12 @@ def read_secret(name: str) -> str | None:
     return value.strip() or None
 
 
-def profile_secrets(home: Path) -> Mapping[str, str] | None:
-    """A named profile's secrets, via Hermes's ``build_profile_secret_scope``.
+def profile_secrets(home: Path, names: Collection[str]) -> Mapping[str, str] | None:
+    """The secrets called ``names`` of a named profile, and no others.
+
+    Hermes has no call that reads one secret of another profile. Its
+    ``build_profile_secret_scope`` returns them all, provider keys included,
+    so the ones Petasos did not ask for are let go here.
 
     ``None`` means the route could not run, so nothing could be checked. A
     mapping, possibly empty, means Hermes answered.
@@ -434,7 +438,7 @@ def profile_secrets(home: Path) -> Mapping[str, str] | None:
         return None
     if not isinstance(found, Mapping):
         return None
-    return {key: value for key, value in found.items() if isinstance(value, str)}
+    return {name: found[name] for name in names if isinstance(found.get(name), str)}
 
 
 def hermes_token() -> str | None:

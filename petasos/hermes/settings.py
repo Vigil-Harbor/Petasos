@@ -345,7 +345,7 @@ class HermesSettings:
     def _secret_pair(self, home: Path | None) -> tuple[Secrets, bool]:
         names = (SESSION_ENV, HASH_ENV)
         if home is not None:
-            found = profile_secrets(home)
+            found = profile_secrets(home, names)
             session_raw, hash_raw = (secret_value(found, name) for name in names)
         else:
             session_raw, hash_raw = self._active_secrets(names)
@@ -370,7 +370,7 @@ class HermesSettings:
                 value, missed = None, True
             if missed:
                 if not built:
-                    fallback, built = profile_secrets(self._fallback_home), True
+                    fallback, built = profile_secrets(self._fallback_home, names), True
                 value = secret_value(fallback, name)
             values.append(value)
         return values[0], values[1]

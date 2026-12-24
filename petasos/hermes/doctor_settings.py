@@ -218,7 +218,7 @@ def settings_check(
 
 def secret_checks(home: Path, resolved: Resolved | None) -> tuple[Check, Check, dict[str, str]]:
     """The session secret and the hash key, read through Hermes. Values are never included."""
-    found = profile_secrets(home)
+    found = profile_secrets(home, (SESSION_ENV, HASH_ENV))
     if found is None:
         checks = tuple(
             Check(
