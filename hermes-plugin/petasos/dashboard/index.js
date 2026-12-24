@@ -1341,6 +1341,11 @@
     });
   }
 
+  // A pin is applied when the settings are read, so a pause does not lift it. One this account can write holds nothing.
+  function pinHolds(status) {
+    return ["pinned", "partly_pinned"].indexOf((status.pin || {}).state) >= 0;
+  }
+
   function verdictOf(status) {
     var switches = status.switches || {};
     var doctor = status.doctor || {};
@@ -1382,7 +1387,9 @@
         tone: "warning",
         word: "Paused",
         title: "Protection is paused",
-        reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
+        reason: (pinHolds(status)
+          ? "Petasos does not check what the agent does. The administrator's pin still holds the settings it fixes. "
+          : "Petasos does not check what the agent does, including changes to Petasos's own settings. ") + "Activity notes this from time to time with a count, not once per action.",
       };
     }
     var failed = checks.filter(function (check) {
@@ -2591,7 +2598,8 @@
           "A session secret is set, but Petasos cannot make a signing key from it, so this page cannot tell which records are genuine." +
             (integrity.reason ? " " + sentenceCase(integrity.reason).replace(/\.?$/, ".") : "")
         ),
-        h("p", null, "Running hermes petasos doctor names what is wrong with the secret.")
+        h("p", null, "To see what is wrong with the secret, run:"),
+        signing.doctor_command ? h(Command, { value: signing.doctor_command }) : null
       );
     }
     if (integrity.mode === "off") {
@@ -4190,19 +4198,29 @@
         });
     }
 
-    // A check the person asked for brings its result into view when the result sits below the input.
+    // A check the person asked for brings its result into view when the start of the result does not show.
     function check() {
       showResult.current = true;
       run();
     }
     useEffect(
       function () {
-        if (!showResult.current || runningState[0]) return;
-        showResult.current = false;
+        // A check still loading has something to say too: how long, and any half that is done.
+        // The loading card is short, so the finished result, which is taller, is brought into view again.
+        var loading = runningState[0] && Boolean(startingState[0]);
+        if (!showResult.current || (runningState[0] && !loading)) return;
+        if (loading && showResult.current === "loading") return;
+        showResult.current = loading ? "loading" : false;
         var panel = document.getElementById("petasos-try-result");
-        if (panel && window.innerWidth <= 1100) revealInView(panel, "start");
+        if (!panel) return;
+        // On a narrow page the two verdicts of a comparison sit under each other: the last one has to show.
+        var verdicts = panel.querySelectorAll("[data-petasos-run] [data-petasos-state], .petasos-decision");
+        var last = verdicts[verdicts.length - 1];
+        var top = panel.getBoundingClientRect().top;
+        var end = Math.max(top + 160, last ? last.getBoundingClientRect().bottom : 0);
+        if (top < 80 || end > window.innerHeight) revealInView(panel, "start");
       },
-      [resultState[0], failureState[0], runningState[0]]
+      [resultState[0], failureState[0], runningState[0], startingState[0]]
     );
 
     function suppressed() {
@@ -6066,7 +6084,12 @@
                   : props.status.record_signing && props.status.record_signing.signed
                   ? "Set and usable. New activity records are signed; Activity shows whether each one still matches."
                   : sessionCheck && (sessionCheck.status === "warn" || sessionCheck.status === "fail")
-                    ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
+                    ? h(
+                        Fragment,
+                        null,
+                        "Set, but Petasos cannot make a signing key from it, so records are not signed. To see what is wrong with it, run:",
+                        h(Command, { value: props.status.record_signing.doctor_command })
+                      )
                     : "Set. Petasos has not confirmed whether it can sign new activity records.",
           ],
           ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The secrets could not be checked through Hermes."],
@@ -7085,7 +7108,7 @@
         open: pauseState[0],
         title: "Pause protection?",
         description:
-          "Until you resume, the agent's actions run unchecked. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
+          "Until you resume, Petasos does not check what the agent does, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
         confirmLabel: "Pause",
         cancelLabel: "Keep protecting",
         destructive: true,

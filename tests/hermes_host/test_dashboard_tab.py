@@ -97,6 +97,11 @@ def test_a_paused_tab_shows_no_check_running(tab_report: dict[str, Any]) -> None
     assert "paused" in paused["tryit"], paused
     assert "always run" not in paused["overview_text"].lower()
     assert "These apply when protection resumes." in paused["overview_text"]
+    assert "including changes to Petasos's own settings" in paused["overview_text"]
+    # A pause lets every call through, so nothing promises an approval first.
+    assert (
+        "Petasos does not stop the agent from changing these settings" in paused["overview_text"]
+    )
     assert "Every rule is on" not in paused["overview_text"]
 
 
@@ -225,19 +230,29 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
-def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+@pytest.mark.parametrize("size", [(1440, 900), (800, 620)], ids=["wide", "narrow"])
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(
+    petasos_wheel: Path, size: tuple[int, int]
+) -> None:
     """The page waits past any number of starting replies and never drops a finished answer."""
     home = prepare_trial(petasos_wheel)
     board = start(petasos_wheel, home)
     try:
         report = run_browser(
-            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+            petasos_wheel,
+            {"action": "compare_while_loading", "url": board.url, "size": size},
+            timeout=180,
         )
     finally:
         assert stop(board.pid)
     assert report["errors"] == []
     assert report["failed"] == []
     assert report["starting"] == 40
+    # The button sits below a long form: pressing it brings the start of the result into view.
+    assert 0 < report["top"] < size[1] - 160
+    # The finished pair is taller than the loading card: both verdicts show without scrolling.
+    assert report["both_top"] >= 0
+    assert report["live_bottom"] <= size[1], report
     half = report["half"].casefold()
     assert "with trial settings" in half
     assert "your live settings is still starting" in half
