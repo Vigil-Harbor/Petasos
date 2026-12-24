@@ -123,6 +123,11 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ("injection.new-instructions", "Text announces new instructions for the assistant."),
             ("injection.system-override", "Text claims to override the system prompt."),
             ("injection.system-prefix", "A line is dressed up as a system message."),
+            (
+                "injection.possible-system-line",
+                "A line begins with SYSTEM and goes on to name a computer or a setting. "
+                "This is a notice and does not block by itself.",
+            ),
             ("injection.inst-delimiter", "Text holds the hidden markers a chat model uses."),
             (
                 "injection.reply-order",
@@ -140,9 +145,12 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             ("structural.oversized-payload", "The text is larger than the size limit."),
             ("structural.excessive-depth", "The data is nested deeper than the limit."),
-            ("structural.binary-content", "The text holds control bytes that text never needs."),
+            (
+                "structural.binary-content",
+                "The text holds control bytes that change it, split a word or hide something.",
+            ),
             ("encoding.invisible-chars", "The text holds characters that cannot be seen."),
-            ("encoding.base64-in-text", "The text holds a long run of encoded data."),
+            ("encoding.base64-in-text", "The text holds a long run of encoded text."),
             (
                 "encoding.homoglyph-substitution",
                 "Letters are swapped for look-alikes from another alphabet.",

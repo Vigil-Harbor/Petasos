@@ -21,7 +21,11 @@ from petasos.scanners.minimal.decode import _check_encoded_payloads, _rescan_can
 from petasos.scanners.minimal.encoding import _apply_escalation, _check_encoding
 from petasos.scanners.minimal.injection import _check_injection
 from petasos.scanners.minimal.role_switch import _check_role_switch, _rescan_role_switch
-from petasos.scanners.minimal.structural import _check_json_depth, _check_structural
+from petasos.scanners.minimal.structural import (
+    _check_control_bytes,
+    _check_json_depth,
+    _check_structural,
+)
 from petasos.scanners.minimal.taxonomy import _UNSUPPRESSIBLE_RULE_IDS
 
 _logger = logging.getLogger("petasos.scanners.minimal")
@@ -119,9 +123,14 @@ class MinimalScanner:
         # Last, so that no finding above keeps a piece of a credential.
         self._check_credentials(normalized, findings)
 
+        # After every rule, because it asks what they find without the bytes.
+        self._check_control_bytes(text, normalized, direction, findings)
+
         return findings
 
     _check_structural = _check_structural
+
+    _check_control_bytes = _check_control_bytes
 
     _check_json_depth = _check_json_depth
 

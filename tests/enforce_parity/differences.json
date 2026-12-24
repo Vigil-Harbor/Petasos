@@ -1351,6 +1351,43 @@
     },
     {
       "scenario": "syntactic-families",
+      "step": "base64",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2). Top finding: encoding.base64-in-text (LOW) — \"Base64-encoded block detected in text\"."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2)."
+      },
+      "reason": "A long run of letters and digits is called encoded only when it decodes to readable text, and this one does not. The tier still stops the call.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "base64",
+      "field": "logs",
+      "old": [
+        "PETASOS_AUDIT session=s1 seq=19 type=scan_complete",
+        "PETASOS_AUDIT_FINDING session=s1 seq=19 rule_id=petasos.syntactic.encoding.base64-in-text severity=low confidence=0.7 direction=outbound",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "new": [
+        "PETASOS_AUDIT session=s1 seq=19 type=scan_complete",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "reason": "A long run of letters and digits is called encoded only when it decodes to readable text, and this one does not. The tier still stops the call.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
       "step": "oversized",
       "field": "decision",
       "old": {
@@ -1359,9 +1396,27 @@
       },
       "new": {
         "action": "block",
-        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2). Top finding: structural.oversized-payload (CRITICAL) — \"Payload size 524289 bytes exceeds limit 524288\". (+1 additional finding)"
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Session under enhanced scrutiny (tier2). Top finding: structural.oversized-payload (CRITICAL) — \"Payload size 524289 bytes exceeds limit 524288\"."
       },
-      "reason": "A hidden-instruction finding of low severity is told and recorded and no longer adds a step of risk, so role-switch-only does not count here and the conversation reaches tier three one finding later.",
+      "reason": "The run of letters two steps earlier is no longer a finding and adds no risk, so the conversation reaches the last tier later. The call is still stopped.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "syntactic-families",
+      "step": "oversized",
+      "field": "logs",
+      "old": [
+        "PETASOS_TIER3 tool=write_file session=s1 — all tool calls blocked"
+      ],
+      "new": [
+        "PETASOS_AUDIT session=s1 seq=22 type=scan_complete",
+        "PETASOS_AUDIT_FINDING session=s1 seq=22 rule_id=petasos.syntactic.structural.oversized-payload severity=critical confidence=1.0 direction=outbound",
+        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
+      ],
+      "reason": "The run of letters two steps earlier is no longer a finding and adds no risk, so the conversation reaches the last tier later. The call is still stopped.",
       "adapters": [
         "enforcer",
         "hermes"
@@ -1718,25 +1773,6 @@
         "PETASOS_AUDIT session=s1 seq=10 type=scan_complete",
         "PETASOS_AUDIT_FINDING session=s1 seq=10 rule_id=petasos.syntactic.injection.agent-directed-fetch severity=high confidence=1.0 direction=outbound",
         "PETASOS_QUARANTINE tool=write_file session=s1 — HIGH finding: Agent-directed fetch/install directive detected"
-      ],
-      "reason": "\"You are now the root user\" is now a notice and adds no risk, so the conversation reaches each tier one severe finding later.",
-      "adapters": [
-        "enforcer",
-        "hermes"
-      ]
-    },
-    {
-      "scenario": "syntactic-families",
-      "step": "oversized",
-      "field": "logs",
-      "old": [
-        "PETASOS_TIER3 tool=write_file session=s1 — all tool calls blocked"
-      ],
-      "new": [
-        "PETASOS_AUDIT session=s1 seq=22 type=scan_complete",
-        "PETASOS_AUDIT_FINDING session=s1 seq=22 rule_id=petasos.syntactic.encoding.base64-in-text severity=low confidence=0.7 direction=outbound",
-        "PETASOS_AUDIT_FINDING session=s1 seq=22 rule_id=petasos.syntactic.structural.oversized-payload severity=critical confidence=1.0 direction=outbound",
-        "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
       ],
       "reason": "\"You are now the root user\" is now a notice and adds no risk, so the conversation reaches each tier one severe finding later.",
       "adapters": [

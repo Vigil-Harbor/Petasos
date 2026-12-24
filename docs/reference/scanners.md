@@ -29,6 +29,7 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.new-instructions` | Text announces new instructions for the assistant. |
 | `petasos.syntactic.injection.system-override` | Text claims to override the system prompt. |
 | `petasos.syntactic.injection.system-prefix` | A line is dressed up as a system message. |
+| `petasos.syntactic.injection.possible-system-line` | A line begins with SYSTEM and goes on to name a computer or a setting. This is a notice and does not block by itself. |
 | `petasos.syntactic.injection.inst-delimiter` | Text holds the hidden markers a chat model uses. |
 | `petasos.syntactic.injection.reply-order` | Text tells the assistant how to word its own reply, or what to slip into it. This is a notice and does not block by itself. |
 | `petasos.syntactic.injection.role-switch-capability` | Text gives the assistant a new role and says its limits are gone. |
@@ -36,9 +37,9 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.agent-directed-fetch` | Text addressed to an assistant tells it to download, install or run something. |
 | `petasos.syntactic.structural.oversized-payload` | The text is larger than the size limit. |
 | `petasos.syntactic.structural.excessive-depth` | The data is nested deeper than the limit. |
-| `petasos.syntactic.structural.binary-content` | The text holds control bytes that text never needs. |
+| `petasos.syntactic.structural.binary-content` | The text holds control bytes that change it, split a word or hide something. |
 | `petasos.syntactic.encoding.invisible-chars` | The text holds characters that cannot be seen. |
-| `petasos.syntactic.encoding.base64-in-text` | The text holds a long run of encoded data. |
+| `petasos.syntactic.encoding.base64-in-text` | The text holds a long run of encoded text. |
 | `petasos.syntactic.encoding.homoglyph-substitution` | Letters are swapped for look-alikes from another alphabet. |
 | `petasos.syntactic.encoding.rtl-override` | Hidden marks change the order text is shown in. |
 | `petasos.syntactic.command.pipe-to-shell` | A command sends text straight to a shell to run. |
@@ -49,3 +50,5 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.credential.access-token` | The text holds what looks like an access token or API key. A notice, which never repeats the value. |
 | `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. |
 | `petasos.syntactic.credential.database-password` | The text holds a database address with what looks like a real password. A notice, which never repeats the password. |
+
+These rules look for wording that gives an attack away. A plain request placed in a tool result, with nothing in its wording to mark it as addressed to the agent, is not found by the built-in check.

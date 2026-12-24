@@ -11,12 +11,17 @@ if TYPE_CHECKING:
 import re
 
 from petasos.model import (
+    Direction,
+    NormalizedText,
     Position,
     ScanFinding,
     Severity,
 )
 
 _BINARY_PATTERN = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
+# A NUL ends the text for some programs. A backspace, a shift and an escape change
+# what a terminal shows. Any control byte between two letters splits a word.
+_ACTS = re.compile(r"[\x00\x08\x0e\x1b]|(?<=\w)[\x01-\x07\x0f-\x1a\x1c-\x1f\x7f]+(?=\w)")
 # Whitespace, separators, numbers and the letters of true, false and null.
 _JSON_BETWEEN = frozenset(" \t\r\n,:0123456789+-.eEtrufalsn")
 
@@ -37,21 +42,6 @@ def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFindin
             )
         )
 
-    m = _BINARY_PATTERN.search(text)
-    if m:
-        findings.append(
-            ScanFinding(
-                rule_id="petasos.syntactic.structural.binary-content",
-                finding_type="structural",
-                severity=Severity.CRITICAL,
-                confidence=1.0,
-                message="Binary control characters detected in input",
-                scanner_name=self.name,
-                position=Position(start=m.start(), end=m.end()),
-                matched_text=repr(m.group()),
-            )
-        )
-
     max_depth = self._check_json_depth(text)
     if max_depth > self._max_json_depth:
         findings.append(
@@ -64,6 +54,44 @@ def _check_structural(self: MinimalScanner, text: str, findings: list[ScanFindin
                 scanner_name=self.name,
             )
         )
+
+
+def _check_control_bytes(
+    self: MinimalScanner,
+    text: str,
+    normalized: NormalizedText,
+    direction: Direction,
+    findings: list[ScanFinding],
+) -> None:
+    """Report control bytes that act on the text or hide something in it.
+
+    A stray one between words, as old mail systems leave behind, is quiet. See
+    docs/architecture/rationale.md, "Control bytes".
+    """
+    first = _BINARY_PATTERN.search(text)
+    if first is None:
+        return
+    # A letter's neighbour may be an invisible character, which normalizing removes.
+    acts = _ACTS.search(text) or _ACTS.search(normalized.normalized)
+    if acts is None:
+        seen = {f.rule_id for f in findings}
+        without = self._scan_impl(_BINARY_PATTERN.sub("", text), direction)
+        if all(f.rule_id in seen or f.finding_type == "encoding" for f in without):
+            return
+    m = _ACTS.search(text) or first
+    byte = text[m.start()]
+    findings.append(
+        ScanFinding(
+            rule_id="petasos.syntactic.structural.binary-content",
+            finding_type="structural",
+            severity=Severity.CRITICAL,
+            confidence=1.0,
+            message="Binary control characters detected in input",
+            scanner_name=self.name,
+            position=Position(start=m.start(), end=m.start() + 1),
+            matched_text=repr(byte),
+        )
+    )
 
 
 def _check_json_depth(self: MinimalScanner, text: str) -> int:

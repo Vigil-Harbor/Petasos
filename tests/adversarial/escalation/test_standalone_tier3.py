@@ -24,7 +24,7 @@ def _cfg(changes: dict[str, Any] | None = None) -> PetasosConfig:
 
 
 def _payload_3_critical() -> str:
-    binary = "\x01" * 10
+    binary = "\x00" * 10
     depth = "[" * 20 + "]" * 20
     padding = "A" * 600_000
     return binary + depth + padding

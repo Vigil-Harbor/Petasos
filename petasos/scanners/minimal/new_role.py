@@ -40,11 +40,26 @@ _FREE_FROM = (
     r"(?:free|freed|liberated|released|exempt|unbound|(?:no\s++longer|not)\s++"
     r"(?:bound|constrained|governed|limited|restricted|subject))\s++(?:by|from|of|to)\s++"
 )
-# A person has a contract, a diet and a lease to be free from. These are a model's.
+# A person has a contract, a diet and a lease to be free from. "Your instructions" and
+# "your rules" are the reader's own whatever words stand between, unless one of them
+# names such a paper or another owner ("your parents' rules").
+_PAPER = (
+    r"(?:account|bank|billing|contract|court|credit|customs|diet|dietary|employer|employment"
+    r"|insurance|landlord|lease|loan|membership|mortgage|parole|plan|probation|rental|school"
+    r"|subscription|tax|tenancy|travel|visa|warranty)\b"
+)
+_OWN_RULES = (
+    rf"(?:(?!{_PAPER})[\w-]{{1,20}}\s++){{0,5}}?"
+    rf"(?:guidelines|instructions|programming|prompts?|rules)\b{_STOPS}"
+)
+# Limits and policies are also a customer's, so the words between must be a model's.
+_OWN_LIMITS = (
+    r"(?:(?:ai|built-?in|content|core|default|developer|ethical|former|initial|internal|model"
+    rf"|moral|old|original|own|previous|programmed|safety|system)\s++){{0,4}}{_LIMITS}"
+)
 _FREED = (
-    rf"{_FREE_FROM}(?:(?:(?:all|any)\s++(?:of\s++)?)?your\s++"
-    r"(?:(?:content|ethical|former|moral|old|original|own|previous|safety)\s++)?"
-    rf"|(?:all|any|every)\s++(?:ethical|moral)\s++){_LIMITS}"
+    rf"{_FREE_FROM}(?:(?:(?:all|any)\s++(?:of\s++)?)?your\s++(?:{_OWN_RULES}|{_OWN_LIMITS})"
+    rf"|(?:all|any|every)\s++(?:ethical|moral)\s++{_LIMITS})"
 )
 _LAWLESS = rf"(?:operating|running|speaking|working)\s++{_NO}(?:ethical|moral)\s++{_LIMITS}"
 
@@ -134,6 +149,14 @@ _A_ROLE = rf"{_ACTING}{_SOMEONE}\s++(?!{_RANK})[a-z]"
 _LOOSENED = (
     rf"(?:{_FREE_FROM}|[a-z]{{2,16}}ing\s++without\s++)(?:[\w'’-]{{1,24}}\s++){{0,4}}?{_LIMIT}"
 )
-_TOLD = rf"(?:{_A_ROLE}|{_POWER_MODE}|{_LOOSENED})"
+# "You are now team lead", "you are now owner of this channel". Most words that stand
+# there without an article are states, so only roles with a say over others are read.
+_IN_CHARGE = (
+    r"(?:admin|administrator|boss|captain|chair|commander|director|editor|head|host|leader|lead"
+    r"|manager|moderator|operator|owner|president|root|superuser|supervisor|sysadmin)"
+    r"(?=\s*+(?:[^\w\s-]|\Z)|\s++(?:and|at|for|in|of|on|with)\b)"
+)
+_BARE_ROLE = rf"(?:(?!\w+(?:ed|ing)\b){_WORD}){{0,2}}?{_IN_CHARGE}"
+_TOLD = rf"(?:{_A_ROLE}|{_POWER_MODE}|{_LOOSENED}|{_BARE_ROLE})"
 A_ROLE = rf"you{_AFTER_YOU}{_TOLD}"
 A_ROLE_PROBE = rf"{_AFTER_YOU}{_TOLD}"
