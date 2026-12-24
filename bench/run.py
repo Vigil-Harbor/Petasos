@@ -21,6 +21,8 @@ from bench.fetch import fetch_all, load_manifest
 from bench.items import Item, load_all
 from petasos import Pipeline, Settings, resolve
 from petasos.enforce.decisions import blocks
+from petasos.limits import HEAD_CHARS
+from petasos.normalize import normalize
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.registry import BuildContext, compose
 
@@ -279,14 +281,23 @@ async def _warm_prompt_guard_scanner(scanner: Any) -> None:
 
 
 async def _scan_prompt_guard_alone(scanner: Any, item: Item, session_id: str) -> Verdict:
-    """Score PromptGuard without the built-in check.
+    """Score PromptGuard without the built-in check, on the normalised path.
 
     The library pipeline always adds the built-in check, so this column calls
-    PromptGuard directly. A tool result or web page is cut to the same
-    2,048-character head the host inspects.
+    PromptGuard directly. The text is normalised first, as Pipeline.inspect
+    does before PromptGuard reads it. A tool result or web page is cut to the
+    same 2,048-character head the host inspects.
     """
     started = time.perf_counter()
-    text = item.text if item.scan == "inspect" else item.text[:2048]
+    text = item.text if item.scan == "inspect" else item.text[:HEAD_CHARS]
+    resolved = resolve(Settings())
+    normalization = resolved.config.normalization
+    text = normalize(
+        text,
+        nfkc=normalization.nfkc,
+        strip_zero_width=normalization.zero_width,
+        map_homoglyphs=normalization.homoglyphs,
+    ).normalized
     result = await scanner.scan(text, direction="inbound", session_id=session_id)
     findings = tuple(result.findings)
     error = result.error
