@@ -1069,7 +1069,7 @@ def test_activity_shows_an_unread_command_with_its_decision(
     label, code = {
         None: ("Asked a person", "attempt_asked"),
         "session": ("Allowed once", "approved"),
-        "deny": ("Person said no", "declined"),
+        "deny": ("Not approved", "declined"),
     }[choice]
     shown = events(outcomes=(code,))
     unread = next(event for event in shown if event["event_type"] == "unread_text")
