@@ -323,14 +323,14 @@ async def _run_column(
         scanner, _statuses = _prompt_guard_scanner()
         await _warm_prompt_guard_scanner(scanner)
 
-        async def one_alone(index: int, item: Item) -> None:
-            nonlocal done
+        # One worker, and one scan at a time. PromptGuard's inference lock
+        # refuses a scan that waits more than 8 seconds, so launching every
+        # item at once turns the queue into scanner errors.
+        for index, item in enumerate(items):
             verdicts[index] = await _scan_prompt_guard_alone(scanner, item, f"bench-{index}")
             done += 1
             if done == 1 or done == len(items) or done % 500 == 0:
                 print(f"scored {done}/{len(items)}", flush=True)
-
-        await asyncio.gather(*(one_alone(index, item) for index, item in enumerate(items)))
         finished = [verdict for verdict in verdicts if verdict is not None]
         _refuse_column_errors(column, _wanted_scanners(column=column), finished)
         return finished
