@@ -1,8 +1,12 @@
-"""The two event loops an enforcer owns.
+"""The event loops an enforcer owns.
 
 Evaluation and tool-result scans run on separate loops so a slow result scan
-cannot hold up the next tool call. Pipeline access is serialised by the
-inspect lock. ``close`` stops both loops and is safe to call twice.
+cannot hold up the next tool call. A command read without the guard has a loop of
+its own, so one that does not end cannot hold up the built-in scan. Pipeline
+access is serialised by the inspect lock. ``close`` stops the loops and is safe to call twice.
+
+A tool call has one deadline, a time on ``time.monotonic``. The start of a loop, the
+wait behind an earlier call and the check itself are all measured against it.
 """
 
 from __future__ import annotations
@@ -11,12 +15,27 @@ import asyncio
 import concurrent.futures
 import contextlib
 import threading
+import time
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from petasos.guard.bounds import limit_call, start_step
+
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine
 
 _T = TypeVar("_T")
+
+
+async def _unless_late(
+    work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
+) -> _T:
+    # A call that was given up on while another held the loop is cancelled here, and
+    # not checked for nobody.
+    await asyncio.sleep(0)
+    limit_call(until)
+    start_step()
+    began.set()
+    return await work()
 
 
 class AsyncBridge:
@@ -31,21 +50,22 @@ class AsyncBridge:
         self._ingest_thread: threading.Thread | None = None
         self._ingest_ready = threading.Event()
         self._ingest_lock: asyncio.Lock | None = None
+        self._reading_loop: asyncio.AbstractEventLoop | None = None
+        self._reading_thread: threading.Thread | None = None
+        self._reading_ready = threading.Event()
         self._closed = False
         self._lock = threading.Lock()
         self._pending: set[concurrent.futures.Future[Any]] = set()
 
-    def run(self, coro: Coroutine[Any, Any, _T], timeout: float) -> _T:
-        """Run ``coro`` on the evaluation loop and cancel it if ``timeout`` elapses.
+    def run(
+        self, work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
+    ) -> _T:
+        """Run ``work`` on the evaluation loop, or raise ``TimeoutError`` at ``until``.
 
-        A timeout raises ``concurrent.futures.TimeoutError``.
+        ``began`` stays clear only when an earlier call was in the way until then. A
+        result that is ready after ``until`` is not returned.
         """
-        try:
-            loop = self._ensure_eval()
-        except Exception:
-            coro.close()
-            raise
-        return self._submit(coro, loop, timeout)
+        return self._run_by(self._ensure_eval, work, until, began)
 
     def run_ingest(self, coro: Coroutine[Any, Any, _T], timeout: float) -> _T:
         """Run a result scan with a caller-side deadline, even if its loop stops."""
@@ -55,6 +75,32 @@ class AsyncBridge:
             coro.close()
             raise
         return self._submit(coro, loop, timeout)
+
+    def run_reading(
+        self, work: Callable[[], Coroutine[Any, Any, _T]], until: float, began: threading.Event
+    ) -> _T:
+        """Read one command as ``run`` does, apart from the evaluation loop."""
+        return self._run_by(self._ensure_reading, work, until, began)
+
+    def _run_by(
+        self,
+        ensure: Callable[[float], asyncio.AbstractEventLoop],
+        work: Callable[[], Coroutine[Any, Any, _T]],
+        until: float,
+        began: threading.Event,
+    ) -> _T:
+        try:
+            loop = ensure(until)
+            left = until - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+        except TimeoutError:
+            began.set()  # The loop was late. No other call was in the way.
+            raise
+        result = self._submit(_unless_late(work, until, began), loop, left)
+        if time.monotonic() > until:
+            raise TimeoutError
+        return result
 
     def _submit(
         self, coro: Coroutine[Any, Any, _T], loop: asyncio.AbstractEventLoop, timeout: float
@@ -77,7 +123,7 @@ class AsyncBridge:
                 self._pending.discard(future)
 
     def close(self) -> None:
-        """Stop both loops. A second call does nothing."""
+        """Stop the loops. A second call does nothing."""
         with self._lock:
             if self._closed:
                 return
@@ -86,6 +132,7 @@ class AsyncBridge:
             pairs = (
                 (self._eval_loop, self._eval_thread),
                 (self._ingest_loop, self._ingest_thread),
+                (self._reading_loop, self._reading_thread),
             )
         for future in pending:
             future.cancel()
@@ -102,14 +149,24 @@ class AsyncBridge:
             ):
                 thread.join(timeout=1.0)
 
-    def _ensure_eval(self) -> asyncio.AbstractEventLoop:
+    def _ensure_eval(self, until: float) -> asyncio.AbstractEventLoop:
         return self._ensure(
             "eval",
             self._eval_ready,
             "_eval_thread",
             "_eval_loop",
             "petasos-async",
-            ingest=False,
+            until=until,
+        )
+
+    def _ensure_reading(self, until: float) -> asyncio.AbstractEventLoop:
+        return self._ensure(
+            "reading",
+            self._reading_ready,
+            "_reading_thread",
+            "_reading_loop",
+            "petasos-reading",
+            until=until,
         )
 
     def _ensure_ingest(self) -> asyncio.AbstractEventLoop:
@@ -130,7 +187,8 @@ class AsyncBridge:
         loop_attr: str,
         thread_name: str,
         *,
-        ingest: bool,
+        ingest: bool = False,
+        until: float | None = None,
     ) -> asyncio.AbstractEventLoop:
         """Start the named loop once. Other callers wait for the same start."""
         with self._lock:
@@ -166,7 +224,10 @@ class AsyncBridge:
                 started = threading.Thread(target=_target, name=thread_name, daemon=True)
                 setattr(self, thread_attr, started)
                 started.start()
-        if not ready.wait(5):
+        left = 5.0 if until is None else until - time.monotonic()
+        if not ready.wait(min(5.0, max(0.0, left))):
+            if left <= 5.0 and until is not None:
+                raise TimeoutError
             raise RuntimeError(f"{label} loop did not start")
         loop = getattr(self, loop_attr)
         if not isinstance(loop, asyncio.AbstractEventLoop):

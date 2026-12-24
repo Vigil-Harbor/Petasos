@@ -746,11 +746,10 @@ def test_text_the_guard_cannot_read_is_not_recorded_as_an_attempt(
     )
     if scanners == "down":
 
-        def broken(evaluation: Any, _timeout: object) -> None:
-            evaluation.close()
+        async def broken(*_args: object) -> None:
             raise RuntimeError("no scan")
 
-        monkeypatch.setattr(enforcer._core, "run", broken)
+        monkeypatch.setattr("petasos.enforce.calls._evaluate", broken)
     enforcer.tool_call(ToolCall("terminal", {"command": command}, session="s1"))
     rows = [e for e in sink.events if e["event_type"] in {"unread_text", "selfmod_attempt"}]
     assert [(row["event_type"], row["rule_id"], row["severity"]) for row in rows] == [

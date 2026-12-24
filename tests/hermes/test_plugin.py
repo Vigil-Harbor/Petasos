@@ -891,8 +891,9 @@ def test_retry_command_names_the_home_only_when_a_fresh_shell_would_miss_it(
     other.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(other))
     named = host_info().retry_command("prompt_guard")
-    assert named.startswith("hermes petasos scanner add prompt_guard --home ")
-    assert str(other) in named
+    # Hermes looks for the petasos command in the home it starts in.
+    assert named.endswith("hermes petasos scanner add prompt_guard")
+    assert "HERMES_HOME" in named and str(other) in named
 
 
 def test_retry_command_names_a_relative_home_absolutely(
