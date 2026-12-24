@@ -142,11 +142,14 @@ def _leads(written: str, places: dict[str, str | None]) -> str:
     one for each part that exists and one more.
     """
     try:
+        path = Path(written)
+        if not path.is_absolute():
+            return written
         # Windows takes ``..`` and trailing dots out of a path before it follows links.
-        path = Path(os.path.abspath(written) if os.name == "nt" else written)
+        path = Path(os.path.abspath(written)) if os.name == "nt" else path
     except (OSError, ValueError):
         return _resolved(written)
-    if not os.path.isabs(written) or path.anchor.startswith(("//", "\\\\")):
+    if path.anchor.startswith(("//", "\\\\")):
         return _resolved(written)
     here = path.anchor
     missing = 0
