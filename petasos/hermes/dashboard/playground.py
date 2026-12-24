@@ -31,7 +31,7 @@ from petasos.guard.params import PARAM_SCAN_DIRECTION
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
-from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, rehearse
+from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, Rehearsed, rehearse
 from petasos.hermes.dashboard.words import (
     CHECK_NOTE,
     RISK_NOTE,
@@ -606,6 +606,20 @@ def _with_a_person(refused: bool, judge: CommandJudge | None) -> str:
     return ""
 
 
+def _another_plugin_matters(host: HostInfo, call: ToolCall, kind: object, seen: Rehearsed) -> bool:
+    """Whether Petasos would refuse this call if another plugin's question could hide its own.
+
+    That holds for a guardrail change, and for an upload unless Hermes asks about it.
+    """
+    uploads = any(finding.rule_id == UPLOAD_RULE for finding in seen.findings)
+    if not kind and not uploads:
+        return False
+    command = str(call.args.get("command") or "")
+    if kind and kind != "upload" and not host.approval_policy_command(command):
+        return True
+    return _judge_with_a_person(host.command_judge, command) is CommandJudge.NOBODY
+
+
 def _answer(
     resolved: Any,
     registry: tuple[ScannerSpec, ...],
@@ -715,9 +729,7 @@ def _answer(
                 if len(command) <= _ASKED_CHARS
                 else _PETASOS_ASKS
             )
-    if decision == "approve" and (
-        body["guardrail"] or any(f.rule_id == UPLOAD_RULE for f in seen.findings)
-    ):
+    if decision == "approve" and _another_plugin_matters(host, call, body["guardrail"], seen):
         body["outcome"]["sentence"] += _ANOTHER_PLUGIN_FIRST
     body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
     body["risk"] = _risk(config, seen.tracker, seen.timed_out)
