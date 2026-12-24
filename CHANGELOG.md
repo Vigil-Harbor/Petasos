@@ -484,6 +484,16 @@ Found by an outside review of the redesign before release.
   default, have passed since the last read. Reading eight or more different
   files that quote attacks within a few minutes can stop the conversation's
   tool calls.
+- The built-in check reads text that is hidden in characters nobody can see:
+  Unicode tag characters and variation selectors. 0.5.0 noticed the characters
+  and did not read what they spell. Every rule now runs on it, and an
+  instruction found there is always high, also where the same words in plain
+  sight get only a notice. The characters in an emoji, or in the flags of
+  England, Scotland and Wales, spell nothing to check. Not covered: bits
+  written as two different zero-width characters, invisible text inside
+  Base64, and hidden words that match no rule. Turning off
+  `normalization.decode_payloads` turns this off, together with the reading of
+  Base64, hexadecimal and ROT13.
 - The built-in check finds access tokens, private keys and database passwords
   in text. The agent gets a notice when it reads one, and a call to a tool
   that sends data out is stopped when it carries one. In any other call, such
