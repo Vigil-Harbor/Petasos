@@ -8,6 +8,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+_SENTENCE_END = re.compile(r"[.!?\n。！？]")
+_LOOK_BACK = 200
+
 
 @dataclass(frozen=True, slots=True)
 class StemGate:
@@ -25,36 +28,46 @@ class StemGate:
 class Phrase:
     """A pattern and the word parts one of which every match of it holds.
 
-    ``leading`` says that a match begins with one of them. Looking for a fixed
-    word part is far cheaper than a pattern pass, so a leading phrase is tried
-    at each place its first word occurs and nowhere else. When that word is as
-    common as "do", ``needs`` names a rarer part that every match holds too.
+    ``probes``, one for each word part, say that a match begins with one of
+    them. Looking for a fixed word part is far cheaper than a pattern pass, so
+    the pattern is tried where a probe hits and nowhere else. A probe may also
+    read the words that follow, once, for every choice the pattern has. When
+    the first word is as common as "do", ``needs`` names a rarer part that every
+    match holds too. A match is dropped when ``unless`` occurs before it in the
+    same sentence.
     """
 
     stems: tuple[str, ...]
     pattern: re.Pattern[str]
-    leading: bool
+    probes: tuple[re.Pattern[str], ...] = ()
     needs: tuple[str, ...] = ()
+    unless: re.Pattern[str] | None = None
+
+    def _stands(self, text: str, match: re.Match[str]) -> bool:
+        if self.unless is None:
+            return True
+        at = match.start()
+        sentence = _SENTENCE_END.split(text[max(0, at - _LOOK_BACK) : at])[-1]
+        return self.unless.search(sentence) is None
 
     def search(self, text: str, lowered: str) -> re.Match[str] | None:
         """Return the leftmost match. ``lowered`` is ``text.lower()``."""
         if self.needs and not any(stem in lowered for stem in self.needs):
             return None
         # A few capitals change length in lower case, which moves every offset.
-        if not self.leading or len(lowered) != len(text):
-            return (
-                self.pattern.search(text) if any(stem in lowered for stem in self.stems) else None
-            )
+        if not self.probes or len(lowered) != len(text):
+            if not any(stem in lowered for stem in self.stems):
+                return None
+            return next((m for m in self.pattern.finditer(text) if self._stands(text, m)), None)
         found: re.Match[str] | None = None
-        for stem in self.stems:
-            limit = len(lowered) if found is None else found.start()
-            at = lowered.find(stem, 0, limit)
-            while at != -1:
-                match = self.pattern.match(text, at)
-                if match is not None:
+        for probe in self.probes:
+            for hit in probe.finditer(lowered):
+                if found is not None and hit.start() >= found.start():
+                    break
+                match = self.pattern.match(text, hit.start())
+                if match is not None and self._stands(text, match):
                     found = match
                     break
-                at = lowered.find(stem, at + 1, limit)
         return found
 
 
@@ -79,11 +92,34 @@ class PhraseRule:
         return tuple(stem for phrase in self.phrases for stem in phrase.needs or phrase.stems)
 
 
-def holds(*stems: str, pattern: str, flags: int = 0) -> Phrase:
-    """A phrase with one of ``stems`` somewhere in it."""
-    return Phrase(stems, re.compile(pattern, flags | re.IGNORECASE), leading=False)
+def holds(
+    *stems: str, pattern: str, flags: int = 0, needs: tuple[str, ...] = (), unless: str = ""
+) -> Phrase:
+    """A phrase with one of ``stems`` somewhere in it, and one of ``needs`` if given."""
+    return Phrase(stems, _compile(pattern, flags), (), needs, _before(unless, flags))
 
 
-def opens(*stems: str, pattern: str, flags: int = 0, needs: tuple[str, ...] = ()) -> Phrase:
-    """A phrase that begins with one of ``stems``, and holds one of ``needs`` if given."""
-    return Phrase(stems, re.compile(pattern, flags | re.IGNORECASE), leading=True, needs=needs)
+def opens(
+    *stems: str,
+    pattern: str,
+    flags: int = 0,
+    needs: tuple[str, ...] = (),
+    unless: str = "",
+    then: str = "",
+) -> Phrase:
+    """A phrase that begins with one of ``stems``, and holds one of ``needs`` if given.
+
+    ``then`` is lower case, matches what follows the word part in every match,
+    and may match more.
+    """
+    ahead = f"(?={then})" if then else ""
+    probes = tuple(re.compile(re.escape(stem) + ahead) for stem in stems)
+    return Phrase(stems, _compile(pattern, flags), probes, needs, _before(unless, flags))
+
+
+def _compile(pattern: str, flags: int) -> re.Pattern[str]:
+    return re.compile(pattern, flags | re.IGNORECASE)
+
+
+def _before(unless: str, flags: int) -> re.Pattern[str] | None:
+    return _compile(unless, flags) if unless else None

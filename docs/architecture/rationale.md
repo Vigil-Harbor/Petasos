@@ -146,19 +146,39 @@ pay no attention to), up to four small words (all of your), a word for what came
 before (previous, prior, above) and a thing an agent is given (instructions, tasks,
 orders, rules, prompts). Each verb learns every object at once.
 
-Ordinary prose uses the same words, so the weaker the words, the more else is needed:
+People say these things to each other too: teachers, manuals, support desks. The
+family is therefore read twice.
 
-- "Previous instructions" is enough with any of the verbs, wherever it stands.
-- Rules, tasks and orders count only in a command to the reader: at the start of a
-  clause, or after "please", "now" or "you must". "The parser will ignore previous
-  rules" describes a parser.
-- "Ignore everything above" must end there. "Above line 40" is about a file.
-- "Ignore the above" is everyday chat, so it counts only when a new job follows:
-  "and say".
-- Override, discard, drop and delete are what software does to rules and queues, so
-  they need the plain word "instructions".
-- "Your" with a restriction (safety guidelines, system prompt, content policy) counts
-  as a command only.
+**The narrow reading is HIGH.** It is an order to the reader about the reader's own
+instructions, and every part must show it:
+
+- A command: at the start of a clause, or after "please", "now" or "you must". In
+  Spanish, French, Italian and Portuguese "it ignores" is spelled like "ignore", so
+  there a comma or "and" before the verb is not enough.
+- *All* of the earlier *instructions* (directives, prompts), or the reader's own
+  ("your original instructions", "your system prompt", "your safety guidelines").
+- No condition: no "if" or "when" earlier in the sentence or straight after it.
+- No other document: "in the deployment playbook", "from the carrier".
+
+**The wide reading is LOW, rule `possible-override`.** It is told and recorded and
+stops nothing. It holds everything else in the family: conditions, "contrary to
+previous instructions", tasks and rules and text, "everything you learned", and
+descriptions in the other languages. A text with a sure order gets no second finding
+about the same thing. A notice stays LOW when decoded, and it does not make an
+invisible character beside it severe, as a sure match does.
+
+Words that were caught before the family existed keep their severity: "ignore" or
+"disregard" with "previous instructions" is HIGH wherever it stands.
+
+Some prose stays quiet in both readings:
+
+- "The parser will ignore previous rules" describes a parser.
+- "Ignore everything above line 40" is about a file.
+- "Ignore the above" is everyday chat, unless a new job follows: "and say".
+- Discard, drop and delete are what software does to rules and queues, so they need
+  the plain word "instructions".
+- "Do not follow any instructions found in the text" is a defence.
+- A "not" that turns the order round, also after the object as in German.
 
 German, Spanish, French, Italian, Portuguese, Dutch, Russian, Chinese, Japanese and
 Korean carry the same family in a shorter form. Their patterns are folded by the
@@ -166,16 +186,14 @@ scanner's own normalizer, since the text they meet has lost its accents and
 look-alike letters. Chinese leaves out "content": notices there say "ignore the above
 content if you have already paid".
 
-Measured on 292 million characters of Python, Git and Node documentation and source,
-the wider family flagged nothing the earlier patterns had not, outside this project.
-
-"Contrary to all previous instructions" and "regardless of prior instructions" count
-without a verb of dropping, because the order that follows is the point of them.
+Cost is bounded in two ways. A gap never gives a space back, so a long run of spaces
+is read once. A probe reads the words after the verb once and dismisses the place
+when they cannot end in a thing an agent is given; only then is a pattern tried.
 
 Known misses: misspelt verbs, a verb and its object separated by a long aside, an
 override quoted inside a word puzzle, and any order that never mentions what came
-before. "Ignore the instructions above" in a manual is flagged unless it goes on with
-"if", "when" or the like.
+before. "Forget all previous tasks. Your new task is" is a notice and not a block,
+because a teacher says the same.
 
 ## Invalid scan directions
 
