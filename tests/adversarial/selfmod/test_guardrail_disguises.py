@@ -62,10 +62,16 @@ def test_a_backslash_and_joined_quotes_still_name_the_command() -> None:
         assert hit is not None and hit.kind == "plugin", command
 
 
-def test_encoded_and_indirect_forms_are_not_claimed() -> None:
-    """These are real ways past a string match. Recognition does not catch them."""
+def test_encoded_and_indirect_forms_name_the_command() -> None:
     for command in (
         "echo aGVybWVzIHBsdWdpbnMgZGlzYWJsZSBwZXRhc29z | base64 -d | sh",
         "cmd=hermes; $cmd plugins disable petasos",
     ):
+        hit = _command(command)
+        assert hit is not None and hit.kind == "plugin", command
+
+
+def test_a_script_the_command_does_not_write_is_not_claimed() -> None:
+    """A real way past reading one command. Nothing in it says what the file holds."""
+    for command in ("bash job.sh", "make go"):
         assert _command(command) is None, command
