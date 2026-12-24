@@ -5,6 +5,7 @@ The work is counted, not timed. Every command is a guard input only.
 
 from __future__ import annotations
 
+import math
 import os
 from base64 import b64encode
 from pathlib import Path
@@ -12,11 +13,16 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from petasos.guard import bounds, directories, guardrail, paths, shell
+from petasos.config.secrets import Secrets
+from petasos.config.sections import PetasosConfig
+from petasos.guard import bounds, disk, guardrail, shell, uploads
 from petasos.guard.bounds import _TOO_LONG
 from petasos.guard.directories import most_climbs
+from petasos.guard.guard import ToolCallGuard
 from petasos.guard.guardrail import recognize
 from petasos.hermes.guardrail import hermes_surface
+from petasos.pipeline import Pipeline
+from petasos.scanners.minimal import MinimalScanner
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,7 +42,9 @@ def _hit(tmp_path: Path, command: str, cwd: str = "work") -> GuardrailHit | None
         "terminal",
         {"command": command.replace("@", home.as_posix())},
         protected=(config,),
-        surface=hermes_surface((config,), roots=(str(home),)),
+        surface=hermes_surface(
+            (config,), roots=(str(home),), environments=(str(tmp_path / "venv"),)
+        ),
         package=(str(tmp_path / "pkg" / "petasos"),),
         # A name of its own for each, so a relative name is not found through them.
         environ={"HERMES_HOME": str(tmp_path / "other"), "HOME": str(tmp_path / "account")},
@@ -48,24 +56,18 @@ def _hit(tmp_path: Path, command: str, cwd: str = "work") -> GuardrailHit | None
 def work(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     """How often a command was judged, and how often the disk was asked."""
     done = {"judged": 0, "looks": 0}
-    judge, look, resolve = shell._one_command, paths._look, paths._resolved
+    judge, look = shell._one_command, disk.look
 
     def judged(*args: object, **options: object) -> object:
         done["judged"] += 1
         return judge(*args, **options)  # type: ignore[arg-type]
 
-    def looked(path: str) -> str | None:
+    def looked(*args: Any) -> Any:
         done["looks"] += 1
-        return look(path)
-
-    def resolved(path: str) -> str:
-        done["looks"] += 1
-        return resolve(path)
+        return look(*args)
 
     monkeypatch.setattr(shell, "_one_command", judged)
-    monkeypatch.setattr(paths, "_look", looked)
-    monkeypatch.setattr(directories, "_look", looked)
-    monkeypatch.setattr(paths, "_resolved", resolved)
+    monkeypatch.setattr(disk, "look", looked)
     return done
 
 
@@ -112,100 +114,135 @@ def test_a_reading_that_takes_too_long_stops_and_asks(
     assert named is not None and named.target.startswith("hermes plugins disable")
 
 
+class _SlowDisk:
+    """A clock that each look at the disk moves on. The time each look began is kept.
+
+    A look made while the protected paths are worked out has no end time and is free.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.clock = 0.0
+        self.looks: list[float] = []
+        # How long the look with this number takes, from 0.
+        self.takes: Callable[[int], float] = lambda number: 1.2
+        look = disk.look
+
+        def slowly(work: Any, ask: Callable[[Any], Any], place: Any, unasked: Any) -> Any:
+            def asked(place: Any) -> Any:
+                if work.until != math.inf:
+                    self.looks.append(self.clock)
+                    self.clock += self.takes(len(self.looks) - 1)
+                return ask(place)
+
+            return look(work, asked, place, unasked)
+
+        monkeypatch.setattr(disk, "look", slowly)
+        monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+        monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: self.clock)
+
+
+@pytest.fixture
+def slow_disk(monkeypatch: pytest.MonkeyPatch) -> _SlowDisk:
+    return _SlowDisk(monkeypatch)
+
+
 @pytest.mark.parametrize("command", ["touch aa/bb", "cd aa; cat bb", "ls ../aa/bb/cc"])
 def test_a_look_at_the_disk_that_returns_late_ends_the_reading(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    tmp_path: Path, slow_disk: _SlowDisk, command: str
 ) -> None:
-    looks = [0]
-    late = [0]
-    clock = [0.0]
-    look = paths._look
-
-    def slow(path: str) -> str | None:
-        looks[0] += 1
-        clock[0] += 6.0 if looks[0] == late[0] else 0.0
-        return look(path)
-
-    monkeypatch.setattr(paths, "_look", slow)
-    monkeypatch.setattr(directories, "_look", slow)
-    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
-    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    slow_disk.takes = lambda number: 0.0
     assert _hit(tmp_path, command) is None
-    for at in range(1, looks[0]):
-        looks[0], late[0] = 0, at
+    for late in range(len(slow_disk.looks) - 1):
+        slow_disk.looks.clear()
+        slow_disk.takes = lambda number, late=late: 6.0 if number == late else 0.0  # type: ignore[misc]
         hit = _hit(tmp_path, command)
         assert hit is not None and hit.target == _TOO_LONG
         # It did not look again.
-        assert looks[0] == at
+        assert len(slow_disk.looks) == late + 1
+
+
+_NAMES = [f"f{n}" for n in range(12)]
 
 
 @pytest.mark.parametrize(
     "command",
     [
         "touch " + "/".join("abcdefghijkl"),
-        "touch " + " ".join(f"f{n}" for n in range(12)),
+        "touch " + " ".join(_NAMES),
         "cd " + "/".join("abcdefghijkl") + "; ls",
         "cp -r f0 " + "/".join("abcdefghijkl"),
-        "rm " + " ".join(f"f{n}" for n in range(12)),
-        "rm -r {" + ",".join(f"f{n}" for n in range(12)) + "}",
-        "rmdir " + " ".join(f"f{n}" for n in range(12)),
-        "mkdir " + " ".join(f"f{n}" for n in range(12)),
+        "cp -r " + " ".join(_NAMES) + " dest",
+        "mv " + " ".join(_NAMES) + " dest",
+        "cp -r d* dest",
+        "ln -s " + " ".join(_NAMES) + " dest",
+        "rm " + " ".join(_NAMES),
+        "rm -r {" + ",".join(_NAMES) + "}",
+        "rmdir " + " ".join(_NAMES),
+        "mkdir " + " ".join(_NAMES),
         "rm " + " ".join(f"{name}*/x" for name in "abcdefghijkl"),
+        "; ".join(f"uv pip install --python {name}/bin/python x" for name in _NAMES),
+        "python -c 'import shutil; " + "; ".join(f'shutil.rmtree("{n}")' for n in _NAMES) + "'",
     ],
     ids=[
         "one deep path",
         "many paths",
         "cd",
         "copy",
+        "copy many",
+        "move many",
+        "copy a wildcard",
+        "link many",
         "rm",
         "braces",
         "rmdir",
         "mkdir",
         "wildcards",
+        "install",
+        "python",
     ],
 )
 def test_twelve_slow_looks_stop_at_the_first_after_five_seconds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    tmp_path: Path, slow_disk: _SlowDisk, command: str
 ) -> None:
-    (tmp_path / "work" / Path(*"abcdefghijkl")).mkdir(parents=True)
-    clock = [0.0]
-    looks: list[float] = []
-    # A look made while the protected paths are worked out, or inside another, is free.
-    counting = [False]
-
-    def slowly(look: Callable[[str], Any]) -> Callable[[str], Any]:
-        def looked(path: str) -> Any:
-            if not counting[0]:
-                return look(path)
-            looks.append(clock[0])
-            clock[0] += 1.2
-            counting[0] = False
-            try:
-                return look(path)
-            finally:
-                counting[0] = True
-
-        return looked
-
-    def reading(*args: Any) -> Any:
-        counting[0] = True
-        try:
-            return read(*args)
-        finally:
-            counting[0] = False
-
-    read = guardrail._read
-    monkeypatch.setattr(guardrail, "_read", reading)
-    monkeypatch.setattr(paths, "_look", slowly(paths._look))
-    monkeypatch.setattr(directories, "_look", paths._look)
-    monkeypatch.setattr(paths, "_resolved", slowly(paths._resolved))
-    monkeypatch.setattr(os, "scandir", slowly(os.scandir))
-    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
-    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    work = tmp_path / "work"
+    (work / Path(*"abcdefghijkl")).mkdir(parents=True)
+    for name in ("dest", *_NAMES):
+        (work / name).mkdir()
     hit = _hit(tmp_path, command)
     assert hit is not None and hit.target == _TOO_LONG
     # The fifth begins at 4.8 seconds and returns at 6. No other begins.
-    assert len(looks) == 5
+    assert len(slow_disk.looks) == 5
+
+
+@pytest.mark.parametrize("names", [" ".join(_NAMES), "{" + ",".join(_NAMES) + "}", "*/*"])
+def test_the_upload_reading_stops_after_five_slow_seconds_too(
+    tmp_path: Path, slow_disk: _SlowDisk, names: str
+) -> None:
+    for name in _NAMES:
+        (tmp_path / name).mkdir()
+    sent = uploads._senders(
+        "terminal", {"command": f"scp {names} host:"}, env={}, cwd=str(tmp_path)
+    )
+    assert [item.program for item in sent] == ["scp"]
+    assert len(slow_disk.looks) == 5
+
+
+def test_a_list_of_paths_in_a_call_stops_after_five_slow_seconds_too(
+    tmp_path: Path, slow_disk: _SlowDisk
+) -> None:
+    config = PetasosConfig()
+    pipe = Pipeline(scanners=[MinimalScanner()], config=config)
+    guard = ToolCallGuard(
+        pipe,
+        pipe._frequency_tracker,
+        config,
+        secrets=Secrets(session_secret=b"a" * 32),
+        protected_paths=lambda: [str(tmp_path / "hermes" / "config.yaml")],
+    )
+    paths_named = [str(tmp_path / name) for name in _NAMES]
+    found = guard._classify_selfmod("some_tool", {"paths": paths_named})
+    assert found is not None and getattr(found, "target", None) == _TOO_LONG
+    assert len(slow_disk.looks) == 5
 
 
 def test_a_reading_that_ends_late_keeps_its_answer(

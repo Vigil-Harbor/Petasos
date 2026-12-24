@@ -8,9 +8,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from petasos.guard.bounds import _QUESTIONS
+from petasos.guard.bounds import _QUESTIONS, _TOO_LONG, UNREAD_KIND, _Work
 from petasos.guard.guardrail import CheckFailure, recognize
-from petasos.guard.paths import normalize_path_text
+from petasos.guard.paths import _clean, _leads
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 
@@ -203,8 +203,11 @@ def _classify_selfmod(
         if not any_sep:
             return None
 
+        work = _Work()
+        places: dict[str, str | None] = {}
+
         def _normalize_for_compare(s: str) -> str:
-            return normalize_path_text(s)
+            return _leads(_clean(s), places, work)
 
         for tls in top_level_strs:
             normed = _normalize_for_compare(tls)
@@ -218,6 +221,8 @@ def _classify_selfmod(
                 if entry in normed:
                     return _SelfmodMatch(rule_id="petasos.selfmod.config_ref", target=entry)
 
+        if work.spent:
+            return _SelfmodMatch(rule_id=UNREAD_RULE, target=_TOO_LONG, kind=UNREAD_KIND)
         return None
     except Exception as exc:
         return CheckFailure(f"{type(exc).__name__}: {exc}")

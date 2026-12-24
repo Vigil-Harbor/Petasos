@@ -698,7 +698,7 @@ def _note_links(
     try:
         # A folder the call itself makes does not settle it: a loop may run the
         # ``mkdir`` later.
-        there = _is_folder(destination, env, cwd)
+        there = _is_folder(owned, destination, env, cwd)
         there = there and _surely_folder(owned, destination, env, cwd)
         enters = destination.endswith("/") or there
         # Read once: a command can name thousands of files.
