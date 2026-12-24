@@ -89,6 +89,7 @@ def link_helper(engine: Engine, child: str, parent: str | None) -> None:
         return
     if parent is None:
         engine.lineage.unregister(child)
+        engine.tracker.helper_finished(child)
         return
     # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)

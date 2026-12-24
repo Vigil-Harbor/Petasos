@@ -43,6 +43,8 @@ class SessionState:
     last_update: float
     rolling_findings: deque[float] = field(default_factory=deque)
     terminated: bool = False
+    # Texts whose late findings were counted, by digest, with the last time seen.
+    late_texts: dict[bytes, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -140,10 +142,11 @@ class FrequencyTracker:
         self._creation_timestamps: deque[float] = deque()
         self._terminated_ids: OrderedDict[str, None] = OrderedDict()
         self._max_terminated: int = sessions.max_tombstones
-        # Helpers stopped with their conversation. Kept apart, so that they never
-        # push out the tombstone of a conversation, and without a limit, so that
-        # one helper never pushes out the stop of another.
-        self._stopped_helpers: set[str] = set()
+        # Helpers and copies stopped with their conversation, oldest first. Kept
+        # apart, so that they never push out the tombstone of a conversation.
+        self._stopped_helpers: OrderedDict[str, None] = OrderedDict()
+        self._finished_helpers: OrderedDict[str, None] = OrderedDict()
+        self._max_stopped_helpers: int = sessions.max_stopped_helpers
         self._ttl_deque: deque[tuple[float, str]] = deque()
 
     @property
@@ -192,10 +195,12 @@ class FrequencyTracker:
             self._session_ttl = sessions.ttl_seconds
             self._max_new_per_minute = sessions.max_new_per_minute
             self._max_terminated = sessions.max_tombstones
+            self._max_stopped_helpers = sessions.max_stopped_helpers
             self._exact_weights = new_exact_weights
             self._glob_weights = new_glob_entries
             self._config = new_config
             self._enforce_tombstone_cap()
+            self._enforce_helper_cap()
 
     @property
     def requires_token(self) -> bool:
@@ -415,6 +420,29 @@ class FrequencyTracker:
             if self.is_terminated(parent):
                 self._stop_helpers(child, *self._below(child))
 
+    def helper_finished(self, child: str) -> None:
+        """Let the stop of ``child`` be the first to go when too many are kept."""
+        with self._lock:
+            if child in self._stopped_helpers:
+                del self._stopped_helpers[child]
+                self._finished_helpers[child] = None
+
+    def is_new_text(self, session_id: str, text_id: bytes) -> bool:
+        """Note a text, and tell whether the rolling window had not seen it yet."""
+        with self._lock:
+            state = self._sessions.get(session_id)
+            if state is None:
+                return True
+            now = self.monotonic()
+            state.late_texts = {
+                seen: at
+                for seen, at in state.late_texts.items()
+                if now - at <= self._rolling_window
+            }
+            is_new = text_id not in state.late_texts
+            state.late_texts[text_id] = now
+            return is_new
+
     def _terminate(self, session_id: str) -> None:
         self._stop_helpers(*self._below(session_id))
         state = self._sessions.get(session_id)
@@ -438,10 +466,20 @@ class FrequencyTracker:
             state = self._sessions.get(helper)
             if state is not None:
                 state.terminated = True
-            self._stopped_helpers.add(helper)
+            self._finished_helpers.pop(helper, None)
+            self._stopped_helpers[helper] = None
+        self._enforce_helper_cap()
+
+    def _enforce_helper_cap(self) -> None:
+        while len(self._stopped_helpers) + len(self._finished_helpers) > self._max_stopped_helpers:
+            (self._finished_helpers or self._stopped_helpers).popitem(last=False)
 
     def _remembered(self, session_id: str) -> bool:
-        return session_id in self._terminated_ids or session_id in self._stopped_helpers
+        return (
+            session_id in self._terminated_ids
+            or session_id in self._stopped_helpers
+            or session_id in self._finished_helpers
+        )
 
     def reset(self, session: str | SessionToken) -> None:
         """Reset session state while preserving termination tombstones."""
@@ -455,7 +493,8 @@ class FrequencyTracker:
         with self._lock:
             removed = self._sessions.pop(session_id, None)
             self._terminated_ids.pop(session_id, None)
-            self._stopped_helpers.discard(session_id)
+            self._stopped_helpers.pop(session_id, None)
+            self._finished_helpers.pop(session_id, None)
             if removed is not None:
                 self._fire_on_terminate(session_id)
 
@@ -467,6 +506,7 @@ class FrequencyTracker:
             self._creation_timestamps.clear()
             self._terminated_ids.clear()
             self._stopped_helpers.clear()
+            self._finished_helpers.clear()
             self._ttl_deque.clear()
             for session_id in removed_ids:
                 self._fire_on_terminate(session_id)

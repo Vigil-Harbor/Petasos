@@ -302,6 +302,27 @@ def test_a_helper_started_before_the_scanners_were_up(clock: ManualClock) -> Non
         enforcer.close()
 
 
+def test_the_stops_of_helpers_have_a_limit_and_finished_ones_go_first(clock: ManualClock) -> None:
+    with _limited(clock, {"sessions": {"max_stopped_helpers": 3}}) as host:
+        enforcer = host.enforcer
+        _raise_to(enforcer, "parent", "tier3")
+        for child in ("one", "two", "three"):
+            enforcer.subagent_started(child, "parent")
+        enforcer.subagent_stopped("two")
+        enforcer.subagent_stopped("three")
+        for child in ("four", "five"):
+            enforcer.subagent_started(child, "parent")
+        engine = enforcer._core.engine
+        assert engine is not None
+        stopped = engine.tracker.is_terminated
+        names = ("one", "two", "three", "four", "five")
+        # The two that finished made room, the oldest first.
+        assert [name for name in names if stopped(name)] == ["one", "four", "five"]
+        enforcer.subagent_started("six", "parent")
+        assert [name for name in names if stopped(name)] == ["four", "five"]
+        assert stopped("six") and stopped("parent")
+
+
 def test_a_branch_of_a_stopped_conversation(enforcer: Enforcer, clock: ManualClock) -> None:
     _raise_to(enforcer, "parent", "tier3")
     for _ in range(2):

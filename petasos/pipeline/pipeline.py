@@ -133,6 +133,8 @@ class Pipeline:
             None,
         )
         self._semgrep_lock = threading.Lock()
+        # Held while an audit record or alert is made, never while a scanner runs.
+        self._records_lock = threading.RLock()
 
     @property
     def config(self) -> PetasosConfig:
@@ -148,8 +150,9 @@ class Pipeline:
         updated, result = apply_live(self._config, new_config)
         require_hash_key(updated, self._secrets)
         self._frequency_tracker.apply_config(updated)
-        self._audit_emitter.apply_config(updated)
-        self._alert_manager.apply_config(updated)
+        with self._records_lock:
+            self._audit_emitter.apply_config(updated)
+            self._alert_manager.apply_config(updated)
         assert self._minimal_scanner is not None
         self._minimal_scanner.set_decode_encoded_payloads(updated.normalization.decode_payloads)
         self._config = updated
@@ -185,7 +188,8 @@ class Pipeline:
 
         The guard owns the associated risk update."""
         try:
-            self._alert_manager.evaluate_selfmod(finding, session_id)
+            with self._records_lock:
+                self._alert_manager.evaluate_selfmod(finding, session_id)
         except Exception:
             _logger.exception("record_selfmod: alert delivery failed")
         if self._is_enabled("audit"):
@@ -195,7 +199,8 @@ class Pipeline:
                     findings=(finding,),
                     errors=(),
                 )
-                self._audit_emitter.emit(synthetic, session_id, None, direction="outbound")
+                with self._records_lock:
+                    self._audit_emitter.emit(synthetic, session_id, None, direction="outbound")
             except Exception:
                 _logger.exception("record_selfmod: audit emit failed")
 
@@ -667,49 +672,76 @@ class Pipeline:
         self,
         head: PipelineResult,
         findings: tuple[ScanFinding, ...],
+        text: str,
         session_id: str | None,
         *,
         weight_cap: float | None,
         direction: Direction,
     ) -> PipelineResult:
-        """Count a serious finding past the inspected head as one inside it counts.
+        """Record the serious findings past the inspected head, and count them once.
 
-        ``findings`` are those of the whole text. One text adds at most one step:
-        a head that made its step is returned as it came. Without a cap there is
-        no step, so only the heaviest late finding counts, and only when the head
-        had no serious one. The late findings get their own audit record.
+        ``findings`` are those of all of ``text``. They get an audit record and
+        alerts of their own. They add at most one step, none when the head made
+        its step, and none when this conversation had the same text lately.
+        Nothing here waits, so a finished scan is never lost to its time limit.
         """
         late = tuple(
             f for f in findings if at_least(f.severity, Severity.HIGH) and f not in head.findings
         )
-        late = tuple(f for f in late if risk_rule_ids((f,)))
-        if not late or session_id is None or not self._is_enabled("frequency"):
+        if not late:
             return head
-        weigh = self._frequency_tracker.weight_of
-        counted = findings
-        if weight_cap is None:
-            if any(at_least(f.severity, Severity.HIGH) for f in head.findings):
-                return head
-            counted = (max(late, key=lambda f: weigh((f.rule_id,))),)
-        elif weigh(risk_rule_ids(head.findings)) >= weight_cap:
-            return head
-        update = await self._frequency_hook(counted, session_id, weight_cap=weight_cap)
-        if update is None or update.rate_limited:
-            return head
-        tier = await self._escalation_hook(update, session_id)
-        told = replace(
-            head,
-            safe=False,
-            findings=late,
-            session_score=update.current_score,
-            escalation_tier=tier if head.escalation_tier != "tier3" else "tier3",
-        )
         errors = list(head.errors)
+        update = None
+        try:
+            update = await self._count_late_step(
+                head, findings, late, text, session_id, weight_cap=weight_cap
+            )
+        except Exception as exc:
+            errors.append(f"frequency hook: {exc}")
+        told = replace(head, safe=False, findings=late)
+        if update is not None:
+            tier = await self._escalation_hook(update, session_id)
+            told = replace(
+                told,
+                session_score=update.current_score,
+                escalation_tier=tier if head.escalation_tier != "tier3" else "tier3",
+            )
         audit_error = await self._audit_hook(told, session_id, update, direction)
         if audit_error is not None:
             errors.append(audit_error)
-        errors.extend(await self._alert_hook(told, session_id, update))
+        errors.extend(await self._alert_hook(told, session_id, update, rest_of=head))
         return replace(told, safe=head.safe, findings=head.findings, errors=tuple(errors))
+
+    async def _count_late_step(
+        self,
+        head: PipelineResult,
+        findings: tuple[ScanFinding, ...],
+        late: tuple[ScanFinding, ...],
+        text: str,
+        session_id: str | None,
+        *,
+        weight_cap: float | None,
+    ) -> FrequencyUpdateResult | None:
+        """Add the step of the late findings, or return ``None`` when they add none."""
+        late = tuple(f for f in late if risk_rule_ids((f,)))
+        if not late or session_id is None or not self._is_enabled("frequency"):
+            return None
+        weigh = self._frequency_tracker.weight_of
+        if weight_cap is None:
+            # Without a cap there is no step: the heaviest finding of a text counts.
+            serious = tuple(f for f in head.findings if at_least(f.severity, Severity.HIGH))
+            if weigh(risk_rule_ids(serious)) > 0:
+                return None
+            findings = (max(late, key=lambda f: weigh((f.rule_id,))),)
+        elif (
+            not weigh(risk_rule_ids(head.findings)) < weight_cap <= weigh(risk_rule_ids(findings))
+        ):
+            return None
+        text_id = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+        if not self._frequency_tracker.is_new_text(session_id, text_id):
+            return None
+        update = await self._frequency_hook(findings, session_id, weight_cap=weight_cap)
+        return None if update is None or update.rate_limited else update
 
     async def _frequency_hook(
         self,
@@ -771,16 +803,20 @@ class Pipeline:
     ) -> str | None:
         if not self._is_enabled("audit"):
             return None
-        self._audit_emitter.emit(result, session_id, freq_result, direction=direction)
-        return self._audit_emitter.last_callback_error
+        with self._records_lock:
+            self._audit_emitter.emit(result, session_id, freq_result, direction=direction)
+            return self._audit_emitter.last_callback_error
 
     async def _alert_hook(
         self,
         result: PipelineResult,
         session_id: str | None,
         freq_result: FrequencyUpdateResult | None,
+        *,
+        rest_of: PipelineResult | None = None,
     ) -> tuple[str, ...]:
         if not self._is_enabled("alerting"):
             return ()
-        self._alert_manager.evaluate(result, session_id, freq_result)
-        return self._alert_manager.callback_errors
+        with self._records_lock:
+            self._alert_manager.evaluate(result, session_id, freq_result, rest_of=rest_of)
+            return self._alert_manager.callback_errors

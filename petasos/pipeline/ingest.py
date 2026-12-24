@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 
 from petasos.coverage import FrozenCoverageMapping
 from petasos.model import Direction, PipelineResult, Position, ScanFinding, ScanResult
+from petasos.normalize import normalize
 from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.minimal.decode import _DECODE_MAX_BYTES
 from petasos.scanners.semgrep.adapter import PreparedSemgrepScan
@@ -89,13 +90,37 @@ def _chunk_origins(length: int) -> tuple[int, ...]:
     return tuple(origins)
 
 
-def _map_finding(finding: ScanFinding, origin: int) -> ScanFinding:
-    if finding.position is None or origin == 0:
-        return finding
-    return replace(
-        finding,
-        position=Position(finding.position.start + origin, finding.position.end + origin),
-    )
+class _ChunkPositions:
+    """Move findings from chunk to result positions, giving both sights of a match one.
+
+    A match in the overlap is found in two chunks. Its position counts either
+    characters of the result or of its chunk as normalised, and characters that
+    normalising removes earlier in the first chunk shift only that chunk's count.
+    """
+
+    def __init__(self) -> None:
+        self._chunk = ""
+        self._seen: dict[tuple[str, int], Position] = {}
+
+    def place(
+        self, findings: tuple[ScanFinding, ...], chunk: str, origin: int
+    ) -> list[ScanFinding]:
+        shifts = {_STRIDE}
+        if findings and self._seen and not self._chunk.isascii():
+            before = normalize(self._chunk[:_STRIDE], fold_leet=False)
+            shifts.add(len(before.normalized))
+        seen: dict[tuple[str, int], Position] = {}
+        placed: list[ScanFinding] = []
+        for finding in findings:
+            if finding.position is not None:
+                start, end = finding.position.start, finding.position.end
+                earlier = (self._seen.get((finding.rule_id, start + by)) for by in shifts)
+                position = next(filter(None, earlier), Position(start + origin, end + origin))
+                seen[finding.rule_id, start] = position
+                finding = replace(finding, position=position)
+            placed.append(finding)
+        self._chunk, self._seen = chunk, seen
+        return placed
 
 
 def _coverage_for(text: str, chunk_count: int) -> IngestionCoverage:
@@ -146,7 +171,7 @@ async def scan_ingestion_result(
     index the scanner's normalised text, moved to where their chunk begins in the
     result: they equal offsets in the original result only where normalisation
     removed nothing before them. The inspect mutex, when provided, is held around
-    the head ``inspect()`` and while a serious finding after the head is counted.
+    the head ``inspect()`` only: a serious finding after the head is counted without it.
     """
     from petasos.pipeline.findings import merge_findings
 
@@ -248,6 +273,7 @@ async def scan_ingestion_result(
         origins = _chunk_origins(len(text))
         scanner = MinimalScanner(decode_encoded_payloads=decode_flag)
         mapped: list[ScanFinding] = []
+        positions = _ChunkPositions()
         for origin in origins:
             chunk = covered[origin : origin + CHUNK_CHARS]
             try:
@@ -266,7 +292,7 @@ async def scan_ingestion_result(
                 if apply_rules is not None
                 else result.findings
             )
-            mapped.extend(_map_finding(f, origin) for f in findings)
+            mapped.extend(positions.place(tuple(findings), chunk, origin))
 
         head_findings: tuple[ScanFinding, ...] = () if head is None else head.findings
         merged = merge_findings(
@@ -281,19 +307,14 @@ async def scan_ingestion_result(
         )
         count_late = getattr(pipeline, "_count_late_findings", None)
         if head is not None and count_late is not None and merged:
-            if inspect_lock is not None:
-                await _acquire_inspect_lock(inspect_lock)
             try:
                 head = await count_late(
-                    head, merged, session_id, weight_cap=weight_cap, direction=direction
+                    head, merged, text, session_id, weight_cap=weight_cap, direction=direction
                 )
             except Exception as exc:
                 # The scan itself is whole, so this is no scan error: what was
                 # found is still told, as after a failed count in the head.
-                head = replace(head, errors=(*head.errors, f"frequency hook: {exc}"))
-            finally:
-                if inspect_lock is not None:
-                    inspect_lock.release()
+                head = replace(head, errors=(*head.errors, f"late findings: {exc}"))
         return IngestionScanResult(
             findings=merged,
             coverage=_coverage_for(text, len(origins)),
