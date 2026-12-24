@@ -229,6 +229,16 @@ def test_an_auto_grant_blocks(tmp_path: Path, grant: ApprovalGrant) -> None:
     assert any(event.get("decision") == "unattended" for event in sink.events)
 
 
+def test_a_session_yes_still_covers_a_later_turn_with_nobody_there(tmp_path: Path) -> None:
+    grant = SimpleNamespace(unattended=False, nobody=False)
+    enforcer, _source, path = _enforcer(tmp_path, _Sink(), grant=grant)
+    _answer(enforcer, _write(path), "session")
+    grant.nobody = True
+
+    assert isinstance(enforcer.tool_call(_write(path)), Allow)
+    assert isinstance(enforcer.tool_call(_write(path, session="another")), Block)
+
+
 class _FailingGrant:
     """A host answer whose approval probe raises when it is read."""
 

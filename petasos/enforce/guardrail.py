@@ -278,7 +278,9 @@ def ruling_for(
     until = core.grants.live(session_id, kind, core.clock.monotonic())
     if until is not None:
         return Ruling(None, "covered", until=until, kind=kind, target=shown, redaction=redaction)
-    key = core.grants.issue(session_id, kind, lambda rule: _always(core, rule))
+    key = None
+    if not _nobody_there(core):
+        key = core.grants.issue(session_id, kind, lambda rule: _always(core, rule))
     if key is None:
         _emit(
             core,
@@ -533,8 +535,14 @@ def _cannot_ask(core: Core) -> bool:
         return True
     # Only an explicit False is a person attached. Any other answer is not.
     try:
-        grant = core.host.approval_grant()
-        return grant.unattended is not False or grant.nobody
+        return core.host.approval_grant().unattended is not False
+    except Exception:
+        return True
+
+
+def _nobody_there(core: Core) -> bool:
+    try:
+        return core.host.approval_grant().nobody
     except Exception:
         return True
 
