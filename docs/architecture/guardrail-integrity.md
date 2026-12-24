@@ -441,15 +441,17 @@ it got in.
     and for a name that shows `hermes plugins update` is about another
     plugin. Reading stops at the first word that is not a plain name or a
     long option: `--`, a `#`, an expansion (`${X# --check }`), the `\;` or
-    `{}` of `find -exec`, or a short option other than `-y`, which may belong
-    to the program that starts Hermes
-    (`Start-Process ... -RedirectStandardOutput --check`). So
-    `hermes update --check` and `hermes update -y --check` are quiet, and
-    `hermes update -- --check` asks.
+    `{}` of `find -exec`, or a short option other than `-y` and `-f`, which
+    may belong to the program that starts Hermes
+    (`Start-Process ... -RedirectStandardOutput --check`). A variable is
+    passed over only as the value of a long option. So `hermes update --check`,
+    `hermes update -y --check` and `hermes update --branch "$branch" --check`
+    are quiet, and `hermes update -- --check` asks.
 
-    The command `find` starts with `-exec` or `-ok` is judged like any other
-    started command, by every rule. One that only reads or prints
-    (`-exec grep -l -e hermes {} +`) starts nothing, whatever its words say.
+    A Hermes, Petasos or package command that `find` starts with `-exec` is
+    judged as it is on its own. A search or a print starts nothing, whatever
+    its words say: `grep`, `git grep`, `ag` and `ack`, on their own or after
+    `xargs` or `find -exec`.
 
     The recogniser does not parse shell comments, and text it cannot fully
     model never removes a match. A word that starts with `#` stays a word,
