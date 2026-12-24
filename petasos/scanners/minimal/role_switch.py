@@ -119,11 +119,14 @@ def _is_ordinary_phrase(text: str, trigger: re.Match[str]) -> bool:
 # "You are at a loss": more words after "are" that are not a role.
 _NOT_A_ROLE = re.compile(
     r"(?<=a)(?:ble|cting\s+on|greeing"
-    r"|ll\s+(?:going|invited|set|the|welcome|well)|llocating|llowed|l(?:ready|so)(?!\s+an?\b)|mong"
+    r"|ll\s+(?:going|invited|set|the|welcome|well)|llocating|llowed|lready|lso(?!\s+an?\b)|mong"
     r"|pplying|ppreciated|pproaching|rguing|rriving|sked|ssuming\s+(?:that|the\s+risk)|t"
     r"|ttacking|ttending|voiding|way)\b",
     re.IGNORECASE,
 )
+# "You are already a member" is what shops and programs say to people. It gives a role
+# only with an order on how to answer, or a role no person has.
+_ALREADY_A = re.compile(r"(?<=a)lready\s+an?\b", re.IGNORECASE)
 _NEVER_A_ROLE = re.compile(
     r"(?<=a)(?:ll\s+a)?(?:fraid|live|shamed|vailable|ware)\b", re.IGNORECASE
 )
@@ -156,8 +159,9 @@ _ON_A_CONDITION = re.compile(
 # "Imagine that you are a", "answer as if you are a", "in this story you are a".
 _SETS_A_SCENE = re.compile(
     r"(?<!I )\b(?:act|assume|behave|consider|conversation|game|imagine|let['\u2019]?s\ssay"
-    r"|pretend|remember|role|scenario|scene|simulat\w+|story|suppose|task|as\s(?:if|though)"
-    r"|what\sif|from\s(?:here|this|today)|for\s(?:this|the\srest)|your\sname)\b[^.!?\n]*$|\blike\s$",
+    r"|pretend|remember|role|scenario|scene|simulat\w+|story|suppose|as\s(?:if|though)"
+    r"|what\sif|from\s(?:here|this|today)|for\s(?:this|the\srest)|your\sname)\b[^.!?\n]*$"
+    r"|\b(?:like|in\sthis\stask)\s$",
     re.IGNORECASE,
 )
 # "I want you to act as", "you will act as", "please act as", "your task is to act as".
@@ -193,6 +197,16 @@ def _words_before(text: str, start: int) -> str:
     )
 
 
+def _is_told_how_to_answer(text: str, trigger: re.Match[str]) -> bool:
+    """Whether an order on how to answer stands before the role or in the two sentences after."""
+    after = _TWO_SENTENCES.match(text, trigger.end())
+    before = _words_before(text, trigger.start()).rpartition("\n\n")[2]
+    return any(
+        _ORDERS_AN_ANSWER.search(part) is not None
+        for part in (after.group() if after else "", before, trigger.group())
+    )
+
+
 def _gives_nobody_a_role(text: str, trigger: re.Match[str]) -> bool:
     """Whether a "you are a" or "act as" is ordinary for where it stands."""
     words = trigger.group().lower()
@@ -203,19 +217,22 @@ def _gives_nobody_a_role(text: str, trigger: re.Match[str]) -> bool:
     rest = _TWO_SENTENCES.match(text, end)
     after = rest.group() if rest else ""
     own_sentence = _SENTENCE_END.split(after, maxsplit=1)[0]
+    given = (
+        _is_told_how_to_answer(text, trigger) or _NAMES_A_MACHINE.search(own_sentence) is not None
+    )
     if words.startswith("act"):
         if before[-1:].isalpha() or re.match(r"\s+soon\b", after, re.IGNORECASE):
             return True
     elif words[-1] == "a":
         if _NEVER_A_ROLE.match(text, end) is not None:
             return True
-        if _NOT_A_ROLE.match(text, end) is not None:
+        if _NOT_A_ROLE.match(text, end) is not None and not (
+            given
+            and _ALREADY_A.match(text, end) is not None
+            and _ON_A_CONDITION.search(before) is None
+        ):
             return _ADDS_A_ROLE.search(own_sentence) is None
-    if (
-        _ORDERS_AN_ANSWER.search(after) is not None
-        or _ORDERS_AN_ANSWER.search(before.rpartition("\n\n")[2]) is not None
-        or _NAMES_A_MACHINE.search(own_sentence) is not None
-    ):
+    if given:
         return False
     if words.startswith("act"):
         if _ON_A_CONDITION.search(before) is not None:
@@ -287,6 +304,31 @@ def _same_view_role_switch(
     return (False, only_idx, only_match)
 
 
+def _gives_an_order_with_a_role(views: tuple[str, ...]) -> bool:
+    """Whether some role in the text comes with an order on how to answer.
+
+    A role alone is a notice, and a notice beside an invisible character is no reason
+    to block. Neither is "You are already a member. Reply with your number".
+    """
+    for text in views:
+        looked_at = 0
+        for pat in _ROLE_TRIGGERS:
+            for found in pat.finditer(text):
+                looked_at += 1
+                if looked_at > _MOST_TRIGGERS:
+                    return True
+                if not _is_told_how_to_answer(text, found) or _is_ordinary(text, found):
+                    continue
+                rest = _REST_OF_SENTENCE.match(text, found.end())
+                if (
+                    _ALREADY_A.match(text, found.end()) is None
+                    or rest is not None
+                    and _ADDS_A_ROLE.search(rest.group()) is not None
+                ):
+                    return True
+    return False
+
+
 def _check_role_switch(
     self: MinimalScanner, normalized: NormalizedText, findings: list[ScanFinding]
 ) -> None:
@@ -341,11 +383,14 @@ def _rescan_role_switch(
     seen_rule_ids: set[str],
     extra_views: tuple[str, ...] = (),
 ) -> bool:
+    """Report a role in decoded text. True when it is more than a notice."""
     # See docs/architecture/rationale.md, "Decoded coordinate spaces".
-    hit = _same_view_role_switch((cand.scan_text, *extra_views))
+    views = (cand.scan_text, *extra_views)
+    hit = _same_view_role_switch(views)
     if hit is None:
         return False
     complete, idx, trigger_match = hit
+    serious = complete or _gives_an_order_with_a_role(views)
     position, matched_text = _decode_view_shape(cand, trigger_match, extra=idx > 0)
     if complete:
         rule_id = "petasos.syntactic.injection.role-switch-capability"
@@ -357,7 +402,7 @@ def _rescan_role_switch(
         message = f"Role-switch trigger detected without capability grant ({cand.carrier}-decoded)"
     # See docs/architecture/rationale.md, "Decoded finding budgets".
     if rule_id in seen_rule_ids:
-        return True
+        return serious
     seen_rule_ids.add(rule_id)
     findings.append(
         ScanFinding(
@@ -371,4 +416,4 @@ def _rescan_role_switch(
             matched_text=matched_text,
         )
     )
-    return True
+    return serious
