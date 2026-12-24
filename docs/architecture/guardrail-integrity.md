@@ -500,7 +500,9 @@ A shell function that runs its arguments (`retry() { "$@" || "$@"; }; retry
 hermes update --check`) gets the answer of the command it is given
 (`petasos/guard/functions.py`). That needs every call of it to be written plainly
 in the text. If another shell, an alias, a pipe or a changed argument list could
-be involved, `"$@"` counts as any word of the text, as in point 2.
+be involved, `"$@"` counts as any word of the text, as in point 2. A function that
+wraps the program it is named after (`hermes() { command hermes "$@"; }`) is read
+the same way.
 
 These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
 `$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
@@ -646,7 +648,13 @@ last name, however the path to it is spelled.
     length does. A chain that does climb back (`cd a; cd ..; ...`) is
     followed, at a price for each folder that ends it early. A reading also
     stops after five seconds, a third of the enforcer's limit for one
-    evaluation, and is then asked about as too long. The slow part of working
+    evaluation, and is then asked about as too long. The clock is read
+    before each step along a path or through a link on the disk, and whenever
+    budget is spent. A command that removes or makes many names (`rm a b c`,
+    `mkdir a b c`) looks each of them up first without reading the clock, so on
+    a slow disk its question comes later than five seconds. A reading that
+    comes to its end before it finds the time is up keeps its answer, however
+    late that is: the call was read in full. The slow part of working
     out a path is looking at the disk. What a look found is kept for the
     whole call, and nothing is looked up beneath a folder that is not there,
     so a path costs at most one look for each part of it that exists and one
@@ -887,7 +895,12 @@ Each is now read as described here; the limits listed above still stand.
   `cd` may have left the shell in.
 - **Working directory.** A `cd` in a subshell, a pipeline or a background job
   does not move the directory for later commands, and one that may fail leaves
-  both directories as candidates; a relative path is checked against each.
+  both directories as candidates; a relative path is checked against each. A
+  plain name after `cd` is also looked for in each folder of every `CDPATH` the
+  call or its environment sets, also for `pushd`. Git Bash splits the list at
+  each colon, so an entry with a drive letter (`C:/x`) finds nothing there. It is
+  read as that folder all the same. A `cd` into a folder that a command prints
+  (`cd "$(cat where)"`) is not followed.
   `pwsh -WorkingDirectory`, `env -C` and `git -C` set the directory their
   command runs in.
 - **Target directories.** `-tDIR` and `-vt DIR` are read as GNU target
@@ -895,6 +908,21 @@ Each is now read as described here; the limits listed above still stand.
 - **Brace groups and expansion.** A word with more brace groups than the reader
   expands is reported as not fully read. `cmd` variable expansion is charged to
   the inspection budget before the text is built.
+  Beside the script as written, it is read with its own `set` values and `for`
+  loops written out (`petasos/guard/cmd_text.py`). `%NAME:~2,4%` and
+  `%NAME:old=new%` are worked out. A value nothing shows counts as a variable
+  nothing sets. cmd fills in `%h%` before the line sets it, so
+  `set h=hermes&& %h% plugins disable petasos` asks although it does nothing,
+  typed to cmd or handed over by `os.system`.
+- **A command line in Python text on Windows.** `os.system`, `os.popen` and
+  `subprocess` with one string hand it to cmd there, so it is read by cmd's
+  rules as well as the shell's. A list of words is not.
+- **`find -execdir`.** The command is read in each folder it can run in that
+  matters: the folders `find` starts in, the one above each, those below that
+  hold a protected path, and a folder below any of these from which `..` leads
+  back. More than 16 steps up are asked about. When a variable or a command
+  substitution names the start, the command is tried in every folder that holds
+  a protected path, and asked about if it changes one there.
 - **Paths built in program text.** `os.path.join(...)` and `Path(...) / ...`
   with literal parts and known home expressions are checked as the path they
   build. When a part cannot be read, the expression is a change only if its

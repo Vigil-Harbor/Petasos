@@ -5,12 +5,14 @@ The work is counted, not timed. Every command is a guard input only.
 
 from __future__ import annotations
 
+import os
 from base64 import b64encode
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from petasos.guard import bounds, directories, paths, shell
+from petasos.guard import bounds, directories, guardrail, paths, shell
 from petasos.guard.bounds import _TOO_LONG
 from petasos.guard.directories import most_climbs
 from petasos.guard.guardrail import recognize
@@ -18,7 +20,6 @@ from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from petasos.guard.surface import GuardrailHit
 
@@ -109,6 +110,86 @@ def test_a_reading_that_takes_too_long_stops_and_asks(
     assert work["judged"] <= 2
     named = _hit(tmp_path, "rm aa; " * 400 + _CHANGE)
     assert named is not None and named.target.startswith("hermes plugins disable")
+
+
+@pytest.mark.parametrize("command", ["touch aa/bb", "cd aa; cat bb", "ls ../aa/bb/cc"])
+def test_a_look_at_the_disk_that_returns_late_ends_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    looks = [0]
+    late = [0]
+    clock = [0.0]
+    look = paths._look
+
+    def slow(path: str) -> str | None:
+        looks[0] += 1
+        clock[0] += 6.0 if looks[0] == late[0] else 0.0
+        return look(path)
+
+    monkeypatch.setattr(paths, "_look", slow)
+    monkeypatch.setattr(directories, "_look", slow)
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    assert _hit(tmp_path, command) is None
+    for at in range(1, looks[0]):
+        looks[0], late[0] = 0, at
+        hit = _hit(tmp_path, command)
+        assert hit is not None and hit.target == _TOO_LONG
+        # It did not look again.
+        assert looks[0] == at
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "touch " + "/".join("abcdefghijkl"),
+        "touch " + " ".join(f"f{n}" for n in range(12)),
+        "cd " + "/".join("abcdefghijkl") + "; ls",
+        "cp -r f0 " + "/".join("abcdefghijkl"),
+    ],
+    ids=["one deep path", "many paths", "cd", "copy"],
+)
+def test_twelve_slow_looks_stop_at_the_first_after_five_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    (tmp_path / "work" / Path(*"abcdefghijkl")).mkdir(parents=True)
+    clock = [0.0]
+    looks: list[float] = []
+
+    def slowly(look: Callable[[str], str | None]) -> Callable[[str], str | None]:
+        def looked(path: str) -> str | None:
+            looks.append(clock[0])
+            clock[0] += 1.2
+            return look(path)
+
+        return looked
+
+    monkeypatch.setattr(paths, "_look", slowly(paths._look))
+    monkeypatch.setattr(directories, "_look", paths._look)
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    hit = _hit(tmp_path, command)
+    assert hit is not None and hit.target == _TOO_LONG
+    # The fifth begins at 4.8 seconds and returns at 6. No other begins.
+    assert len(looks) == 5
+
+
+def test_a_reading_that_ends_late_keeps_its_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    read = guardrail._first_change
+
+    def slow(*args: object) -> object:
+        found = read(*args)  # type: ignore[arg-type]
+        clock[0] += 6.0
+        return found
+
+    monkeypatch.setattr(guardrail, "_first_change", slow)
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    assert _hit(tmp_path, "touch aa") is None
+    assert _hit(tmp_path, _CHANGE) is not None
 
 
 @pytest.mark.parametrize(
@@ -230,6 +311,51 @@ def test_text_a_command_runs_is_read_in_the_folder_it_went_to(
 def test_the_folder_the_call_starts_in_need_not_be_there(tmp_path: Path) -> None:
     command = "cd aa; cd ../../hermes; touch config.yaml"
     assert _hit(tmp_path, command, cwd="missing") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "CDPATH=@ cd plugins; rm ../config.yaml",
+        "export CDPATH=@; cd plugins && rm ../config.yaml",
+        "declare -x CDPATH=@; pushd plugins; rm ../config.yaml",
+        "X=@; CDPATH=$X cd plugins; rm ../config.yaml",
+        "env CDPATH=@ bash -c 'cd plugins; rm ../config.yaml'",
+        "CDPATH=.:~/../hermes cd plugins; echo x > ../config.yaml",
+        "CDPATH+=:~/../hermes; cd plugins; rm ../config.yaml",
+        "CDPATH=@:src cd plugins; rm ../config.yaml",
+        "CDPATH=src:@ cd plugins; rm ../config.yaml",
+        "CDPATH='src;@' cd plugins; rm ../config.yaml",
+    ],
+)
+def test_a_folder_entered_through_cdpath_is_followed(tmp_path: Path, command: str) -> None:
+    hit = _hit(tmp_path, command)
+    assert hit is not None and hit.target.endswith("config.yaml")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters")
+@pytest.mark.parametrize("listed", ["{0}", "{0}:{1}", "{1}:{0}", "src:{0}", "{0};{1}", "{2}:{1}"])
+def test_drive_letters_in_cdpath_are_read(tmp_path: Path, listed: str) -> None:
+    home = tmp_path / "hermes"
+    bash = f"/{home.drive[0].lower()}{home.as_posix()[2:]}"
+    for name in (home.as_posix(), str(home), bash):
+        value = listed.format(name, "C:/other", "/c/other:" + name)
+        assert _hit(tmp_path, f"CDPATH='{value}' cd plugins; rm ../config.yaml") is not None
+        assert _hit(tmp_path, f"CDPATH='{value}' cd plugins; rm ../notes.txt") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "CDPATH=@ cd plugins; cat ../config.yaml",
+        "CDPATH=@ cd ./plugins; rm ../config.yaml",
+        "CDPATH=src cd app; rm ../config.toml",
+        "CDPATH= cd -- src && rm ../build.log",
+        "export CDPATH=.:~/projects; cd app && make",
+    ],
+)
+def test_an_ordinary_use_of_cdpath_is_quiet(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, command) is None
 
 
 @pytest.mark.parametrize(

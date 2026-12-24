@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -18,9 +19,10 @@ from petasos.guard.bounds import (
     _UNREAD,
     _UNREADABLE,
 )
+from petasos.guard.cmd_text import not_shown
 from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
-from petasos.guard.directories import folders_for, followed, note_climbs
+from petasos.guard.directories import at_and_below, folders_for, followed, holding, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.file_calls import _file_script
 from petasos.guard.mutations import (
@@ -33,15 +35,18 @@ from petasos.guard.mutations import (
 )
 from petasos.guard.native_shell import (
     _native_parse,
+    _native_readings,
     _native_reads,
     _native_script,
     _native_shell,
     _NativeLimit,
     _passive_after,
+    _Pipeline,
     _ps_home,
 )
 from petasos.guard.options import _asks_help, _readings
 from petasos.guard.paths import _entered, _expand_path, _Owned, _Unreadable
+from petasos.guard.process_calls import _Listed
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
 from petasos.guard.shell_parse import (
@@ -50,6 +55,7 @@ from petasos.guard.shell_parse import (
     _WRAPPERS,
     _assignment,
     _c_argument,
+    _find_starts,
     _heredocs,
     _parse,
     _program,
@@ -90,6 +96,10 @@ _BLANKS = (" ", "\t", "\n")
 _PASSIVE = _READERS | _TEXT_ONLY
 # ``xargs`` options that take the next word as their value.
 _XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
+_CDPATH = frozenset({"CDPATH", "CDPATH+"})
+_LISTED = re.compile(r"[A-Za-z]:[\\/][^:;]*|[^:;]+")
+# Where ``cd`` goes without looking in ``CDPATH``.
+_FROM_HERE = re.compile(r"\.{0,2}(?:/|$)|~|[A-Za-z]:")
 
 
 @dataclass(frozen=True, slots=True)
@@ -588,10 +598,22 @@ def _after_cd(
         return (env.get("HOME") or cwd,)
     if len(targets) != 1 or targets[0] == "-":
         return (cwd,)
-    if not owned.work.spend_path(len(targets[0]) + len(cwd)):
-        return (cwd,)
+    target = targets[0]
+    bases: list[str] = []
+    if not native and not _FROM_HERE.match(target):
+        # A plain name is looked for in the folders ``CDPATH`` lists first.
+        for value in (*owned.work.cdpath, env.get("CDPATH", "")):
+            # Bash splits at each colon. A list with drive letters, or from Windows
+            # with ``;``, is read as the folders it was meant to name as well.
+            bases += filter(None, dict.fromkeys((*value.split(":"), *_LISTED.findall(value))))
+    found: dict[str, None] = {}
     try:
-        return _entered(targets[0], env, cwd, native=native, shell=True, owned=owned)
+        for name in (target, *(f"{base}/{target}" for base in bases)):
+            if not owned.work.spend_path(len(name) + len(cwd)):
+                return (cwd,)
+            entered = _entered(name, env, cwd, native=native, shell=True, owned=owned)
+            found.update(dict.fromkeys(entered))
+        return tuple(found)
     except _Unreadable:
         owned.work.unreadable = True
         return None
@@ -763,6 +785,10 @@ def _one_command(
     """
     directories: list[str] = []
     written, assignments = _strip_wrappers(command.argv, directories=directories)
+    # ``export`` and ``declare`` carry theirs as a word.
+    given = (word.partition("=") for word in command.argv if word.startswith("CDPATH"))
+    settings = (*command.assignments, *((name, value) for name, _sign, value in given))
+    owned.work.cdpath.update((value, None) for name, value in settings if name in _CDPATH)
     shell = _native_shell(written[0]) if written else None
     if shell is not None:
         native_directories: list[str] = []
@@ -923,7 +949,8 @@ def _found_command(
 
     ``launch`` is ``argv`` from its ``-exec``. ``-execdir`` runs the command
     in the folder of each file found, which is any folder below where ``find``
-    starts. The ones that matter are those a protected path hangs from.
+    starts, or the one above it for the start itself. The ones that matter are
+    those a protected path stands under or can be reached from with ``..``.
     """
     end = next((i for i, word in enumerate(launch) if word in {";", "+"}), len(launch))
     child = launch[1:end]
@@ -939,9 +966,13 @@ def _found_command(
     folders = [cwd]
     if launch[0] in {"-execdir", "-okdir"}:
         try:
-            folders += _folders_below(_operands(argv)[:1] or ["."], owned, env, cwd)
+            reached = _folders_below(_find_starts(argv), owned, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+        below = at_and_below(reached, child)
+        if below is None:
+            return GuardrailHit("settings", _TOO_LONG)
+        folders += below
     for folder in folders:
         if not owned.work.spend_words(len(child) + 1):
             return GuardrailHit("settings", _TOO_LONG)
@@ -956,18 +987,14 @@ def _found_command(
 def _folders_below(
     starts: list[str], owned: _Owned, env: Mapping[str, str], cwd: str
 ) -> list[str]:
-    """The folders at or below ``starts`` that a protected path stands under."""
+    """``starts``, the folder above each, and those below that a protected path stands under."""
     tops = [top for start in starts for top in _expand_path(start, env, cwd, hedge=False)]
-    found: dict[str, None] = {}
-    for path in (*owned.paths, *owned.roots):
-        folder = os.path.dirname(path)
-        while any(folder == top or folder.startswith(top.rstrip(os.sep) + os.sep) for top in tops):
-            found[folder] = None
-            above = os.path.dirname(folder)
-            if above == folder:
-                break
-            folder = above
-    return list(found)
+    held = [
+        folder
+        for folder in holding(owned)
+        if any(folder == top or folder.startswith(top.rstrip(os.sep) + os.sep) for top in tops)
+    ]
+    return list(dict.fromkeys([*tops, *map(os.path.dirname, tops), *held]))
 
 
 def _only_reads(argv: tuple[str, ...], start: int, pager: int) -> bool:
@@ -1213,9 +1240,54 @@ def _native(
     worked out once per pipeline, from its end.
     """
     try:
-        pipelines = _native_parse(script, shell, env, owned.work)
+        readings = _native_readings(script, shell, owned.work)
+        for at, reading in enumerate(readings):
+            pipelines = _native_parse(reading, shell, env, owned.work)
+            hit = _native_pipelines(pipelines, shell, owned, surface, rules, env, cwd, depth)
+            if hit is None and shell == "cmd" and (at or len(readings) == 1):
+                hit = _native_unread(pipelines, owned, surface, rules, env, cwd, depth)
+            if hit is not None:
+                return hit
     except _NativeLimit:
         return GuardrailHit("settings", _TOO_LONG)
+    return None
+
+
+def _native_unread(
+    pipelines: list[_Pipeline],
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    depth: int,
+) -> GuardrailHit | None:
+    """A cmd command with a value nothing shows, read like one with an unset variable."""
+    for command, _plain in (each for pipeline in pipelines for each in pipeline):
+        # ``call`` runs the command after it.
+        called = command.argv[:1] and command.argv[0].lower() == "call"
+        words = [not_shown(word) for word in command.argv[1 if called else 0 :]]
+        if all(len(pieces) == 1 for pieces in words):
+            continue
+        text = " ".join('"$_not_shown"'.join(map(shlex.quote, pieces)) for pieces in words)
+        hit = _unread_change(text, owned, surface, rules, env, (cwd,), depth=depth, reached=(cwd,))
+        hit = owned.work.set_aside(hit)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _native_pipelines(
+    pipelines: list[_Pipeline],
+    shell: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    depth: int,
+) -> GuardrailHit | None:
+    """The first change one reading of such a script makes."""
     directories: tuple[str, ...] = (cwd,)
     for pipeline in pipelines:
         passive = _passive_after(shell, pipeline)
@@ -1335,6 +1407,10 @@ def _judge_code(
             question = question or GuardrailHit("settings", _TOO_DEEP)
             break
         hit = _command_change(piece, owned, surface, env, cwd, depth=depth + 1)
+        if hit is None and os.name == "nt" and not isinstance(piece, _Listed):
+            # Python hands a command written as one string to cmd there.
+            rules = _rules_for(owned, surface)
+            hit = _native(piece, "cmd", owned, surface, rules, env, cwd, depth + 1)
         if hit is not None:
             return hit
     if unread:
