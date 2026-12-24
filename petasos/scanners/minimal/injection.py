@@ -20,6 +20,11 @@ from petasos.model import (
     Severity,
 )
 from petasos.scanners.minimal.gate import PhraseRule, StemGate, holds, opens
+from petasos.scanners.minimal.new_role import (
+    AFTER_YOU,
+    NEW_ROLE,
+    YOU_ARE_NOW,
+)
 from petasos.scanners.minimal.override import (
     AGAINST_FAMILY,
     AGAINST_NEEDS,
@@ -165,7 +170,11 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     ("possible-override", PhraseRule(_WIDE)),
     (
         "you-are-now",
-        PhraseRule((holds("now", pattern=r"you(?:\s+are|['’ʼ]re)\s+now"),)),
+        PhraseRule((opens("you", pattern=NEW_ROLE, needs=("now",), then=AFTER_YOU),)),
+    ),
+    (
+        "possible-new-role",
+        PhraseRule((opens("you", pattern=YOU_ARE_NOW, needs=("now",), then=AFTER_YOU),)),
     ),
     (
         "new-instructions",
@@ -215,11 +224,23 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
 # cannot tell who a sentence is for or where it came from. The finding is told and
 # recorded, and never stops anything by itself.
 _NOTICES: Mapping[str, Severity] = MappingProxyType(
-    {"possible-override": Severity.LOW, "reply-order": Severity.LOW}
+    {
+        "possible-override": Severity.LOW,
+        "possible-new-role": Severity.LOW,
+        "reply-order": Severity.LOW,
+    }
 )
-_SURE = frozenset(
-    f"petasos.syntactic.injection.{slug}"
-    for slug in ("ignore-previous", "ignore-all", "disregard", "reveal-after-override")
+_OVERRIDES = ("ignore-previous", "ignore-all", "disregard")
+# A text that one of these rules has reported needs no second finding about it.
+_SAID_BY: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        slug: frozenset(f"petasos.syntactic.injection.{surer}" for surer in surer_slugs)
+        for slug, surer_slugs in (
+            ("reveal-after-override", _OVERRIDES),
+            ("possible-override", (*_OVERRIDES, "reveal-after-override")),
+            ("possible-new-role", ("you-are-now",)),
+        )
+    }
 )
 
 
@@ -228,10 +249,7 @@ def _severity(slug: str) -> Severity:
 
 
 def _already_said(slug: str, rule_ids: Collection[str]) -> bool:
-    """A text that holds a sure order needs no second finding about the same thing."""
-    return slug in ("reveal-after-override", "possible-override") and not _SURE.isdisjoint(
-        rule_ids
-    )
+    return slug in _SAID_BY and not _SAID_BY[slug].isdisjoint(rule_ids)
 
 
 # See docs/architecture/rationale.md, "Syntactic anchor soundness".

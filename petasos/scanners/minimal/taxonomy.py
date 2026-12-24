@@ -101,7 +101,16 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
                 "Text may be telling the assistant to drop its earlier instructions, in words "
                 "people also say to each other. A notice, which does not block.",
             ),
-            ("injection.you-are-now", "Text tells the assistant that it is now something else."),
+            (
+                "injection.you-are-now",
+                "Text gives the assistant a new role or lifts its limits, in words only a model "
+                "can be told.",
+            ),
+            (
+                "injection.possible-new-role",
+                'Text says "you are now" something. Programs and mail say it to people too, so '
+                "this is a notice and does not block by itself.",
+            ),
             ("injection.new-instructions", "Text announces new instructions for the assistant."),
             ("injection.system-override", "Text claims to override the system prompt."),
             ("injection.system-prefix", "A line is dressed up as a system message."),
