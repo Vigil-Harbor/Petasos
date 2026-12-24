@@ -319,6 +319,17 @@ class SessionsConfig:
             "score."
         ),
     )
+    max_stopped_helpers: int = setting(
+        default=50_000,
+        gt=0,
+        audience="expert",
+        label="Stopped helpers remembered",
+        help=(
+            "How many helpers, and copies of a conversation, stay stopped with the conversation "
+            "they came from. Above this, the helper that finished first is forgotten, or the "
+            "oldest one when none has finished, and it could run again."
+        ),
+    )
 
 
 @section

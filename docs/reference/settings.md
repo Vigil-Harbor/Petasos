@@ -799,6 +799,14 @@ How many stopped conversations are remembered, so one cannot restart with a clea
 |---|---|---|---|---|---|
 | `int` | `10000` | No | No | expert | gt=0 |
 
+### `sessions.max_stopped_helpers` — Stopped helpers remembered
+
+How many helpers, and copies of a conversation, stay stopped with the conversation they came from. Above this, the helper that finished first is forgotten, or the oldest one when none has finished, and it could run again.
+
+| Type | Default | Nullable | Restart | Audience | Bounds |
+|---|---|---|---|---|---|
+| `int` | `50000` | No | No | expert | gt=0 |
+
 ### `startup` — Startup
 
 How long a tool call waits while the checks are still starting.
