@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+import petasos
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
 from petasos.enforce import (
@@ -1047,6 +1048,23 @@ def test_a_call_that_changes_two_kinds_needs_an_answer_about_both(
     assert isinstance(enforcer.tool_call(both), Allow)
     assert isinstance(enforcer.tool_call(calls["plugin"]), Allow)
     assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
+
+
+def test_a_package_approval_does_not_cover_a_plugin_change_inside_a_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There the word ``petasos`` is the package's folder as well as the plugin's name."""
+    monkeypatch.chdir(Path(petasos.__file__).parents[1])
+    surface, _named = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, _Sink(), surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+    package = ToolCall("terminal", {"command": "rm -r petasos/guard"}, "s1")
+    plugin = ToolCall("terminal", {"command": "alias h=hermes; h plugins disable petasos"}, "s1")
+    _answer(enforcer, package, "session")
+    assert isinstance(enforcer.tool_call(package), Allow)
+    assert "how it is loaded" in _answer(enforcer, plugin, "once")
+    assert isinstance(enforcer.tool_call(plugin), Approve)
 
 
 def test_one_question_shows_and_grants_every_kind_the_call_changes(tmp_path: Path) -> None:
