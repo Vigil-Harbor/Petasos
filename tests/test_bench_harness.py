@@ -218,8 +218,12 @@ def test_smoke_verdicts_do_not_share_the_full_run_file() -> None:
 
 
 def test_each_column_names_only_the_scanners_it_scores() -> None:
+    from bench.run import MINIMAL_PROMPT_GUARD_SCANNERS, PROMPT_GUARD_SCANNERS
+
     assert BASE_SCANNERS == ("minimal",)
     assert PRESIDIO_SCANNERS == ("minimal", "presidio")
+    assert PROMPT_GUARD_SCANNERS == ("prompt_guard",)
+    assert MINIMAL_PROMPT_GUARD_SCANNERS == ("minimal", "prompt_guard")
     assert "prompt_guard" not in BASE_SCANNERS
     assert "prompt_guard" not in PRESIDIO_SCANNERS
 
