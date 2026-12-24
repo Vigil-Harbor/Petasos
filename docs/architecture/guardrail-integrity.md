@@ -615,6 +615,13 @@ last name, however the path to it is spelled.
     where its paths count from. A relative name is also tried against
     `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
     wherever it is.
+  - A command in a structure under a name that is not one for a command. A tool
+    call is read at every depth, but only `command`, `cmd`, `code`, `script` and
+    `input` hold commands and only names such as `path` and `file_path` hold
+    paths. So `{"steps": [{"command": "..."}]}` is read and
+    `{"steps": ["..."]}` is not. No tool that Hermes 1.1.0 ships runs a command
+    given that way. Its `tool_call` runs each inner call through the hook, and
+    `manage_connections` shows the program it would start to a person first.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path

@@ -32,6 +32,7 @@ import os
 import re
 import shlex
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -58,7 +59,7 @@ from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
 
 
 _READ_TOOLS = frozenset(
@@ -362,12 +363,17 @@ def _path_change(
     if _program(tool) in command_tools or tool in command_tools:
         return None
     above = _program(tool) in _TREE_TOOLS
-    for key, value in params.items():
-        if key not in _PATH_KEYS or not isinstance(value, str):
+    # A path in a helper's task is something it is told. What it does is judged itself.
+    fields = params.items() if _program(tool) == "delegate_task" else _fields(params)
+    for key, value in fields:
+        if key not in _PATH_KEYS:
             continue
-        hit = _match_path(value, owned, env, cwd, above=above, wild=True, tree=above)
-        if hit is not None:
-            return hit
+        for item in value if isinstance(value, (list, tuple)) else (value,):
+            if not isinstance(item, str):
+                continue
+            hit = _match_path(item, owned, env, cwd, above=above, wild=True, tree=above)
+            if hit is not None:
+                return hit
     return None
 
 
@@ -404,13 +410,30 @@ def _plain_command(text: str, *, windows: bool) -> tuple[str, ...] | None:
     return None
 
 
+def _fields(params: Mapping[str, object]) -> list[tuple[object, object]]:
+    """Each name and value in the call, those inside a structure after those around it."""
+    found: list[tuple[object, object]] = list(params.items())
+    pending = [value for _name, value in found]
+    seen = {id(params)}
+    for holder in pending:
+        if id(holder) in seen:
+            continue
+        seen.add(id(holder))
+        if isinstance(holder, Mapping):
+            found += holder.items()
+            pending += holder.values()
+        elif isinstance(holder, (list, tuple)):
+            pending += holder
+    return found
+
+
 def _command_texts(params: Mapping[str, object]) -> list[tuple[str | tuple[str, ...], bool]]:
     """Each command text, and whether the call gave it as text.
 
     Argument vectors keep each element as a word and have no plain-text exemption.
     """
     texts: list[tuple[str | tuple[str, ...], bool]] = []
-    for key, value in params.items():
+    for key, value in _fields(params):
         if key not in _COMMAND_KEYS:
             continue
         if isinstance(value, str):
