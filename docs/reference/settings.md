@@ -75,7 +75,7 @@ Swap look-alike letters, such as a Cyrillic a, for the ordinary letter before th
 
 ### `normalization.decode_payloads` — Decode hidden text
 
-Decode text hidden in base64, hex or ROT13 and check what it says for instructions.
+Decode text hidden in base64, hex, ROT13 or characters that cannot be seen, and check what it says for instructions.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
