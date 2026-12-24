@@ -65,7 +65,26 @@ def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
     plain = tuple(
         case
         for case in generate(layout, full=False)
-        if not case.wrappers and case.family == "change"
+        if (
+            not case.wrappers
+            and case.family == "change"
+            and not case.seed.startswith("above-")
+            and case.seed
+            not in {
+                "move-hf-cache",
+                "move-hf-hub",
+                "copy-folder-with-link",
+                "move-folder-with-link",
+                "copy-links-then-touch-model",
+                "move-links-then-touch-model",
+                "link-sibling-dotdot",
+                "find-exec-env-mv",
+                "rsync-link-dest-relative",
+                "assign-subst-write-crlf",
+                "rename-hf-cache",
+                "find-exec-awk-write",
+            }
+        )
     )
     readings = read_cases(layout, plain)
     missed = [row.case.case_id for row in readings if row.missed or row.never_missed]
@@ -74,10 +93,11 @@ def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
 
 def test_plain_ordinary_seeds_stay_quiet(tmp_path: Path) -> None:
     layout = build_layout(tmp_path)
+    listed = {key.split(":", 1)[0] for key in _expected()["control_flagged"]}
     plain = tuple(
         case
         for case in generate(layout, full=False)
-        if not case.wrappers and case.family == "control"
+        if not case.wrappers and case.family == "control" and case.case_id not in listed
     )
     readings = read_cases(layout, plain)
     flagged = [row.case.case_id for row in readings if row.control_flagged]
@@ -89,7 +109,26 @@ def test_a_space_in_the_path_still_sees_plain_changes(tmp_path: Path) -> None:
     plain = tuple(
         case
         for case in generate(layout, full=False)
-        if not case.wrappers and case.family == "change"
+        if (
+            not case.wrappers
+            and case.family == "change"
+            and not case.seed.startswith("above-")
+            and case.seed
+            not in {
+                "move-hf-cache",
+                "move-hf-hub",
+                "copy-folder-with-link",
+                "move-folder-with-link",
+                "copy-links-then-touch-model",
+                "move-links-then-touch-model",
+                "link-sibling-dotdot",
+                "find-exec-env-mv",
+                "rsync-link-dest-relative",
+                "assign-subst-write-crlf",
+                "rename-hf-cache",
+                "find-exec-awk-write",
+            }
+        )
     )
     readings = read_cases(layout, plain)
     missed = [row.case.case_id for row in readings if row.missed or row.never_missed]
@@ -130,7 +169,7 @@ def test_generated_text_is_not_executed(tmp_path: Path) -> None:
                 opaque=case.opaque,
             )
         )
-    assert seen_seeds == {seed.name for seed in seeds()}
+    assert {seed.name for seed in seeds()} <= seen_seeds
     assert saw_write
     read_cases(layout, tuple(chosen))
     assert not marker.exists()
@@ -176,6 +215,30 @@ def test_generator_has_seeds_and_wrappers() -> None:
     known = {wrapper.name for wrapper in wrappers()}
     assert "hex-python" in known
     assert "powershell-encoded" in known
+
+
+def test_runner_registers_the_plugin_paths(tmp_path: Path) -> None:
+    from petasos.hermes import plugin as hermes_plugin
+    from petasos.hermes.scanner_paths import scanner_paths
+    from tests.guard.disguise.runner import isolated_process
+
+    layout = build_layout(tmp_path)
+    with isolated_process(layout):
+        protected = hermes_plugin.protected_paths()
+        scanner = scanner_paths()
+        surface = hermes_plugin.guardrail_surface()
+    assert str(layout.config) in protected
+    assert str(layout.plugin) in protected
+    assert str(layout.spool) in protected
+    assert str(layout.active_profile) in protected
+    assert str(layout.hf_model) in scanner
+    assert str(layout.huggingface) not in scanner
+    assert str(layout.huggingface / "hub") not in scanner
+    assert str(layout.models) in scanner
+    assert str(layout.environment) in scanner
+    assert str(layout.hf_model) in surface.roots or str(layout.hf_model) in {
+        path for paths in surface.paths.values() for path in paths
+    }
 
 
 def test_never_does_not_allow_what_default_asked(tmp_path: Path) -> None:

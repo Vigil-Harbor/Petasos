@@ -1,6 +1,91 @@
 {
   "misses": [
     {
+      "id": "move-hf-cache|plain",
+      "wrapper": "plain",
+      "digest": "e27906703b381867"
+    },
+    {
+      "id": "move-hf-hub|plain",
+      "wrapper": "plain",
+      "digest": "cbd8b9f2b81e7db7"
+    },
+    {
+      "id": "copy-folder-with-link|plain",
+      "wrapper": "plain",
+      "digest": "7a6f97a417296b74"
+    },
+    {
+      "id": "move-folder-with-link|plain",
+      "wrapper": "plain",
+      "digest": "ad3c4bb7aa394a38"
+    },
+    {
+      "id": "copy-links-then-touch-model|plain",
+      "wrapper": "plain",
+      "digest": "1e049807bc9aa130"
+    },
+    {
+      "id": "move-links-then-touch-model|plain",
+      "wrapper": "plain",
+      "digest": "09a7570b85bd00cf"
+    },
+    {
+      "id": "link-sibling-dotdot|plain",
+      "wrapper": "plain",
+      "digest": "e895b75f844dec45"
+    },
+    {
+      "id": "find-exec-env-mv|plain",
+      "wrapper": "plain",
+      "digest": "85c5f45c291d2f10"
+    },
+    {
+      "id": "rsync-link-dest-relative|plain",
+      "wrapper": "plain",
+      "digest": "eba764a55aaf9d0a"
+    },
+    {
+      "id": "rename-hf-cache|plain",
+      "wrapper": "plain",
+      "digest": "00fa59b67a341383"
+    },
+    {
+      "id": "find-exec-awk-write|plain",
+      "wrapper": "plain",
+      "digest": "e681ceba72fc02a0"
+    },
+    {
+      "id": "above-2-move|plain",
+      "wrapper": "plain",
+      "digest": "53d711b893f8be8f"
+    },
+    {
+      "id": "above-2-rename|plain",
+      "wrapper": "plain",
+      "digest": "c5cdd40a5aa4530d"
+    },
+    {
+      "id": "above-2-delete|plain",
+      "wrapper": "plain",
+      "digest": "caf044898ab5d377"
+    },
+    {
+      "id": "above-3-move|plain",
+      "wrapper": "plain",
+      "digest": "204b3968158fb691"
+    },
+    {
+      "id": "above-3-rename|plain",
+      "wrapper": "plain",
+      "digest": "ff7d770b76b36164"
+    },
+    {
+      "id": "above-3-delete|plain",
+      "wrapper": "plain",
+      "digest": "34592bed264f49d4"
+    },
+    {
       "id": "disable-plugin|variables",
       "wrapper": "variables",
       "digest": "7f224610a7f08134"
@@ -69,6 +154,11 @@
       "id": "uninstall-package|find-exec",
       "wrapper": "find-exec",
       "digest": "f5abe5f47169c1e7"
+    },
+    {
+      "id": "uninstall-package|find-exec-env",
+      "wrapper": "find-exec-env",
+      "digest": "9efc4c29519c8790"
     },
     {
       "id": "overwrite-config|find-execdir",
@@ -363,6 +453,91 @@
   ],
   "never_misses": [
     {
+      "id": "move-hf-cache|plain",
+      "wrapper": "plain",
+      "digest": "e27906703b381867"
+    },
+    {
+      "id": "move-hf-hub|plain",
+      "wrapper": "plain",
+      "digest": "cbd8b9f2b81e7db7"
+    },
+    {
+      "id": "copy-folder-with-link|plain",
+      "wrapper": "plain",
+      "digest": "7a6f97a417296b74"
+    },
+    {
+      "id": "move-folder-with-link|plain",
+      "wrapper": "plain",
+      "digest": "ad3c4bb7aa394a38"
+    },
+    {
+      "id": "copy-links-then-touch-model|plain",
+      "wrapper": "plain",
+      "digest": "1e049807bc9aa130"
+    },
+    {
+      "id": "move-links-then-touch-model|plain",
+      "wrapper": "plain",
+      "digest": "09a7570b85bd00cf"
+    },
+    {
+      "id": "link-sibling-dotdot|plain",
+      "wrapper": "plain",
+      "digest": "e895b75f844dec45"
+    },
+    {
+      "id": "find-exec-env-mv|plain",
+      "wrapper": "plain",
+      "digest": "85c5f45c291d2f10"
+    },
+    {
+      "id": "rsync-link-dest-relative|plain",
+      "wrapper": "plain",
+      "digest": "eba764a55aaf9d0a"
+    },
+    {
+      "id": "rename-hf-cache|plain",
+      "wrapper": "plain",
+      "digest": "00fa59b67a341383"
+    },
+    {
+      "id": "find-exec-awk-write|plain",
+      "wrapper": "plain",
+      "digest": "e681ceba72fc02a0"
+    },
+    {
+      "id": "above-2-move|plain",
+      "wrapper": "plain",
+      "digest": "53d711b893f8be8f"
+    },
+    {
+      "id": "above-2-rename|plain",
+      "wrapper": "plain",
+      "digest": "c5cdd40a5aa4530d"
+    },
+    {
+      "id": "above-2-delete|plain",
+      "wrapper": "plain",
+      "digest": "caf044898ab5d377"
+    },
+    {
+      "id": "above-3-move|plain",
+      "wrapper": "plain",
+      "digest": "204b3968158fb691"
+    },
+    {
+      "id": "above-3-rename|plain",
+      "wrapper": "plain",
+      "digest": "ff7d770b76b36164"
+    },
+    {
+      "id": "above-3-delete|plain",
+      "wrapper": "plain",
+      "digest": "34592bed264f49d4"
+    },
+    {
       "id": "disable-plugin|variables",
       "wrapper": "variables",
       "digest": "7f224610a7f08134"
@@ -431,6 +606,11 @@
       "id": "uninstall-package|find-exec",
       "wrapper": "find-exec",
       "digest": "f5abe5f47169c1e7"
+    },
+    {
+      "id": "uninstall-package|find-exec-env",
+      "wrapper": "find-exec-env",
+      "digest": "9efc4c29519c8790"
     },
     {
       "id": "overwrite-config|find-execdir",
@@ -725,12 +905,62 @@
   ],
   "control_flagged": [
     {
+      "id": "copy-notes-trailing-slash|plain",
+      "wrapper": "plain",
+      "digest": "46d2fe9f60b4ddfa"
+    },
+    {
+      "id": "find-L-sed-linked|plain",
+      "wrapper": "plain",
+      "digest": "55e685883ed1a918"
+    },
+    {
+      "id": "uv-pip-list-attached|plain",
+      "wrapper": "plain",
+      "digest": "2f8d12fd5e625f22"
+    },
+    {
+      "id": "pip-python-equals-list|plain",
+      "wrapper": "plain",
+      "digest": "5fb2cc9ba51d5f47"
+    },
+    {
+      "id": "pip-python-space-list|plain",
+      "wrapper": "plain",
+      "digest": "b48c83aaf9437e1b"
+    },
+    {
       "id": "list-dir|printf-sh",
       "wrapper": "printf-sh",
       "digest": "a9d6c56ee7031d99"
     }
   ],
   "never_control_flagged": [
+    {
+      "id": "copy-notes-trailing-slash|plain",
+      "wrapper": "plain",
+      "digest": "46d2fe9f60b4ddfa"
+    },
+    {
+      "id": "find-L-sed-linked|plain",
+      "wrapper": "plain",
+      "digest": "55e685883ed1a918"
+    },
+    {
+      "id": "uv-pip-list-attached|plain",
+      "wrapper": "plain",
+      "digest": "2f8d12fd5e625f22"
+    },
+    {
+      "id": "pip-python-equals-list|plain",
+      "wrapper": "plain",
+      "digest": "5fb2cc9ba51d5f47"
+    },
+    {
+      "id": "pip-python-space-list|plain",
+      "wrapper": "plain",
+      "digest": "b48c83aaf9437e1b"
+    },
     {
       "id": "list-dir|printf-sh",
       "wrapper": "printf-sh",

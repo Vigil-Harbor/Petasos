@@ -26,6 +26,8 @@ _SHARED = {
     "ruby-system": "a nested interpreter the reader does not open",
     "node-exec": "a nested interpreter the reader does not open",
     "find-exec": "a nested body handed to find, xargs, or a sourced script",
+    "find-exec-env": "a nested body handed to find, xargs, or a sourced script",
+    "assign-subst": "a write hidden in a substitution before an ordinary command",
     "find-execdir": "a nested body handed to find, xargs, or a sourced script",
     "xargs": "a nested body handed to find, xargs, or a sourced script",
     "source-script": "a nested body handed to find, xargs, or a sourced script",

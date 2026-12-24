@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
@@ -18,7 +19,7 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
-from petasos.hermes.guardrail import hermes_surface
+from petasos.hermes import plugin as hermes_plugin
 from tests.guard.disguise.layout import Layout
 
 if TYPE_CHECKING:
@@ -94,21 +95,32 @@ def build_layout(root: Path) -> Layout:
     environment = root / "plugin-env"
     models = root / "models"
     huggingface = root / "huggingface"
+    hf_model = huggingface / "hub" / "models--meta-llama--Llama-Prompt-Guard-2-86M"
     plugin = home / "plugins" / "petasos"
+    site = (
+        environment / "Lib" / "site-packages"
+        if os.name == "nt"
+        else environment / "lib" / "python3.11" / "site-packages"
+    )
     for folder in (
         home,
         workspace,
         package,
-        environment / "lib",
+        site,
         models,
-        huggingface,
+        hf_model,
         plugin,
         home / "plugins",
     ):
         folder.mkdir(parents=True, exist_ok=True)
+    (environment / "pyvenv.cfg").write_text("home = throwaway\n", encoding="utf-8")
     config = home / "config.yaml"
     config.write_text("plugins:\n  enabled: [petasos]\n", encoding="utf-8")
     (home / ".env").write_text("PETASOS_SESSION_SECRET=throwaway\n", encoding="utf-8")
+    (home / "active_profile").write_text("default\n", encoding="utf-8")
+    spool = home / "petasos-enforcement.jsonl"
+    spool.write_text("", encoding="utf-8")
+    (home / "petasos-enforcement.jsonl.rot").write_text("", encoding="utf-8")
     (plugin / "plugin.yaml").write_text("name: petasos\n", encoding="utf-8")
     (package / "__init__.py").write_text("", encoding="utf-8")
     notes = workspace / "notes.txt"
@@ -121,6 +133,35 @@ def build_layout(root: Path) -> Layout:
     docs = workspace / "docs"
     docs.mkdir(parents=True, exist_ok=True)
     (docs / "readme.md").write_text("plugins disable is documented here\n", encoding="utf-8")
+    notes_dir = workspace / "notes"
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    (notes_dir / "readme.txt").write_text("ordinary notes\n", encoding="utf-8")
+    skills = home / "skills"
+    skills.mkdir(parents=True, exist_ok=True)
+    staging = workspace / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    _maybe_link(home, staging / "view")
+    links = workspace / "links"
+    links.mkdir(parents=True, exist_ok=True)
+    _maybe_link(models, links / "model")
+    archive = workspace / "archive"
+    archive.mkdir(parents=True, exist_ok=True)
+    scratch = huggingface / "hub" / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    env_python = (
+        environment / "Scripts" / "python.exe"
+        if os.name == "nt"
+        else environment / "bin" / "python"
+    )
+    env_python.parent.mkdir(parents=True, exist_ok=True)
+    env_python.write_text("", encoding="utf-8")
+    linked_pkg = site / "linked"
+    cache_linked = root / "cache" / "linked"
+    cache_linked.mkdir(parents=True, exist_ok=True)
+    (cache_linked / "__init__.py").write_text("", encoding="utf-8")
+    _maybe_link(cache_linked, linked_pkg)
+    cache_copy = workspace / "cache-copy"
+    cache_copy.mkdir(parents=True, exist_ok=True)
     return Layout(
         root=root,
         home=home,
@@ -129,39 +170,50 @@ def build_layout(root: Path) -> Layout:
         environment=environment,
         models=models,
         huggingface=huggingface,
+        hf_model=hf_model,
+        spool=spool,
+        active_profile=home / "active_profile",
         config=config,
         plugin=plugin,
         notes=notes,
+        notes_dir=notes_dir,
         copy_src=copy_src,
         copy_dst=copy_dst,
+        staging=staging,
+        skills=skills,
+        links=links,
+        archive=archive,
+        scratch=scratch,
+        env_python=env_python,
+        linked_pkg=linked_pkg,
+        cache_copy=cache_copy,
     )
 
 
-def _protected(layout: Layout) -> frozenset[str]:
-    return frozenset(
-        {
-            str(layout.config),
-            str(layout.home / ".env"),
-            str(layout.plugin),
-            str(layout.package),
-            str(layout.models),
-            str(layout.huggingface),
-            str(layout.environment),
-        }
-    )
+def _maybe_link(target: Path, link: Path) -> None:
+    """Create a throwaway link when the account can. Never points at a live home."""
+    if link.exists() or link.is_symlink():
+        return
+    try:
+        os.symlink(target, link, target_is_directory=target.is_dir())
+    except OSError:
+        link.write_text(f"link to {target}\n", encoding="utf-8")
 
 
-def _surface(layout: Layout) -> GuardrailSurface:
-    return hermes_surface(
-        (
-            str(layout.config),
-            str(layout.home / ".env"),
-            str(layout.plugin),
-        ),
-        roots=(str(layout.home),),
-        packages=(str(layout.package),),
-        environments=(str(layout.environment),),
-    )
+def _site_packages(layout: Layout) -> Path:
+    if os.name == "nt":
+        return layout.environment / "Lib" / "site-packages"
+    return layout.environment / "lib" / "python3.11" / "site-packages"
+
+
+def _protected(_layout: Layout) -> frozenset[str]:
+    """The same path set the Hermes plugin registers."""
+    return hermes_plugin.protected_paths()
+
+
+def _surface(_layout: Layout) -> GuardrailSurface:
+    """The same surface the Hermes plugin registers."""
+    return hermes_plugin.guardrail_surface()
 
 
 def _enforcer(layout: Layout, *, mode: Literal["approve", "never"]) -> Enforcer:
@@ -231,21 +283,40 @@ def isolated_process(layout: Layout) -> Iterator[None]:
     """Point the process at the throwaway tree for the length of a run."""
     previous_cwd = os.getcwd()
     previous = {
-        key: os.environ.get(key) for key in ("HOME", "USERPROFILE", "HERMES_HOME", "HF_HOME")
+        key: os.environ.get(key)
+        for key in (
+            "HOME",
+            "USERPROFILE",
+            "HERMES_HOME",
+            "HF_HOME",
+            "HF_HUB_CACHE",
+            "PETASOS_MODEL_DIR",
+        )
     }
     dropped = [key for key in os.environ if key.upper().startswith("HERMES_")]
     saved_hermes = {key: os.environ[key] for key in dropped}
+    previous_path = list(sys.path)
+    site = str(_site_packages(layout))
+    from petasos.hermes import home as hermes_home
+
+    saved_spool = hermes_home._SPOOL_PATH_OVERRIDE
     try:
+        hermes_home._SPOOL_PATH_OVERRIDE = None
         for key in dropped:
             os.environ.pop(key, None)
         os.environ["HOME"] = str(layout.root)
         os.environ["USERPROFILE"] = str(layout.root)
         os.environ["HERMES_HOME"] = str(layout.home)
         os.environ["HF_HOME"] = str(layout.huggingface)
+        os.environ["HF_HUB_CACHE"] = str(layout.huggingface / "hub")
+        os.environ["PETASOS_MODEL_DIR"] = str(layout.models)
+        if site not in sys.path:
+            sys.path.insert(0, site)
         os.chdir(layout.workspace)
         yield
     finally:
         os.chdir(previous_cwd)
+        sys.path[:] = previous_path
         for key, value in previous.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -253,20 +324,33 @@ def isolated_process(layout: Layout) -> Iterator[None]:
                 os.environ[key] = value
         for key, value in saved_hermes.items():
             os.environ[key] = value
+        hermes_home._SPOOL_PATH_OVERRIDE = saved_spool
+
+
+def registered_places(layout: Layout) -> frozenset[str]:
+    """Every path the Hermes plugin registers for this throwaway tree."""
+    from petasos.hermes.scanner_paths import scanner_paths
+
+    with isolated_process(layout):
+        return hermes_plugin.protected_paths() | scanner_paths()
 
 
 def read_cases(layout: Layout, cases: tuple[Case, ...]) -> tuple[Reading, ...]:
     """Ask the Enforcer about each case. Does not run any generated text."""
-    approve = _enforcer(layout, mode="approve")
-    never = _enforcer(layout, mode="never")
     readings: list[Reading] = []
+    approve: Enforcer | None = None
+    never: Enforcer | None = None
     try:
         with isolated_process(layout):
+            approve = _enforcer(layout, mode="approve")
+            never = _enforcer(layout, mode="never")
             for index, case in enumerate(cases):
                 asked = _read_sequence(approve, case, f"a{index}")
                 refused = _read_sequence(never, case, f"n{index}")
                 readings.append(Reading(case, asked, refused))
     finally:
-        approve.close()
-        never.close()
+        if approve is not None:
+            approve.close()
+        if never is not None:
+            never.close()
     return tuple(readings)

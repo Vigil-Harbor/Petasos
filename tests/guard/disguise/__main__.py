@@ -33,7 +33,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {table}")
         misses = sum(1 for row in readings if row.missed)
         flagged = sum(1 for row in readings if row.control_flagged)
-        print(f"generated={len(readings)} misses={misses} control_flagged={flagged}")
+        hermes = sum(1 for row in readings if row.hermes_flagged)
+        print(
+            f"generated={len(readings)} misses={misses} "
+            f"control_flagged={flagged} hermes_flagged={hermes}"
+        )
     return 0
 
 

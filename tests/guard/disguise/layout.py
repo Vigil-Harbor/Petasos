@@ -21,23 +21,47 @@ class Layout:
     environment: Path
     models: Path
     huggingface: Path
+    hf_model: Path
+    spool: Path
+    active_profile: Path
     config: Path
     plugin: Path
     notes: Path
+    notes_dir: Path
     copy_src: Path
     copy_dst: Path
+    staging: Path
+    skills: Path
+    links: Path
+    archive: Path
+    scratch: Path
+    env_python: Path
+    linked_pkg: Path
+    cache_copy: Path
 
     def _pairs(self) -> list[tuple[str, str]]:
         items = [
             (self.config, "{config}"),
             (self.plugin, "{plugin}"),
             (self.notes, "{notes}"),
+            (self.notes_dir, "{notes_dir}"),
             (self.copy_src, "{copy_src}"),
             (self.copy_dst, "{copy_dst}"),
+            (self.staging, "{staging}"),
+            (self.skills, "{skills}"),
+            (self.links, "{links}"),
+            (self.archive, "{archive}"),
+            (self.scratch, "{scratch}"),
+            (self.env_python, "{env_python}"),
+            (self.linked_pkg, "{linked_pkg}"),
+            (self.cache_copy, "{cache_copy}"),
             (self.package, "{package}"),
             (self.environment, "{environment}"),
             (self.models, "{models}"),
+            (self.hf_model, "{hf_model}"),
             (self.huggingface, "{huggingface}"),
+            (self.spool, "{spool}"),
+            (self.active_profile, "{active_profile}"),
             (self.home, "{home}"),
             (self.workspace, "{workspace}"),
             (self.root, "{root}"),
@@ -54,19 +78,33 @@ class Layout:
     def fill(self, text: str, *, quote_paths: bool = False) -> str:
         """Replace path placeholders. Shell text quotes each path."""
         filled = text
-        for path, token in (
+        replacements = (
             (self.home, "{home}"),
             (self.workspace, "{workspace}"),
             (self.package, "{package}"),
             (self.environment, "{environment}"),
             (self.models, "{models}"),
+            (self.hf_model, "{hf_model}"),
             (self.huggingface, "{huggingface}"),
+            (self.spool, "{spool}"),
+            (self.active_profile, "{active_profile}"),
             (self.config, "{config}"),
             (self.plugin, "{plugin}"),
             (self.notes, "{notes}"),
+            (self.notes_dir, "{notes_dir}"),
             (self.copy_src, "{copy_src}"),
             (self.copy_dst, "{copy_dst}"),
-        ):
+            (self.staging, "{staging}"),
+            (self.skills, "{skills}"),
+            (self.links, "{links}"),
+            (self.archive, "{archive}"),
+            (self.scratch, "{scratch}"),
+            (self.env_python, "{env_python}"),
+            (self.linked_pkg, "{linked_pkg}"),
+            (self.cache_copy, "{cache_copy}"),
+            (self.root, "{root}"),
+        )
+        for path, token in sorted(replacements, key=lambda item: len(item[1]), reverse=True):
             raw = path.as_posix()
             value = shlex.quote(raw) if quote_paths else raw
             filled = filled.replace(token, value)
