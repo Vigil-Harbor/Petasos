@@ -17,9 +17,10 @@ from petasos.config.layers import resolve
 from petasos.config.migrate import migrate
 from petasos.config.schema import leaves, to_mapping
 from petasos.config.sections import PetasosConfig
-from petasos.enforce import Enforcer, EvaluationFault, InitGate, ManualClock
+from petasos.enforce import Enforcer, EvaluationFault, InitGate
 from petasos.hermes import plugin as plugin_mod
 from tests.enforce_parity.enforcer_adapter import (
+    MovingClock,
     _read_spool,
     _StubScanner,
     absolute_engine_path,
@@ -252,7 +253,7 @@ class _Runner:
         self._saved_modules: dict[str, Any] = {}
         self._saved_env: dict[str, str | None] = {}
         self._saved_enforcer: Any = None
-        self._clock = ManualClock(monotonic=_CLOCK_ORIGIN, wall=_CLOCK_ORIGIN)
+        self._clock = MovingClock(monotonic=_CLOCK_ORIGIN, wall=_CLOCK_ORIGIN)
         self._fault = EvaluationFault()
         self._gate: InitGate | None = None
 

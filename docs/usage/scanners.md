@@ -1,6 +1,6 @@
 # Scanner setup
 
-The built-in syntactic check runs without optional packages. Optional checks add detection; installing Petasos alone does not supply their models. The [generated scanner reference](../reference/scanners.md) names each check, what it looks for, its extra and its initial enablement. The [settings reference](../reference/settings.md) describes enablement choices and restart requirements.
+The built-in syntactic check runs without optional packages. It looks for known attack phrases, disguised text and dangerous commands; an attack worded as an ordinary request gets past it. Optional checks add detection; installing Petasos alone does not supply their models. The [generated scanner reference](../reference/scanners.md) names each check, what it looks for, its extra and its initial enablement. The [settings reference](../reference/settings.md) describes enablement choices and restart requirements.
 
 ## In Hermes
 
@@ -14,6 +14,8 @@ PromptGuard's model, about 1.1 GB, comes from Meta through Hugging Face, which w
 Then run the add command in a terminal: it asks for the token without echo and uses it once without saving it. Under Hermes it can instead use Hermes's `HF_TOKEN`, the same key as Hermes's Hugging Face provider; Petasos declares it as an optional secret, so Hermes's settings form for Petasos can set it, and setting or clearing it there changes the provider key too. One token can serve both when it has inference access and read access to the gated model, and its account has accepted the model's license. A saved Hub login (`hf auth login`) is not used; without a token and a terminal the command exits 2 immediately with the remaining step. A complete cached copy of the model needs neither step. If the token is rejected, the sentence names its source. If the account has no access yet, the sentence names the model page: submit the form there, or wait for a submitted request to be approved, then run the same command again.
 
 Presidio needs no account or key: its verified model is fetched during setup, never during a Hermes scan. Hermes scans never download either model, even when a token is present. Run the same add command again after an interruption to resume setup; completed verified files are reused, while partial-file resume depends on the Hub version. Check doctor again after restarting.
+
+Between installing a check's packages and finishing its model, Petasos cannot run that check. Under the default failure policy it then asks a person before a tool call that changes something, or blocks the call, depending on the job. Doctor says which. Reading tools still run. An approval for the session stops further questions about the missing model in that session, and a standing approval stops them until you withdraw it; the other checks still run. Finish the setup, or remove the check you were adding: `hermes petasos scanner remove presidio` or `hermes petasos scanner remove prompt_guard`.
 
 A check configured to run when installed is left out when its backend reports that it is absent. A required check that is absent, or an installed check that fails to load, remains an erroring participant: the configured failure policy applies. Disabling a check leaves it out deliberately. Use Settings to change enablement; removing packages and changing enablement are separate actions.
 

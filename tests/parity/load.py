@@ -14,6 +14,7 @@ from typing import Any, cast
 HERE = Path(__file__).resolve().parent
 CORPUS_PATH = HERE / "corpus.json"
 VERDICTS_PATH = HERE / "verdicts.json"
+DIFFERENCES_PATH = HERE / "differences.json"
 
 PROFILES: tuple[str, ...] = (
     "none",

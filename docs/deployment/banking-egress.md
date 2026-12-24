@@ -12,6 +12,6 @@ The taint fence matches normalized substrings, not general data flow. Paraphrase
 
 ## Operate the profile
 
-Use Settings in the Petasos tab to configure lists. Check the intended home and scanners with `petasos doctor`. Review [guardrail integrity](../usage/guardrail-integrity.md) so the agent cannot simply weaken those settings through a recognized change. A machine-level pin affects all profiles using that managed directory.
+Use Settings in the Petasos tab to configure lists. Check the intended home and scanners with `hermes petasos doctor`. Review [guardrail integrity](../usage/guardrail-integrity.md) so the agent cannot simply weaken those settings through a recognized change. A machine-level pin affects all profiles using that managed directory.
 
 Read [deployment hardening](hardening.md) before admitting unattended access. No live banking connector or model provider was exercised for this guide.
