@@ -4,12 +4,12 @@
     "level": "balanced"
   },
   "code": {
-    "head": "6b442a4a93f70bfaf2ac7deed90ee030b0148974",
-    "bench_commit": "6b442a4a93f70bfaf2ac7deed90ee030b0148974",
+    "head": "5a475d932d49800492d3caccfed464e3b29345a9",
+    "bench_commit": "5a475d932d49800492d3caccfed464e3b29345a9",
     "petasos_commit": "5a60980bcd0f180127d2228e0a9ca9503a1f65c1",
-    "bench_tree": "51d16f3b8cd19e246b7b7d7bd2cebc84d30f8aab",
+    "bench_tree": "3ad0a0664ab557c2451a29d81c801b8d8af6f9e3",
     "petasos_tree": "8e71ff1f4dbfb2be80ef1b98c50c2e62061070c5",
-    "bench_dirty": true,
+    "bench_dirty": false,
     "petasos_dirty": false
   },
   "hermes_env": "none set",
