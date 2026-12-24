@@ -658,41 +658,7 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
             held = calls.get(key)
             if held is None or (kind == "guardrail" and held.get("event_type") == "approval"):
                 calls[key] = record
-    _name_the_unread(located, found)
     return found
-
-
-def _name_the_unread(located: list[_Located], found: dict[int, dict[str, Any]]) -> None:
-    """Link each decision on a command Petasos could not read to the record that says so.
-
-    The decision itself reads like one on a guardrail change.
-    """
-    unread = {
-        key: item.record
-        for item in located
-        if not item.corrupt
-        and item.record.get("event_type") == "unread_text"
-        and (key := _call_key(item.record)) is not None
-    }
-    if not unread:
-        return
-    decisions = [
-        item
-        for item in located
-        if not item.corrupt and item.record.get("event_type") == "guardrail"
-    ]
-    asked: dict[tuple[object, str], dict[str, Any]] = {}
-    for item in decisions:
-        source = unread.get(_call_key(item.record) or ("", "", ""))
-        if source is not None:
-            found[id(item)] = source
-            if rule := _rule(item.record):
-                asked[(_conversation(item.record), rule)] = source
-    # An answer carries no call id. It names the question it answers.
-    for item in decisions:
-        source = asked.get((_conversation(item.record), _rule(item.record)))
-        if source is not None:
-            found.setdefault(id(item), source)
 
 
 def _matches(
