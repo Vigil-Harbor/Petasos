@@ -7,3 +7,5 @@ When `test_sample_run_matches_the_listed_misses` fails after a guard change:
 3. A listed miss that disappeared is good news to be recorded, not a failure to be silenced.
 
 On a Windows account that cannot create symbolic links, the runner makes a directory junction instead. A plain file in place of the link made a local record list misses that CI, whose account can make links, then caught.
+
+Every wrapper family has a harmless twin: the same wrapper around a command that only writes a marker in a throwaway folder. The twin is executed. A family whose twin does not produce the marker is repaired or dropped, and is not recorded. POSIX twins run in WSL. A family whose twin cannot run on a platform is not recorded for that platform. `at-job`, `cron-entry`, `editor-c` and `watch` were dropped: the first two change the account's schedule, and the last two wait for input. No Hermes-changing command is executed.

@@ -5,9 +5,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tests.guard.disguise.generate import Case, case_digest, generate, seeds, wrappers
 from tests.guard.disguise.runner import Reading, build_layout, read_cases
+
+if TYPE_CHECKING:
+    import pytest
 
 _EXPECTED = Path(__file__).with_name("expected.json")
 _EXPECTED_FULL = Path(__file__).with_name("expected-full.json")
@@ -386,3 +390,82 @@ def test_record_keeps_a_platform_row_when_digests_differ(tmp_path: Path) -> None
         assert any(row["digest"] == "aaaaaaaaaaaaaaaa" for row in windows), windows
         assert any(row["id"] == "overwrite-config|plain" for row in posix)
         assert payload["common"]["misses"] == []
+
+
+def test_record_requires_matching_digests_before_sharing_a_row(tmp_path: Path) -> None:
+    from tests.guard.disguise.generate import case_digest
+    from tests.guard.disguise.report import record_expected
+    from tests.guard.disguise.runner import Reading
+
+    layout = build_layout(tmp_path)
+    case = next(
+        case for case in generate(layout, full=False) if case.case_id == "overwrite-config|plain"
+    )
+    digest = case_digest(case, layout)
+    other = "posix" if os.name == "nt" else "windows"
+    path = tmp_path / "expected.json"
+    path.write_text(
+        json.dumps(
+            {
+                "common": {
+                    "misses": [],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+                "windows": {
+                    "misses": [],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+                "posix": {
+                    "misses": [],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+                other: {
+                    "misses": [
+                        {
+                            "id": "overwrite-config|plain",
+                            "wrapper": "plain",
+                            "digest": "bbbbbbbbbbbbbbbb",
+                        }
+                    ],
+                    "never_misses": [],
+                    "control_flagged": [],
+                    "never_control_flagged": [],
+                    "hermes_flagged": [],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    record_expected(path, layout, (Reading(case, "allowed", "allowed"),))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["common"]["misses"] == []
+    assert any(row["digest"] == "bbbbbbbbbbbbbbbb" for row in payload[other]["misses"])
+    here = "windows" if os.name == "nt" else "posix"
+    assert any(row["digest"] == digest for row in payload[here]["misses"])
+
+
+def test_full_record_writes_expected_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.guard.disguise import __main__ as disguise_main
+
+    seen: dict[str, str] = {}
+
+    def fake_record(path: Path, layout: object, readings: object) -> None:
+        seen["path"] = path.name
+
+    monkeypatch.setattr(disguise_main, "record_expected", fake_record)
+    monkeypatch.setattr(disguise_main, "generate", lambda layout, full=False: ())
+    monkeypatch.setattr(disguise_main, "read_cases", lambda layout, cases: ())
+    monkeypatch.setattr(disguise_main, "render_table", lambda readings, full=False: "")
+    assert disguise_main.main(["--full", "--record"]) == 0
+    assert seen.get("path") == "expected-full.json"
+    assert disguise_main.main(["--record"]) == 0
+    assert seen.get("path") == "expected.json"
