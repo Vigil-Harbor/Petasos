@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import logging
 import sys
-from opcode import opmap
 from typing import TYPE_CHECKING
 
+from petasos.moved import missing_name
 from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.semgrep import SemgrepScanner
-
-if TYPE_CHECKING:
-    from types import FrameType
 
 __all__: list[str] = ["MinimalScanner", "SemgrepScanner"]
 
@@ -52,7 +49,6 @@ _PROMPT_GUARD = (
     "petasos[prompt-guard] and a model that Meta gives access to; petasos scanner prepare "
     "prompt_guard downloads it and says what it needs."
 )
-_IMPORT_FROM = opmap["IMPORT_FROM"]
 # What replaced the names this package exported in 0.5 and does not now.
 _GONE = {
     "LlamaFirewallScanner": (
@@ -79,20 +75,8 @@ _GONE = {
 }
 
 
-def _from_import(frame: FrameType) -> bool:
-    """Whether ``frame`` is at the name of a ``from ... import name`` statement."""
-    return frame.f_code.co_code[frame.f_lasti] == _IMPORT_FROM
-
-
 # Hidden from type checkers, which would otherwise accept any name from here.
 if not TYPE_CHECKING:
 
     def __getattr__(name: str) -> object:
-        text = f"module {__name__!r} has no attribute {name!r}"
-        if name in _GONE:
-            text = f"{__name__}.{name} was removed. {_GONE[name]}"
-            # The import statement drops the text of an AttributeError. Any other
-            # lookup must raise one, or hasattr and getattr's default would fail.
-            if _from_import(sys._getframe(1)):
-                raise ImportError(text, name=__name__)
-        raise AttributeError(text, name=name)
+        raise missing_name(__name__, name, _GONE.get(name), sys._getframe(1))
