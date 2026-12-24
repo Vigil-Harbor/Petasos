@@ -41,6 +41,7 @@ from petasos.hermes.host import (
     approve_directive_available,
     command_judge,
     hermes_token,
+    in_a_chat,
     load_redactor,
     managed_config_path,
     resolve_tool_call,
@@ -457,30 +458,39 @@ _DISCORD_KEEPS = frozenset(
 )
 
 
-def _only_local(target: object) -> bool:
-    """True when a cron delivery target is the machine itself and nowhere else."""
+def _places(target: object) -> set[str]:
+    """The places a cron delivery argument names. Blank is none, as in Hermes."""
+    if target is None:
+        return set()
     parts = target.split(",") if isinstance(target, str) else target
-    if not isinstance(parts, list | tuple) or not parts:
+    named = parts if isinstance(parts, list | tuple) else [parts]
+    return {str(part).strip().lower() for part in named} - {""}
+
+
+def _job_sends(action: str, args: Mapping[str, object]) -> bool:
+    """True when this call itself gives a scheduled job somewhere to deliver.
+
+    A new job that names no place, or names its ``origin``, answers in the chat it
+    was made from. Outside a chat Hermes saves the output on the machine.
+    """
+    if action in _CRON_KEEPS:
         return False
-    return all(isinstance(part, str) and part.strip().lower() == "local" for part in parts)
+    delivers = _places(args.get("deliver"))
+    away = (delivers | _places(args.get("failure_deliver"))) - {"local"}
+    if away - {"origin"}:
+        return True
+    return (bool(away) or (action != "update" and not delivers)) and in_a_chat()
 
 
 def sends(tool_name: str, args: Mapping[str, object]) -> bool:
-    """True when this call to one of Hermes's own tools reaches someone.
-
-    A scheduled job is kept here only when it says so: a job that names no
-    target answers in the chat it was made from. A failure notice can have a
-    target of its own.
-    """
+    """True when this call to one of Hermes's own tools reaches someone."""
     if tool_name.startswith("mcp__"):
         return False
     name = canonicalize_tool_name(tool_name)
     given = args.get("action")
     action = given if isinstance(given, str) else ""
     if name == "cronjob_manage":
-        failure = args.get("failure_deliver")
-        kept = _only_local(args.get("deliver")) and (failure is None or _only_local(failure))
-        return action not in _CRON_KEEPS and not kept
+        return _job_sends(action, args)
     if name in ("discord", "discord_admin"):
         return action not in _DISCORD_KEEPS
     return name in _SENDERS
