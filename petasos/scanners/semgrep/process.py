@@ -397,11 +397,9 @@ class _WindowsChild:
                     None,
                     None,
                     True,
-                    # CREATE_NO_WINDOW: a hidden console of its own. With none, a
-                    # console program the engine starts gets a new one from Windows,
-                    # in a window on the person's desktop. Containment still
-                    # precedes ResumeThread as above.
-                    0x80000 | 0x400 | 0x4 | 0x8000000,
+                    # DETACHED_PROCESS: explicit stdio pipes need no console
+                    # host. Containment still precedes ResumeThread as above.
+                    0x80000 | 0x400 | 0x4 | 0x8,
                     env,
                     str(root),
                     ctypes.byref(si),

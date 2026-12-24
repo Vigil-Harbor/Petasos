@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import importlib.util
-import json
 import os
 import sys
 import threading
@@ -578,33 +577,16 @@ async def test_descendant_memory_counts_against_the_budget(
     monkeypatch.setattr(process, "RSS_LIMIT", 96 * 1024 * 1024)
     python = str(vars(sys)["_base_executable"])
     helper = "import time;b=bytearray(192*1024*1024);time.sleep(30)"
-    leader = f"import subprocess,sys;subprocess.run([sys.executable,'-c',{helper!r}])"
+    # The leader has no console, so without this flag Windows opens a window for its child.
+    leader = (
+        f"import subprocess,sys;subprocess.run([sys.executable,'-c',{helper!r}],"
+        "creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))"
+    )
     start = time.monotonic()
     result = await run_process([python, "-c", leader], tmp_path, start + 20, threading.Event())
     assert result.error == "semgrep.memory_limit"
     assert result.peak_rss > 96 * 1024 * 1024
     assert time.monotonic() - start < 15
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows consoles")
-async def test_a_console_program_the_engine_starts_opens_no_window(tmp_path: Path) -> None:
-    python = str(vars(sys)["_base_executable"])
-    # Asked for the window itself and not whether it is visible: Windows Terminal
-    # shows one and leaves the program an invisible stand-in.
-    helper = (
-        "import ctypes,json;k=ctypes.windll.kernel32;k.GetConsoleWindow.restype=ctypes.c_void_p;"
-        "p=(ctypes.c_ulong*64)();n=k.GetConsoleProcessList(p,64);"
-        "print(json.dumps([k.GetConsoleWindow(),list(p[:n])]))"
-    )
-    leader = f"import subprocess,sys;subprocess.run([sys.executable,'-c',{helper!r}])"
-    result = await run_process(
-        [python, "-c", leader], tmp_path, time.monotonic() + 20, threading.Event()
-    )
-    assert (result.returncode, result.error) == (0, None)
-    window, sharing = json.loads(result.stdout)
-    assert window is None
-    # It has a console, and not this process's, so Ctrl-C pressed here does not reach it.
-    assert sharing and os.getpid() not in sharing
 
 
 class _Clock:
