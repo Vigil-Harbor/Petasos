@@ -344,7 +344,7 @@ def test_reinstall_keeps_added_scanners_and_removal_still_works(
 
     monkeypatch.setattr(
         "petasos.hermes.scanners_cmd.prepare_in_runtime",
-        lambda home, spec: PrepareResult("ready", "Scanner is ready."),
+        lambda home, spec, **_: PrepareResult("ready", "Scanner is ready."),
     )
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
     monkeypatch.setattr(

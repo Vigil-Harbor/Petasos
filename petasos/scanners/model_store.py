@@ -261,9 +261,8 @@ def unpack_model(
             if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACK_BYTES:
                 raise UnsafeArchive("archive exceeds extraction limits")
             # Asked again here: a retry that kept the archive skips the download,
-            # and the check before it. Small files take more than their size.
-            unpacked = sum(i.file_size for i in infos if i.filename.startswith(prefix))
-            require_room(unpacked * 11 // 10, stage)
+            # and the check before it. No margin: this must not refuse what fits.
+            require_room(sum(i.file_size for i in infos if i.filename.startswith(prefix)), stage)
             seen: set[str] = set()
             for info in infos:
                 name = info.filename

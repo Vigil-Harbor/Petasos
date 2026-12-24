@@ -16,7 +16,7 @@ from petasos.hermes.environment import runtime_python
 from petasos.hermes.host import profile_secrets
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import secret_value
-from petasos.scanners.credentials import HF_TOKEN_ENV, HUB_TOKEN_ENV
+from petasos.scanners.credentials import HF_TOKEN_ENV, HUB_TOKEN_ENV, shown_host
 from petasos.scanners.model_check import file_matches
 from petasos.scanners.prepare import PrepareResult, terminal_attached
 
@@ -46,23 +46,29 @@ def host_registry(registry: tuple[ScannerSpec, ...]) -> tuple[ScannerSpec, ...]:
 
 def _withheld(endpoint: str, retry: str) -> str:
     return (
-        f"Petasos does not send Hermes's {HF_TOKEN_ENV} to HF_ENDPOINT "
-        f"({ascii(endpoint)[1:-1]}), which is not Hugging Face; unset HF_ENDPOINT, or run "
-        f"{retry} in a terminal and enter a token for that address."
+        f"HF_ENDPOINT points at {shown_host(endpoint)} and not at {_HUB}, and Petasos does not "
+        f"send Hermes's {HF_TOKEN_ENV} there; unset HF_ENDPOINT, or run {retry} in a terminal "
+        "and enter a token for that server."
     )
 
 
-def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
-    """What stops a setup that cannot finish, asked before anything is installed.
+def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | str | None:
+    """What a setup still needs, asked before anything is installed.
 
     PromptGuard's model needs a token. Without one its packages would be
     installed alone, and Hermes would hold tool calls for a check that cannot
-    run. In a terminal the setup asks for the token later, so say so first.
+    run. A terminal is asked for it here, and the token typed is returned for
+    :func:`prepare_in_runtime`. A result is the reason to stop.
     """
     if spec.id != "prompt_guard":
         return None
     from petasos.scanners import prompt_guard
-    from petasos.scanners.prompt_guard_model import MODEL_PAGE, TOKEN_PAGE, snapshot_directory
+    from petasos.scanners.prompt_guard_model import (
+        MODEL_PAGE,
+        TOKEN_PAGE,
+        ask_for_token,
+        snapshot_directory,
+    )
 
     endpoint = os.environ.get("HF_ENDPOINT", "").strip().rstrip("/")
     try:
@@ -76,8 +82,8 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
     # Unknown is not absent: the setup itself then says what it needs.
     if secrets is None:
         return None
-    stored = secret_value(secrets, HF_TOKEN_ENV) is not None
-    if stored and endpoint in ("", _HUB):
+    mirror = endpoint not in ("", _HUB)
+    if not mirror and secret_value(secrets, HF_TOKEN_ENV) is not None:
         return None
     needs = (
         "PromptGuard's model needs a Hugging Face read token from an account that Meta has "
@@ -85,15 +91,24 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | None:
         f"have it, and create the token at {TOKEN_PAGE}."
     )
     if terminal_attached():
+        if mirror:
+            first = (
+                f"HF_ENDPOINT points at {shown_host(endpoint)}, so PromptGuard's model is "
+                "downloaded from there, and the token you enter is sent there. Enter a token "
+                "for that server."
+            )
+        else:
+            first = needs
         print(
-            f"{needs} Setup asks for the token after it has installed about a gigabyte of "
-            "packages. If you have no token, or Meta has not given you access yet, press Ctrl-C.",
+            f"{first} Nothing is installed before you enter it. If you have no token, press "
+            "Ctrl-C.",
             file=sys.stderr,
             flush=True,
         )
-        return None
+        if (typed := ask_for_token(endpoint)) is not None:
+            return typed
     retry = command(f"scanner add {spec.id}", home=home)
-    if endpoint not in ("", _HUB):
+    if mirror:
         # Setting HF_TOKEN would not help: it is never sent anywhere else.
         return PrepareResult(
             "needs_token",
@@ -130,12 +145,13 @@ def _child_answers_first() -> Iterator[None]:
 
 
 def prepare_in_runtime(
-    home: Path, spec: ScannerSpec, *, env: dict[str, str] | None = None
+    home: Path, spec: ScannerSpec, *, typed: str | None = None, env: dict[str, str] | None = None
 ) -> PrepareResult:
     """Run setup in the newly committed Python; stdin and stderr retain the terminal.
 
     PromptGuard's child gets ``home``'s own ``HF_TOKEN``, read through Hermes,
-    when ``HF_ENDPOINT`` is unset or the Hub; other children get none. Token
+    when ``HF_ENDPOINT`` is unset or the Hub; other children get none. A token
+    ``typed`` for this setup goes wherever the person was told it goes. Token
     names inherited from this process are removed, so one profile's token never
     reaches another profile's setup. The result contains no process output
     other than the setup sentence.
@@ -159,8 +175,8 @@ def prepare_in_runtime(
     endpoint = child_env.get("HF_ENDPOINT", "").strip().rstrip("/")
     withheld = False
     if spec.id == "prompt_guard":
-        token = secret_value(profile_secrets(home), HF_TOKEN_ENV)
-        if token is not None and endpoint in ("", _HUB):
+        token = typed or secret_value(profile_secrets(home), HF_TOKEN_ENV)
+        if token is not None and (typed or endpoint in ("", _HUB)):
             child_env[HF_TOKEN_ENV] = token
         else:
             withheld = token is not None
@@ -196,6 +212,9 @@ def prepare_in_runtime(
         ):
             if withheld and state == "needs_token":
                 sentence = _withheld(endpoint, retry)
+            if typed:
+                # The child read it from its environment, and names it by that.
+                sentence = sentence.replace(f"the {HF_TOKEN_ENV} token", "the entered token")
             return PrepareResult(state, sentence)
     except KeyboardInterrupt:
         # Stopped before the child answered, so whether the model is there is unknown.

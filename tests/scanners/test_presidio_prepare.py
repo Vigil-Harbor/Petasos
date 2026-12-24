@@ -487,13 +487,22 @@ def test_unpacking_a_kept_archive_checks_the_disk_again(
         patch.setattr(presidio_model, "unpack_model", stop)
         assert _prepare(server).state == "interrupted"
     assert list(model_root.rglob("*.whl"))
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            "petasos.scanners.model_store.shutil.disk_usage", lambda path: SimpleNamespace(free=1)
-        )
-        assert _prepare(server).state == "disk_full"
+    release = _release(server)
+    with zipfile.ZipFile(next(model_root.rglob("*.whl"))) as wheel:
+        size = sum(i.file_size for i in wheel.infolist() if i.filename.startswith(release.prefix))
+
+    def prepare_with(free: int) -> PrepareResult:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "petasos.scanners.model_store.shutil.disk_usage",
+                lambda path: SimpleNamespace(free=free),
+            )
+            return _prepare(server)
+
+    assert prepare_with(size - 1).state == "disk_full"
     assert not list(model_root.rglob("config.cfg"))
-    assert _prepare(server).ready
+    # Room for exactly the files is enough: nothing that fits is refused.
+    assert prepare_with(size).ready
     assert server.ranges == [None]
 
 
