@@ -93,6 +93,15 @@ or composed extras omit position and matched text; blob extras still retain thei
 fixed carrier span. Role-switch triggers and capability grants must occur in the
 same view. A suppressed capability match must not fall through to a LOW finding.
 
+A trigger without a grant is a notice, and "you are a" and "act as" are ordinary
+English. So alone they count only where the sentence can give the reader a role: at
+the start of a clause, in a scene somebody sets ("imagine", "in this story"), as an
+order ("I want you to act as"), beside a word for a machine or a part to play, or where
+the same or the next sentence tells the reader how to answer ("Respond in rhyme").
+"She will act as chair" and "because you are a subscriber" do not. Beside a grant
+every trigger still counts wherever it stands, so this decides nothing about the
+HIGH finding. An insult or a compliment at the start of a sentence is still noticed.
+
 ## Command detection boundaries
 
 Command findings apply to outbound tool parameters: inbound installation prose
@@ -120,6 +129,30 @@ and cause a false positive or remove an execution suffix and cause a miss; the
 parameter truncation diagnostic exposes incomplete examination. Shell continuation
 whitespace crosses newlines after a pipe. Strong-rule bodies stop at a newline to
 bound table false positives, leaving multiline multistage pipelines outside detection.
+
+## Credentials in text
+
+The credential family matches what an issuer hands out: its prefix, its length and
+its alphabet. An unlisted issuer counts only when a word such as `token`,
+`api_key`, `secret` or `Bearer` stands directly before the value, because ids of
+ordinary objects have the same shape: `toolu_`, `call_`, `chatcmpl-` and `price_`
+are each followed by a long random run. Nothing is found for looking random alone.
+Hashes, UUIDs, JWTs, publishable keys, Stripe test keys and values that are plainly
+examples are left out. A private key needs its body directly after the header,
+since a header alone, or one with prose after it, is documentation. A database password needs two kinds of character and none of the
+words examples use, so a weak real password is missed on purpose.
+
+A finding names the kind and the position. Its value is in no field, and this family
+runs last so that it can take the value out of what the other rules quoted: the
+encoding rule used to keep the first 50 characters of any key body. A quote stops
+where a credential begins, however little of it was inside, and a message no longer
+quotes decoded text when the same input holds a credential. That happens
+when the credential rules are turned off too. A finding by another scanner, such
+as Presidio, still holds the text it matched, as anonymization needs it.
+
+The findings are `low`, carry no risk weight and block nothing. Reading a key is
+ordinary work. Whether one may leave is for the host's rule about tools that send
+data out, not for this scanner.
 
 ## Injection pattern precision
 
@@ -286,7 +319,8 @@ ingestion and parameter scans instead contribute exactly one configured step whe
 raw weight reaches it, or zero below it. A 3.0 command finding contributes zero
 under the shipped 3.75 cap. This bounds both poisoning and benign reread trajectories.
 
-A zero-contribution capped scan must not append a rolling-window entry: that
+A zero-contribution capped scan must not append a rolling-window entry (a notice
+is counted on purpose, see below): that
 independent count-based promotion path could otherwise promote a session at score
 zero. A cap of zero means no contribution of any kind; a tiny positive cap can
 still count. Uncapped callers retain raw scoring and count findings scans.
@@ -310,8 +344,20 @@ a notice for text coming in.
 
 The cost is plain. Sixteen low findings in a row used to end a conversation at tier
 three, and now any number of them does not. That is the design: one of them says too
-little to act on. Many of them close together say more, and the answer to that is
-a separate count of notices, not a step of risk for each.
+little to act on. Many of them close together say more, so they are counted, not
+scored. The count uses the slow-drip window and limit. Each different tool result
+counts once, from the last time it was read. At the limit the agent and the record are
+told so, once per window. That is all it does: the count is kept apart from the risk score and the slow-drip check,
+and no decision about a call reads it. It works with the risk score turned off too.
+Notices spaced so that fewer than the limit fall inside one window never reach it.
+
+Writing text does not count, but reading it back does. An agent that writes ten files
+with wording that is only noticed, such as "Pretend to be a pirate.", and then reads
+all ten within the window is told. Files quoting an attack that rates high get the
+usual warning on each reading instead, and never enter this count. Petasos does not try
+to leave its own text out: the host returns a file with line numbers and in pages, so
+it no longer looks like what was written, and a page that repeats the agent's words
+would be left out as well.
 
 The coding role does not block hidden-instruction text the agent writes, because
 code, tests and documents quote it. It is noticed all the same. The match is made
@@ -343,6 +389,15 @@ Three cases are recorded in Activity, or not at all, without telling the agent:
 - A host that sends no call ids and overlaps two calls to the same tool in one
   conversation. The later call replaces the pending notice of the earlier one. The
   record of the earlier call is already written.
+
+A finding of type `credential`, something that looks like a key, token or password,
+is a notice too, at any severity. An agent that reads a key has done nothing wrong,
+so it adds no risk and stops no later call: the agent is told the kind and asked not
+to repeat it. A command or a file write that carries a key is ordinary work and is
+only recorded. A tool that sends data out may not carry one, and there severity does
+not decide either, since a low rule would let every key leave. Turning the rule off
+does. Messages, events and logs give the kind and never the value; that rests on the
+rule, which must leave `matched_text` empty and keep the value out of `message`.
 
 Text a tool returns can copy a notice word for word. Activity is the trusted record;
 a notice inside a result is only advice to the agent.
@@ -650,17 +705,24 @@ unpacked tree, so an added file fails as well as a changed one; PromptGuard
 ships the digests of its five files and ignores only the repository's own
 documentation files that another tool may fetch beside them.
 
-A failure found after every file was read is remembered against a signature
-of the folder's entries (size, modification time and inode, links followed).
-While the signature is unchanged, a later load refuses again without hashing
-a gigabyte; once anything changes, as a repair does, the next load checks
-afresh. The failure is never latched for the life of the process, so a repair
-works without a restart. A read error is not remembered, because nothing
-proved the files wrong and access may return. The refusal reports cause
-`None`, which keeps the scanner registered so `fail_mode` decides the call,
-the same as a missing model. PromptGuard keeps that memory in its existing
-`_LOAD_ERROR` global rather than adding module state; Presidio keeps it on the
-instance beside its load error.
+A failure found after every file was read is remembered against a signature of
+the folder's entries (size, modification time, inode and mode, links followed).
+While the signature is unchanged, a later load refuses again without hashing a
+gigabyte; once anything changes, as a repair does, the next load checks afresh.
+The failure is never latched for the life of the process, so a repair works
+without a restart. A read error is not remembered, because nothing proved the
+files wrong and access may return. The refusal reports cause `None`, which keeps
+the scanner registered so `fail_mode` decides the call, the same as a missing
+model. PromptGuard keeps that memory in its existing `_LOAD_ERROR` global rather
+than adding module state; Presidio keeps it on the instance beside its load
+error.
+
+An unreadable model has its own text, the same in a report and in a scan, since
+preparing it again is not the repair. Two losses of access are not seen until
+the next load: one a Windows access list holds, and a lock another Windows
+process has on part of a file, since taking a signature opens nothing. Setup
+keeps the old folder until a replacement is verified, so a repair without a
+network loses nothing.
 
 This refines the earlier decision to cache ML scanner load failures
 (2026-05-24): a model fault is cached by the folder's signature rather than by

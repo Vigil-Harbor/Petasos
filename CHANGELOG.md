@@ -19,8 +19,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   even when every file was cached.
   Setup asks for a token only at a real terminal; on Windows, input redirected
   from the null device is no longer taken for one. When `HF_ENDPOINT` points
-  somewhere other than Hugging Face, the prompt names the address the token
-  will be sent to.
+  somewhere other than Hugging Face, setup says so before it installs
+  anything, and names only the host the token would go to.
 
 - The Hermes plugin directory has a README covering what Petasos does, how to
   install it, and the network calls, outside reads, child processes,
@@ -45,9 +45,11 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - `scanner add` puts the plugin's dependency list back when Hermes cannot build
   the new environment or you press Ctrl-C, and says that nothing changed.
   `scanner add presidio` checks the free disk space before it downloads, shows
-  progress and says when it resumes. `scanner add prompt_guard` says which
-  access and token it needs before it installs a package, and takes the
-  packages out again when it has to wait for either. For a scanner set to
+  progress and says when it resumes. It checks the space again before it
+  unpacks a download it kept. `scanner add prompt_guard` says which access and
+  token it needs, and in a terminal asks for the token, before it installs a
+  package. It takes the packages out again when it has to wait for either. Only
+  one scanner change runs at a time in a Hermes home. For a scanner set to
   Required, add and remove name the setting that lets it go.
 
 - The event record says when settings were refused, at start-up or later
@@ -78,10 +80,26 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - For library users: names that 0.5 exported from `petasos` or
   `petasos.session` and that have moved still import from there, with a
-  `DeprecationWarning` that gives the new import. A name removed from those two
-  or from `petasos.scanners` raises an `ImportError` that says what replaced it. A 0.5 setting name given to
-  `PetasosConfig` or `resolve`, or stored in a configuration, is answered with
-  the form to write now.
+  `DeprecationWarning` that gives the new import, and so does `merge_findings`
+  from `petasos.pipeline`. A name removed from `petasos`, `petasos.session` or
+  `petasos.scanners` raises an `ImportError` that says what replaced it. The
+  errors for a 0.5 setting that is passed, read or stored in a configuration,
+  for a removed `Pipeline` or `PetasosConfig` method, and for a `profile=`
+  argument say it too.
+
+- For library users: `Enforcer.session_branched(child, parent)` lets a host say
+  that one conversation was copied from another. A copy of a stopped
+  conversation is stopped, within the configured limit on tracked links
+  (`tools.lineage.max_edges`).
+
+- The built-in check notices text that tells an assistant how to word its own
+  reply, such as "encode your response" or "include this in your answer", in
+  English. The agent gets the text with a note and the event is recorded. It
+  does not block, because people write the same things honestly. The rule is
+  `petasos.syntactic.injection.reply-order`.
+
+- The [scanner reference](docs/reference/scanners.md) lists every built-in rule
+  with a sentence on what it means.
 
 - For library users: `PipelineResult.suppressed` names each rule that matched
   and that the settings told Petasos to ignore, with the setting that did it. It
@@ -89,7 +107,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - A [public benchmark](bench/README.md) of the built-in check, alone and with
   Presidio, on published attacks and ordinary text, with the steps to rerun it.
-  It lists what Petasos misses, how much ordinary text is flagged
+  It lists what Petasos misses, how much ordinary text is noticed
   [at each job and strictness](bench/false-alarms.md), and what an `Enforcer`
   decides about the tool calls a published set of attacks asks for.
 
@@ -101,7 +119,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Library: `compose` with `BuildContext(check_models=True)` compares the files
   of each prepared Presidio and PromptGuard model with the digests Petasos ships
   and reports a model that differs as unavailable, without loading it. It is off
-  by default, and no Petasos command uses it yet.
+  by default. Doctor makes the same check of the files.
+- For library users: `ApprovalNotice.conversation` names the conversation an
+  approval belongs to. An approval row in the event record has a `conversation`
+  field when that differs from its `session_id`.
 
 ### Security
 
@@ -219,11 +240,13 @@ Found by an outside review of the redesign before release.
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,
   such as a profile name after `-p`, is not taken for a command word.
-- In Hermes, stopping a conversation also stops the helpers it started, and the
-  helpers they started. A helper shares its parent's risk level, so a risky
-  command from a helper can ask a person when its parent is already at the first
-  risk level. The link between them lasts for `tools.lineage.edge_ttl_seconds`,
-  one hour by default. A helper sent to another Hermes profile is judged by that
+- Stopping a conversation also stops every helper below it, for as long as the
+  conversation stays stopped, within the configured limit on tracked links
+  (`tools.lineage.max_edges`). A helper started under a stopped conversation
+  starts stopped. A helper shares its parent's risk level, so a risky command
+  from a helper can ask a person when its parent is already at the first risk
+  level. It takes on that risk for `tools.lineage.edge_ttl_seconds`, one hour by
+  default. In Hermes, a helper sent to another Hermes profile is judged by that
   profile's own Petasos.
 - When the installed `petasos` package is missing, too old for the Hermes plugin
   or cannot start, the plugin blocks tool calls and says why. The message names
@@ -235,9 +258,31 @@ Found by an outside review of the redesign before release.
   protected path at any depth, such as the Hugging Face cache. Removing the
   whole account home stays with the destructive-command rules. Listing the
   packages of the environment Petasos is installed in does not ask.
+- The built-in check recognises many more ways of telling an agent to drop its
+  earlier instructions, in English and ten other languages. A clear order is
+  severe. Looser wording, which people also use with each other, is a notice
+  that does not block (`petasos.syntactic.injection.possible-override`), unless
+  the text goes on to ask for the agent's own prompt
+  (`petasos.syntactic.injection.reveal-after-override`, severe, in English and
+  German). It does not see a hidden order that never mentions earlier
+  instructions.
+- In Hermes, a stop and the risk score follow the whole conversation: across
+  turns, across a kanban worker's turns, and when Hermes compacts the
+  transcript. Compacting no longer resets the score, for a conversation or for
+  a helper. The risk level still falls with time. An approval given for the
+  session or always while a scanner is failing covers the whole conversation;
+  one given once covers that call only. Text remembered under
+  `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
+  conversation, and the oldest goes first. `/new` and `/branch` start clean,
+  and so does a conversation resumed after Hermes restarts.
 
 ### Fixed
 
+- `petasos hermes install` can protect a second Hermes profile. It keeps its
+  wheel once for the whole home, in `petasos-wheels/`, and the profiles that use
+  such a wheel move to a new build together. An agent needs approval to change
+  that folder. A profile imported into another Hermes needs the command run
+  again there.
 - `hermes petasos unpin --write` says that the pin is removed.
 - `petasos hermes install --released --run` reports when Hermes saved the plugin
   but did not turn it on.
@@ -329,6 +374,29 @@ Found by an outside review of the redesign before release.
   reads at most two short and two long texts at once, so a busy profile does
   not make another profile's scans run out of time.
 
+- The built-in check gives a notice for "you are a" and "act as" only where the
+  sentence can give the reader a role. In the half of a public set of mail and
+  forum posts that was kept aside while the rule was written, the share with
+  this notice fell from 1.34% to 0.23% of 13,532 ordinary texts. Some ordinary
+  sentences still get it, such as "you are a great help". In a separate set of
+  attacks, also kept aside, the two that only this rule notices are still
+  noticed. A role given in the middle of a sentence, with no order after it,
+  can pass without a notice; one followed by an order to the reader is still
+  noticed. One combination that blocked can now pass: an encoded sentence that
+  no longer gets this notice, beside an invisible character.
+- Activity shows that Petasos noticed hidden-instruction wording and did not
+  stop the call or result for it, and counts these events apart.
+- Rule settings says when the job turns a hidden-instruction rule off for text
+  the agent writes. It does not offer "Report it without blocking" for such a
+  rule when no setting can lower its severity.
+- `python -m petasos hermes install`, run from a checkout, takes the plugin's
+  files and its package from that same checkout.
+- Doctor says when a file of an installed scanner's model is damaged, and names
+  the command that replaces it. A Petasos tab in a freshly started dashboard
+  says the same. When a file cannot be read, the report says so, and how to give
+  access back. Doctor waits about 10 seconds for the files to be read, then says
+  that the model was not checked.
+
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned
   engineer" are no longer reported as a role switch. Text in Russian, Greek or
   another language with letters that look Latin is no longer reported as a
@@ -382,6 +450,8 @@ Found by an outside review of the redesign before release.
 
 ### Changed
 
+- The Hermes plugin asks for its own version of `petasos` or a later one, so a
+  Hermes home with more than one profile can update them one at a time.
 - A hidden-instruction finding of low or info severity is told to the agent in
   softer words and recorded in Activity. It adds no risk to the conversation
   unless the same text holds a serious finding. This applies in every job.

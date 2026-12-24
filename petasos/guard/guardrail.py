@@ -176,8 +176,9 @@ def recognize(
     owned = _owned(protected, host, package if package is not None else package_roots())
     try:
         hit = _first_change(tool, params, owned, host, env, work)
-        if hit is None and owned.made and _runs_out_of_order(params):
-            # A command written before a link was made may run after it.
+        moved = owned.makers or owned.others or owned.carried or owned.carried_wild
+        if hit is None and moved and _runs_out_of_order(params):
+            # A command written before a link was made or moved may run after it.
             hit = _first_change(tool, params, owned, host, env, work)
     except RecursionError:
         # Each step into nested text has its own bound. Should one be missing,

@@ -41,6 +41,7 @@ from petasos.hermes.host import (
     approve_directive_available,
     command_judge,
     hermes_token,
+    in_a_chat,
     load_redactor,
     managed_config_path,
     resolve_tool_call,
@@ -52,6 +53,7 @@ from petasos.hermes.managed import hook_timeout
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
 from petasos.hermes.wheel import shared_wheels
+from petasos.normalize import canonicalize_tool_name
 from petasos.scanners.credentials import install_token_reader
 
 if TYPE_CHECKING:
@@ -79,8 +81,11 @@ _registrations: dict[str, _Registration] = {}
 _registration_lock = threading.Lock()
 
 
-# Turns and helpers whose ``task_id`` one registration remembers; the oldest goes first.
-_MAX_TASKS = 4096
+# Ids one registration remembers, as many as the links to helpers a session store keeps by
+# default. The one unused for longest goes first.
+_MAX_IDS = 10_000
+# How the ``task_id`` of every helper Hermes starts begins.
+_HELPER_TASK = "sa-"
 
 
 class PluginContext(Protocol):
@@ -161,27 +166,60 @@ class _Registration:
         self.enforcer = enforcer
         self.source = source
         self.context = ctx
-        self._tasks: dict[str, str] = {}
-        self._tasks_lock = threading.Lock()
+        # A helper's session maps to itself, any other id to its conversation.
+        self._ids: dict[str, str] = {}
+        self._ids_lock = threading.Lock()
 
-    def note_task(self, key: str, task_id: str) -> None:
-        """Remember the ``task_id`` that a turn's, or a helper session's, tools carry.
+    def conversation(
+        self, session_id: str, *, root: str = "", task_id: str = "", helper: bool = False
+    ) -> str:
+        """The id Petasos keeps a conversation's risk, stop and approvals under.
 
-        Petasos judges a call by its ``task_id``. The sub-agent hooks do not send
-        one: they name the parent's turn and the helper's session.
+        It is Hermes's ``conversation_id`` (``root``), which outlasts a turn's
+        ``task_id`` and a compacted session's ``session_id``. A helper reports its
+        parent's, so it is judged under its own first session instead. Its ``task_id``
+        finds that again after it compacts or is continued. A call with only a
+        ``task_id``, which ``execute_code`` makes on Hermes 0.23, belongs to the
+        conversation last seen with that id.
         """
-        if not key or not task_id:
-            return
-        with self._tasks_lock:
-            self._tasks.pop(key, None)
-            self._tasks[key] = task_id
-            if len(self._tasks) > _MAX_TASKS:
-                del self._tasks[next(iter(self._tasks))]
+        name = session_id or task_id
+        with self._ids_lock:
+            known = self._ids.get(name, "")
+            own = next((k for k in (known, self._ids.get(task_id, "")) if self._is_helper(k)), "")
+            # A helper sent to another profile starts in the first one, so its start is not seen.
+            if not own and (helper or task_id.startswith(_HELPER_TASK)):
+                own = name
+            key = own or root or known or name
+            # The key goes last: it must not be forgotten before the ids that lead to it.
+            for each in (session_id, task_id, own):
+                # An ordinary conversation is found again from ``root``, so it is not stored.
+                if each and (own or each != key):
+                    self._remember(each, key)
+        return key
 
-    def task_of(self, key: str, default: str) -> str:
-        """The ``task_id`` noted for ``key``, or ``default``."""
-        with self._tasks_lock:
-            return self._tasks.get(key, default)
+    def _remember(self, name: str, key: str) -> None:
+        """Store ``name`` as the newest id. The caller holds the lock."""
+        self._ids.pop(name, None)
+        self._ids[name] = key
+        if len(self._ids) <= _MAX_IDS:
+            return
+        # A forgotten id would start clean, so every id of a stopped conversation goes last.
+        spare = (n for n, k in self._ids.items() if not self._stopped(k))
+        del self._ids[next(spare, next(iter(self._ids)))]
+
+    def _is_helper(self, key: str) -> bool:
+        return bool(key) and self._ids.get(key) == key
+
+    def _stopped(self, session_id: str) -> bool:
+        return self.enforcer.session_tier(session_id) == "tier3"
+
+    def caller(self, task_id: object, ids: Mapping[str, object]) -> str:
+        """The conversation a tool hook's ``ids`` belong to."""
+        return self.conversation(
+            _text(ids.get("session_id")),
+            root=_text(ids.get("conversation_id")),
+            task_id=_text(task_id),
+        )
 
     def live(self) -> _Registration | None:
         """The registration serving this home now, if ``close`` has not dropped it."""
@@ -199,8 +237,7 @@ class _Registration:
             return {"action": "block", "message": _INTERNAL_BLOCK}
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
-            call = _tool_call(name, resolved_args, task_id, kwargs)
-            reg.note_task(call.turn_id or "", call.session)
+            call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
             return directive(reg.enforcer.tool_call(call))
         except Exception:
             logger.exception("Petasos pre_tool_call failed")
@@ -219,7 +256,7 @@ class _Registration:
             return None
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
-            call = _tool_call(name, resolved_args, task_id, kwargs)
+            call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
             return reg.enforcer.tool_result(call, result, timeout=_result_timeout())
         except Exception:
             logger.exception("Petasos transform_tool_result failed")
@@ -239,7 +276,7 @@ class _Registration:
             return
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
-            call = _tool_call(name, resolved_args, task_id, kwargs)
+            call = _tool_call(name, resolved_args, reg.caller(task_id, kwargs), kwargs)
             text = result if isinstance(result, str) else ""
             duration = duration_ms if type(duration_ms) is int else 0
             reg.enforcer.tool_finished(call, text, duration_ms=duration)
@@ -259,8 +296,6 @@ class _Registration:
     def subagent_start(
         self,
         parent_session_id: str = "",
-        parent_turn_id: str = "",
-        parent_subagent_id: str = "",
         child_session_id: str = "",
         child_subagent_id: str = "",
         **kwargs: object,
@@ -270,16 +305,12 @@ class _Registration:
         if reg is None:
             return
         try:
-            # Hermes runs a helper's tools with its subagent id as ``task_id``. Any
-            # other parent called ``delegate_task`` in the turn named here, so that
-            # call has already shown the parent's ``task_id``.
-            session = _text(child_session_id)
-            child = _text(child_subagent_id) or session
-            parent = _text(parent_subagent_id) or reg.task_of(
-                _text(parent_turn_id), _text(parent_session_id)
+            reg.enforcer.subagent_started(
+                reg.conversation(
+                    _text(child_session_id), task_id=_text(child_subagent_id), helper=True
+                ),
+                reg.conversation(_text(parent_session_id)),
             )
-            reg.note_task(session, child)
-            reg.enforcer.subagent_started(child, parent)
         except Exception:
             logger.exception("Petasos subagent_start failed")
 
@@ -289,8 +320,7 @@ class _Registration:
         if reg is None:
             return
         try:
-            session = _text(child_session_id)
-            reg.enforcer.subagent_stopped(reg.task_of(session, session))
+            reg.enforcer.subagent_stopped(reg.conversation(_text(child_session_id)))
         except Exception:
             logger.exception("Petasos subagent_stop failed")
 
@@ -299,7 +329,7 @@ class _Registration:
         if reg is None:
             return
         try:
-            reg.enforcer.approval_requested(_notice(kwargs, choice=None))
+            reg.enforcer.approval_requested(_notice(reg, kwargs, choice=None))
         except Exception:
             logger.debug("PETASOS_APPROVAL emit failed")
 
@@ -308,7 +338,7 @@ class _Registration:
         if reg is None:
             return
         try:
-            reg.enforcer.approval_answered(_notice(kwargs, choice=kwargs.get("choice")))
+            reg.enforcer.approval_answered(_notice(reg, kwargs, choice=kwargs.get("choice")))
         except Exception:
             logger.debug("PETASOS_APPROVAL emit failed")
 
@@ -442,6 +472,58 @@ def command_checker() -> str | None:
         return None
 
 
+# Hermes's own tools that reach a person or another agent. The terminal, browser
+# and web tools are left to the guard and Hermes's approvals.
+_SENDERS = frozenset(
+    ["a2a_call", "a2a_orchestrate", "kanban_comment", "message_agent", "react_to_message"]
+)
+# Actions that carry no text to anyone. An action not named here counts as sending.
+_CRON_KEEPS = frozenset(["list", "pause", "resume", "remove", "run", "cancel"])
+_DISCORD_KEEPS = frozenset(
+    ["list_guilds", "server_info", "list_channels", "channel_info", "list_roles", "member_info"]
+    + ["search_members", "fetch_messages", "list_pins", "pin_message", "unpin_message"]
+    + ["delete_message", "add_role", "remove_role"]
+)
+
+
+def _places(target: object) -> set[str]:
+    """The places a cron delivery argument names. Blank is none, as in Hermes."""
+    if target is None:
+        return set()
+    parts = target.split(",") if isinstance(target, str) else target
+    named = parts if isinstance(parts, list | tuple) else [parts]
+    return {str(part).strip().lower() for part in named} - {""}
+
+
+def _job_sends(action: str, args: Mapping[str, object]) -> bool:
+    """True when this call itself gives a scheduled job somewhere to deliver.
+
+    A new job that names no place, or names its ``origin``, answers in the chat it
+    was made from. Outside a chat Hermes saves the output on the machine.
+    """
+    if action in _CRON_KEEPS:
+        return False
+    delivers = _places(args.get("deliver"))
+    away = (delivers | _places(args.get("failure_deliver"))) - {"local"}
+    if away - {"origin"}:
+        return True
+    return (bool(away) or (action != "update" and not delivers)) and in_a_chat()
+
+
+def sends(tool_name: str, args: Mapping[str, object]) -> bool:
+    """True when this call to one of Hermes's own tools reaches someone."""
+    if tool_name.startswith("mcp__"):
+        return False
+    name = canonicalize_tool_name(tool_name)
+    given = args.get("action")
+    action = given if isinstance(given, str) else ""
+    if name == "cronjob_manage":
+        return _job_sends(action, args)
+    if name in ("discord", "discord_admin"):
+        return action not in _DISCORD_KEEPS
+    return name in _SENDERS
+
+
 def host_info() -> HostInfo:
     """What this Hermes process can answer. Callables are read on each decision.
 
@@ -466,13 +548,14 @@ def host_info() -> HostInfo:
         protected_paths=protected_paths,
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
+        sends=sends,
     )
 
 
 def _tool_call(
     tool_name: object,
     args: object,
-    task_id: object,
+    session: str,
     kwargs: Mapping[str, object],
 ) -> ToolCall:
     """Hook arguments as a tool call. The mapping is copied, not reused."""
@@ -486,7 +569,7 @@ def _tool_call(
     return ToolCall(
         tool=tool_name if isinstance(tool_name, str) else "",
         args=copied,
-        session=task_id if isinstance(task_id, str) else "",
+        session=session,
         turn_id=turn if isinstance(turn, str) else None,
         tool_call_id=call_id if isinstance(call_id, str) else None,
         host_session=host_session if isinstance(host_session, str) else None,
@@ -498,7 +581,7 @@ def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _notice(fields: Mapping[str, object], *, choice: object) -> ApprovalNotice:
+def _notice(reg: _Registration, fields: Mapping[str, object], *, choice: object) -> ApprovalNotice:
     raw_keys = fields.get("pattern_keys")
     if isinstance(raw_keys, (list, tuple)):
         keys = tuple(item for item in raw_keys if isinstance(item, str))
@@ -519,6 +602,7 @@ def _notice(fields: Mapping[str, object], *, choice: object) -> ApprovalNotice:
         choice=stored,
         decided_by=decided if isinstance(decided, str) else None,
         coalesced=fields.get("coalesced") is True,
+        conversation=reg.conversation(_text(fields.get("session_id"))),
     )
 
 
