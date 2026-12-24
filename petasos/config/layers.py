@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Final
 
+from petasos.config.moves import old_setting_advice
 from petasos.config.schema import ConfigError, from_mapping, leaves, merge, to_mapping
 from petasos.config.sections import PetasosConfig
 
@@ -457,7 +458,10 @@ def _as_settings(settings: Mapping[str, Any] | Settings) -> Settings:
             continue
         if key not in _SETTINGS_FIELDS:
             suggestion = _nearest(key, _SETTINGS_FIELDS, {})
-            if suggestion is not None:
+            advice = old_setting_advice(key)
+            if advice is not None:
+                message = f'unknown setting "{key}". {advice}'
+            elif suggestion is not None:
                 message = f'unknown setting "{key}". Did you mean "{suggestion}"?'
             else:
                 listed = ", ".join(_SETTINGS_FIELDS)
