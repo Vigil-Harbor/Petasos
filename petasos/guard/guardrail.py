@@ -109,6 +109,8 @@ _WRITE_TOOLS = frozenset(
 _OUT_OF_ORDER = re.compile(
     r"\b(?:for|while|until|select|function|trap)\b|\(\s*\)|(?<![&>])&(?![&>])"
 )
+# What fills in words or commands that are not in the text.
+_FILLED_IN = re.compile(r"`|\$\(|[<>]\(|\b(?:alias|eval|parallel|source|xargs)\b")
 # Tools that remove or move a whole directory, so a directory that holds a
 # protected path counts.
 _TREE_TOOLS = frozenset({"chmod", "delete_file", "move_file"})
@@ -186,6 +188,7 @@ def recognize(
     env = os.environ if environ is None else environ
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
+    owned = replace(owned, straight=_runs_straight(params))
     hit = _read(tool, params, owned, host, env, work)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
         also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
@@ -272,6 +275,14 @@ def _other_changes(
         if last is not None:
             others.append(last)
     return others
+
+
+def _runs_straight(params: Mapping[str, object]) -> bool:
+    """Whether every command in the call runs once, in order, as it is written."""
+    return not _runs_out_of_order(params) and not any(
+        _FILLED_IN.search(text if isinstance(text, str) else " ".join(text))
+        for text, _written in _command_texts(params)
+    )
 
 
 def _runs_out_of_order(params: Mapping[str, object]) -> bool:
