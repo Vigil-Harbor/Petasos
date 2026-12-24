@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -26,6 +27,7 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
+from petasos.enforce.runtime import AsyncBridge
 from petasos.guard.surface import GuardrailSurface
 
 if TYPE_CHECKING:
@@ -162,8 +164,9 @@ def test_the_reading_before_the_guard_is_up_has_the_same_limit(
     for command, late in (("first", _NO_TIME), ("second", _BUSY)):
         refused = _timed(enforcer, command)
         assert isinstance(refused, Block)
-        # Only ``open`` lets a clean call through here, so only there is time the reason.
-        assert refused.message == (late if fail_mode == "open" else _NOT_UP)
+        # Only ``open`` lets a clean call through here, so only there is its own time the
+        # reason. A call that an earlier one held up is told so everywhere.
+        assert refused.message == (_NOT_UP if fail_mode != "open" and late == _NO_TIME else late)
     assert reader.started == ["first"]
     unread = [row["reason"] for row in sink.events if row["event_type"] == "unread_text"]
     assert unread == ["the call took too long to read", "an earlier call was still being read"]
@@ -227,6 +230,125 @@ def test_the_hosts_own_list_counts_toward_the_limit(
     refused = _timed(enforcer, "first")
     assert isinstance(refused, Block)
     assert refused.message == _NO_TIME
+    # The list comes after the time is up, and nothing is read with it.
+    reader.let_go.set()
+    enforcer.close()
+    assert reader.started == []
+
+
+@pytest.fixture
+def late_loop(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Make the named thread come up after the time of a call is over."""
+    original = asyncio.new_event_loop
+
+    def delay(name: str) -> None:
+        def new_loop() -> asyncio.AbstractEventLoop:
+            if threading.current_thread().name == name:
+                time.sleep(_LIMIT * 1.3)
+            return original()
+
+        monkeypatch.setattr("petasos.enforce.runtime.asyncio.new_event_loop", new_loop)
+
+    return delay
+
+
+@pytest.mark.parametrize("phase", ["starting", "failed"])
+def test_a_reading_thread_that_comes_up_late_does_not_read(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+    reader: _Reader,
+    late_loop: Callable[[str], None],
+    phase: str,
+) -> None:
+    asked: list[None] = []
+
+    def surface() -> GuardrailSurface:
+        asked.append(None)
+        return GuardrailSurface()
+
+    enforcer, _sink = build(phase, "open", guardrail_surface=surface)
+    late_loop("petasos-reading")
+    refused = _timed(enforcer, "echo hello")
+    assert isinstance(refused, Block)
+    assert refused.message == _NO_TIME
+    time.sleep(_LIMIT * 0.6)
+    assert not asked and not reader.started
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+@pytest.mark.parametrize("phase", ["ready", "starting", "failed"])
+def test_a_sending_tool_is_refused_when_the_checking_thread_comes_up_late(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+    late_loop: Callable[[str], None],
+    phase: str,
+    fail_mode: str,
+) -> None:
+    enforcer, _sink = build(phase, fail_mode)
+    late_loop("petasos-async")
+    refused = enforcer.tool_call(ToolCall("web_search", {"query": "tide times"}, session="s"))
+    assert isinstance(refused, Block)
+    assert "Petasos ran out of time checking this call" in refused.message
+
+
+def test_an_answer_that_comes_after_the_deadline_is_not_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge = AsyncBridge()
+
+    async def answer() -> str:
+        return "allow"
+
+    original = bridge._submit
+
+    def wake_late(*args: Any) -> Any:
+        result = original(*args)
+        time.sleep(0.3)
+        return result
+
+    began = threading.Event()
+    try:
+        assert bridge.run(answer(), time.monotonic() + 10, began) == "allow"
+        assert began.is_set()
+        monkeypatch.setattr(bridge, "_submit", wake_late)
+        with pytest.raises(TimeoutError):
+            bridge.run(answer(), time.monotonic() + 0.25, threading.Event())
+    finally:
+        bridge.close()
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+def test_a_reading_tool_that_sends_is_scanned_after_a_check_that_broke(
+    build: Callable[..., tuple[Enforcer, _Sink]], monkeypatch: pytest.MonkeyPatch, fail_mode: str
+) -> None:
+    enforcer, _sink = build("broken", fail_mode)
+
+    def search(text: str) -> object:
+        return enforcer.tool_call(ToolCall("web_search", {"query": text}, session="s"))
+
+    refused = search(f"what is {_VALUE}")
+    assert isinstance(refused, Block)
+    assert "key, token or password" in refused.message
+    # Without a finding it is judged as a tool that acts, by the failure policy.
+    assert isinstance(search("tide times"), Allow) is (fail_mode == "open")
+    assert isinstance(enforcer.tool_call(ToolCall("read_file", {"path": "a"}, session="s")), Allow)
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+@pytest.mark.parametrize("phase", ["broken", "starting", "failed"])
+def test_a_reading_tool_that_sends_is_refused_when_nothing_could_scan_it(
+    build: Callable[..., tuple[Enforcer, _Sink]],
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+    fail_mode: str,
+) -> None:
+    enforcer, _sink = build(phase, fail_mode)
+
+    def no_scanner() -> object:
+        raise RuntimeError("no scanner")
+
+    monkeypatch.setattr(enforcer._core, "fallback_scanner", no_scanner)
+    for tool, allowed in (("web_search", False), ("read_file", True)):
+        decision = enforcer.tool_call(ToolCall(tool, {"query": "tide times"}, session="s"))
+        assert isinstance(decision, Allow) is allowed
 
 
 def test_the_scan_at_the_start_and_the_guard_share_one_limit(
@@ -302,7 +424,7 @@ os._exit(0)
 def test_a_link_that_leads_through_itself_holds_nobody_up_for_long(
     tmp_path: Path, command: str
 ) -> None:
-    """The guard's own reading stops after five seconds, well inside the limit of a call."""
+    """The real reading of such a link ends, by itself or by its own five-second stop."""
     done = subprocess.run(
         [sys.executable, "-c", _REAL, command],
         cwd=tmp_path,

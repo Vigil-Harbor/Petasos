@@ -299,11 +299,6 @@ class Core:
         snap = self._pending
         return None if snap is None or snap.config is None else snap.config.rules
 
-    def run(self, coro: Any, timeout: float | None = None) -> Any:
-        """Run ``coro`` on the evaluation loop."""
-        limit = self.limits.eval_timeout_s if timeout is None else timeout
-        return self.runtime.run(coro, limit)
-
     def _budget(self) -> float:
         value = self._init_wait_override
         if value is None:

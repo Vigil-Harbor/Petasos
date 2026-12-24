@@ -36,7 +36,8 @@ _Dangerous = Callable[[str], bool]
 class FallbackScan:
     """What the syntactic gate did.
 
-    ``outcome`` is ``skipped``, ``clean``, ``errored``, ``out_of_time`` or ``blocked``.
+    ``outcome`` is ``skipped``, ``clean``, ``errored``, ``late`` or ``blocked``.
+    ``late`` is a scan that ``run`` gave up on.
     ``block`` is set only for ``blocked``. ``credentials`` are the rules that
     matched a credential in a call this scan did not block.
     """
@@ -129,6 +130,9 @@ def scan_fallback(
                 result.error,
             )
             return FallbackScan("errored", None, tuple(f.rule_id for f in credentials))
+    except TimeoutError:
+        logger.warning("PETASOS_FALLBACK_SCAN_ERROR tool=%s error='out of time'", tool_name)
+        return FallbackScan("late", None)
     except Exception as exc:
         logger.warning(
             "PETASOS_FALLBACK_SCAN_ERROR tool=%s error=%r",
@@ -158,9 +162,8 @@ def fallback_decision(
     Only ``fail_mode == "open"`` can allow one, and only when ``outcome`` is
     ``clean``. Any other fail mode, including a missing or unrecognized value,
     blocks. An unclassifiable tool name is treated as dangerous. A read-only
-    tool is allowed before the outcome is read, unless its check ran out of time
-    (``out_of_time`` or ``busy``) and ``sending`` says that it sends: what would
-    have left is not known. ``None`` means allow.
+    tool is allowed, unless its scan is not ``clean`` and ``sending`` says that it
+    sends: what would have left is not known. ``None`` means allow.
     """
     message: ContentBlockPath = "degraded"
     if outcome in ("out_of_time", "busy"):
@@ -169,7 +172,7 @@ def fallback_decision(
         dangerous = is_dangerous(tool_name)
     except Exception:
         dangerous = True  # an unclassifiable name fails secure, it does not raise
-    if not dangerous and not (message != "degraded" and sending()):
+    if not dangerous and not (outcome != "clean" and sending()):
         return None
     if outcome == "clean" and fail_mode == "open":
         return None
