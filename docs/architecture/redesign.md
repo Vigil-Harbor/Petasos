@@ -696,6 +696,7 @@ class Enforcer:
     def session_started(self, session_id: str = "") -> None
     def subagent_started(self, child: str, parent: str) -> None
     def subagent_stopped(self, child: str) -> None
+    def session_branched(self, child: str, parent: str) -> None  # a copy of a stopped one is stopped
     def approval_requested(self, notice: ApprovalNotice) -> None
     def approval_answered(self, notice: ApprovalNotice) -> None
     def refresh(self) -> None                        # apply the current snapshot now

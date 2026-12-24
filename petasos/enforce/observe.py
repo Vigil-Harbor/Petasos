@@ -1,7 +1,7 @@
 """Session, sub-agent, and approval observation.
 
-These do not decide a tool call. A missing pipeline makes the sub-agent
-hooks a no-op, which is what happens before initialisation finishes.
+These do not decide a tool call. A helper that starts or stops before
+initialisation finishes is linked when it does.
 """
 
 from __future__ import annotations
@@ -37,22 +37,24 @@ def session_started(core: Core, session_id: str) -> None:
 
 
 def subagent_started(core: Core, child: str, parent: str) -> None:
-    """Record that ``parent`` spawned ``child``. Ignored until lineage exists."""
-    engine = core.engine
-    if engine is None or engine.lineage is None:
-        return
+    """Record that ``parent`` spawned ``child``."""
     if not child or not parent:
         logger.debug("subagent_start missing parent/child id — ignoring edge")
         return
-    engine.lineage.register(child, parent)
+    core.link_helper(child, parent)
 
 
 def subagent_stopped(core: Core, child: str) -> None:
     """Drop ``child``'s lineage edge. Idempotent."""
+    if child:
+        core.link_helper(child, None)
+
+
+def session_branched(core: Core, child: str, parent: str) -> None:
+    """Carry a stop of ``parent`` over to ``child``, a copy of it. Adds no link."""
     engine = core.engine
-    if engine is None or engine.lineage is None or not child:
-        return
-    engine.lineage.unregister(child)
+    if engine is not None and child and parent:
+        engine.tracker.helper_started(child, parent)
 
 
 def _fields(notice: ApprovalNotice) -> dict[str, object]:
