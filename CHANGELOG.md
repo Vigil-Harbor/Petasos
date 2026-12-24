@@ -98,6 +98,12 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   does not block, because people write the same things honestly. The rule is
   `petasos.syntactic.injection.reply-order`.
 
+- When ten different tool results within five minutes each carry wording that may
+  be a hidden instruction, the agent is told so once and Activity gets one row.
+  The risk score and every decision stay as they were. Ten notices spread more
+  than 33 seconds apart do not trigger it. The limits are
+  `frequency.rolling_threshold` and `frequency.rolling_window_seconds`.
+
 - The [scanner reference](docs/reference/scanners.md) lists every built-in rule
   with a sentence on what it means.
 
@@ -233,6 +239,9 @@ Found by an outside review of the redesign before release.
   link made earlier in the same command is followed. Making a hard link to a
   protected file asks. Wildcards in write targets and plugin names are read.
   Reading, searching and copying out through such a link does not ask.
+- The guard follows a link that a command copies or moves along with its folder,
+  and a `..` after a link the command made. A loop that copies such a folder and
+  writes under the copy can ask when nothing protected is touched.
 - The guard reads a command that contains carriage returns both as written and
   without them, because Git Bash drops them. A command inside a double-quoted
   `$(...)` or backquotes is judged like any other. The value given to an option,
@@ -275,9 +284,10 @@ Found by an outside review of the redesign before release.
 - The built-in check finds access tokens, private keys and database passwords in
   text. The agent gets a notice when it reads one, and a call to a tool that
   sends data out is stopped when it carries one. In any other call, such as a
-  command or a file write, the key is recorded in Activity and the call runs. A
-  key adds no risk for being a key, but the body of a private key still counts
-  as long encoded text, which does. Findings, messages and records give the kind
+  command or a file write, the key is recorded in Activity and the call runs,
+  unless that tool is on the `egress.sink_tools` list. A key adds no risk for
+  being a key. At strict, the body of a private key also counts as long encoded
+  text, which does add risk. Findings, messages and records give the kind
   of key and never its value. A token from an issuer Petasos does not know, with
   no word such as `token` before it, is missed, and so is a key that is encoded.
 - A finding from the built-in check no longer quotes a key the check recognises.
@@ -290,8 +300,9 @@ Found by an outside review of the redesign before release.
   built-in check does not look for personal details, so this needs the Presidio
   check. A tool whose name Hermes had to shorten counts as one that sends. A
   tool whose name does not say that it sends, such as `create_issue`, has to be
-  added to `egress.sink_tools`. The terminal, browser and web tools and the
-  agent's reply in a chat are not covered. Turn off `egress.recognise_tools` to
+  added to `egress.sink_tools`. The terminal, browser and web tools are not
+  covered unless they are on that list, and the agent's reply in a chat never
+  is. Turn off `egress.recognise_tools` to
   use the list alone. The [egress guide](docs/deployment/banking-egress.md) has
   the details.
 - A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
