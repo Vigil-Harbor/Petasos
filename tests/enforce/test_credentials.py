@@ -16,6 +16,7 @@ from petasos.enforce import (
     Block,
     Enforcer,
     HostInfo,
+    InitGate,
     ManualClock,
     SettingsSnapshot,
     ToolCall,
@@ -86,6 +87,7 @@ def make(events: _Events) -> Iterator[Callable[..., Enforcer]]:
         error: str | None = None,
         kind: str = "credential",
         scanners: tuple[Any, ...] | None = None,
+        init: InitGate | None = None,
         **document: Any,
     ) -> Enforcer:
         config = resolve(document).config
@@ -95,10 +97,13 @@ def make(events: _Events) -> Iterator[Callable[..., Enforcer]]:
             clock=ManualClock(monotonic=1_000.0),
             events=events,
             scanners=(_Keys(severity, error, kind),) if scanners is None else scanners,
+            # Only what a test names, whatever extras are installed.
+            registry=(),
+            init=init,
         )
         built.append(enforcer)
         enforcer.start()
-        assert enforcer.settle(10)
+        assert init is not None or enforcer.settle(10)
         return enforcer
 
     yield build
@@ -225,6 +230,35 @@ def test_the_built_in_rule_tells_the_agent_and_stops_the_exit(
     assert isinstance(decision, Block)
     assert token not in decision.message
     assert _score(enforcer) == 0.0
+
+
+@pytest.mark.parametrize("severity", [Severity.LOW, Severity.CRITICAL])
+@pytest.mark.parametrize("failed", [False, True])
+def test_a_key_is_judged_the_same_before_the_scanners_are_up(
+    make: Callable[..., Enforcer], events: _Events, severity: Severity, failed: bool
+) -> None:
+    listed = {"egress": {"sink_tools": ["browser_navigate", "web_search"]}, "fail_mode": "open"}
+    gate = InitGate.failed("no scanners") if failed else InitGate.held(skip_wait=True)
+    early = make(severity, overrides=listed, init=gate)
+    early._core._fallback = _Keys(severity)
+    ready = make(severity, overrides=listed)
+    try:
+        for tool, stopped in (
+            ("browser_navigate", True),
+            ("web_search", True),
+            ("terminal", False),
+            ("write_file", False),
+        ):
+            events.rows.clear()
+            told = [e.tool_call(_call(tool, {"text": f"a {_VALUE}"})) for e in (early, ready)]
+            assert [isinstance(answer, Block) for answer in told] == [stopped, stopped]
+            if stopped:
+                assert told[0] == told[1]
+            kind = "quarantine" if stopped else "noticed_in_call"
+            assert [row["rule_id"] for row in events.of(kind)] == [_RULE, _RULE]
+            assert isinstance(early.tool_call(_call(tool, {"text": "hello"})), Allow)
+    finally:
+        gate.release()
 
 
 def test_a_rule_that_is_turned_off_lets_a_key_leave(
