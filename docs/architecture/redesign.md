@@ -1378,7 +1378,9 @@ it, so "on" never reads as complete coverage, and names a missing check by
 what it adds before the product. `who_can_change` holds three sentences (`agent`, `you`,
 `switches`); the agent's says that an attempt is recorded and is not
 stopped by being recorded. `record_signing` is `signed`, the profile's
-`env_file`, and, when unsigned, the `steps` to start signing.
+`env_file`, when unsigned the `steps` to start signing, and
+`doctor_command`, the doctor for this profile as a command to paste. It names
+the home when a plain command would look at another one.
 
 `doctor.verdict` also requires the plugin files. `protection` does not: it
 is only the two switches and whether the settings resolve. A profile whose
