@@ -672,6 +672,15 @@ RISK_NOTE = (
     "This is for this input alone. A real conversation's score also depends on what came "
     "before and fades with time. No conversation is read or changed."
 )
+# What a pause leaves open, in front of the sentence about who can change settings.
+OPEN_WHILE_PAUSED = (
+    "While protection is paused, Petasos does not stop the agent from changing these "
+    "settings. Once you resume:"
+)
+PIN_WHILE_PAUSED = (
+    "The administrator's pin stays in force while protection is paused. Petasos checks "
+    "nothing else the agent does until you resume."
+)
 PIN_SCOPE = (
     "The plugin's files, the Python environment and the event record still belong to "
     "this account. A pin fixes settings and the plugin list; it is not a guarantee."

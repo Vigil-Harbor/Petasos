@@ -1341,6 +1341,11 @@
     });
   }
 
+  // A pin is applied when the settings are read, so a pause does not lift it. One this account can write holds nothing.
+  function pinHolds(status) {
+    return ["pinned", "partly_pinned"].indexOf((status.pin || {}).state) >= 0;
+  }
+
   function verdictOf(status) {
     var switches = status.switches || {};
     var doctor = status.doctor || {};
@@ -1382,7 +1387,9 @@
         tone: "warning",
         word: "Paused",
         title: "Protection is paused",
-        reason: "Actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action.",
+        reason: (pinHolds(status)
+          ? "Petasos does not check what the agent does. The administrator's pin still holds the settings it fixes. "
+          : "Petasos does not check what the agent does, including changes to Petasos's own settings. ") + "Activity notes this from time to time with a count, not once per action.",
       };
     }
     var failed = checks.filter(function (check) {
@@ -2098,8 +2105,7 @@
       { title: "Who can change these settings", description: "An agent should not be able to switch off its own guardrails." },
       h(KeyValues, {
         rows: [
-          // Paused, a tool call is let through before anything looks at what it changes.
-          ["The agent", props.status.paused ? "While protection is paused, Petasos does not stop the agent from changing these settings. Once you resume: " + who.agent : who.agent],
+          ["The agent", who.agent],
           ["You", who.you],
           ["Administrator", who.administrator || admin],
           ["Two switches", who.switches],
@@ -4205,12 +4211,19 @@
     useEffect(
       function () {
         // A check still loading has something to say too: how long, and any half that is done.
-        if (!showResult.current || (runningState[0] && !startingState[0])) return;
-        showResult.current = false;
+        // The loading card is short, so the finished result, which is taller, is brought into view again.
+        var loading = runningState[0] && Boolean(startingState[0]);
+        if (!showResult.current || (runningState[0] && !loading)) return;
+        if (loading && showResult.current === "loading") return;
+        showResult.current = loading ? "loading" : false;
         var panel = document.getElementById("petasos-try-result");
         if (!panel) return;
+        // On a narrow page the two verdicts of a comparison sit under each other: the last one has to show.
+        var verdicts = panel.querySelectorAll("[data-petasos-run] [data-petasos-state], .petasos-decision");
+        var last = verdicts[verdicts.length - 1];
         var top = panel.getBoundingClientRect().top;
-        if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
+        var end = Math.max(top + 160, last ? last.getBoundingClientRect().bottom : 0);
+        if (top < 80 || end > window.innerHeight) revealInView(panel, "start");
       },
       [resultState[0], failureState[0], runningState[0], startingState[0]]
     );
@@ -7090,7 +7103,7 @@
         open: pauseState[0],
         title: "Pause protection?",
         description:
-          "Until you resume, the agent's actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
+          "Until you resume, Petasos does not check what the agent does, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
         confirmLabel: "Pause",
         cancelLabel: "Keep protecting",
         destructive: true,

@@ -177,7 +177,7 @@ async def try_input(
 # While protection is paused a trial still runs every check, but none of
 # them checks the agent. Each check row says so, from one operating value.
 PAUSED_NOTE = (
-    "Protection is paused, so the agent's actions run unchecked. "
+    "Protection is paused, so Petasos does not check what the agent does. "
     "This shows what Petasos does once it is resumed."
 )
 _TRIAL_STATES = {
