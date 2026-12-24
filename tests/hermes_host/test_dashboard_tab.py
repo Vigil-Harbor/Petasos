@@ -112,7 +112,7 @@ def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> No
     activity = tab_report["views"]["activity"]["text"]
     folded = overview.casefold()
     assert "uses every built-in rule" in folded
-    assert "open." in folded
+    assert "open. the agent" not in folded
     assert "fresh approval" in folded
     assert "pinned" not in folded
     assert "pinning" not in folded

@@ -548,7 +548,7 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
                 preview = page.get_by_label("Text with personal information hidden")
                 preview.wait_for(timeout=20000)
                 page.get_by_role("button", name=TOOK_PART).click()
-                page.get_by_role("button", name=re.compile("Conversation risk")).click()
+                page.get_by_role("button", name=re.compile("Risk score of this input")).click()
                 _unscroll(page)
                 _settle(page)
                 report["states"].append(
