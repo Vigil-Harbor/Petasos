@@ -21,17 +21,27 @@ _PLAIN_ARGUMENT = re.compile(
     r"|[A-Za-z0-9._/~][A-Za-z0-9._/~=:@+ -]*"
 )
 
-# A long option given a variable: ``--branch=$NAME``, or the word after ``--branch``.
-_LONG_OPTION = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
-_VARIABLE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})")
+# An option that may take a value. ``-p`` is Hermes's ``--profile``.
+_VALUED = re.compile(r"-p|--[A-Za-z][A-Za-z0-9-]*")
+# What it may be given: any text, or one variable. Not text a shell may turn
+# into other words, start a comment with, or end another program's command with.
+_VALUE = re.compile(
+    r"[^-#$`*?\[{}](?:[^$`*?\[{}]*[^;$`*?\[{}])?(?<!;)"
+    r"|\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"
+)
 
 
 def _option_value(words: tuple[str, ...], index: int) -> bool:
-    """True when ``words[index]`` gives a long option the value of a variable."""
+    """True when ``words[index]`` is an option's value, or an option with one.
+
+    A value says nothing about the command, so what it holds does not matter.
+    """
+    if words[index] == "-p":
+        return index + 1 < len(words) and _VALUE.fullmatch(words[index + 1]) is not None
     option, equals, value = words[index].partition("=")
-    if not equals:
+    if not (equals and _VALUED.fullmatch(option)):
         option, value = words[index - 1] if index else "", words[index]
-    return bool(_LONG_OPTION.fullmatch(option) and _VARIABLE.fullmatch(value))
+    return bool(_VALUED.fullmatch(option) and _VALUE.fullmatch(value))
 
 
 def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tuple[str, ...]:
@@ -39,12 +49,15 @@ def _received(words: tuple[str, ...], flags: frozenset[str] = frozenset()) -> tu
 
     Only these may loosen a match: ask for help, make a command read-only,
     or name a target other than the plugin. The first word that is neither
-    plain, one of ``flags`` nor a long option's variable ends them. It may
+    plain, one of ``flags`` nor an option's value ends them. It may
     be ``--``, start a comment or an expansion (``#``, ``${X#``), end the
     command another program was given (``\\;``, ``{}``), or be that other
     program's own option (``-RedirectStandardOutput``), and then what follows
-    is not the program's. Words past it still count toward a match.
+    is not the program's. Words past it still count toward a match. The last
+    word of a Windows line may end in a carriage return, which is not part of
+    the word.
     """
+    words = tuple(word.removesuffix("\r") for word in words)
     for index, word in enumerate(words):
         if word in flags or _PLAIN_ARGUMENT.fullmatch(word) or _option_value(words, index):
             continue
