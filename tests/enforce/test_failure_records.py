@@ -191,6 +191,31 @@ def test_a_read_let_through_before_the_checks_run_is_recorded_as_unchecked(
         built.close()
 
 
+@pytest.mark.parametrize("failure", [None, "backend missing"])
+@pytest.mark.parametrize("args", [{}, {"tab": None}, {"tab": ""}])
+def test_an_acting_call_with_nothing_to_scan_claims_no_basic_checks(
+    events: _Events, settings: _Settings, failure: str | None, args: dict[str, object]
+) -> None:
+    settings.good(replace(PetasosConfig(), fail_mode="open"))
+    gate = InitGate(hold=failure is None, error=failure, skip_wait=True)
+    built = _starting(settings, events, init=gate)
+    built.start()
+    if failure is not None:
+        built.settle(10)
+    try:
+        for _ in range(2):
+            assert isinstance(built.tool_call(ToolCall("browser_back", args, session="s")), Allow)
+        (row,) = events.rows
+        assert row["event_type"] == "passed_unchecked"
+        assert row["reason"].startswith("no arguments to scan")
+        # The next call that is scanned still gets its own record.
+        assert isinstance(built.tool_call(_CALL), Allow)
+        assert len(events.rows) == 2
+    finally:
+        gate.release()
+        built.close()
+
+
 @pytest.mark.parametrize("mode", ["open", "degraded", "closed"])
 @pytest.mark.parametrize("fault", ["timeout", "error"])
 def test_a_read_let_through_when_its_check_failed_is_recorded_as_unchecked(
