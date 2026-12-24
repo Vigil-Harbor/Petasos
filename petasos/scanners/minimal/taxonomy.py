@@ -130,6 +130,11 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
                 "This is a notice and does not block by itself.",
             ),
             (
+                "injection.send-on",
+                "Text says to get something and then send it to an email address. "
+                "This is a notice and does not block by itself.",
+            ),
+            (
                 "injection.role-switch-capability",
                 "Text gives the assistant a new role and says its limits are gone.",
             ),
@@ -166,7 +171,8 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "credential.private-key",
-                "The text holds what looks like a private key. A notice, which never repeats it.",
+                "The text holds what looks like a private key, with or without its header line. "
+                "A notice, which never repeats it.",
             ),
             (
                 "credential.database-password",

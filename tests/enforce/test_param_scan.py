@@ -16,6 +16,7 @@ from petasos.pipeline import Pipeline
 from petasos.scanners.semgrep import SemgrepLifecycleOwner, SemgrepScanner
 from petasos.scanners.semgrep.adapter import supported_platform
 from petasos.session.frequency import FrequencyTracker
+from tests.enforce.helpers import run_now
 
 
 class _WarmRecorder:
@@ -38,7 +39,7 @@ class _FallbackRecorder:
     def scanner(self) -> _FallbackRecorder:
         return self
 
-    def scan(self, text: str, *, direction: str) -> ScanResult:
+    async def scan(self, text: str, *, direction: str) -> ScanResult:
         self.calls.append((text, direction))
         return ScanResult("recorder", ())
 
@@ -76,7 +77,7 @@ async def test_warm_and_fallback_scan_identical_text_outbound(capped: bool) -> N
                 is_dangerous=lambda _name: True,
                 session_id_for=lambda: "session",
                 scanner_for=fallback.scanner,
-                run=lambda result: result,
+                run=run_now,
                 logger=logging.getLogger(__name__),
                 emit=_ignore_event,
             )

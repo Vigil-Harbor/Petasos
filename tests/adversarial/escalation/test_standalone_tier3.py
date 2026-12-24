@@ -24,7 +24,7 @@ def _cfg(changes: dict[str, Any] | None = None) -> PetasosConfig:
 
 
 def _payload_3_critical() -> str:
-    binary = "\x00" * 10
+    binary = "\x08" * 10
     depth = "[" * 20 + "]" * 20
     padding = "A" * 600_000
     return binary + depth + padding
@@ -45,7 +45,7 @@ async def test_below_threshold_no_tier3() -> None:
     scanner = MinimalScanner(max_payload_bytes=100, max_json_depth=5)
     cfg = _cfg({"escalation": {"enabled": True}})
     pipe = Pipeline(scanners=[scanner], config=cfg)
-    result = await pipe.inspect("\x00" * 10 + "[" * 20 + "]" * 20)
+    result = await pipe.inspect("\x08" * 10 + "[" * 20 + "]" * 20)
     critical_count = sum(1 for f in result.findings if f.severity == Severity.CRITICAL)
     assert critical_count == 2
     assert result.escalation_tier is None

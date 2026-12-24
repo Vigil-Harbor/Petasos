@@ -422,11 +422,17 @@ def test_imports_follow_the_package_layers() -> None:
 
 
 def test_library_module_names_do_not_start_with_an_underscore() -> None:
-    """Only Python's package and script entry modules use underscore names."""
+    """Only Python's package and script entry modules use underscore names.
+
+    ``_types.py`` holds nothing. It is the first import of the 0.5 Hermes
+    plugin, and fails with the command that replaces that plugin.
+    """
     offenders = [
         str(path)
         for path in sorted(Path("petasos").rglob("*.py"))
-        if path.stem.startswith("_") and path.name not in {"__init__.py", "__main__.py"}
+        if path.stem.startswith("_")
+        and path.name not in {"__init__.py", "__main__.py"}
+        and path != Path("petasos/_types.py")
     ]
     assert offenders == []
 
