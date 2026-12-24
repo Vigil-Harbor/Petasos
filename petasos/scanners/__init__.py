@@ -40,3 +40,30 @@ except ImportError as _exc:
         raise
     _logger.debug("PromptGuardScanner not available: %s", _exc)
     del _exc
+
+_COMPOSE = (
+    "Use petasos.scanners.registry.compose(config, BuildContext()): it returns the scanners "
+    "and a status for each."
+)
+# What replaced the names this package exported in 0.5 and does not now.
+_GONE = {
+    "LlamaFirewallScanner": (
+        "Use petasos.scanners.PromptGuardScanner for injected instructions. Its alignment "
+        "check and CodeShield have no replacement."
+    ),
+    "LlmGuardScanner": (
+        "Use petasos.scanners.PromptGuardScanner for injected instructions; the built-in "
+        "scanner reports invisible characters. Its toxicity, topic and secret checks have no "
+        "replacement."
+    ),
+    "ScannerBuildStatus": _COMPOSE,
+    "ScannerOutcome": _COMPOSE,
+    "build_scanners": _COMPOSE,
+}
+
+
+def __getattr__(name: str) -> object:
+    # An import statement replaces the text of an AttributeError and keeps this one.
+    if name in _GONE:
+        raise ImportError(f"{__name__}.{name} was removed. {_GONE[name]}", name=__name__)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

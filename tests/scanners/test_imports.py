@@ -176,3 +176,25 @@ def test_prompt_guard_scanner_is_exported_on_a_base_install() -> None:
     assert vars(scanners_pkg)["semgrep"] is sys.modules["petasos.scanners.semgrep"]
     assert "PromptGuardScanner" in scanners_pkg.__all__
     assert scanners_pkg.PromptGuardScanner().name == "prompt_guard"
+
+
+@pytest.mark.parametrize(
+    ("name", "instead"),
+    [
+        ("LlmGuardScanner", "PromptGuardScanner"),
+        ("LlamaFirewallScanner", "PromptGuardScanner"),
+        ("build_scanners", "registry.compose"),
+        ("ScannerBuildStatus", "registry.compose"),
+        ("ScannerOutcome", "registry.compose"),
+    ],
+)
+def test_a_name_removed_since_0_5_says_what_to_use(name: str, instead: str) -> None:
+    with pytest.raises(ImportError, match="was removed") as caught:
+        exec(f"from petasos.scanners import {name}", {})
+    assert instead in str(caught.value)
+
+
+def test_any_other_missing_name_is_an_ordinary_missing_attribute() -> None:
+    import petasos.scanners
+
+    assert not hasattr(petasos.scanners, "NoSuchScanner")
