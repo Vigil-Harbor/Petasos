@@ -69,9 +69,15 @@ def _fix(cause: str) -> tuple[str, str]:
             "If it ends with one more command to run, run that before you restart. "
             f"If this message comes back, report it at {_ISSUES}.",
         )
+    lost = ""
+    if project.is_file() and "petasos[" in project.read_text(encoding="utf-8"):
+        lost = (
+            "That takes out the scanners you added. Add them again afterwards with "
+            "hermes petasos scanner add. "
+        )
     if "could not start" in cause:
-        return _hermes(_REINSTALL), f"If this message comes back, report it at {_ISSUES}."
-    return _hermes(_REINSTALL), (
+        return _hermes(_REINSTALL), f"{lost}If this message comes back, report it at {_ISSUES}."
+    return _hermes(_REINSTALL), lost + (
         "If the command fails or this message comes back, the petasos release this "
         "plugin needs may not be out yet: look at https://pypi.org/project/petasos/ "
         "and run the command again after the next release."

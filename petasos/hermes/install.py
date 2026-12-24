@@ -272,6 +272,8 @@ def _development(
     else:
         lines.append("")
         lines.append("The plugin files already match this version of Petasos.")
+    from petasos.hermes.host import load_module
+
     pending = False
     finish = ""
     with use_home(home):
@@ -324,7 +326,13 @@ def _development(
     text += render_text(report, verbose=False, color=color)
     if finish:
         # Last, because it is the one step left, and the report has steps of its own.
-        text += f"\nOne step is left.\nNext: {finish}\n"
+        why = (
+            ", because this Python cannot see Hermes and so cannot ask it to build "
+            "the environment that holds Petasos"
+            if load_module("hermes_cli.plugins_cmd") is None
+            else ""
+        )
+        text += f"\nThe files are in place. One step is left{why}.\nNext: {finish}\n"
     return InstallResult(text=text, exit_code=max(report.exit_code, int(pending)), report=report)
 
 

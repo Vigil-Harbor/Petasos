@@ -13,6 +13,7 @@ import pytest
 
 from petasos.hermes.commands import _parser, install_registered_cli, main, run_registered
 from petasos.hermes.doctor import examine
+from petasos.hermes.doctor_support import install_command
 from petasos.hermes.home import hermes_root
 from petasos.hermes.invocation import RELEASED_COMMAND, command, in_home, invocation, quote_path
 from petasos.scanners.registry import REGISTRY, BuildContext
@@ -221,3 +222,17 @@ def test_a_profile_flag_hermes_removed_still_picks_the_profile(
     report = json.loads(capsys.readouterr().out)
     assert report["home"] == str(coder)
     assert report["home_reason"] == "profile coder, under the home you named with --home"
+
+
+def test_the_reinstall_doctor_names_puts_back_the_scanners_a_person_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("petasos.hermes.dashboard.manifest.tab_source", lambda: None)
+    project = tmp_path / "plugins" / "petasos" / "pyproject.toml"
+    project.parent.mkdir(parents=True)
+    project.write_text('dependencies = ["petasos>=0.6.0"]\n', encoding="utf-8")
+    assert install_command(tmp_path).endswith("--force")
+    project.write_text('dependencies = ["petasos[presidio]>=0.6.0"]\n', encoding="utf-8")
+    *_, reinstall, again = install_command(tmp_path).split("; ")
+    assert reinstall.endswith("--force")
+    assert again.startswith("hermes petasos scanner add presidio")

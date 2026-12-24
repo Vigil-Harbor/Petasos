@@ -47,9 +47,24 @@ def install_command(home: Path, *, registered_available: bool = True, force: boo
     that belongs to another plugin.
     """
     if not _from_checkout(home):
-        return released_command(home, replace=(home / "plugins" / "petasos").exists())
+        replace = (home / "plugins" / "petasos").exists()
+        # The new plugin directory comes without the scanners a person added.
+        again = [
+            command(f"scanner add {name}", registered=True, home=home) for name in _added(home)
+        ]
+        return "; ".join([released_command(home, replace=replace), *again])
     line = command("hermes install", home=home, registered_available=registered_available)
     return f"{line} --force" if force else line
+
+
+def _added(home: Path) -> list[str]:
+    """The scanners in the plugin's dependency list, by the name ``scanner add`` takes."""
+    from petasos.hermes.dependencies import petasos_requirement
+    from petasos.scanners.registry import REGISTRY
+
+    requirement = petasos_requirement(home / "plugins" / "petasos" / "pyproject.toml")
+    extras = requirement[0] if requirement is not None else ()
+    return [spec.id for spec in REGISTRY if spec.extra in extras]
 
 
 def _from_checkout(home: Path) -> bool:

@@ -307,3 +307,35 @@ def _any_call(sandbox: Path, home: Path) -> str:
     )
     answer: dict[str, Any] = _process(sandbox, home, code)
     return str(answer["block"] or "")
+
+
+def test_the_reinstall_petasos_names_keeps_an_added_scanner(
+    petasos_wheel: Path, release: _Release, request: pytest.FixtureRequest
+) -> None:
+    """``--force`` puts a fresh plugin directory there, which lists no scanner."""
+    # A small package stands in for PromptGuard's gigabyte of them.
+    project = release.repo / "pyproject.toml"
+    text = project.read_text("utf-8")
+    start = text.index("prompt-guard = [")
+    end = text.index("]", start) + 1
+    text = text[:start] + 'prompt-guard = ["humanize>=4,<5"]' + text[end:]
+    project.write_text(text, encoding="utf-8")
+    release.next()
+    home = fresh_home(petasos_wheel, request.node.name)
+    installed = release.run(petasos_wheel, home, shlex.split(RELEASED_COMMAND))
+    assert installed.returncode == 0, _said(installed)
+    listed = home / "plugins" / "petasos" / "pyproject.toml"
+    release.run(petasos_wheel, home, ["hermes", "petasos", "scanner", "add", "prompt_guard"])
+    assert "petasos[prompt-guard]" in listed.read_text("utf-8")
+
+    named = _process(
+        petasos_wheel,
+        home,
+        "import json, pathlib\n"
+        "from petasos.hermes.doctor_support import install_command\n"
+        f"print(json.dumps({{'line': install_command(pathlib.Path({str(home)!r}))}}))\n",
+    )["line"]
+    assert "--force; " in named
+    again = release.run(petasos_wheel, home, ["bash", "-c", named])
+    assert "petasos[prompt-guard]" in listed.read_text("utf-8"), _said(again)
+    _assert_protected(petasos_wheel, home, release.version)
