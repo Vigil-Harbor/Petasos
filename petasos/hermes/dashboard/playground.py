@@ -32,6 +32,7 @@ from petasos.hermes.dashboard.words import (
     CHECK_NOTE,
     RISK_NOTE,
     RISK_TIERS,
+    guardrail_why,
     looks_for,
     rule_family,
     saves_text,
@@ -589,6 +590,10 @@ def _answer(
             _name_the_notice(body, call.tool, noticed)
     elif decision == "noticed" and "credential" in noticed:
         body["outcome"]["sentence"] = _READ_A_KEY + (_AND_WORDING if len(noticed) > 1 else "")
+    asked = kinds.get("guardrail", {})
+    body["guardrail"] = asked.get("kind")
+    if decision != "allow" and (why := guardrail_why(asked)):
+        body["outcome"]["sentence"] = f"{why} {body['outcome']['sentence']}"
     if seen.timed_out and output is None:
         spent = Limits().eval_timeout_s if deadline is None else deadline
         body["outcome"]["sentence"] = (
