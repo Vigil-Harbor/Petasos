@@ -909,7 +909,7 @@ def test_an_unreadable_snapshot_file_is_refused_until_access_returns(tiny_model:
     target.chmod(0)
     try:
         refused = _guard_scan()
-        assert refused.error is not None
+        assert refused.error == pg._UNREADABLE
     finally:
         target.chmod(0o644)
     # No setup ran: a read error is not remembered.

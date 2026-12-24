@@ -16,7 +16,7 @@ from typing import Any
 from bench.env import drop_hermes_variables
 from bench.fetch import fetch_all
 from bench.items import Item, load_all
-from bench.run import WORKERS, host_acts
+from bench.run import WORKERS, code_record, host_acts
 from petasos import Pipeline, Settings, resolve
 from petasos.config.layers import LEVEL_NAMES, ROLE_NAMES
 from petasos.pipeline.ingest import scan_ingestion_result
@@ -141,6 +141,7 @@ async def run() -> dict[str, Any]:
     return {
         "workers": WORKERS,
         "settings": "every built-in job at every strictness, base install",
+        "code": code_record(),
         "benign_n": len(items),
         "table": table,
         "default_rule_examples": dict(default_flags),
