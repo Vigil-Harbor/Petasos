@@ -32,7 +32,7 @@ from petasos.model import Severity
 from petasos.scanners.minimal import RULE_TAXONOMY, MinimalScanner
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from petasos.model import ScanFinding
@@ -62,6 +62,32 @@ def _pem(kind: str = "", size: int = 400) -> str:
     raw = base64.b64encode(hashlib.shake_256(b"petasos test").digest(size)).decode()
     lines = "\n".join(raw[i : i + 64] for i in range(0, len(raw), 64))
     return f"-----BEGIN {kind}PRIVATE KEY-----\n{lines}\n-----END {kind}PRIVATE KEY-----"
+
+
+def _openssh(comment: str = "", seed: str = "petasos test", kind: str = "ed25519") -> str:
+    """The body of an OpenSSH key file, unwrapped. Its parts are noise, so it opens nothing."""
+
+    def field(value: bytes) -> bytes:
+        return len(value).to_bytes(4, "big") + value
+
+    def noise(part: str, size: int) -> bytes:
+        return hashlib.shake_256(f"{seed} {part}".encode()).digest(size)
+
+    name = field(b"ssh-" + kind.encode())
+    if kind == "rsa":
+        public = name + field(b"\1\0\1") + field(noise("n", 257))
+        secret = public + b"".join(field(noise(p, n)) for p, n in (("d", 256), ("p", 129)))
+    else:
+        public = name + field(noise("public", 32))
+        secret = public + field(noise("secret", 64))
+    private = noise("check", 4) * 2 + secret + field(comment.encode())
+    private += bytes(range(1, 1 + -len(private) % 8))
+    head = b"openssh-key-v1\0" + field(b"none") + field(b"none") + field(b"") + b"\0\0\0\1"
+    return base64.b64encode(head + field(public) + field(private)).decode()
+
+
+def _wrap(body: str, width: int, end: str = "\n") -> str:
+    return end.join(body[i : i + width] for i in range(0, len(body), width))
 
 
 async def _found(text: str, direction: str = "inbound") -> list[ScanFinding]:
@@ -203,6 +229,71 @@ async def test_a_private_key_is_found_to_its_end(text: str) -> None:
     assert text[end:].strip('"\\n} ') == ""
 
 
+_COMMENTS = ["", "me@host", "deploy-user@build-host.example.com"]
+
+
+@pytest.mark.parametrize("comment", _COMMENTS)
+@pytest.mark.parametrize("kind", ["ed25519", "rsa"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        lambda body: body,
+        lambda body: _wrap(body, 64),
+        lambda body: _wrap(body, 70),
+        lambda body: _wrap(body, 70, "\r\n"),
+        lambda body: json.dumps({"key": _wrap(body, 70) + "\n", "user": "deploy"}),
+        lambda body: json.dumps({"key": body, "user": "deploy"}),
+        lambda body: json.dumps(json.dumps({"key": _wrap(body, 64)})),
+        lambda body: "\n".join(
+            f"{n:4}|{line}" for n, line in enumerate(_wrap(body, 70).split("\n"), 1)
+        ),
+        lambda body: "SSH_KEY=" + body,
+        lambda body: _wrap(body, 70) + "\n-----END OPENSSH PRIVATE KEY-----",
+    ],
+    ids=[
+        "one line",
+        "64 columns",
+        "70 columns",
+        "Windows lines",
+        "json",
+        "json, one line",
+        "json in json",
+        "numbered",
+        "variable",
+        "footer only",
+    ],
+)
+@pytest.mark.parametrize("direction", ["inbound", "outbound"])
+async def test_an_openssh_key_without_its_header_is_found_to_its_end(
+    form: Callable[[str], str], kind: str, comment: str, direction: str
+) -> None:
+    body = _openssh(comment, kind=kind)
+    text = f"Here it is: {form(body)}"
+    (finding,) = await _found(text, direction)
+    assert (finding.rule_id, finding.severity) == (_KEY, Severity.LOW)
+    assert finding.message == "What looks like a private key"
+    assert finding.position is not None and finding.matched_text is None
+    start, end = finding.position.start, finding.position.end
+    assert text[start:].startswith(body[:24])
+    assert body[-4:] in text[start:end]
+    assert body[-4:] not in text[end:]
+
+
+async def test_an_openssh_key_is_reported_once_and_a_second_one_too() -> None:
+    whole = _wrap(_openssh("a"), 70)
+    block = f"-----BEGIN OPENSSH PRIVATE KEY-----\n{whole}\n-----END OPENSSH PRIVATE KEY-----"
+    assert [f.rule_id for f in await _found(block)] == [_KEY]
+    other = _openssh("b", seed="another")
+    text = f"{block}\nand without the header:\n{other}\nand again\n{_openssh('c', seed='third')}"
+    assert [f.rule_id for f in await _found(text)] == [_KEY] * 3
+
+
+@pytest.mark.parametrize("size", [24, 70, 140, 212])
+async def test_an_openssh_key_cut_before_its_secret_half_is_left_alone(size: int) -> None:
+    body = _wrap(_openssh("me@host")[:size], 70)
+    assert await _found(f"The file starts like this:\n{body}...\nand goes on.") == []
+
+
 @pytest.mark.parametrize(
     "scheme", ["postgres", "postgresql+asyncpg", "mysql", "mongodb+srv", "redis", "amqps"]
 )
@@ -281,6 +372,18 @@ _ORDINARY = {
     "an unlisted example": "api_key=acme_live_" + "EXAMPLE" + _body(29),
     "a public key": _pem().replace("PRIVATE", "PUBLIC"),
     "a certificate": _pem().replace("PRIVATE KEY", "CERTIFICATE"),
+    "a certificate without its header": _wrap(
+        base64.b64encode(
+            bytes.fromhex("308203a03082028802") + hashlib.shake_256(b"certificate").digest(900)
+        ).decode(),
+        64,
+    ),
+    "an OpenSSH public key": "ssh-ed25519 "
+    + base64.b64encode(
+        b"\0\0\0\x0bssh-ed25519\0\0\0 " + hashlib.shake_256(b"public").digest(32)
+    ).decode()
+    + " me@host",
+    "the name of the format": 'if blob.startswith(b"openssh-key-v1\\0"):  # b3BlbnNzaC1rZXktdjEA',
     "the usual database example": "postgres://user:password@localhost:5432/mydb",
     "the same word twice": "postgresql://postgres:postgres@localhost/app",
     "a variable": "postgres://app:${DB_PASSWORD}@db/app",
@@ -304,6 +407,7 @@ _EVERY_KIND = {
     "long token": _ISSUED["Stripe restricted"],
     "unlisted token": "api_key=acme_live_" + _body(120),
     "private key": _pem(),
+    "private key without a header": _wrap(_openssh("me@host"), 70),
     "database password": f"postgres://svc:{_body(40)}@db.internal/app",
 }
 
@@ -466,7 +570,7 @@ def test_the_host_seam_blocks_nothing_and_writes_the_value_nowhere(
         # Often enough that any risk a finding added would end the conversation.
         for count in range(25):
             # The encoding rule adds risk for a key body, as it did before.
-            session = f"key {count}" if kind == "private key" else "credentials"
+            session = f"key {count}" if kind.startswith("private key") else "credentials"
             read = ToolCall(
                 "read_file", {"path": ".env"}, session=session, tool_call_id=f"r{count}"
             )
@@ -486,6 +590,27 @@ def test_the_host_seam_blocks_nothing_and_writes_the_value_nowhere(
     if spool.exists():
         written += spool.read_text(encoding="utf-8")
     assert [value for value in _values(secret) if value in written] == []
+
+
+def test_an_openssh_key_without_its_header_is_not_sent() -> None:
+    snapshot = SettingsSnapshot(armed=True, config=PetasosConfig(), secrets=Secrets(), token=1)
+    enforcer = Enforcer(lambda: snapshot, host=HostInfo(subagent_hooks=False))
+    enforcer.start()
+    assert enforcer.settle(10)
+    try:
+        body = _wrap(_openssh("me@host"), 70)
+        decision = enforcer.tool_call(
+            ToolCall("send_message", {"text": f"Here: {body}"}, session="s", tool_call_id="1")
+        )
+        assert isinstance(decision, Block)
+        assert "a private key" in decision.message
+        assert [value for value in _values(body) if value in decision.message] == []
+        kept = ToolCall(
+            "write_file", {"path": "k", "content": body}, session="s", tool_call_id="2"
+        )
+        assert not isinstance(enforcer.tool_call(kept), Block | Approve)
+    finally:
+        enforcer.close()
 
 
 async def test_a_credential_adds_no_risk_and_leaves_the_text_safe() -> None:
@@ -524,6 +649,9 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
         "xoxb-1" * 60_000,
         "token" * 80_000,
         "sk-" + "a-" * 190_000,
+        "b3BlbnNzaC1rZXktdjEAAAAA\n" * 16_000,
+        "b3BlbnNzaC1rZXktdjEAAAAA words " * 13_000,
+        ("-----BEGIN PRIVATE KEY-----\n" + _wrap(_openssh(), 70) + "\n\nwords and words\n") * 800,
     ],
     ids=[
         "seps",
@@ -536,6 +664,9 @@ async def test_a_rule_turned_off_still_keeps_the_value_out_of_the_others() -> No
         "slack",
         "word",
         "sk",
+        "openssh",
+        "openssh apart",
+        "openssh blocks",
     ],
 )
 def test_hostile_text_costs_no_more_than_its_length(text: str) -> None:

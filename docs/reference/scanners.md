@@ -47,5 +47,5 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.command.alias-escape` | A command is written so that shell safeguards miss it. |
 | `petasos.syntactic.command.destructive-recursive` | A command erases a whole folder or disk. |
 | `petasos.syntactic.credential.access-token` | The text holds what looks like an access token or API key. A notice, which never repeats the value. |
-| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. |
+| `petasos.syntactic.credential.private-key` | The text holds what looks like a private key. A notice, which never repeats it. Without its header line, only a key in the OpenSSH format is recognized. |
 | `petasos.syntactic.credential.database-password` | The text holds a database address with what looks like a real password. A notice, which never repeats the password. |

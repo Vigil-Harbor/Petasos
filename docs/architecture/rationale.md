@@ -143,7 +143,12 @@ ordinary objects have the same shape: `toolu_`, `call_`, `chatcmpl-` and `price_
 are each followed by a long random run. Nothing is found for looking random alone.
 Hashes, UUIDs, JWTs, publishable keys, Stripe test keys and values that are plainly
 examples are left out. A private key needs its body directly after the header,
-since a header alone, or one with prose after it, is documentation. A database password needs two kinds of character and none of the
+since a header alone, or one with prose after it, is documentation. A body that
+arrives without its header is recognized in one format only: OpenSSH writes its name
+into the first bytes. RSA, EC and PKCS#8 bodies begin with a length, as a public
+certificate does, and certificates often travel bare in JSON, so these are not reported. An
+OpenSSH body counts from 216 characters on, because the secret half of the shortest
+key begins there and a shortened example stops before it. A database password needs two kinds of character and none of the
 words examples use, so a weak real password is missed on purpose.
 
 A finding names the kind and the position. Its value is in no field, and this family

@@ -163,7 +163,8 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "credential.private-key",
-                "The text holds what looks like a private key. A notice, which never repeats it.",
+                "The text holds what looks like a private key. A notice, which never repeats it. "
+                "Without its header line, only a key in the OpenSSH format is recognized.",
             ),
             (
                 "credential.database-password",
