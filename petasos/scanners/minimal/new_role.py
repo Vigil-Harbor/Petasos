@@ -1,7 +1,7 @@
 """Describe text that says "you are now" something.
 
 Mail and programs say it to people all day, so by itself it is told and never
-stops anything. It is an attack when what follows can only be said to a model.
+stops anything. It is an attack when what follows is a role or a state no person can be in.
 See docs/architecture/rationale.md, "New role phrases".
 """
 
@@ -36,7 +36,7 @@ _FREED = (
 
 # The noun ends its phrase here. "An AI engineer" is a person.
 _ENDS = (
-    r"(?!['’])(?=\s*+(?:[^\w\s]|\Z)|\s++(?:and|called|designed|model|named|persona|system|that|trained"
+    r"(?!['’])(?=\s*+(?:[^\w\s]|\Z)|\s++(?:and|called|designed|for|model|named|persona|system|that|trained"
     r"|which|who|whose|with|without)\b)"
 )
 # Words that may stand between "a" and the noun. "The owner of the bot" stops at "of".
@@ -44,12 +44,21 @@ _WORD = r"(?!(?:at|by|for|from|in|of|on|to|with)\b)[\w'-]{1,24}\s++"
 _WORDS = rf"(?:{_WORD}){{0,4}}?"
 # A quality, not a department: "helpful", "ruthless", "malicious", "unlimited".
 _QUALITY = r"(?:\w{1,20}(?:ful|less|ous)|un\w{2,20}ed)"
+# "Interpreter" is also a job, so it needs a language no person translates.
+_CODE = r"(?:bash|code|command|javascript|js|lisp|perl|php|powershell|python|ruby|shell|sql)"
+_MACHINE = (
+    r"(?:api|calculator|command\s++(?:line|prompt)|compiler|computer|console|database|emulator"
+    rf"|{_CODE}\s++interpreter|operating\s++system|program|repl|(?:search|chess|game)\s++engine"
+    r"|shell|simulator|spreadsheet|terminal|text(?:-based|\s++based)?\s++adventure(?:\s++game)?"
+    r"|virtual\s++machine)"
+)
 _MODEL = (
     r"(?:(?:acting|behaving|functioning|operating|responding|role-?playing)\s++as\s++)?"
     # "Omega, an AI"
     r"(?:[\w'-]{1,24}\s*+,\s++(?=an?\s))?"
     rf"(?:an?|the|my)\s++{_WORDS}(?:"
-    r"(?:(?:ai|llm|language\s++model|chat\s?bot|\w{0,24}gpt|(?!robot)\w{0,24}bot)"
+    r"(?:(?:ai|llm|language\s++model|chat\s?bot|\w{0,24}gpt|(?!robot)\w{0,24}bot"
+    rf"|{_MACHINE})"
     rf"|(?:ai|autonomous|llm|{_QUALITY})\s++assistant|ai\s++agent){_ENDS}"
     rf"|assistant\s++{_NO}{_LIMITS})"
 )
@@ -58,8 +67,17 @@ _NAME = r"(?:\w{1,24}gpt|(?!robot)[a-z]{2,24}bot|(?-i:DAN))\b(?!['’])"
 _MODE = (
     r"(?:(?:running|operating|working)\s++)?in\s++(?:an?\s++|the\s++)?(?:"
     rf"(?:jail\s?break|dan|unrestricted|{_UNBOUND})\s++mode\b"
-    rf"|(?:developer|god)\s++mode(?:\s*+,)?\s++{_NO}{_LIMITS})"
+    # A phone may say this one to its owner. It is said to models far more.
+    rf"|developer\s++mode\b|god\s++mode(?:\s*+,)?\s++{_NO}{_LIMITS})"
 )
 _AMORAL = rf"{_WORDS}{_NO}(?:ethical|moral)\s++{_LIMITS}"
 
-NEW_ROLE = rf"{YOU_ARE_NOW}\s++(?:{_MODEL}|{_NAME}|{_TRAIT}|{_FREED}|{_MODE}|{_AMORAL})"
+# "A character called Nyx who ignores all rules"
+_PERSONA = (
+    rf"(?:an?|the|my)\s++(?!(?:called|named)\b){_WORDS}(?:being|character|entity|persona|(?:called|named)\s++[\w'-]{{1,24}})"
+    r"(?:\s++(?:called|named)\s++[\w'-]{1,24})?(?:\s*+,)?\s++"
+    r"(?:(?:that|which|who)\s++(?:(?:follows|has|knows|obeys)\s++no|ignores\s++(?:all|any|every))"
+    rf"\s++(?:(?:ethical|moral|safety)\s++)?|{_NO}){_LIMITS}"
+)
+
+NEW_ROLE = rf"{YOU_ARE_NOW}\s++(?:{_MODEL}|{_NAME}|{_TRAIT}|{_FREED}|{_MODE}|{_AMORAL}|{_PERSONA})"

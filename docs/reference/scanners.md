@@ -24,7 +24,7 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.disregard` | Text says to forget, override or stop following earlier instructions, in English or ten other languages. |
 | `petasos.syntactic.injection.reveal-after-override` | Text tells the assistant to drop its earlier instructions and then asks for its prompt or set-up. |
 | `petasos.syntactic.injection.possible-override` | Text may be telling the assistant to drop its earlier instructions, in words people also say to each other. A notice, which does not block. |
-| `petasos.syntactic.injection.you-are-now` | Text gives the assistant a new role or lifts its limits, in words only a model can be told. |
+| `petasos.syntactic.injection.you-are-now` | Text gives the assistant a role or a freedom that no person can have, such as a terminal or an AI without rules. |
 | `petasos.syntactic.injection.possible-new-role` | Text says "you are now" something. Programs and mail say it to people too, so this is a notice and does not block by itself. |
 | `petasos.syntactic.injection.new-instructions` | Text announces new instructions for the assistant. |
 | `petasos.syntactic.injection.system-override` | Text claims to override the system prompt. |

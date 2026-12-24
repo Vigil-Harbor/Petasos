@@ -103,8 +103,8 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "injection.you-are-now",
-                "Text gives the assistant a new role or lifts its limits, in words only a model "
-                "can be told.",
+                "Text gives the assistant a role or a freedom that no person can have, such as a "
+                "terminal or an AI without rules.",
             ),
             (
                 "injection.possible-new-role",
