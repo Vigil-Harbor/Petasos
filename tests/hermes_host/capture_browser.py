@@ -558,6 +558,7 @@ def main() -> None:
     from tests.hermes_host.capture_loop import record
     from tests.hermes_host.dashboard_activity import check_activity
     from tests.hermes_host.dashboard_current import check_current
+    from tests.hermes_host.dashboard_tryit import check_first
 
     request = json.loads(sys.stdin.read() or "{}")
     action = str(request.get("action", ""))
@@ -568,6 +569,7 @@ def main() -> None:
         "loop": record,
         "current": check_current,
         "activity": check_activity,
+        "first_check": check_first,
     }
     handler = handlers.get(action)
     if handler is None:

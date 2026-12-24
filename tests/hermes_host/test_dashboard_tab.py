@@ -224,6 +224,22 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
+def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: Path) -> None:
+    """One press of Check outlasts the load, and no verdict is shown before it."""
+    home = prepare_trial(petasos_wheel, load_seconds=20)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "first_check", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert "starting" in report["answers"]
+    assert "none" not in report["answers"]
+    assert "allowed" not in report["while_starting"].casefold()
+    assert report["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
+
+
 def test_readme_loop_records_real_results_without_adding_activity(
     petasos_wheel: Path, tmp_path: Path
 ) -> None:

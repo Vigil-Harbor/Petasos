@@ -4087,7 +4087,6 @@
       var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
       var stamp = signature(input, using);
       var latest = beginRun();
-      startingState[1](false);
       function waiting() {
         if (!latest()) return;
         startingState[1](true);
@@ -4203,7 +4202,9 @@
     var trial = trialNames(active, catalog);
     var chosen = exampleIn(examples, exampleState[0]);
     var running = runningState[0];
-    var checkLabel = running ? "Checking…" : active ? "Check with trial settings" : "Check";
+    // While the checks load, another input can take the place of the one that is waiting.
+    var busy = running && !startingState[0];
+    var checkLabel = busy ? "Checking…" : active ? "Check with trial settings" : "Check";
     var preview = (function () {
       var now = current();
       var text = "";
@@ -4225,7 +4226,7 @@
       h(
         "div",
         { className: "petasos-row-actions" },
-        h(Btn, { onClick: check, disabled: running || trialInvalid }, checkLabel),
+        h(Btn, { onClick: check, disabled: busy || trialInvalid }, checkLabel),
         checkNote ? h("p", { className: "petasos-secondary petasos-check-note" }, checkNote) : null
       ),
       trialInvalid ? h("p", { className: "petasos-secondary" }, "Fix the trial settings above to check with them.") : null,
