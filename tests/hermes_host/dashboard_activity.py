@@ -19,6 +19,33 @@ from tests.hermes_host.capture_browser import (
 )
 
 
+def check_rule_owner(request: dict[str, Any]) -> dict[str, Any]:
+    """A hidden-instruction rule under the General job, then with Coding picked and not saved."""
+    out = Path(str(request["out"])) if request.get("out") else None
+    report: dict[str, Any] = {"errors": [], "shots": []}
+    rule = "petasos.syntactic.injection.ignore-previous"
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+        page.on("pageerror", lambda error: report["errors"].append(str(error)))
+        _open(page, str(request["url"]), "settings", f"?rule={rule}")
+        helper = page.locator(".petasos-rule-helper")
+        helper.get_by_text("These settings do not let this rule").wait_for()
+        report["saved"] = helper.inner_text()
+        page.locator(".petasos-sections").get_by_role("button", name=re.compile("^Basics")).click()
+        page.locator("#petasos-basic-role").click()
+        page.get_by_role("option", name=re.compile("^Coding")).click()
+        helper.get_by_text("Turned off for text the agent writes").wait_for()
+        helper.get_by_text("Checking what can be changed").wait_for(state="detached")
+        report["staged"] = helper.inner_text()
+        if out is not None:
+            out.mkdir(parents=True, exist_ok=True)
+            _settle(page)
+            _shot(page, out, "rule-unsaved-job", report["shots"])
+        browser.close()
+    return report
+
+
 def check_notices(request: dict[str, Any]) -> dict[str, Any]:
     """Open each notice, then its rule's settings and its rule in Try it."""
     base = str(request["url"])
@@ -46,9 +73,7 @@ def check_notices(request: dict[str, Any]) -> dict[str, Any]:
             report[name] = page.locator(".petasos-view").inner_text()
             page.get_by_role("button", name=_named("Rule settings")).click()
             helper = page.locator(".petasos-rule-helper")
-            helper.get_by_role("button", name=_named("Report it without blocking")).or_(
-                helper.get_by_text("These settings do not let this rule")
-            ).first.wait_for()
+            helper.get_by_text("Checking what can be changed").wait_for(state="detached")
             shot(f"notice-{name}-rule")
             report[f"{name}_rule"] = helper.inner_text()
             page.go_back()

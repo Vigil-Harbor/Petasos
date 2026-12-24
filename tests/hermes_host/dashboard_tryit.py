@@ -201,7 +201,7 @@ def first_look(request: dict[str, Any]) -> dict[str, Any]:
         report["file_use"] = page.get_by_role("radio", name="Writes it", exact=True).get_attribute(
             "aria-checked"
         )
-        result.get_by_text("Allowed", exact=True).wait_for(timeout=30000)
+        result.get_by_text("Noticed, not stopped", exact=True).wait_for(timeout=30000)
         report["file"] = result.inner_text()
         if out is not None:
             _settle(page)
@@ -281,7 +281,7 @@ def own_text(request: dict[str, Any]) -> dict[str, Any]:
         report["failed"] = list(watch.failed)
         # The answer for reading it stands. The page says it could not get the one for running it.
         page.route(
-            "**/api/plugins/petasos/playground",
+            lambda url: url.split("?")[0].endswith("/petasos/playground"),
             lambda route: (
                 route.fulfill(status=500, json={})
                 if "terminal" in (route.request.post_data or "")
