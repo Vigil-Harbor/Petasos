@@ -25,7 +25,7 @@ from petasos.enforce.decisions import (
 from petasos.guard.tools import NON_INGESTING_TOOLS
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.normalize import canonicalize_tool_name
-from petasos.pipeline.ingest import scan_ingestion_result
+from petasos.pipeline.ingest import scan_ingestion_result, scan_text_again, with_more_findings
 from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
 
@@ -40,15 +40,21 @@ _NON_INGESTING = frozenset(
 )
 _DEFAULT_TIMEOUT = 10.0
 _JSON_START = re.compile(r'\s*[{\["]')
-_JSON_STRING = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"', re.DOTALL)
-# The start of a string that holds an object or a list, as the string is written.
-_JSON_INSIDE = re.compile(r"(?:\s|\\[nrt])*[{\[]")
-_JSON_UNIT = re.compile(r"\\u[0-9a-fA-F]{4}|\\.|[^\\]", re.DOTALL)
 _ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 _LINE_BREAKS = {"n": " \n", "r": " \r"}
-_SHORT_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
-# How many documents inside one another have their line breaks read.
-_MAX_JSON_LEVELS = 3
+# A string in a JSON document. The scanned prefix may end inside the last one.
+_JSON_STRING = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)("?)', re.DOTALL)
+# The start of a string that holds an object or a list, as the string is written.
+_JSON_INSIDE = re.compile(r"(?:\s|\\[nrt])*[{\[]")
+# The same start for a string one document further in, and a line break in each.
+_JSON_INSIDE_TWICE = re.compile(r'\\"\s{0,8}[{\[]')
+_ESCAPED_ESCAPE = re.compile(r"\\\\[nr]")
+_INNER_BREAK = re.compile(r"(?<!\\)\\\\([nr])")
+_INNERMOST_BREAK = re.compile(r"(?<!\\)\\{4}([nr])")
+# The share of the time allowed that must be left to begin the second reading,
+# and the share kept back for answering the host.
+_SECOND_READING_NEEDS = 0.25
+_ANSWER_MARGIN = 0.1
 
 
 def _line_break(escape: re.Match[str]) -> str:
@@ -63,53 +69,59 @@ def _is_json(text: str) -> bool:
     return True
 
 
-def _decoded(unit: str) -> str:
-    """The one character that ``unit`` of a JSON string stands for."""
-    if len(unit) == 1:
-        return unit
-    if len(unit) == 6:
-        return chr(int(unit[2:], 16))
-    return _SHORT_ESCAPES.get(unit[1], unit[1])
-
-
-def _breaks_in_document(document: str, level: int) -> str:
-    """``document``, which is valid JSON, with its line breaks made real."""
-
-    def string(found: re.Match[str]) -> str:
-        body = found.group(1)
-        # An inner line break needs an escaped backslash, and an inner document
-        # is an object or a list. Any other string has only its own escapes.
-        if level < _MAX_JSON_LEVELS and "\\\\" in body and _JSON_INSIDE.match(body):
-            units = _JSON_UNIT.findall(body)
-            inner = "".join(map(_decoded, units))
-            if _is_json(inner):
-                read = _breaks_in_document(inner, level + 1)
-                body = "".join(
-                    unit if was == now else now.rjust(len(unit))
-                    for unit, was, now in zip(units, inner, read, strict=True)
-                )
-        return '"' + _ESCAPE.sub(_line_break, body) + '"'
-
-    return _JSON_STRING.sub(string, document)
-
-
 def _with_line_breaks(result: str) -> str:
     """The text to scan for ``result``, with a JSON document's line breaks made real.
 
     A host may hand a result over as a JSON document. A line break inside one
     of its strings is then the two characters backslash and ``n``, and a rule
     that asks whether things share a line sees the whole result as one line.
-    Each such escape becomes spaces and the line break, so the length and
-    every other character stay as they were. A string that is itself a JSON
-    object or list is read the same way, to a fixed depth. Text that is not a
-    JSON document comes back unchanged, because there a backslash is only a
-    backslash. So does a result longer than the scan reads.
+    Each such escape becomes a space and the line break, so the length and
+    every other character stay as they were. Text that is not a JSON document
+    comes back unchanged, because there a backslash is only a backslash. So
+    does a result longer than the scan reads.
     """
     if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
         return result
-    if _JSON_START.match(result) is None or not _is_json(result):
+    if _JSON_START.match(result) is None:
         return result
-    return _breaks_in_document(result, 1)
+    if not _is_json(result):
+        return result
+    return _ESCAPE.sub(_line_break, result)
+
+
+def _padded_break(escape: re.Match[str]) -> str:
+    return _LINE_BREAKS[escape.group(1)].rjust(len(escape.group(0)))
+
+
+def _string_line_breaks(found: re.Match[str]) -> str:
+    body, end = found.groups()
+    if "\\" not in body:
+        return found.group(0)
+    if _JSON_INSIDE.match(body):
+        if _JSON_INSIDE_TWICE.search(body):
+            body = _INNERMOST_BREAK.sub(_padded_break, body)
+        body = _INNER_BREAK.sub(_padded_break, body)
+    return '"' + _ESCAPE.sub(_line_break, body) + end
+
+
+def _nested_line_breaks(result: str, first: str) -> str | None:
+    """A second text to scan for ``result``, or ``None`` when ``first`` says it all.
+
+    ``first`` is what ``_with_line_breaks`` gave. A string that holds another
+    JSON document has its line breaks made real here too, up to three documents
+    deep, and every other character keeps its place. A result longer than the
+    scan reads is read by its shape, as far as the scan goes, so nothing after
+    that point changes how the part before it is read.
+    """
+    covered = result[:MAX_PARAM_TEXT_LEN]
+    if "\\" not in covered or _JSON_START.match(covered) is None:
+        return None
+    if len(result) <= MAX_PARAM_TEXT_LEN and (
+        _ESCAPED_ESCAPE.search(result) is None or (first == result and not _is_json(result))
+    ):
+        return None
+    second = _JSON_STRING.sub(_string_line_breaks, covered)
+    return None if second == first[:MAX_PARAM_TEXT_LEN] else second
 
 
 def _ingestion(tool_name: str) -> bool:
@@ -152,17 +164,20 @@ def _cadence_key(call: ToolCall, session_id: str) -> str:
 async def _ingest(
     core: Core,
     pipeline: Any,
-    text: str,
+    result: str,
     session_id: str | None,
     armed: bool,
     guard: Any,
     budget: float,
 ) -> Any:
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + budget
+    text = _with_line_breaks(result)
     lock = core.runtime.ingest_lock
     if lock is None:
         lock = asyncio.Lock()
     async with lock:
-        return await asyncio.wait_for(
+        scan = await asyncio.wait_for(
             scan_ingestion_result(
                 pipeline,
                 text,
@@ -171,8 +186,26 @@ async def _ingest(
                 weight_cap=guard.scan_weight_cap if armed and guard is not None else 0.0,
                 inspect_lock=core.runtime.inspect,
             ),
-            timeout=budget,
+            timeout=max(0.0, deadline - clock()),
         )
+        if deadline - clock() < budget * _SECOND_READING_NEEDS:
+            return scan
+        second = _nested_line_breaks(result, text)
+        if second is None:
+            return scan
+        # This reading adds findings to the first and takes none away. If it runs
+        # out of time or fails, the first stands as it is.
+        try:
+            more = await asyncio.wait_for(
+                scan_text_again(pipeline, second, direction="inbound"),
+                timeout=max(0.0, deadline - budget * _ANSWER_MARGIN - clock()),
+            )
+        except Exception as exc:
+            logger.info(
+                "PETASOS_INGEST_NESTED_UNREAD len=%d cause=%s", len(result), type(exc).__name__
+            )
+            return scan
+    return with_more_findings(scan, more)
 
 
 def transform(
@@ -212,7 +245,7 @@ def transform(
         )
     try:
         scan = core.runtime.run_ingest(
-            _ingest(core, pipeline, _with_line_breaks(result), session_id, armed, guard, budget),
+            _ingest(core, pipeline, result, session_id, armed, guard, budget),
             timeout=budget,
         )
     except (TimeoutError, concurrent.futures.TimeoutError):

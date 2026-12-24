@@ -127,6 +127,66 @@ async def _acquire_inspect_lock(lock: threading.Lock) -> None:
         await asyncio.sleep(0.01)
 
 
+async def _sweep(
+    pipeline: Pipeline, covered: str, decode: bool, direction: Direction
+) -> tuple[list[ScanFinding], list[str]]:
+    """Run the syntactic scanner over overlapping chunks of ``covered``."""
+    scanner = MinimalScanner(decode_encoded_payloads=decode)
+    apply_rules = getattr(pipeline, "_apply_finding_rules", None)
+    mapped: list[ScanFinding] = []
+    errors: list[str] = []
+    for origin in _chunk_origins(len(covered)):
+        chunk = covered[origin : origin + CHUNK_CHARS]
+        try:
+            # MinimalScanner.scan() never awaits; yield so wait_for can stop
+            # the sweep between chunks instead of after the last one.
+            await asyncio.sleep(0)
+            result = await scanner.scan(chunk, direction=direction)
+        except Exception as exc:
+            errors.append(f"{type(exc).__name__}: {exc}")
+            continue
+        if result.error is not None:
+            errors.append(result.error)
+        findings = (
+            apply_rules(result.findings, direction=direction)
+            if apply_rules is not None
+            else result.findings
+        )
+        mapped.extend(_map_finding(f, origin) for f in findings)
+    return mapped, errors
+
+
+async def scan_text_again(
+    pipeline: Pipeline, text: str, *, direction: Direction = "inbound"
+) -> tuple[ScanFinding, ...]:
+    """Syntactic findings in another reading of a result that was already scanned.
+
+    It adds nothing to a session's score. A chunk that cannot be scanned adds
+    no findings, because the first scan has already answered for the result.
+    """
+    mapped, _errors = await _sweep(
+        pipeline,
+        text[:_MAX_PARAM_TEXT_LEN],
+        pipeline.config.normalization.decode_payloads,
+        direction,
+    )
+    return tuple(mapped)
+
+
+def with_more_findings(
+    scan: IngestionScanResult, more: tuple[ScanFinding, ...]
+) -> IngestionScanResult:
+    """``scan`` with each rule and severity from ``more`` that it does not have."""
+    seen = {(finding.rule_id, finding.severity) for finding in scan.findings}
+    added: list[ScanFinding] = []
+    for finding in more:
+        key = (finding.rule_id, finding.severity)
+        if key not in seen:
+            seen.add(key)
+            added.append(finding)
+    return replace(scan, findings=(*scan.findings, *added)) if added else scan
+
+
 async def scan_ingestion_result(
     pipeline: Pipeline,
     text: str,
@@ -246,27 +306,8 @@ async def scan_ingestion_result(
             )
 
         origins = _chunk_origins(len(text))
-        scanner = MinimalScanner(decode_encoded_payloads=decode_flag)
-        mapped: list[ScanFinding] = []
-        for origin in origins:
-            chunk = covered[origin : origin + CHUNK_CHARS]
-            try:
-                # MinimalScanner.scan() never awaits; yield so wait_for can stop
-                # the sweep between chunks instead of after the last one.
-                await asyncio.sleep(0)
-                result = await scanner.scan(chunk, direction=direction)
-            except Exception as exc:
-                errors.append(f"{type(exc).__name__}: {exc}")
-                continue
-            if result.error is not None:
-                errors.append(result.error)
-            apply_rules = getattr(pipeline, "_apply_finding_rules", None)
-            findings = (
-                apply_rules(result.findings, direction=direction)
-                if apply_rules is not None
-                else result.findings
-            )
-            mapped.extend(_map_finding(f, origin) for f in findings)
+        mapped, sweep_errors = await _sweep(pipeline, covered, decode_flag, direction)
+        errors.extend(sweep_errors)
 
         head_findings: tuple[ScanFinding, ...] = () if head is None else head.findings
         merged = merge_findings(

@@ -111,10 +111,11 @@ class Position:
 class ScanFinding:
     """Hold immutable finding fields with validated confidence and position basis.
 
-    ``position`` counts characters in the text the scanner read. A pipeline
-    gives most scanners the normalised text, so it is not an offset in the text
-    passed to ``inspect`` unless ``position_basis`` is ``"original"``. Use
-    ``matched_text`` to show what was found.
+    ``position`` is a place in the text passed to ``inspect`` only when
+    ``position_basis`` is ``"original"``. Any other position is where one
+    scanner found it in the form of the text that it read, which may be the
+    normalised text or the text around an encoded part. Do not use it to mark
+    either one. Use ``matched_text`` to show what was found.
     """
 
     rule_id: str

@@ -584,7 +584,7 @@ _DEFINITION_MODULES = frozenset(
 _ALLOWLIST = frozenset(
     {
         ("petasos/pipeline/pipeline.py", "Pipeline.__init__"),
-        ("petasos/pipeline/ingest.py", "scan_ingestion_result"),
+        ("petasos/pipeline/ingest.py", "_sweep"),
     }
 )
 
@@ -714,7 +714,7 @@ def test_allowlist_is_exactly_the_documented_rows() -> None:
     documented = frozenset(
         {
             ("petasos/pipeline/pipeline.py", "Pipeline.__init__"),
-            ("petasos/pipeline/ingest.py", "scan_ingestion_result"),
+            ("petasos/pipeline/ingest.py", "_sweep"),
         }
     )
     assert documented == _ALLOWLIST
