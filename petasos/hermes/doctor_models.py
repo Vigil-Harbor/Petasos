@@ -11,6 +11,7 @@ import os
 import stat
 import threading
 import time
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -51,8 +52,14 @@ class _Read(threading.Thread):
         self.scanner = scanner
         self.started = time.monotonic()
         self.note: ModelNote | None = None
+        # A thread starts without the home and entry point its commands must name.
+        self.scope = copy_context()
+        self.again = command("doctor")
 
     def run(self) -> None:
+        self.scope.run(self._read)
+
+    def _read(self) -> None:
         try:
             self.note = _look(self.status, self.scanner)
         except Exception as exc:
@@ -60,14 +67,18 @@ class _Read(threading.Thread):
             self.note = ModelNote(
                 f"{self.status.label}'s model could not be checked.",
                 reason,
-                f"Run {command('doctor')} again.",
+                f"Run {self.again} again.",
             )
 
 
 def _reading(scanner_id: str) -> _Read | None:
-    """The read of this scanner's model that is still going on in this process."""
+    """The read of this scanner's model that is still going on for this same report.
+
+    A process that serves two homes has a read for each: a note names its home.
+    """
+    again = command("doctor")
     for thread in threading.enumerate():
-        if isinstance(thread, _Read) and thread.status.id == scanner_id:
+        if isinstance(thread, _Read) and thread.status.id == scanner_id and thread.again == again:
             return thread
     return None
 
