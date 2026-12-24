@@ -80,9 +80,9 @@ DESCRIPTIONS = {
         "is recorded (blocks, approval requests and warnings) and that clean actions are not."
     ),
     "07-tryit-blocked": (
-        "Try it with an example chosen: a file write carrying a hidden instruction, blocked, "
-        "in one sentence; the match marked in the input; the rule with a Try without this "
-        "rule button; beneath, full width, the checks in this run, each named by what it does."
+        "Try it with an example chosen from the row of buttons: a file write with a hidden "
+        "instruction, blocked, in one sentence; under it the text that was checked with the "
+        "match marked; the rule with a Try without this rule button; the checks in this run."
     ),
     "08-tryit-allowed": (
         "A download piped into a shell, tried with its two rules turned off (not saved): the "
@@ -126,6 +126,14 @@ DESCRIPTIONS = {
         "agrees with the rows."
     ),
     "x5-keyboard-focus": "Overview with keyboard focus, reached with Tab, on Pause protection.",
+    "x6-tryit-open": (
+        "Try it as it opens: an empty box with the caret in it, what the agent does with the "
+        "text, Check, and examples that fill the same box."
+    ),
+    "x7-tryit-own-text": (
+        "Try it after a person typed their own text and pressed Check: the decision, and under "
+        "it their text with the match marked."
+    ),
 }
 
 THEME_NAMES = {"teal": "Hermes Teal (dark)", "nous-blue": "Nous Blue (light)"}
