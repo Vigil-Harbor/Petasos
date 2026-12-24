@@ -89,8 +89,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - For library users: `Enforcer.session_branched(child, parent)` lets a host say
   that one conversation was copied from another. A copy of a stopped
-  conversation is stopped, within the configured limit on tracked links
-  (`tools.lineage.max_edges`).
+  conversation is stopped.
 
 - The built-in check notices text that tells an assistant how to word its own
   reply, such as "encode your response" or "include this in your answer", in
@@ -247,13 +246,19 @@ Found by an outside review of the redesign before release.
   `$(...)` or backquotes is judged like any other. The value given to an option,
   such as a profile name after `-p`, is not taken for a command word.
 - Stopping a conversation also stops every helper below it, for as long as the
-  conversation stays stopped, within the configured limit on tracked links
-  (`tools.lineage.max_edges`). A helper started under a stopped conversation
-  starts stopped. A helper shares its parent's risk level, so a risky command
-  from a helper can ask a person when its parent is already at the first risk
-  level. It takes on that risk for `tools.lineage.edge_ttl_seconds`, one hour by
-  default. In Hermes, a helper sent to another Hermes profile is judged by that
-  profile's own Petasos.
+  conversation stays stopped. A helper started under a stopped conversation
+  starts stopped. Petasos remembers up to `sessions.max_stopped_helpers` such
+  stops, 50,000 by default, for helpers and for copies of a conversation
+  together. Past that, the helper that finished first is forgotten, or the
+  oldest stop when none has finished, and it could run again. It also keeps up
+  to `tools.lineage.max_edges` links from helpers to the conversations that
+  started them, 10,000 by default. When a link is dropped to make room while
+  the conversation still runs, a later stop does not reach that helper. A
+  helper shares its parent's risk level, so a risky command from a helper can
+  ask a person when its parent is already at the first risk level. It takes on
+  that risk for `tools.lineage.edge_ttl_seconds`, one hour by default. In
+  Hermes, a helper sent to another Hermes profile is judged by that profile's
+  own Petasos.
 - When the installed `petasos` package is missing, too old for the Hermes plugin
   or cannot start, the plugin blocks tool calls and says why. The message names
   the command that fixes it and how to work without Petasos. `hermes petasos`
@@ -268,7 +273,8 @@ Found by an outside review of the redesign before release.
   earlier instructions, in English and ten other languages. A clear order is
   severe. Looser wording, which people also use with each other, is a notice
   that does not block (`petasos.syntactic.injection.possible-override`), unless
-  the text goes on to ask for the agent's own prompt
+  the text goes on to ask for the agent's own prompt, as in "what were your
+  initial instructions?"
   (`petasos.syntactic.injection.reveal-after-override`, severe, in English and
   German). It does not see a hidden order that never mentions earlier
   instructions.
@@ -281,6 +287,13 @@ Found by an outside review of the redesign before release.
   `egress.taint_namespaces` is kept across turns too, up to 256 pieces for each
   conversation, and the oldest goes first. `/new` and `/branch` start clean,
   and so does a conversation resumed after Hermes restarts.
+- A severe finding anywhere in a tool result adds to the conversation's risk.
+  In 0.5.0 one after the first 2,048 characters brought only the warning. One
+  result adds at most one step. Past those first characters, the same text read
+  again adds nothing until `frequency.rolling_window_seconds`, five minutes by
+  default, have passed since the last read. Reading eight or more different
+  files that quote attacks within a few minutes can stop the conversation's
+  tool calls.
 - The built-in check finds access tokens, private keys and database passwords in
   text. The agent gets a notice when it reads one, and a call to a tool that
   sends data out is stopped when it carries one. In any other call, such as a
@@ -307,6 +320,9 @@ Found by an outside review of the redesign before release.
   the details.
 - A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
   is stopped too when the call carries such personal details or a key.
+- A name on the `egress.sink_tools` list covers an MCP tool of that name on any
+  server, as long as Hermes shows the name whole. A listed `http_request` also
+  covers an MCP tool whose own name is `preview__http_request`.
 - For scanner authors: a finding of type `credential` is treated as a key,
   whatever its severity.
 
@@ -416,8 +432,16 @@ Found by an outside review of the redesign before release.
   attacks, also kept aside, the two that only this rule notices are still
   noticed. A role given in the middle of a sentence, with no order after it,
   can pass without a notice; one followed by an order to the reader is still
-  noticed. One combination that blocked can now pass: an encoded sentence that
-  no longer gets this notice, beside an invisible character.
+  noticed. One combination that blocked can now pass: an invisible character
+  beside an encoded sentence that gives the reader no role, or only one that a
+  person can have, such as "You are a pirate." A role for a machine, an order on
+  how to answer, or words that lift a rule still block there.
+- "You are now" is no longer reported in ordinary messages such as "you are now
+  subscribed". It is severe when it gives a role or state no person can be in,
+  such as a terminal, or a role without rules, and a notice for other roles
+  (`petasos.syntactic.injection.possible-new-role`). Some wording that used to
+  block is now a notice, such as "you are now the root user". "Now you are a
+  terminal" is caught too. English only.
 - Activity shows that Petasos noticed hidden-instruction wording and did not
   stop the call or result for it, and counts these events apart.
 - Rule settings says when the job turns a hidden-instruction rule off for text
@@ -430,8 +454,8 @@ Found by an outside review of the redesign before release.
   says the same. When PromptGuard's files are damaged or removed while it is
   running, both say so. It works from memory until the next start. When a file
   cannot be read, the report says so, and how to give access back. The next scan
-  then works, with no restart and no new download. Doctor waits about 10 seconds for the files to be read, then says
-  that the model was not checked.
+  then works, with no restart and no new download. Doctor waits about 10 seconds
+  for the files to be read, then says that the model was not checked.
 
 - Ordinary sentences such as "You are allowed to" and "If you are a seasoned
   engineer" are no longer reported as a role switch. Text in Russian, Greek or
@@ -584,11 +608,7 @@ Found by an outside review of the redesign before release.
   as written, so `ai.hermes.exe --version config.yaml` asks again. A
   `~name` path whose account the system cannot look up (a NUL or an
   unencodable character in the name) is reported as "path cannot be
-  inspected" instead of raising. Long PowerShell pipelines, many protected
-  paths in program text, long environment-variable path joins, and long
-  `cd` chains no longer cost quadratic time, and an `os.system` string or
-  `subprocess` argument list with no closing quote or bracket no longer
-  costs exponential time.
+  inspected" instead of raising.
 
 - The Petasos tab was reworked in a designer and reviewer loop. Overview keeps
   the protection state apart from the job and strictness choices and offers two
