@@ -12,6 +12,8 @@ import pytest
 from petasos.cli import main
 from petasos.config.layers import resolve
 from petasos.hermes import semgrep_host
+from petasos.hermes.dependencies import ChangeBlocked, change_lock
+from petasos.hermes.invocation import command
 from petasos.hermes.scanners_cmd import change_scanner
 from petasos.hermes.wheel import wheel_filename
 
@@ -431,18 +433,58 @@ def test_a_second_scanner_change_waits_for_the_first(
     assert project.read_bytes() == before
 
 
-def test_a_scanner_can_change_where_no_lock_file_can_be_made(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_no_scanner_changes_where_no_lock_file_can_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The lock is in the home every profile shares, so that is where it is blocked."""
     profile = tmp_path / "profiles" / "coder"
     project = _project(profile, "petasos[presidio]==0.4.0")
-    (tmp_path / "petasos-scanners.lock").mkdir()
-    with pytest.raises(PermissionError if sys.platform == "win32" else IsADirectoryError):
-        (tmp_path / "petasos-scanners.lock").open("a+b")
-    _run(["scanner", "remove", "presidio", "--home", str(profile)], capsys)
-    assert not (profile / "petasos-scanners.lock").exists()
-    assert "presidio" not in project.read_text(encoding="utf-8")
+    before = project.read_bytes()
+    lock = tmp_path / "petasos-scanners.lock"
+    lock.mkdir()
+    monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", lambda: pytest.fail("rebuilt"))
+    argv = ["scanner", "remove", "presidio", "--home", str(profile)]
+    code, out = _run(argv, capsys)
+    assert code == 2 and project.read_bytes() == before
+    assert "Nothing was changed" in out and str(lock) in out
+    assert out.rstrip().endswith(command("scanner remove presidio", home=profile))
+
+
+@pytest.mark.parametrize("first", ["the link", "the folder behind it"])
+def test_a_linked_profile_is_one_profile_from_either_home(tmp_path: Path, first: str) -> None:
+    """Each path leads to another shared home, and both change the same list."""
+    behind = tmp_path / "b" / "profiles" / "dev"
+    behind.mkdir(parents=True)
+    link = tmp_path / "a" / "profiles" / "dev"
+    link.parent.mkdir(parents=True)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(behind), str(link))
+    else:
+        link.symlink_to(behind, target_is_directory=True)
+    one, other = (link, behind) if first == "the link" else (behind, link)
+    with change_lock(one), pytest.raises(ChangeBlocked), change_lock(other):
+        pytest.fail("both at once")
+    # Neither one is left locked.
+    with change_lock(other):
+        pass
+
+
+def test_nobody_types_a_token_for_a_command_that_has_to_wait(
+    tmp_path: Path,
+    model_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _project(tmp_path)
+    monkeypatch.setattr("petasos.hermes.scanner_setup.terminal_attached", lambda: True)
+    monkeypatch.setattr(
+        "petasos.scanners.prompt_guard_model.getpass.getpass", lambda _prompt: pytest.fail("asked")
+    )
+    with change_lock(tmp_path):
+        code, out = _run(["scanner", "add", "prompt_guard", "--home", str(tmp_path)], capsys)
+    assert code == 2 and "can take several minutes" in out
 
 
 _MIRROR = "https://made-up-user:made-up-pass@mirror.example:8443/made-up-path?key=made-up-key"

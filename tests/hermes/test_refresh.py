@@ -201,7 +201,7 @@ def test_install_reports_the_profile_state_and_whether_hermes_was_asked(
     wheel = _saved(home, monkeypatch)
     old = wheel.parent.parent / "old" / wheel.name
     monkeypatch.setattr(install, "probe_petasos", lambda python: _probe(old))
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     before = (home / "config.yaml").read_bytes()
     if not on:
         before = b"plugins: {}\n"
@@ -245,7 +245,7 @@ def test_install_without_hermes_stops_offering_refresh_once_the_build_runs(
 ) -> None:
     home = tmp_path / "home"
     wheel = _saved(home, monkeypatch)
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     original = host.load_module
     monkeypatch.setattr(
         host,
@@ -268,7 +268,7 @@ def test_a_plugin_install_just_turned_on_is_not_rebuilt_again(
 ) -> None:
     home = tmp_path / "home"
     wheel = _saved(home, monkeypatch)
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
     monkeypatch.setattr(install, "probe_petasos", lambda python: _probe(wheel))
 

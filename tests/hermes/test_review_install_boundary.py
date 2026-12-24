@@ -32,7 +32,7 @@ def test_install_refuses_linked_plugin_tree(
     manifest.write_text("name: petasos\n")
     source = tmp_path / wheel.wheel_filename()
     source.write_bytes(b"wheel stand-in")
-    monkeypatch.setattr(wheel, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     result = install.install_plugin(
         home,
         home_reason="explicit",

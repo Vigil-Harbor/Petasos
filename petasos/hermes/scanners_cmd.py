@@ -14,7 +14,7 @@ from petasos.config.layers import resolve
 from petasos.config.schema import ConfigError
 from petasos.hermes import semgrep_host
 from petasos.hermes.dashboard.catalog import stored_document
-from petasos.hermes.dependencies import BUSY, change_lock, set_extra
+from petasos.hermes.dependencies import ChangeBlocked, change_lock, set_extra
 from petasos.hermes.doctor_support import install_command, use_home
 from petasos.hermes.environment import republish
 from petasos.hermes.file_write import atomic_write
@@ -22,7 +22,6 @@ from petasos.hermes.host import load_module
 from petasos.hermes.invocation import command
 from petasos.hermes.scanner_setup import before_packages, prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID, profile_binding
-from petasos.scanners.model_store import ModelBusyError
 from petasos.scanners.prepare import PrepareResult
 from petasos.scanners.registry import REGISTRY, spec_for
 
@@ -76,15 +75,16 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
             f"Next: {install_command(home)}\n",
             2,
         )
-    typed = before_packages(home, spec) if present else None
-    if isinstance(typed, PrepareResult):
-        return typed.sentence + "\n", 2
     try:
         with change_lock(home):
+            # Inside the lock, so nobody types a token for a command that then has to wait.
+            typed = before_packages(home, spec) if present else None
+            if isinstance(typed, PrepareResult):
+                return typed.sentence + "\n", 2
             return _change(home, spec, spec.extra, project, present=present, typed=typed)
-    except ModelBusyError:
+    except ChangeBlocked as exc:
         action = f"scanner {'add' if present else 'remove'} {spec.id}"
-        return f"{BUSY} {command(action, home=home)}\n", 2
+        return f"{exc} {command(action, home=home, always_named=True)}\n", 2
 
 
 def _change(

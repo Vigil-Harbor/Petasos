@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import petasos
 from petasos.hermes.dashboard.manifest import render_dashboard_manifest, tab_source
-from petasos.hermes.dependencies import BUSY, change_lock, petasos_requirement
+from petasos.hermes.dependencies import ChangeBlocked, change_lock, petasos_requirement
 from petasos.hermes.doctor import Report, examine, render_text
 from petasos.hermes.doctor_support import (
     enable_advice,
@@ -40,7 +40,6 @@ from petasos.hermes.wheel import (
     wheel_filename,
     wheel_source,
 )
-from petasos.scanners.model_store import ModelBusyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -144,8 +143,8 @@ def _told(lines: list[str], tell: Callable[[str], None] | None) -> list[str]:
 def _sharing_plugins(home: Path) -> tuple[list[Path], list[Path]]:
     """The plugin directories of the other profiles that run a local Petasos wheel.
 
-    The second list has the profiles that are links out of this home, which only
-    a command that names the folder behind the link writes to.
+    The second list has the profiles that are links out of this home. A command
+    that was given this home does not write to them.
     """
     base = profile_home(home, "default")
     found: list[Path] = []
@@ -189,7 +188,7 @@ def _development(
         return InstallResult(
             f"Nothing was written. {home} is a link to {home.resolve()}, which can belong to "
             "another Hermes. If you mean that folder, run: "
-            f"{command('hermes install', home=home.resolve())}\n",
+            f"{command('hermes install', home=home.resolve(), always_named=True)}\n",
             2,
         )
     if target.is_symlink() or not target.resolve().is_relative_to(home.resolve()):
@@ -217,18 +216,13 @@ def _development(
         return InstallResult(text=text, exit_code=2, report=report)
     owned, why = _owned(target)
     others, linked = _sharing_plugins(home)
+    linked = [each for each in linked if _turned_on(each.parent.parent)]
+    if linked:
+        return InstallResult(_second_source(home, linked), 2)
     sharing = [
         "Hermes gives every profile here one environment, so these profiles move to "
         "this build as well:",
         *(f"  {other}" for other in others),
-    ]
-    left = [
-        "These profiles are links to a folder outside this home, so they keep the build "
-        "they have. To move one, run the command under it:",
-        *(
-            f"  {profile}\n    {command('hermes install', home=profile.resolve())}"
-            for profile in (other.parent.parent for other in linked)
-        ),
     ]
     lines = [
         f"Petasos will set up protection for {home} ({home_reason}).",
@@ -245,7 +239,6 @@ def _development(
         *[f"  {target / 'dashboard' / name}" for name in dashboard_texts()],
         f"  {wheels / '<digest>' / wheel_filename()}",
         *(sharing if others else []),
-        *(left if linked else []),
         "It will turn the plugin on through Hermes.",
         "Running this again refreshes those files to this version of Petasos.",
         "A Hermes process that is already running keeps its old environment "
@@ -275,8 +268,40 @@ def _development(
     try:
         with change_lock(home):
             return _write_build(home, entry, lines, home_reason=home_reason, color=color)
-    except ModelBusyError:
-        return InstallResult(f"{BUSY} {command('hermes install', home=home)}\n", 2)
+    except ChangeBlocked as exc:
+        again = command("hermes install", home=home, always_named=True)
+        return InstallResult(f"{exc} {again}\n", 2)
+
+
+def _turned_on(home: Path) -> bool:
+    """Whether Hermes runs the plugin of this profile. Yes, when that cannot be read."""
+    document, problem = _effective_selection(home)
+    on, off = plugin_lists(document)
+    return problem is not None or (PLUGIN_ID in on and PLUGIN_ID not in off)
+
+
+def _second_source(home: Path, linked: list[Path]) -> str:
+    """Why this home cannot take a development build while it has these linked profiles.
+
+    Each home keeps its builds in its own folder, and a linked profile belongs to
+    the home it leads to. So the two never name the same file.
+    """
+    links = set()
+    for profile in (plugin.parent.parent for plugin in linked):
+        # The link can be the profile, or the folder that holds all of them.
+        itself = profile.resolve() != profile.parent.resolve() / profile.name
+        links.add(profile if itself else profile.parent)
+    return "\n".join(
+        [
+            f"Nothing was written. Hermes builds one environment for {home} and all its "
+            "profiles, and refuses to build it from two Petasos wheels. Here a link brings in "
+            "a profile of another home, which names a wheel of its own:",
+            *(f"  {link}, a link to {link.resolve()}" for link in sorted(links)),
+            "Remove the link itself, not the folder it leads to. Then run: "
+            f"{command('hermes install', home=home, always_named=True)}",
+            "",
+        ]
+    )
 
 
 def _write_build(
@@ -502,8 +527,9 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
         try:
             with change_lock(home):
                 ok, lines = _refresh_build(home, wheel)
-        except ModelBusyError:
-            return InstallResult(f"{BUSY} {refresh_command(home)}\n", 2)
+        except ChangeBlocked as exc:
+            again = command("hermes refresh", registered=True, home=home, always_named=True)
+            return InstallResult(f"{exc} {again}\n", 2)
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
@@ -539,8 +565,12 @@ def _released(
         text = "\n".join(lines) + "\n"
         return InstallResult(text=text, exit_code=0, report=None)
     lines = _told(lines, tell)
-    with use_home(home):
-        ok, message = run_released_install(home=home)
+    try:
+        with change_lock(home), use_home(home):
+            ok, message = run_released_install(home=home)
+    except ChangeBlocked as exc:
+        again = command("hermes install --released --run", home=home, always_named=True)
+        return InstallResult(f"{exc} {again}\n", 2)
     if ok:
         document, problem = _effective_selection(home)
         on, off = plugin_lists(document)

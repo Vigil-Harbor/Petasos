@@ -148,7 +148,7 @@ def probe_petasos(python: Path) -> Probe:
 
 
 # Hermes 1.x turns on four plugins of its own, one by one, in a new home's first
-# minute or so. Each can overtake one proposal.
+# minute or so. Each can overtake one proposal, and so can a new memory provider.
 _PROPOSALS = 5
 _PROPOSAL_WAIT_SECONDS = 2.0
 
@@ -219,9 +219,9 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
                     raise
                 if tried == _PROPOSALS:
                     return False, (
-                        f"Hermes did not rebuild the environment: its plugin list changed during "
-                        f"each of {tried} tries. A new Hermes home adds plugins of its own in its "
-                        "first minute. Wait a minute, then run the same command again."
+                        "Hermes did not rebuild the environment: its own settings changed during "
+                        f"each of {tried} tries. In a new home Hermes changes them itself for a "
+                        "minute or so. Wait a minute, then run the same command again."
                     )
                 time.sleep(_PROPOSAL_WAIT_SECONDS)
     except SystemExit as exc:

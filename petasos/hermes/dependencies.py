@@ -24,30 +24,41 @@ if TYPE_CHECKING:
 
 _DEPENDENCIES = re.compile(r"(?m)^dependencies\s*=\s*\[.*\]\s*$")
 _NAME = "petasos"
-BUSY = (
+_BUSY = (
     "Another command is installing Petasos or changing its scanners for this Hermes. "
     "Nothing was changed. Wait for it to finish, which can take several minutes, then run"
 )
 
 
+class ChangeBlocked(Exception):
+    """Why a change did not start. The sentence ends where the command to run goes."""
+
+
 @contextmanager
 def change_lock(home: Path) -> Iterator[None]:
-    """One change at a time to the packages of this Hermes, or ``ModelBusyError``.
+    """One change at a time to the packages of this Hermes, or ``ChangeBlocked``.
 
     All its profiles share one environment and one folder of wheels. Two
     changes at once would each put back a list as they found it, or remove the
-    wheel the other is about to name. The file is not in a plugin's folder,
-    where a new file makes Hermes build its environment again.
+    wheel the other is about to name. A profile that is a link can be changed
+    from the home it leads to as well, so that home is locked with this one.
+    The file is not in a plugin's folder, where a new file makes Hermes build
+    its environment again.
     """
     with ExitStack() as stack:
-        try:
-            path = profile_home(home, "default") / "petasos-scanners.lock"
-            stack.enter_context(model_lock(path, timeout=0))
-        except ModelBusyError:
-            raise
-        except OSError:
-            # No place for the lock file. The change itself does not need one.
-            pass
+        roots = {profile_home(each, "default").resolve() for each in (home, home.resolve())}
+        for root in sorted(roots):
+            path = root / "petasos-scanners.lock"
+            try:
+                stack.enter_context(model_lock(path, timeout=0))
+            except ModelBusyError as exc:
+                raise ChangeBlocked(_BUSY) from exc
+            except OSError as exc:
+                detail = " ".join(str(exc).splitlines())
+                raise ChangeBlocked(
+                    f"Nothing was changed. Petasos uses the file {path} to keep two changes "
+                    f"from running at once, and it could not ({detail}). Put that right, then run"
+                ) from exc
         yield
 
 

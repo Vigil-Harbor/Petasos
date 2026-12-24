@@ -103,6 +103,7 @@ def command(
     registered: bool | None = None,
     registered_available: bool = True,
     home: Path | Literal[False] | None = None,
+    always_named: bool = False,
 ) -> str:
     """Format a standalone command tail, retaining its arguments unchanged.
 
@@ -114,13 +115,16 @@ def command(
     Hermes knows ``hermes petasos`` only in a profile that has the plugin, and
     looks before it reads ``--home``. So the registered form starts Hermes in
     ``home`` itself, or in the profile that answered this call.
+
+    ``always_named`` is for a command to run later. By then a plain command can
+    reach another profile, so it names ``home`` also where it would not have to.
     """
     if home is None:
         home = _ADVICE_HOME.get()
     elif home is False:
         # The caller names the home another way, such as an environment variable.
         home = None
-    named = None if home is None else fresh_shell_home(home)
+    named = None if home is None else home if always_named else fresh_shell_home(home)
     with_home = tail if named is None else f"{tail} --home {quote_path(named)}"
     if under_hermes() if registered is None else registered:
         if not registered_available:
@@ -145,9 +149,11 @@ def command(
             return f"hermes petasos {tail}"
         started = _STARTED_IN.get()
         if started is None:
+            if always_named and fresh_shell_home(home) is None:
+                tail += f" --home {quote_path(home)}"
             return in_home(home, f"hermes petasos {tail}")
         there, start = started
-        if there.resolve() != home.resolve():
+        if always_named or there.resolve() != home.resolve():
             tail += f" --home {quote_path(home)}"
         return f"{start} {tail}"
     return f"petasos {with_home}"

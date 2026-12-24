@@ -33,6 +33,12 @@ _BUILD = (
     "import json, hermes_cli.main, petasos\n"
     "print(json.dumps({'build': getattr(petasos, 'PET265_BUILD', None)}))\n"
 )
+_REBUILD = (
+    "import json, hermes_cli.main\n"
+    "from petasos.hermes.environment import republish\n"
+    "ok, text = republish()\n"
+    "print(json.dumps({'ok': ok, 'text': text}))\n"
+)
 
 
 @contextmanager
@@ -137,3 +143,36 @@ def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
         after = _hermes(petasos_wheel, coder, ["petasos", "doctor"])
     assert state["error"] is None and state["block"] and state["clean"] is None, state
     assert after.returncode == 0 and after.stdout.startswith("Protected."), after.stdout
+
+
+def test_a_profile_linked_from_another_home_stops_a_development_install(
+    petasos_wheel: Path, request: pytest.FixtureRequest
+) -> None:
+    """Hermes takes one Petasos wheel for all it lists, and the other home names its own."""
+    home = fresh_home(petasos_wheel, request.node.name)
+    other = fresh_home(petasos_wheel, f"{request.node.name}-other")
+    created = _hermes(petasos_wheel, other, ["profile", "create", "dev"])
+    assert created.returncode == 0, created.stdout + created.stderr
+    for args in (["--home", str(other), "--profile", "dev"], ["--home", str(home)]):
+        installed = _petasos(petasos_wheel, home, ["hermes", "install", *args])
+        assert installed.returncode == 0, installed.stdout[-3000:] + installed.stderr[-3000:]
+    link = home / "profiles" / "dev"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(other / "profiles" / "dev", target_is_directory=True)
+
+    # What the install would run into, had it gone on.
+    rebuilt = _process(petasos_wheel, home, _REBUILD)
+    assert rebuilt["ok"] is False, rebuilt
+
+    refused = _petasos(petasos_wheel, home, ["hermes", "install", "--home", str(home)])
+    assert refused.returncode == 2, refused.stdout + refused.stderr
+    assert refused.stdout.startswith("Nothing was written.") and str(link) in refused.stdout
+    for each in (home, other / "profiles" / "dev"):
+        state = _enforcing(petasos_wheel, each)
+        assert state["error"] is None and state["block"] and state["clean"] is None, state
+
+    link.unlink()
+    again = refused.stdout.rstrip().rpartition("Then run: ")[2]
+    done = _run(petasos_wheel, home, ["bash", "-c", again])
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    assert _process(petasos_wheel, home, _REBUILD)["ok"] is True

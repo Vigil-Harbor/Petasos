@@ -131,4 +131,4 @@ def test_republish_reads_again_when_hermes_changes_the_config_first(
         assert admitted == [enabled]
     else:
         assert not admitted
-        assert "changed during each of 5 tries" in text and "again" in text
+        assert "its own settings changed during each of 5 tries" in text and "again" in text
