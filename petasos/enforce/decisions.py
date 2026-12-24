@@ -18,6 +18,7 @@ from petasos.enforce.messages import (
     format_content_block,
     format_result_notice,
 )
+from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import CommandJudge
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
@@ -201,6 +202,10 @@ def approve_decision(
     return Approve(message, rule_key)
 
 
+def _name_note(tool_name: str) -> str:
+    return " (the host shortened this tool's name)" if name_was_shortened(tool_name) else ""
+
+
 def dangerous_tool_decision(
     tool_name: str,
     args: Any,
@@ -264,7 +269,7 @@ def dangerous_tool_decision(
     if egress and namespaces and taint_store is not None:
         tainted_ns = taint_store.tainted_source(session_id, args)
         if tainted_ns is not None:
-            reason = f"source-taint egress: {tainted_ns} -> {tool_name}"
+            reason = f"source-taint egress: {tainted_ns} -> {tool_name}" + _name_note(tool_name)
             logger.warning(
                 "PETASOS_QUARANTINE tool=%s session=%s — %s", tool_name, session_id, reason
             )
@@ -309,7 +314,7 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
+            reason=top.message + _name_note(tool_name),
         )
         return Block(format_content_block("credential_egress", tool_name, credentials))
 
@@ -328,7 +333,7 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
+            reason=top.message + _name_note(tool_name),
         )
         return Block(format_content_block("pii_egress", tool_name, tuple(pii)))
 

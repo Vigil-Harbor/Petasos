@@ -321,7 +321,7 @@ tools
   self_change (approve | never), self_change_minutes (1 to 1440, default 30)
   lineage            enabled, max_depth, max_edges, edge_ttl_seconds
   fanout             enabled, max_per_window, window_seconds
-egress               sink_tools, taint_namespaces, taint_min_span_length
+egress               sink_tools, recognise_tools, taint_namespaces, taint_min_span_length
 audit                enabled, verbosity, emit_findings
 alerting             enabled plus the fourteen existing thresholds, unprefixed
 sessions             max, ttl_seconds, max_new_per_minute, max_tombstones
