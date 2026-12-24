@@ -84,7 +84,7 @@ def _slow_store() -> None:
     try:
         module, name = _import("persistence_assembly"), "open_persistence_reader"
     except ImportError:
-        module, name = _import("hermes_state"), "SessionDB"
+        module, name = _import("hermes_state").SessionDB, "__init__"
     opened = getattr(module, name)
 
     def late(*args: Any, **kwargs: Any) -> Any:
