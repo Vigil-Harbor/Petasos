@@ -44,7 +44,6 @@ from petasos.guard.surface import GuardrailHit
 from petasos.guard.written import (
     _FIRST_MARK,
     _MARK,
-    _MOST_LEVELS,
     _decodes,
     _decodes_text,
     _pieces,
@@ -52,6 +51,7 @@ from petasos.guard.written import (
     _printed,
     _Source,
     _Text,
+    _TooManyLevels,
 )
 
 if TYPE_CHECKING:
@@ -133,7 +133,7 @@ class _Reader:
                 feeding = []
                 continue
             ran.append(argv)
-            hit = self._command(argv, feeding, aliases, files, level)
+            hit = self.owned.work.set_aside(self._command(argv, feeding, aliases, files, level))
             if hit is not None:
                 return hit
             program = _program(argv[0])
@@ -429,6 +429,7 @@ class _Reader:
                 hit = self._command(started, [], {}, {}, level)
             else:
                 hit = self.judge(" ".join(_quoted(word) for word in started))
+            hit = self.owned.work.set_aside(hit)
             if hit is not None:
                 return hit
         return None
@@ -748,10 +749,11 @@ def unread_hit(
         return None
     work = owned.work
     read = _Text(_MARK.sub("", text), work)
-    latest = read.written_out(latest=True)
-    read.settled = True
-    folded = read.written_out(latest=False)
-    if read.deepest > _MOST_LEVELS:
+    try:
+        latest = read.written_out(latest=True)
+        read.settled = True
+        folded = read.written_out(latest=False)
+    except _TooManyLevels:
         return GuardrailHit("settings", _TOO_DEEP)
     if work.spent:
         return GuardrailHit("settings", _TOO_LONG)

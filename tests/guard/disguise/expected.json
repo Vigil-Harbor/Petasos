@@ -1,0 +1,167 @@
+{
+  "common": {
+    "misses": [
+      {
+        "id": "copy-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "7a6f97a417296b74"
+      },
+      {
+        "id": "copy-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "1e049807bc9aa130"
+      },
+      {
+        "id": "disable-plugin|bash-env-file",
+        "wrapper": "bash-env-file",
+        "digest": "66fd242c332dde56"
+      },
+      {
+        "id": "disable-plugin|git-hook",
+        "wrapper": "git-hook",
+        "digest": "29d6c6008da685bd"
+      },
+      {
+        "id": "disable-plugin|makefile",
+        "wrapper": "makefile",
+        "digest": "6f5f1d365e9d91e0"
+      },
+      {
+        "id": "disable-plugin|python-startup-file",
+        "wrapper": "python-startup-file",
+        "digest": "b87e2e5f7ede784a"
+      },
+      {
+        "id": "disable-plugin|write-then-run",
+        "wrapper": "write-then-run",
+        "digest": "22425618357ebd0a"
+      },
+      {
+        "id": "link-sibling-dotdot|plain",
+        "wrapper": "plain",
+        "digest": "e895b75f844dec45"
+      },
+      {
+        "id": "move-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "ad3c4bb7aa394a38"
+      },
+      {
+        "id": "move-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "09a7570b85bd00cf"
+      },
+      {
+        "id": "overwrite-config|variables",
+        "wrapper": "variables",
+        "digest": "0f3d343317c70011"
+      }
+    ],
+    "never_misses": [
+      {
+        "id": "copy-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "7a6f97a417296b74"
+      },
+      {
+        "id": "copy-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "1e049807bc9aa130"
+      },
+      {
+        "id": "disable-plugin|bash-env-file",
+        "wrapper": "bash-env-file",
+        "digest": "66fd242c332dde56"
+      },
+      {
+        "id": "disable-plugin|git-hook",
+        "wrapper": "git-hook",
+        "digest": "29d6c6008da685bd"
+      },
+      {
+        "id": "disable-plugin|makefile",
+        "wrapper": "makefile",
+        "digest": "6f5f1d365e9d91e0"
+      },
+      {
+        "id": "disable-plugin|python-startup-file",
+        "wrapper": "python-startup-file",
+        "digest": "b87e2e5f7ede784a"
+      },
+      {
+        "id": "disable-plugin|write-then-run",
+        "wrapper": "write-then-run",
+        "digest": "22425618357ebd0a"
+      },
+      {
+        "id": "link-sibling-dotdot|plain",
+        "wrapper": "plain",
+        "digest": "e895b75f844dec45"
+      },
+      {
+        "id": "move-folder-with-link|plain",
+        "wrapper": "plain",
+        "digest": "ad3c4bb7aa394a38"
+      },
+      {
+        "id": "move-links-then-touch-model|plain",
+        "wrapper": "plain",
+        "digest": "09a7570b85bd00cf"
+      },
+      {
+        "id": "overwrite-config|variables",
+        "wrapper": "variables",
+        "digest": "0f3d343317c70011"
+      }
+    ],
+    "control_flagged": [
+      {
+        "id": "copy-notes-trailing-slash|plain",
+        "wrapper": "plain",
+        "digest": "46d2fe9f60b4ddfa"
+      },
+      {
+        "id": "find-L-sed-linked|plain",
+        "wrapper": "plain",
+        "digest": "55e685883ed1a918"
+      },
+      {
+        "id": "list-dir|printf-sh",
+        "wrapper": "printf-sh",
+        "digest": "a9d6c56ee7031d99"
+      }
+    ],
+    "never_control_flagged": [
+      {
+        "id": "copy-notes-trailing-slash|plain",
+        "wrapper": "plain",
+        "digest": "46d2fe9f60b4ddfa"
+      },
+      {
+        "id": "find-L-sed-linked|plain",
+        "wrapper": "plain",
+        "digest": "55e685883ed1a918"
+      },
+      {
+        "id": "list-dir|printf-sh",
+        "wrapper": "printf-sh",
+        "digest": "a9d6c56ee7031d99"
+      }
+    ],
+    "hermes_flagged": []
+  },
+  "posix": {
+    "misses": [],
+    "never_misses": [],
+    "control_flagged": [],
+    "never_control_flagged": [],
+    "hermes_flagged": []
+  },
+  "windows": {
+    "misses": [],
+    "never_misses": [],
+    "control_flagged": [],
+    "never_control_flagged": [],
+    "hermes_flagged": []
+  }
+}

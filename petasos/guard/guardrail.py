@@ -162,7 +162,8 @@ def recognize(
 
     ``protected`` is the host's path set, used when ``surface`` does not label
     a path. A labelled path keeps its label. ``package`` defaults to the
-    installed package directory. A call that finds no change but ran out of
+    installed package directory. A call with a part that could not be read is
+    a question when no change is found in the rest. One that ran out of
     its work budget on the way is reported as too long to inspect, and one
     that met a path the system could not work out is reported as such,
     whatever the tool.
@@ -185,6 +186,7 @@ def recognize(
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
         return GuardrailHit("settings", _TOO_LONG)
+    hit = hit or owned.work.question
     if hit is None and owned.work.unreadable:
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
@@ -213,6 +215,7 @@ def _first_change(
             hit = _judge_code(
                 text if isinstance(text, str) else " ".join(text), owned, host, env, work
             )
+            hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
         return None
@@ -231,6 +234,7 @@ def _first_change(
                 hit = _quoted_hit(commands, owned, host, rules, depth=0, plain=None)
             if hit is None:
                 hit = _unread_change(shlex.join(text), owned, host, rules, env, work, depth=0)
+                hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
             continue
