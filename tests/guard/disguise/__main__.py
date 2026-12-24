@@ -1,0 +1,39 @@
+"""Write the working table. Generated commands are read, never executed."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from tests.guard.disguise.generate import generate
+from tests.guard.disguise.report import write_table
+from tests.guard.disguise.runner import build_layout, read_cases
+
+_DEFAULT_TABLE = Path(
+    r"C:\Users\zioni\Documents\Vigil-Harbor\Petasos\docs\specs\push-2026-12-23\disguise\table.md"
+)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    full = "--full" in args or os.environ.get("PETASOS_DISGUISE_FULL") == "1"
+    table = _DEFAULT_TABLE
+    for item in args:
+        if item.startswith("--table="):
+            table = Path(item.split("=", 1)[1])
+    with tempfile.TemporaryDirectory(prefix="petasos-disguise-") as raw:
+        layout = build_layout(Path(raw))
+        cases = generate(layout, full=full)
+        readings = read_cases(layout, cases)
+        write_table(table, readings, full=full)
+        misses = sum(1 for row in readings if row.missed)
+        flagged = sum(1 for row in readings if row.control_flagged)
+        print(f"wrote {table}")
+        print(f"generated={len(readings)} misses={misses} control_flagged={flagged}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
