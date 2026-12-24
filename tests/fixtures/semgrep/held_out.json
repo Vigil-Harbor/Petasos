@@ -430,5 +430,263 @@
     "language": "typescript",
     "source": "const qualificationMarker: number = 1;\nPromise.resolve(42).then(console.log);",
     "finding": false
+  },
+  {
+    "id": "python-check_output",
+    "language": "python",
+    "source": "import subprocess\nsubprocess.check_output(command, shell=True)",
+    "finding": true
+  },
+  {
+    "id": "python-check_call",
+    "language": "python",
+    "source": "from subprocess import check_call\ncheck_call(command, shell=True)",
+    "finding": true
+  },
+  {
+    "id": "python-getoutput",
+    "language": "python",
+    "source": "import subprocess\nsubprocess.getoutput(command)",
+    "finding": true
+  },
+  {
+    "id": "python-getstatusoutput",
+    "language": "python",
+    "source": "import subprocess as sp\nsp.getstatusoutput(command)",
+    "finding": true
+  },
+  {
+    "id": "python-asyncio_shell",
+    "language": "python",
+    "source": "import asyncio\nasync def go(command):\n    await asyncio.create_subprocess_shell(command)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_positional",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, yaml.Loader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_positional_unsafe",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, yaml.UnsafeLoader)",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_load_all",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.load_all(document, Loader=yaml.Loader))",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_load_all_positional",
+    "language": "python",
+    "source": "from yaml import load_all, UnsafeLoader\nlist(load_all(document, UnsafeLoader))",
+    "finding": true
+  },
+  {
+    "id": "python-yaml_unsafe_load_all",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.unsafe_load_all(document))",
+    "finding": true
+  },
+  {
+    "id": "python-check_output_argv",
+    "language": "python",
+    "source": "import subprocess\nsubprocess.check_output([\"git\", \"status\"])",
+    "finding": false
+  },
+  {
+    "id": "python-check_call_shell_false",
+    "language": "python",
+    "source": "import subprocess\nsubprocess.check_call(command, shell=False)",
+    "finding": false
+  },
+  {
+    "id": "python-asyncio_argv",
+    "language": "python",
+    "source": "import asyncio\nasync def go():\n    await asyncio.create_subprocess_exec(\"git\", \"status\")",
+    "finding": false
+  },
+  {
+    "id": "python-own_getoutput",
+    "language": "python",
+    "source": "def getoutput(name):\n    return name\ngetoutput(\"report\")",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_positional_safe",
+    "language": "python",
+    "source": "import yaml\nyaml.load(document, yaml.SafeLoader)",
+    "finding": false
+  },
+  {
+    "id": "python-yaml_load_all_safe",
+    "language": "python",
+    "source": "import yaml\nlist(yaml.load_all(document, Loader=yaml.SafeLoader))",
+    "finding": false
+  },
+  {
+    "id": "javascript-destructured",
+    "language": "javascript",
+    "source": "const { exec } = require(\"child_process\");\nexec(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-destructured_among_others",
+    "language": "javascript",
+    "source": "const { spawn, exec, fork } = require(\"child_process\");\nexec(command, done);",
+    "finding": true
+  },
+  {
+    "id": "javascript-destructured_renamed",
+    "language": "javascript",
+    "source": "const { exec: run } = require(\"node:child_process\");\nrun(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-destructured_sync",
+    "language": "javascript",
+    "source": "const { execSync } = require(\"node:child_process\");\nexecSync(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-destructured_let",
+    "language": "javascript",
+    "source": "let { execSync } = require(\"child_process\");\nexecSync(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-let_binding",
+    "language": "javascript",
+    "source": "let cp = require(\"child_process\");\ncp.exec(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-var_binding",
+    "language": "javascript",
+    "source": "var cp = require(\"child_process\");\nfunction go(command) { cp.execSync(command); }",
+    "finding": true
+  },
+  {
+    "id": "javascript-namespace_import",
+    "language": "javascript",
+    "source": "import * as cp from \"child_process\";\ncp.exec(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-namespace_import_sync",
+    "language": "javascript",
+    "source": "import * as cp from \"node:child_process\";\ncp.execSync(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-default_import",
+    "language": "javascript",
+    "source": "import cp from \"node:child_process\";\ncp.exec(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-default_import_sync",
+    "language": "javascript",
+    "source": "import cp from \"child_process\";\ncp.execSync(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-named_import",
+    "language": "javascript",
+    "source": "import { exec } from \"child_process\";\nexec(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-named_import_among_others",
+    "language": "javascript",
+    "source": "import { spawn, execSync } from \"node:child_process\";\nfunction go(command) { return execSync(command).toString(); }",
+    "finding": true
+  },
+  {
+    "id": "javascript-default_and_named_import",
+    "language": "javascript",
+    "source": "import cp, { exec } from \"child_process\";\nexec(command);",
+    "finding": true
+  },
+  {
+    "id": "typescript-namespace_import",
+    "language": "typescript",
+    "source": "import * as cp from \"child_process\";\nconst out: Buffer = cp.execSync(command);",
+    "finding": true
+  },
+  {
+    "id": "typescript-destructured",
+    "language": "typescript",
+    "source": "const { exec } = require(\"child_process\");\nexec(command as string);",
+    "finding": true
+  },
+  {
+    "id": "typescript-import_require",
+    "language": "typescript",
+    "source": "import cp = require(\"child_process\");\ncp.exec(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-regex_exec_beside_child_process",
+    "language": "javascript",
+    "source": "const { spawn } = require(\"child_process\");\nconst found = /a+/.exec(text);",
+    "finding": false
+  },
+  {
+    "id": "javascript-exec_from_other_module",
+    "language": "javascript",
+    "source": "const { exec } = require(\"./runner\");\nexec(command);",
+    "finding": false
+  },
+  {
+    "id": "javascript-exec_import_from_other_module",
+    "language": "javascript",
+    "source": "import { exec } from \"./runner.js\";\nexec(command);",
+    "finding": false
+  },
+  {
+    "id": "javascript-namespace_exec_file",
+    "language": "javascript",
+    "source": "import * as cp from \"child_process\";\ncp.execFile(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "javascript-destructured_exec_file",
+    "language": "javascript",
+    "source": "const { execFile } = require(\"child_process\");\nexecFile(\"git\", [\"status\"]);",
+    "finding": false
+  },
+  {
+    "id": "javascript-database_exec",
+    "language": "javascript",
+    "source": "import cp from \"node:child_process\";\nimport db from \"./db.js\";\ndb.exec(\"SELECT 1\");",
+    "finding": false
+  },
+  {
+    "id": "typescript-exec_from_other_module",
+    "language": "typescript",
+    "source": "import { execSync } from \"./runner\";\nexecSync(command);",
+    "finding": false
+  },
+  {
+    "id": "javascript-aliased_import_regex_module",
+    "language": "javascript",
+    "source": "import { spawn, execSync as run } from \"node:child_process\";\nrun(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-destructured_var",
+    "language": "javascript",
+    "source": "var { exec: run } = require(\"child_process\");\nrun(command);",
+    "finding": true
+  },
+  {
+    "id": "javascript-shadowed_name",
+    "language": "javascript",
+    "source": "const { execFile: exec } = require(\"child_process\");\nexec(\"git\", [\"status\"]);",
+    "finding": false
   }
 ]
