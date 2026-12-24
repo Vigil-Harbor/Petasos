@@ -18,7 +18,7 @@ import pytest
 from petasos import Approve, Enforcer, Secrets, ToolCall, resolve
 from petasos.enforce.types import ApprovalGrant, CommandJudge, HostInfo, SettingsSnapshot
 from petasos.guard import paths
-from petasos.guard.bounds import _PATH_BUDGET, _TOO_LONG
+from petasos.guard.bounds import _PATH_BUDGET, _TOO_LONG, _Work
 from petasos.guard.guardrail import recognize
 from petasos.hermes.guardrail import hermes_surface
 
@@ -174,16 +174,17 @@ def test_the_walk_leads_where_the_system_does(tmp_path: Path) -> None:
     pick = random.Random(307)
     places: dict[str, str | None] = {}
     targets: dict[str, str | None] = {}
+    work = _Work()
     for _ in range(1500):
         tail = [pick.choice(names) for _ in range(pick.randint(1, 7))]
         written = paths._clean(os.path.join(str(tmp_path), *tail))
-        leads = paths._leads(written, places)
+        leads = paths._leads(written, places, work)
         # Windows takes a dot at the end of a name away even where nothing stands,
         # and may answer with the long form of a path (``\\\\?\\``) for a name with a blank.
         system = os.path.abspath(written) if os.name == "nt" else written
         assert leads == paths._resolved(system).removeprefix("\\\\?\\"), written
-        crossed = paths._links_crossed(written, leads, targets)
-        assert crossed == paths._links_crossed(written, leads), written
+        crossed = paths._links_crossed(written, leads, places, targets, work)
+        assert crossed == paths._links_crossed(written, leads, {}, {}, work), written
 
 
 @pytest.mark.parametrize(
@@ -203,3 +204,27 @@ def test_find_pays_for_each_command_before_copying_it(tmp_path: Path, part: str)
     held(1)
     # Copying every suffix first takes sixteen times the memory for four times the text.
     assert held(1600) < 6 * held(400)
+
+
+@pytest.mark.parametrize("part", ["-exec x ", "-execdir x "])
+def test_the_flags_of_a_command_are_read_once_for_all_its_words(tmp_path: Path, part: str) -> None:
+    """Each of these is read to the end of the line, so twice the text is four times the work."""
+
+    def calls(times: int) -> int:
+        made = 0
+
+        def count(_frame: object, event: str, _arg: object) -> None:
+            nonlocal made
+            made += event in {"call", "c_call"}
+
+        before = sys.getprofile()
+        sys.setprofile(count)
+        try:
+            _hit(tmp_path, "find . " + part * times)
+        finally:
+            sys.setprofile(before)
+        return made
+
+    calls(1)
+    # Reading every flag again for each word takes more than five times the calls.
+    assert calls(100) < 4.5 * calls(50)
