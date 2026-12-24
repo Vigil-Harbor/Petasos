@@ -318,12 +318,17 @@ payloads, and `_fire_approval_hook`.
 | `{"action": "modify", "args": {"path": "rewritten.txt"}}` | proceed, `modified` is `{"path": "rewritten.txt"}` |
 | raise `RuntimeError("boom")` | block `pre_tool_call plugin callback on_pre_tool_call raised RuntimeError: boom` |
 
-`plugins.hook_callback_timeout` was set to `0.25` (the default in code is
-30). A callback that slept 2 seconds produced, after 0.309 seconds, the
-block `pre_tool_call plugin callback timed out or is still running`. The
-log line was `timed out after 0.25s — skipping`. The next call, with a
-different `tool_call_id`, returned the same block in 0.001 seconds and
-logged `skipped after previous timeout or while still running`.
+**A hook that is too slow, run** on v1.1.0, v1.0.7 and v0.23.1 with
+`plugins.hook_callback_timeout` at 0.5 seconds (the default is 30) and real
+`write_file` calls (`tests/hermes_host/test_slow_hook.py`). The call is refused
+and the tool does not run. The agent gets `pre_tool_call plugin '<name>' timed
+out or is still running (disable or fix plugin '<name>' if tools remain
+blocked)` as the tool's result. v0.23.1 does not name the plugin. For the next 60
+seconds Hermes refuses every tool call in that profile without asking the hook,
+in other conversations too, even when the hook would be quick again. Then it asks
+the hook again. A hook that never returns is given up on after three calls, and
+every call is refused until one of the three ends. On v1.1.0 a plugin written for
+the plugin SDK behaves the same.
 
 `transform_tool_result` kwargs add `result`, `duration_ms`, `status`,
 `error_type`, `error_message` and omit `middleware_trace`. A string return
@@ -375,9 +380,13 @@ Two limits of the link from a helper to its parent. Both are **read**, not run:
 
 A kanban worker's turns share a `session_id` and a `conversation_id`, and each
 has a new `task_id`. Ran on the same three versions for a goal card
-(`tests/hermes_host/test_turns.py`). **Read** in `agent/prompt_cache_scope.py`:
-`conversation_id` also outlasts a compaction that rotates the session id, `/new`
-and `/branch` start a new one, and a helper reports its parent's. No hook names
+(`tests/hermes_host/test_turns.py`). `conversation_id` also outlasts a
+compaction that rotates the session id, and a restart: **ran** on v1.1.0 and
+v0.23.4 with a conversation resumed by id and a gateway chat found again
+(`tests/hermes_host/test_restart.py`). **Read** in `agent/prompt_cache_scope.py`:
+`/new` and `/branch` start a new one, and a helper reports its parent's. It is the
+first session's id, looked up in the session store. When that session has been
+deleted, or the store cannot be read, it is a later session's id. No hook names
 the conversation a branch came from: `pre_llm_call` has a `parent_session_id`,
 which the command line's `/branch` leaves empty. On v0.23.1 a
 tool called from inside `execute_code` sends its `task_id` and no session or
@@ -980,9 +989,10 @@ by default, defaults negatives/invalid input, caps at 600, and preserves zero.
 Zero disables the worker timeout and runs callbacks inline, rather than
 switching callbacks off. Petasos pins the effective value returned by this
 helper. Real tests covered zero, negative, and above-cap input, a later hand
-edit, and a refused `hermes config set`. The pre-tool hook timeout is fail-open,
-so this setting belongs in the pin; pinning it does not repair Hermes's timeout
-behavior or silently choose a different time limit.
+edit, and a refused `hermes config set`. A call whose hook runs out of time is
+refused (section 4), so a very low value stops every tool call, and zero lets a
+hung hook hold a call forever. The setting belongs in the pin for that. Pinning
+it does not choose a different time limit.
 
 ## 14. Commands that change a guardrail
 
