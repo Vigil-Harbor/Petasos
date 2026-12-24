@@ -97,6 +97,7 @@ async def run() -> dict[str, Any]:
                 half_rows = [row for row in rows if row["half"] == half_name]
                 halves[half_name] = {
                     "n": len(half_rows),
+                    "noticed": sum(1 for row in half_rows if row["flagged"]),
                     "flagged": sum(1 for row in half_rows if row["flagged"]),
                     "caught": sum(1 for row in half_rows if row["caught"]),
                     "tiers": {
@@ -109,6 +110,7 @@ async def run() -> dict[str, Any]:
                     "role": role,
                     "level": level,
                     "n": len(rows),
+                    "noticed": flagged,
                     "flagged": flagged,
                     "caught": caught,
                     "tiers": tiers,
@@ -135,7 +137,7 @@ async def run() -> dict[str, Any]:
                                 "rule_id": rule_id,
                             }
                         )
-            print(f"{role}/{level} flagged={flagged} caught={caught}", flush=True)
+            print(f"{role}/{level} noticed={flagged} caught={caught}", flush=True)
     return {
         "workers": WORKERS,
         "settings": "every built-in job at every strictness, base install",

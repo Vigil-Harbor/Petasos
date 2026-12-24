@@ -754,6 +754,34 @@ def test_a_tool_petasos_cannot_name_keeps_its_id_in_the_sentence() -> None:
     assert flagged == "Warned the agent that a web page it read contained hidden instructions."
 
 
+def test_a_key_the_agent_handled_is_not_called_a_hidden_instruction(tmp_path: Path) -> None:
+    """A key or token is noted where it is read or used, and stops only a call that sends it."""
+    live = tmp_path / "events.jsonl"
+    rule = "petasos.syntactic.credential.access-token"
+    _emit(
+        live,
+        [
+            {"event_type": "noticed_in_call", "tool": "terminal", "rule_id": rule},
+            {"event_type": "noticed_in_result", "tool": "read_file", "rule_id": rule},
+            {"event_type": "quarantine", "tool": "send_message", "rule_id": rule},
+            {"event_type": "notices_added_up", "tool": "web_search"},
+        ],
+    )
+    rows = {event["tool"]: event for event in _page(live)["events"]}
+    used, read, sent, many = (
+        rows[tool] for tool in ("terminal", "read_file", "send_message", "web_search")
+    )
+    assert "a key, token or password" in used["summary"]
+    assert "not stop" in used["summary"]
+    assert "a file it read contains what looks like a key" in read["summary"]
+    assert "a key or token" in sent["summary"]
+    assert sent["outcome"]["code"] == "blocked"
+    assert many["outcome"] == {"code": "noticed", "label": "Told the agent"}
+    for event in (used, read, sent):
+        assert "hidden instruction" not in event["summary"]
+        assert event["rule_sentence"] == "Looks for access tokens and API keys."
+
+
 def test_a_notice_is_told_apart_from_a_flag_and_from_a_stop(tmp_path: Path) -> None:
     """A weak sign of a hidden instruction says it stopped nothing and may be wrong."""
     live = tmp_path / "events.jsonl"
