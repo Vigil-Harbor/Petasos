@@ -58,11 +58,21 @@ def read(checkout: str, home: str) -> None:
     base = Path(home)
     config = str(base / "hermes" / "config.yaml")
     here = (base / "hermes").as_posix()
-    surface = hermes_surface((config,), roots=(str(base / "hermes"),))
+    env = (base / "env").as_posix()
+    surface = hermes_surface(
+        (config, str(base / "hermes" / "plugins" / "petasos")),
+        roots=(str(base / "hermes"), str(base / "env")),
+        packages=(str(base / "env"),),
+    )
+    # The tests fill these in themselves. Left as they are, a string says nothing.
+    places = dict.fromkeys(("{config}", "{path}", "{bash}"), here + "/config.yaml")
+    places |= {"{home}": here, "{plugin}": here + "/plugins/petasos", "{native}": config}
+    places |= {"{env}": env, "@H": here, "@/": here + "/"}
     answers = []
     for command in json.loads(sys.stdin.buffer.read()):
-        # Many tests write the Hermes home as ``@`` or ``{config}``.
-        given = command.replace("@/", here + "/").replace("{config}", here + "/config.yaml")
+        given = command
+        for name, value in places.items():
+            given = given.replace(name, value)
         try:
             hit = recognize(
                 "terminal",
@@ -75,7 +85,7 @@ def read(checkout: str, home: str) -> None:
             )
             answers.append(hit and f"{hit.kind}: {hit.target}")
         except Exception as error:
-            answers.append(f"RAISED {type(error).__name__}")
+            answers.append(f"CRASHED {type(error).__name__}")
     print(json.dumps(answers))
 
 
@@ -84,7 +94,13 @@ def main(before: str, yours: str, extra: list[str]) -> int:
     env = {name: value for name, value in os.environ.items() if name != "HERMES_HOME"}
     with tempfile.TemporaryDirectory(prefix="petasos-gate-") as raw:
         home = Path(raw).resolve()
-        for name in ("hermes/plugins", "hermes/logs", "work", "pkg/petasos"):
+        for name in (
+            "hermes/plugins/petasos",
+            "hermes/logs",
+            "work/notes",
+            "pkg/petasos",
+            "env/bin",
+        ):
             (home / name).mkdir(parents=True)
         (home / "hermes" / "config.yaml").touch()
         env |= {"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": ""}
@@ -115,7 +131,7 @@ def main(before: str, yours: str, extra: list[str]) -> int:
         for c, a, b in rows
         if a and b and b.endswith(_NOT_READ) and not a.endswith(_NOT_READ)
     ]
-    raised = [(c, b) for c, _, b in rows if b and b.startswith("RAISED")]
+    raised = [(c, b) for c, _, b in rows if b and b.startswith("CRASHED")]
     new = [(c, b) for c, a, b in rows if b and not a]
     for title, found in (("QUIET", quiet), ("VAGUE", vague), ("CRASHED", raised), ("NEW", new)):
         for command, answer in found:
