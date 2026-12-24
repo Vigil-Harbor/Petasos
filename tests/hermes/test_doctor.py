@@ -229,6 +229,32 @@ def test_old_settings_that_were_converted_stop_being_a_problem(
     assert f"Next: petasos config migrate --home {home}" in out
 
 
+def test_doctor_says_when_another_check_ahead_keeps_petasos_from_asking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    argv = ["doctor", "--home", str(home)]
+    said = "cannot change Petasos's protections while the plugin 'disk-cleanup' is on"
+    # In this process Hermes loaded nothing, so the order is not known.
+    code, out = _run(monkeypatch, argv, capsys)
+    assert code == 0 and "while" not in out and "another plugin" not in out
+
+    ahead = "petasos.hermes.doctor_advice.question_hidden_by"
+    monkeypatch.setattr(ahead, lambda: "the plugin 'disk-cleanup'")
+    code, out = _run(monkeypatch, argv, capsys)
+    # Protection is whole, so this is a note and not a warning.
+    assert code == 0 and out.startswith("Protected. ") and out.count(said) == 1
+    assert _run(monkeypatch, [*argv, "--verbose"], capsys)[1].count(said) == 1
+
+    # Then the agent may not change them anyway.
+    never = "overrides:\n          tools:\n            self_change: never"
+    write_config(home, enabled_config().replace("overrides: {}", never))
+    assert said not in _run(monkeypatch, argv, capsys)[1]
+    write_config(home, enabled_config())
+    monkeypatch.setattr(ahead, lambda: "")
+    assert "cannot change Petasos" not in _run(monkeypatch, argv, capsys)[1]
+
+
 def test_a_plugin_from_0_5_is_named_and_the_step_replaces_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

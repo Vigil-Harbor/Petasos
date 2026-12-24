@@ -72,7 +72,8 @@ def render_text(report: Report, *, verbose: bool, color: bool) -> str:
         lines.extend(
             check.summary
             for check in report.checks
-            if check.id == "settings" or (check.id == "pin" and check.status == "ok")
+            if check.id in {"settings", "question_order"}
+            or (check.id == "pin" and check.status == "ok")
         )
         lines.append(f"Checks in use: {', '.join(_running(report))}.")
     others = [

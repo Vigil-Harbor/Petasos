@@ -9,12 +9,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from petasos.enforce.decisions import ANOTHER_PLUGIN
 from petasos.hermes import semgrep_host
 from petasos.hermes.doctor_model import Check, Status
 from petasos.hermes.doctor_models import GLANCE, ModelNote, model_notes
 from petasos.hermes.doctor_support import ask_hermes, join_reasons, paths_summary
 from petasos.hermes.invocation import command
-from petasos.hermes.plugin import protected_paths
+from petasos.hermes.plugin import protected_paths, question_hidden_by
 from petasos.hermes.scanner_paths import scanner_paths
 from petasos.hermes.scanner_setup import host_registry
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, fix_for
@@ -290,6 +291,30 @@ def guardrail_check(paths: tuple[str, ...], *, mode: str = "approve", minutes: i
         status="info",
         summary=summary,
         meaning=f"{meaning} {places}",
+    )
+
+
+def question_order_check(mode: str) -> Check | None:
+    """What a check ahead of Petasos's means for the person, when this process can see one.
+
+    Only a process in which Hermes loaded this home's plugins knows the order.
+    Any other gets the unnamed answer, which is no finding, so nothing is said.
+    """
+    ahead = question_hidden_by()
+    if mode == "never" or ahead in ("", ANOTHER_PLUGIN) or not ahead.isprintable():
+        return None
+    return Check(
+        id="question_order",
+        status="info",
+        summary=(
+            f"The agent cannot change Petasos's protections while {ahead} is on, "
+            "so you make such a change yourself, outside the agent."
+        ),
+        meaning=(
+            "It checks tool calls before Petasos. Hermes shows one question for a call, the "
+            "first one asked, and that could be the other one. So Petasos refuses the change "
+            "and does not ask. Everything else is checked as before."
+        ),
     )
 
 

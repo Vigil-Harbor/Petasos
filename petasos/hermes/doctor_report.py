@@ -11,6 +11,7 @@ from petasos.hermes.doctor_advice import (
     approval_check,
     current_paths,
     guardrail_check,
+    question_order_check,
     scanner_report,
 )
 from petasos.hermes.doctor_environment import environment_check
@@ -216,6 +217,10 @@ def _build(
                 minutes=resolved.config.tools.self_change_minutes,
             )
         )
+    if resolved is not None:
+        order = question_order_check(resolved.config.tools.self_change)
+        if order is not None:
+            checks.append(order)
     checks.extend(pin_checks)
     checks.extend(other_profiles_checks(home))
     detail = _detail(
