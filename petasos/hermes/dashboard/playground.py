@@ -81,8 +81,6 @@ MAX_CHARS = 200_000
 START_WAIT_S = 5.0
 _KEEP_EACH = 2
 _DISPLAY_LIMIT = 500
-# A tool's name in a message when the input was text, not a tool call.
-_ANY_TOOL = "<tool>"
 
 # What each decision means, in words. ``sentence`` is said of a tool call, and
 # ``text_in`` of text the agent reads.
@@ -411,14 +409,14 @@ async def _try(
         logger.info("playground scanners still starting after %ss", START_WAIT_S)
         return _not_started(resolved, redactor)
 
-    # Text the agent writes is judged as the file write that would carry it: which rule stops
-    # a call, and which one asks a person, is decided for the call.
+    # Text is judged as the file read or the file write that would carry it: which rule stops
+    # a call, and which one asks a person, is decided for the call, and messages name its tool.
     if tool is not None:
         call, output = ToolCall(tool, dict(arguments or {}), session=SESSION), None
     elif direction == "outbound":
         call, output = ToolCall("write_file", {"content": text}, session=SESSION), None
     else:
-        call, output = ToolCall(_ANY_TOOL, {}, session=SESSION), text
+        call, output = ToolCall("read_file", {}, session=SESSION), text
     host = _host(redactor, paths, guardrail_surface)
 
     async def answer(scanners: Mapping[str, Scanner]) -> dict[str, Any]:

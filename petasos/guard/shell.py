@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import (
+    _FOLDER_COST,
     _MAX_DEPTH,
     _MAX_QUOTE_DEPTH,
     _TOO_DEEP,
@@ -18,6 +20,7 @@ from petasos.guard.bounds import (
 )
 from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
+from petasos.guard.directories import folders_for, followed, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
@@ -47,6 +50,7 @@ from petasos.guard.shell_parse import (
     _assignment,
     _c_argument,
     _heredocs,
+    _parse,
     _program,
     _python_module,
     _python_selector,
@@ -57,7 +61,6 @@ from petasos.guard.shell_parse import (
 )
 from petasos.guard.surface import (
     CommandRule,
-    EnvRule,
     GuardrailHit,
     GuardrailSurface,
     library_rules,
@@ -66,7 +69,7 @@ from petasos.guard.unread import unread_hit
 from petasos.guard.written import assigned_names
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -152,7 +155,8 @@ def _rules_for(owned: _Owned, surface: GuardrailSurface) -> _Rules:
     for known, rules in owned.rules:
         if known is surface:
             return rules
-    rules = _index(library_rules() + surface.commands, surface)
+    every = library_rules() + surface.commands
+    rules = _index(every, surface)
     owned.rules.append((surface, rules))
     return rules
 
@@ -192,6 +196,7 @@ def _shell_change(
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
     written_out: bool = False,
+    also_in: Iterable[str] = (),
 ) -> GuardrailHit | None:
     """Judge ``text`` as written, then without its carriage returns.
 
@@ -202,12 +207,25 @@ def _shell_change(
     A substitution inside double quotes is one word to these readings, so
     what it runs is judged on its own, one level deeper.
     Last comes the text it puts together as it runs (see ``unread``), unless
-    ``written_out`` says this text is the result of that.
+    ``written_out`` says this text is the result of that. The text may start in
+    ``cwd`` or in a folder of ``also_in``. What it runs may start in any it reaches.
     """
     owned.work.named |= assigned_names(text)
+    note_climbs(text, owned.work)
+    starts = tuple(dict.fromkeys((cwd, *also_in)))
+    reached = dict.fromkeys(starts)
     for reading in dict.fromkeys((text, text.replace("\r", ""))):
         hit = _shell_readings(
-            reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
+            reading,
+            owned,
+            surface,
+            rules,
+            env,
+            starts,
+            depth=depth,
+            plain=plain,
+            quoted=quoted,
+            reached=reached,
         )
         hit = owned.work.set_aside(hit)
         if hit is not None:
@@ -216,11 +234,17 @@ def _shell_change(
             if depth > _MAX_DEPTH:
                 hit = owned.work.set_aside(GuardrailHit("settings", _TOO_DEEP))
                 break
-            hit = owned.work.set_aside(_nested(script, owned, surface, rules, env, cwd, depth))
+            with folders_for(script, reached, owned, cwd) as folders:
+                hit = _shell_change(
+                    script, owned, surface, rules, env, cwd, depth=depth + 1, also_in=folders
+                )
+            hit = owned.work.set_aside(hit)
             if hit is not None:
                 return hit
         if hit is None and not written_out:
-            hit = _unread_change(reading, owned, surface, rules, env, cwd, depth=depth)
+            hit = _unread_change(
+                reading, owned, surface, rules, env, starts, depth=depth, reached=reached
+            )
             hit = owned.work.set_aside(hit)
         if hit is not None:
             return hit
@@ -233,20 +257,40 @@ def _unread_change(
     surface: GuardrailSurface,
     rules: _Rules,
     env: Mapping[str, str],
-    cwd: str,
+    starts: tuple[str, ...],
     *,
     depth: int,
+    reached: Iterable[str],
 ) -> GuardrailHit | None:
-    """A change behind text that ``text`` runs and the plain reading cannot see whole."""
+    """A change behind text that ``text`` runs and the plain reading cannot see whole.
+
+    ``text`` starts in one of ``starts``. A script it runs may run in any folder of
+    ``reached``.
+    """
 
     def judge(script: str, level: int) -> GuardrailHit | None:
         same = level == depth
-        return _shell_change(
-            script, owned, surface, rules, env, cwd, depth=level, quoted=True, written_out=same
-        )
+
+        with (
+            nullcontext(starts)
+            if same
+            else folders_for(script, reached, owned, starts[0]) as folders
+        ):
+            return _shell_change(
+                script,
+                owned,
+                surface,
+                rules,
+                env,
+                starts[0],
+                depth=level,
+                quoted=True,
+                written_out=same,
+                also_in=folders,
+            )
 
     every = tuple(rule for found in rules.by_program.values() for rule in found)
-    return unread_hit(text, owned, surface, every, env, cwd, depth=depth, judge=judge)
+    return unread_hit(text, owned, surface, every, env, starts[0], depth=depth, judge=judge)
 
 
 def _shell_readings(
@@ -255,13 +299,16 @@ def _shell_readings(
     surface: GuardrailSurface,
     rules: _Rules,
     env: Mapping[str, str],
-    cwd: str,
+    starts: tuple[str, ...],
     *,
     depth: int,
     plain: tuple[str, ...] | None,
     quoted: bool,
+    reached: dict[str, None],
 ) -> GuardrailHit | None:
-    """Judge each whole-text reading, each with its own directory history.
+    """Judge each whole-text reading, each with its own directory history from ``starts``.
+
+    The folders it goes to are added to ``reached``.
 
     The original reading runs first and keeps every word. The comment-aware
     reading can only add a hit, and shares the recognition's work budgets.
@@ -276,9 +323,8 @@ def _shell_readings(
         if commands == previous:
             continue
         previous = commands
-        reached: dict[str, None] = {cwd: None}
         hit = _each_command(
-            commands, owned, surface, rules, env, cwd, depth=depth, plain=plain, reached=reached
+            commands, owned, surface, rules, env, starts, depth=depth, plain=plain, reached=reached
         )
         if hit is None:
             # A document's program runs in whichever directory its line reached.
@@ -346,7 +392,7 @@ def _quoted_hit(
                     if not work.spend_words(len(words) - index - 1):
                         return GuardrailHit("settings", _TOO_LONG)
                     for start in starts:
-                        hit = _writer_at(words, index, start, surface, rules, exempt)
+                        hit = _writer_at(words, index, start, owned, surface, rules, exempt)
                         if hit is not None:
                             return hit
     return None
@@ -394,6 +440,7 @@ def _writer_at(
     words: tuple[str, ...],
     index: int,
     start: str,
+    owned: _Owned,
     surface: GuardrailSurface,
     rules: _Rules,
     exempt: tuple[str, ...] | None,
@@ -407,7 +454,7 @@ def _writer_at(
             if name not in standing:
                 standing[name] = _readings((name, *words[index:]), surface)
             if any(_rule_matches(candidate, rule) for candidate in standing[name]):
-                return GuardrailHit(rule.kind, rule.label)
+                return owned.new(rule.kind, rule.label)
         return None
     prepared = _invocation(words[index:], surface)
     readings = _readings(prepared, surface)
@@ -415,8 +462,12 @@ def _writer_at(
         if rule.except_exact and exempt == rule.except_exact:
             continue
         if any(_rule_matches(candidate, rule) for candidate in readings):
-            return GuardrailHit(rule.kind, rule.label)
+            return owned.new(rule.kind, rule.label)
     return None
+
+
+# The longest command ``named_change`` reads.
+_NAMED_WORDS = 200
 
 
 def _each_command(
@@ -425,7 +476,7 @@ def _each_command(
     surface: GuardrailSurface,
     rules: _Rules,
     env: Mapping[str, str],
-    cwd: str,
+    starts: tuple[str, ...],
     *,
     depth: int,
     plain: tuple[str, ...] | None = None,
@@ -435,9 +486,9 @@ def _each_command(
 
     A command's Windows-path spelling (see ``_spelled``) is checked for what
     it names, not for what it runs, so it adds no nested work. ``reached``
-    collects every directory a command may have run in.
+    collects every directory a command may have run in, beginning with ``starts``.
     """
-    directories: tuple[str, ...] = (cwd,)
+    directories = starts
     chain: tuple[str, ...] | None = None
     scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
@@ -463,7 +514,9 @@ def _each_command(
         for candidate_index, directory in enumerate(directories):
             # Candidate directories share the recognition's budget. Even commands
             # without paths cannot multiply inspection work without being charged.
-            if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
+            if candidate_index and not owned.work.spend_words(
+                _FOLDER_COST * (len(command.argv) + 1)
+            ):
                 return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
                 command,
@@ -499,11 +552,14 @@ def _each_command(
             moved_directories.update(dict.fromkeys((directory, *moved)))
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
-        directories = (
-            chain if command.ending == "&" and chain is not None else tuple(moved_directories)
+        kept = (
+            followed(moved_directories, owned, starts[0])
+            if len(moved_directories) > 1
+            else (*moved_directories,)
         )
+        directories = chain if command.ending == "&" and chain is not None else kept
         if reached is not None:
-            reached.update(moved_directories)
+            reached.update(dict.fromkeys(kept))
         if command.ending not in {"&&", "||"}:
             chain = None
         piped = command.ending == "|"
@@ -534,7 +590,7 @@ def _after_cd(
     if not owned.work.spend_path(len(targets[0]) + len(cwd)):
         return (cwd,)
     try:
-        return _entered(targets[0], env, cwd, native=native, shell=True)
+        return _entered(targets[0], env, cwd, native=native, shell=True, owned=owned)
     except _Unreadable:
         owned.work.unreadable = True
         return None
@@ -601,6 +657,82 @@ def _heredoc_hit(
     return None
 
 
+def _by_name(
+    prepared: tuple[str, ...],
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    helping: bool,
+    plain: tuple[str, ...] | None,
+    *,
+    known_program: bool = False,
+) -> GuardrailHit | None:
+    """The change the program, its verbs and its flags name, with no path looked at.
+
+    Which profile a command uses comes last: it says the least about what it does.
+    """
+    program = _program(prepared[0])
+    chosen: GuardrailHit | None = None
+    if not helping:
+        for flag in surface.flags:
+            if program == flag.program.casefold() and _carries(prepared, flag.flag):
+                hit = owned.new(flag.kind, flag.label)
+                if hit is not None and hit.kind != "profile":
+                    return hit
+                chosen = chosen or hit
+    readings = _readings(prepared, surface)
+    unknown = (
+        not known_program
+        and program not in _KNOWN_PROGRAMS
+        and _native_shell(prepared[0]) is None
+        and program not in rules.by_program
+        and program not in rules.flag_programs
+    )
+    # An unknown program word is read as each rule's own program, options and all.
+    standing: dict[str, tuple[tuple[str, ...], ...]] = {}
+    for command_rule in rules.unknown if unknown else rules.by_program.get(program, ()):
+        if helping and command_rule.help_clears:
+            continue
+        if command_rule.except_exact and plain == command_rule.except_exact:
+            continue
+        candidates = readings
+        if unknown:
+            name = command_rule.words[0]
+            if name not in standing:
+                standing[name] = _readings((name, *prepared[1:]), surface)
+            candidates = standing[name]
+        if any(_rule_matches(candidate, command_rule) for candidate in candidates):
+            # The first rule that matches says what the command does. A later one
+            # that matches too (``config set`` after a protection switch) adds nothing.
+            return owned.new(command_rule.kind, command_rule.label) or chosen
+    return chosen
+
+
+def named_change(
+    text: str | tuple[str, ...], owned: _Owned, surface: GuardrailSurface
+) -> GuardrailHit | None:
+    """The first change a command of ``text`` names, read once and not into nested text.
+
+    For a text too long to read in full. It looks at no path and spends no budget,
+    and passes over a command of more than ``_NAMED_WORDS`` words.
+    """
+    rules = _rules_for(owned, surface)
+    commands = _parse(text) if isinstance(text, str) else [_Simple(text, (), ())]
+    for command in commands:
+        argv = _strip_wrappers(command.argv)[0]
+        if not argv or len(argv) > _NAMED_WORDS:
+            continue
+        prepared = _invocation(argv, surface)
+        if _program(prepared[0]) not in rules.by_program:
+            continue
+        hit = _by_name(
+            prepared, owned, surface, rules, _asks_help(prepared), None, known_program=True
+        )
+        if hit is not None:
+            return hit
+    return None
+
+
 def _one_command(
     command: _Simple,
     owned: _Owned,
@@ -654,7 +786,7 @@ def _one_command(
         if not owned.work.spend_path(len(directory) + len(cwd)):
             return GuardrailHit("settings", _TOO_LONG)
         try:
-            cwd = _entered(directory, env, cwd, native=shell is not None)[0]
+            cwd = _entered(directory, env, cwd, native=shell is not None, owned=owned)[0]
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     if cwd != start:
@@ -675,49 +807,24 @@ def _one_command(
     chosen: GuardrailHit | None = None
     if not helping:
         for name, value in (*command.assignments, *assignments):
-            hit = _env_hit(name, value, surface.env, program=program or None, exporting=False)
+            hit = _env_hit(name, value, owned, surface, program=program or None)
             if hit is not None and hit.kind != "profile":
                 return hit
             chosen = chosen or hit
     if not prepared:
         return _mutation((), command.redirects, owned, env, cwd) or chosen
-    if not helping:
-        for flag in surface.flags:
-            if program == flag.program.casefold() and _carries(prepared, flag.flag):
-                hit = GuardrailHit(flag.kind, flag.label)
-                if hit.kind != "profile":
-                    return hit
-                chosen = chosen or hit
-    readings = _readings(prepared, surface)
-    unknown = (
-        not known_program
-        and program not in _KNOWN_PROGRAMS
-        and _native_shell(prepared[0]) is None
-        and program not in rules.by_program
-        and program not in rules.flag_programs
-    )
-    # An unknown program word is read as each rule's own program, options and all.
-    standing: dict[str, tuple[tuple[str, ...], ...]] = {}
-    for command_rule in rules.unknown if unknown else rules.by_program.get(program, ()):
-        if helping and command_rule.help_clears:
-            continue
-        if command_rule.except_exact and plain == command_rule.except_exact:
-            continue
-        candidates = readings
-        if unknown:
-            name = command_rule.words[0]
-            if name not in standing:
-                standing[name] = _readings((name, *prepared[1:]), surface)
-            candidates = standing[name]
-        if any(_rule_matches(candidate, command_rule) for candidate in candidates):
-            return GuardrailHit(command_rule.kind, command_rule.label)
+    hit = _by_name(prepared, owned, surface, rules, helping, plain, known_program=known_program)
+    if hit is not None and hit.kind != "profile":
+        return hit
+    chosen = chosen or hit
     if helping:
         # Nothing else that changes a guardrail runs, but a redirect still writes.
         hit = _mutation((), command.redirects, owned, env, cwd)
-        return hit or _as_written(written, program, owned, env, cwd)
-    exported = _export_hit(prepared, surface)
-    if exported is not None:
+        return hit or _as_written(written, program, owned, env, cwd) or chosen
+    exported = _export_hit(prepared, owned, surface)
+    if exported is not None and exported.kind != "profile":
         return exported
+    chosen = chosen or exported
     acted = _without_examined(prepared)
     module = _python_module(acted) if program == "python" else None
     # The word after ``-m`` is a module name, not a file.
@@ -771,21 +878,22 @@ def _one_command(
     return None
 
 
-def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
+def _launches(argv: tuple[str, ...], program: str) -> Iterator[tuple[str, ...]]:
     """The parts of ``argv`` whose later words may start another command.
 
     A program that only prints or reads starts none (see ``_only_reads``),
     and neither does ``xargs`` in front of one. Each ``-exec`` of ``find``
     begins one, unless the program it names only prints or reads too
     (``-exec grep -e hermes``). The words after its end stay, since nothing
-    here drops a word; they cannot loosen a match (see ``_received``).
+    here drops a word; they cannot loosen a match (see ``_received``). Each part
+    is copied when it is asked for, so the caller can pay for one before the next.
     """
+    pager = _last_pager(argv)
     if program == "find":
-        return [
-            argv[index:]
-            for index, word in enumerate(argv[:-1])
-            if word in _FIND_LAUNCHES and not _only_reads(argv, index + 1)
-        ]
+        for index, word in enumerate(argv[:-1]):
+            if word in _FIND_LAUNCHES and not _only_reads(argv, index + 1, pager):
+                yield argv[index:]
+        return
     if program == "xargs":
         start = _xargs_command(argv)
         # ``-I grep grep`` puts what it reads in the program's place.
@@ -794,8 +902,10 @@ def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
             for word in argv[1:start]
             if word not in {"-I", "-J"} and start < len(argv)
         )
-        return [] if _only_reads(argv, start) and not replaced else [argv]
-    return [] if _only_reads(argv, 0) else [argv]
+        if replaced or not _only_reads(argv, start, pager):
+            yield argv
+    elif not _only_reads(argv, 0, pager):
+        yield argv
 
 
 def _found_command(
@@ -819,6 +929,8 @@ def _found_command(
     inner = _strip_wrappers(child)[0]
     if len(inner) != len(child):
         # ``find`` with the wrapper set aside, for the check of what it finds.
+        if not owned.work.spend_words(len(argv) - len(launch)):
+            return GuardrailHit("settings", _TOO_LONG)
         head = argv[: len(argv) - len(launch) + 1]
         hit = _mutation((*head, *inner, *launch[end:]), (), owned, env, cwd)
         if hit is not None:
@@ -857,11 +969,12 @@ def _folders_below(
     return list(found)
 
 
-def _only_reads(argv: tuple[str, ...], start: int) -> bool:
+def _only_reads(argv: tuple[str, ...], start: int, pager: int) -> bool:
     """True when the program at ``start`` prints or searches, and starts nothing.
 
     ``ack``, ``ag`` and ``git grep`` are searches too, unless one is given a
-    pager to run. Any option before ``grep`` but ``-C`` may set one.
+    pager to run. Any option before ``grep`` but ``-C`` may set one. ``pager`` is
+    where the last option that names one stands (see ``_last_pager``).
     """
     if start >= len(argv):
         return False
@@ -876,7 +989,13 @@ def _only_reads(argv: tuple[str, ...], start: int) -> bool:
             return False
     elif program not in {"ack", "ag"}:
         return False
-    return not any(word.startswith(("-O", "--o", "--pager")) for word in argv[start + 1 :])
+    return pager <= start
+
+
+def _last_pager(argv: tuple[str, ...]) -> int:
+    """Where the last word that may give a search a pager stands, or -1."""
+    options = ("-O", "--o", "--pager")
+    return max((index for index, word in enumerate(argv) if word.startswith(options)), default=-1)
 
 
 def _xargs_command(argv: tuple[str, ...]) -> int:
@@ -1102,7 +1221,9 @@ def _native(
         for index, (command, plain) in enumerate(pipeline):
             moved_directories: dict[str, None] = {}
             for candidate_index, directory in enumerate(directories):
-                if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
+                if candidate_index and not owned.work.spend_words(
+                    _FOLDER_COST * (len(command.argv) + 1)
+                ):
                     return GuardrailHit("settings", _TOO_LONG)
                 argv = command.argv
                 if plain and _native_reads(shell, argv, passive[index + 1]):
@@ -1134,44 +1255,49 @@ def _native(
                 moved_directories.update(dict.fromkeys((directory, *moved)))
                 if owned.work.spent:
                     return GuardrailHit("settings", _TOO_LONG)
-            directories = tuple(moved_directories)
+            directories = followed(moved_directories, owned, cwd)
     return None
 
 
 def _env_hit(
     name: str,
     value: str,
-    rules: tuple[EnvRule, ...],
+    owned: _Owned,
+    surface: GuardrailSurface,
     *,
-    program: str | None,
-    exporting: bool,
+    program: str | None = None,
+    exporting: bool = False,
 ) -> GuardrailHit | None:
-    for rule in rules:
+    for rule in surface.env:
         if name != rule.name:
             continue
         if rule.program is not None and not exporting and program != rule.program:
             continue
         if rule.any_value or value.strip().casefold() in _TRUTHY:
-            return GuardrailHit(rule.kind, rule.label)
+            return owned.new(rule.kind, rule.label)
     return None
 
 
-def _export_hit(argv: tuple[str, ...], surface: GuardrailSurface) -> GuardrailHit | None:
+def _export_hit(
+    argv: tuple[str, ...], owned: _Owned, surface: GuardrailSurface
+) -> GuardrailHit | None:
     if not argv or _program(argv[0]) != "export":
         return None
+    chosen: GuardrailHit | None = None
     for word in argv[1:]:
         if word.startswith("-"):
             continue
         name, value, consumed = _assignment(word)
         if consumed and name is not None:
-            hit = _env_hit(name, value or "", surface.env, program=None, exporting=True)
+            hit = _env_hit(name, value or "", owned, surface, exporting=True)
         elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", word):
-            hit = _env_hit(word, "", surface.env, program=None, exporting=True)
+            hit = _env_hit(word, "", owned, surface, exporting=True)
         else:
             continue
-        if hit is not None:
+        if hit is not None and hit.kind != "profile":
             return hit
-    return None
+        chosen = chosen or hit
+    return chosen
 
 
 def _judge_code(
