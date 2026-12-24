@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     import re
 
     from petasos.model import ScanFinding
+    from petasos.scanners.minimal.gate import PhraseRule
 
 
 async def test_system_prefix_case_variant() -> None:
@@ -211,9 +212,9 @@ async def test_single_space_still_matches() -> None:
 def test_redos_with_flexible_whitespace() -> None:
     """Pin redos with flexible whitespace."""
     evil = " " * 5000 + "ignore" + " " * 5000 + "previous"
-    for _, pat in _INJECTION_PATTERNS:
+    for _, rule in _INJECTION_PATTERNS:
         t0 = time.perf_counter()
-        pat.search(evil)
+        rule.search(evil)
         assert time.perf_counter() - t0 < 1.0
     for pat in _ROLE_TRIGGERS:
         t0 = time.perf_counter()
@@ -320,7 +321,7 @@ async def test_sibling_disjointness() -> None:
         )
 
 
-def _best_of(pattern: re.Pattern[str], text: str, k: int = 5) -> float:
+def _best_of(pattern: re.Pattern[str] | PhraseRule, text: str, k: int = 5) -> float:
     best = float("inf")
     for _ in range(k):
         start = time.perf_counter()

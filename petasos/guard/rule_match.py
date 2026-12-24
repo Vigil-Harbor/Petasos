@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from typing import TYPE_CHECKING
 
@@ -13,11 +14,17 @@ if TYPE_CHECKING:
 
 # Words that name every plugin.
 _ALL_NAMES = frozenset({"*", "--all", "-a", "all"})
+# These refuse a command with an argument they do not know. A shell that keeps
+# carriage returns passes one as an argument of its own where a Windows line is
+# continued with a backslash. A shell that drops them gets its own reading.
+_STRICT = frozenset({"hermes", "petasos"})
 
 
 def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
     """True when ``argv`` matches ``rule``. The caller has matched the program."""
     if len(argv) < len(rule.words):
+        return False
+    if rule.words[0] in _STRICT and "\r" in argv:
         return False
     start = _after_verbs(argv, rule)
     if start is None:
@@ -83,11 +90,13 @@ def _names_target(rest: tuple[str, ...]) -> bool:
     """True when a word the program certainly receives names a target.
 
     This only decides whether a command with no target matches; a word
-    anywhere that names the plugin still matches.
+    anywhere that names the plugin still matches. A variable may be empty, so
+    it names none.
     """
-    return any(not word.startswith("-") for word in _received(rest))
+    return any(not word.startswith(("-", "$")) for word in _received(rest))
 
 
+_WILDCARD = re.compile(r"[*?\[]")
 _ARTIFACT_ENDINGS = (".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip")
 
 
@@ -116,6 +125,16 @@ def _names_plugin(word: str, name: str, *, distribution: bool = False) -> bool:
         versioned = "/" in folded or piece.endswith(_ARTIFACT_ENDINGS)
         if head == wanted or (versioned and re.match(re.escape(wanted) + r"-\d", head)):
             return True
+        # The shell turns a wildcard into the names it matches, which are not
+        # known here, so one that can match the name counts as the name. The
+        # suffix of a built file is set aside (``petas*.whl``). A lone ``*``
+        # in a folder says nothing about the name (``dist/*.whl``).
+        if _WILDCARD.search(piece):
+            stem = next(
+                (piece.removesuffix(e) for e in _ARTIFACT_ENDINGS if piece.endswith(e)), ""
+            )
+            if (stem or piece).strip("*") and fnmatch.fnmatchcase(wanted, stem or piece):
+                return True
     return False
 
 

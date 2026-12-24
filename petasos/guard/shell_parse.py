@@ -351,6 +351,59 @@ def _parse(
     return commands
 
 
+def _quoted_substitutions(text: str) -> list[str]:
+    """The commands in each ``$(...)`` and backquote pair inside double quotes.
+
+    A comment's own quotes are not counted, so an apostrophe in one does not
+    hide what comes after it.
+    """
+    found: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\":
+            index += 1
+        elif quote and (char == "`" or text.startswith("$(", index)):
+            begin = index + (1 if char == "`" else 2)
+            end = text.find("`", begin) if char == "`" else _closing(text, begin - 1)
+            index = len(text) if end < 0 else end
+            found.append(text[begin:index])
+        elif char == '"':
+            quote = "" if quote else char
+        elif char == "'" and not quote:
+            quote = char
+        elif char == "#" and not quote and (index == 0 or text[index - 1] in " \t\n;"):
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end
+        index += 1
+    return found
+
+
+def _closing(text: str, index: int) -> int:
+    """The index of the ``)`` that closes the ``(`` at ``index``, or the text's length."""
+    depth = 0
+    quote = ""
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and quote != "'":
+            index += 1
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in {"'", '"'}:
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return len(text)
+
+
 def _joined(text: str, index: int) -> int:
     """The index of the character the shell reads next, past any backslash-newline."""
     while text.startswith("\\\n", index):

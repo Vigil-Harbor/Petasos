@@ -5,9 +5,10 @@ patterns that belong to it. Petasos's own package files and its own commands
 are recognised here. A shell command that names a protected path is a change
 unless the program is a plain reader and is used as one. So is a command that
 names a directory holding a protected path, or a wildcard that covers one,
-when that directory is inside a root the host names (its home). A directory
-further up, such as ``/``, is left to the destructive-command rules. A
-redirect into a protected path is always a change. A path that only appears
+when that directory is inside a root the host names (its home). Further up it
+is a change for a program that moves or removes what it is given whole; the
+account's home and ``/`` are left to the destructive-command rules.
+A redirect into a protected path is always a change. A path that only appears
 inside text the command writes somewhere else is not.
 
 Program text (``execute_code``, ``python``, and ``python -c``) is not read as
@@ -94,6 +95,10 @@ _WRITE_TOOLS = frozenset(
         "write_file",
     }
 )
+# What can run a command after one written later.
+_OUT_OF_ORDER = re.compile(
+    r"\b(?:for|while|until|select|function|trap)\b|\(\s*\)|(?<![&>])&(?![&>])"
+)
 # Tools that remove or move a whole directory, so a directory that holds a
 # protected path counts.
 _TREE_TOOLS = frozenset({"chmod", "delete_file", "move_file"})
@@ -167,6 +172,10 @@ def recognize(
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
     hit = _first_change(tool, params, owned, host, env, work)
+    moved = owned.makers or owned.others or owned.carried or owned.carried_wild
+    if hit is None and moved and _runs_out_of_order(params):
+        # A command written before a link was made or moved may run after it.
+        hit = _first_change(tool, params, owned, host, env, work)
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
         return GuardrailHit("settings", _TOO_LONG)
@@ -175,6 +184,14 @@ def recognize(
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
     return hit
+
+
+def _runs_out_of_order(params: Mapping[str, object]) -> bool:
+    """Whether a loop, a function or a background job is in the call's command text."""
+    return any(
+        _OUT_OF_ORDER.search(text if isinstance(text, str) else " ".join(text)) is not None
+        for text, _written in _command_texts(params)
+    )
 
 
 def _first_change(
@@ -230,7 +247,7 @@ def _path_change(
     for key, value in params.items():
         if key not in _PATH_KEYS or not isinstance(value, str):
             continue
-        hit = _match_path(value, owned, env, cwd, above=above)
+        hit = _match_path(value, owned, env, cwd, above=above, wild=True, tree=above)
         if hit is not None:
             return hit
     return None

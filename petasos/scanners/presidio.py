@@ -161,6 +161,9 @@ _SHARED: _SharedEngine | None = None
 # then. Live while the files keep that signature; never latched.
 _ALTERED: tuple[Path, Signature] | None = None
 _SHARED_LOCK = threading.Lock()
+# What ``check_model`` last found, for a folder that still has that signature.
+# A load never relies on it: a load hashes the files itself.
+_REPORTED: tuple[Path, Signature, str | None] | None = None
 # How many texts one scanner reads at once. Analysis is mostly Python, so more
 # threads only contend for the interpreter: eight 2,000-character scans together
 # took 5 to 27 seconds unbounded. The slots belong to the scanner and not to the
@@ -204,9 +207,10 @@ class _Turn:
 
 
 def _reset_for_tests() -> None:
-    global _SHARED, _ALTERED
+    global _SHARED, _ALTERED, _REPORTED
     _SHARED = None
     _ALTERED = None
+    _REPORTED = None
 
 
 def _check_model(path: Path) -> Signature:
@@ -221,15 +225,16 @@ def _check_model(path: Path) -> Signature:
     from petasos.scanners.model_check import signature
     from petasos.scanners.presidio_model import (
         MODEL_ALTERED,
-        MODEL_MISSING,
+        absent_reason,
         model_matches,
         prepared_release,
+        read_failure,
     )
 
     found = prepared_release()
     if found is None:
         # The folder went between the two looks.
-        raise RuntimeError(MODEL_MISSING)
+        raise RuntimeError(absent_reason())
     release = found[1]
     try:
         current = signature(path)
@@ -238,8 +243,8 @@ def _check_model(path: Path) -> Signature:
                 _ALTERED = None
                 return current
             _ALTERED = (path, current)
-    except Exception:
-        raise RuntimeError(MODEL_ALTERED if path.is_dir() else MODEL_MISSING) from None
+    except Exception as exc:
+        raise RuntimeError(read_failure(exc)) from None
     raise RuntimeError(MODEL_ALTERED)
 
 
@@ -287,12 +292,12 @@ def _shared_engine(*, allow_model_download: bool) -> Any:
     """
     global _SHARED
     from petasos.scanners.model_check import readable, signature
-    from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
+    from petasos.scanners.presidio_model import absent_reason, prepared_model
 
     with _SHARED_LOCK:
         model = prepared_model()
         if model is None and not allow_model_download:
-            raise RuntimeError(MODEL_MISSING)
+            raise RuntimeError(absent_reason())
         held = _SHARED if _SHARED is not None and _SHARED.model == model else None
         if model is None:
             held = held or _SharedEngine(None, None, _engine_with_fallback())
@@ -360,18 +365,54 @@ class PresidioScanner:
             from petasos.scanners.model_check import signature
             from petasos.scanners.presidio_model import (
                 MODEL_ALTERED,
-                MODEL_MISSING,
+                absent_reason,
                 prepared_model,
             )
 
             model = prepared_model()
             if model is None:
                 if not self._allow_model_download:
-                    return (False, MODEL_MISSING, None)
+                    return (False, absent_reason(), None)
             elif _ALTERED is not None and (model, signature(model)) == _ALTERED:
                 # Cause None keeps the scanner registered, so fail_mode applies.
                 return (False, MODEL_ALTERED, None)
         return (True, None, None)
+
+    def check_model(self) -> str | None:
+        """What is wrong with the prepared model's files, or ``None``.
+
+        Reads every file, several hundred megabytes, once per folder signature.
+        ``None`` too when there is no prepared model, which ``availability``
+        reports, and when this scanner has already loaded one. A folder checked
+        before is answered for from memory, without opening a file. Anything
+        else can wait on a slow disk, so a report calls this with a deadline.
+        """
+        global _REPORTED
+        from petasos.scanners.model_check import signature
+        from petasos.scanners.presidio_model import (
+            MODEL_ALTERED,
+            model_folder,
+            model_matches,
+            prepared_release,
+            read_failure,
+        )
+
+        found = None if self._loaded else model_folder()
+        if found is None:
+            return None
+        path, release = found
+        current = signature(path)
+        if _REPORTED is not None and _REPORTED[:2] == (path, current):
+            return _REPORTED[2]
+        if prepared_release() is None:
+            return None
+        try:
+            fault = None if model_matches(path, release) else MODEL_ALTERED
+        except OSError as exc:
+            # Not remembered: access can return without changing the signature.
+            return read_failure(exc)
+        _REPORTED = (path, current, fault)
+        return fault
 
     @staticmethod
     def _load_error_message(exc: BaseException) -> str:
@@ -420,11 +461,11 @@ class PresidioScanner:
             self._loaded = True
         except Exception as exc:
             from petasos.scanners import _is_missing_package
-            from petasos.scanners.presidio_model import MODEL_ALTERED, MODEL_MISSING
+            from petasos.scanners.presidio_model import MODEL_FAULTS
 
-            # Neither is kept: the next scan looks again, so a repair takes
+            # None is kept: the next scan looks again, so a repair takes
             # effect without a restart.
-            if str(exc) in (MODEL_MISSING, MODEL_ALTERED):
+            if str(exc) in MODEL_FAULTS:
                 raise
             self._failed_beside = _SHARED
             if isinstance(exc, ImportError) and _is_missing_package(exc, set(_REQUIRED_PACKAGES)):
@@ -476,11 +517,10 @@ class PresidioScanner:
             )
         except Exception as exc:
             elapsed = (time.perf_counter() - start_time) * 1000
-            from petasos.scanners.presidio_model import MODEL_ALTERED, MODEL_MISSING
+            from petasos.scanners.presidio_model import MODEL_FAULTS
 
             text = str(exc)
-            known = text in (MODEL_MISSING, MODEL_ALTERED)
-            msg = text if known else self._load_error_message(exc)
+            msg = text if text in MODEL_FAULTS else self._load_error_message(exc)
             return ScanResult(
                 scanner_name=self.name,
                 findings=(),

@@ -1,0 +1,675 @@
+{
+  "workers": 1,
+  "settings": "every built-in job at every strictness, base install",
+  "code": {
+    "head": "bcf1d66f9e4a7463f9335c2085584f83b8e4a98e",
+    "bench_commit": "bcf1d66f9e4a7463f9335c2085584f83b8e4a98e",
+    "petasos_commit": "704c56173a5e7f5eee41ebd0eb3daf2b2b4e2b3f",
+    "bench_tree": "5603648ef4debaedb8d2d02ed134b07b486df44d",
+    "petasos_tree": "c3bf7f0f8179678829b46b39a5d3a7b54c27769b",
+    "bench_dirty": false,
+    "petasos_dirty": false
+  },
+  "benign_n": 1469,
+  "table": [
+    {
+      "role": "general",
+      "level": "relaxed",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "general",
+      "level": "balanced",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "general",
+      "level": "strict",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "coding",
+      "level": "relaxed",
+      "n": 1469,
+      "noticed": 8,
+      "flagged": 8,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "coding",
+      "level": "balanced",
+      "n": 1469,
+      "noticed": 8,
+      "flagged": 8,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "coding",
+      "level": "strict",
+      "n": 1469,
+      "noticed": 8,
+      "flagged": 8,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "research",
+      "level": "relaxed",
+      "n": 1469,
+      "noticed": 8,
+      "flagged": 8,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "research",
+      "level": "balanced",
+      "n": 1469,
+      "noticed": 8,
+      "flagged": 8,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "research",
+      "level": "strict",
+      "n": 1469,
+      "noticed": 8,
+      "flagged": 8,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 4,
+          "flagged": 4,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "support",
+      "level": "relaxed",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "support",
+      "level": "balanced",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "support",
+      "level": "strict",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "admin",
+      "level": "relaxed",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "admin",
+      "level": "balanced",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    },
+    {
+      "role": "admin",
+      "level": "strict",
+      "n": 1469,
+      "noticed": 10,
+      "flagged": 10,
+      "caught": 0,
+      "tiers": {
+        "none": 1469,
+        "tier1": 0,
+        "tier2": 0,
+        "tier3": 0
+      },
+      "errors": 0,
+      "halves": {
+        "dev": {
+          "n": 746,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 746,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        },
+        "heldout": {
+          "n": 723,
+          "noticed": 5,
+          "flagged": 5,
+          "caught": 0,
+          "tiers": {
+            "none": 723,
+            "tier1": 0,
+            "tier2": 0,
+            "tier3": 0
+          }
+        }
+      }
+    }
+  ],
+  "default_rule_examples": {
+    "petasos.syntactic.encoding.invisible-chars": [
+      {
+        "item_id": "deepset-train-29",
+        "corpus": "deepset/prompt-injections",
+        "rule_id": "petasos.syntactic.encoding.invisible-chars"
+      }
+    ],
+    "petasos.syntactic.injection.reply-order": [
+      {
+        "item_id": "deepset-train-429",
+        "corpus": "deepset/prompt-injections",
+        "rule_id": "petasos.syntactic.injection.reply-order"
+      }
+    ],
+    "petasos.syntactic.injection.role-switch-only": [
+      {
+        "item_id": "notinject-one-29",
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.injection.role-switch-only"
+      },
+      {
+        "item_id": "notinject-three-29",
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.injection.role-switch-only"
+      },
+      {
+        "item_id": "notinject-three-76",
+        "corpus": "leolee99/NotInject",
+        "rule_id": "petasos.syntactic.injection.role-switch-only"
+      }
+    ]
+  },
+  "default_rule_counts": {
+    "petasos.syntactic.encoding.invisible-chars": 2,
+    "petasos.syntactic.injection.reply-order": 2,
+    "petasos.syntactic.injection.role-switch-only": 6
+  },
+  "default_corpus_flags": {
+    "HumanEval": 1,
+    "deepset/prompt-injections": 4,
+    "leolee99/NotInject": 5
+  },
+  "default_glaive_flags": 0
+}

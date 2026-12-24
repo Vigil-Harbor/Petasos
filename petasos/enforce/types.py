@@ -177,6 +177,10 @@ def library_retry_command(scanner_id: str) -> str:
     return f"petasos scanner prepare {scanner_id}"
 
 
+def _sends_nothing(_tool: str, _args: Mapping[str, object]) -> bool:
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class HostInfo:
     """What the host can do, and how the enforcer should ask it.
@@ -193,6 +197,8 @@ class HostInfo:
     ``protected_paths`` is the set of filesystem paths the agent must not
     modify. ``retry_command`` takes a scanner id and returns the command that
     repairs that scanner's model; the default is the library's.
+    ``sends`` takes a tool's name and its arguments, and says whether that call to
+    one of the host's own tools reaches a person or another agent.
     """
 
     host_id: str = "petasos"
@@ -211,15 +217,17 @@ class HostInfo:
     protected_paths: Callable[[], frozenset[str]] = _no_paths
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
+    sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
 
 
 @dataclass(frozen=True, slots=True)
 class ToolCall:
     """One tool call the host is about to run, or has just finished.
 
-    ``session`` is the host's task id. An empty session with no ``agent``
-    cannot be correlated across calls. ``host_session`` is the host's own
-    session id when it is distinct from the task id.
+    ``session`` is the conversation: risk, a stop and approvals are kept under
+    it, so it must not change while the conversation lasts. An empty session
+    with no ``agent`` cannot be correlated across calls. ``host_session`` is
+    the host's own session id, which its approval notices carry.
     """
 
     tool: str
@@ -233,7 +241,11 @@ class ToolCall:
 
 @dataclass(frozen=True, slots=True)
 class ApprovalNotice:
-    """The fields of one approval request or answer. Missing text is empty."""
+    """The fields of one approval request or answer. Missing text is empty.
+
+    ``session_id`` is the host's own, which ties an answer to its call.
+    ``conversation`` is the ``ToolCall.session`` of that call, for the record.
+    """
 
     command: str = ""
     description: str = ""
@@ -247,6 +259,7 @@ class ApprovalNotice:
     choice: str | None = None
     decided_by: str | None = None
     coalesced: bool = False
+    conversation: str = ""
 
 
 LifecycleState = Literal["disarmed", "starting", "ready", "failed"]

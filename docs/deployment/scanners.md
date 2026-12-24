@@ -52,7 +52,9 @@ also matched against a model unpacked by the setup step.
 | 3.8.0 | `ca5789fd9b024448bbb91d70e7e18b88146ceb5d646f8c0a1c5978f8cfe21bfb` |
 
 The standard-library downloader permits HTTPS only, including redirects, honours
-proxy environment variables and uses a 30-second socket timeout. It retains a
+proxy environment variables and uses a 30-second socket timeout. Before it writes
+anything it checks that the disk can hold the archive and the unpacked model side
+by side, and it reports how far a slow download is every ten seconds. It retains a
 partial file and resumes with a Range request. A complete archive is renamed only
 after SHA-256 verification. Extraction rejects links and escaping paths, limits
 the archive to 4,096 entries and 2 GiB unpacked, and copies only model data.
@@ -66,15 +68,18 @@ server cannot continue is discarded, so the next run starts again.
 
 Running the step again checks and load-tests a model that is already
 published. A model whose files no longer match `files_sha256`, or that no
-longer loads, is removed and fetched again, so the command that doctor names
-as the fix repairs a damaged copy. A new copy is published only when its files
-match.
+longer loads, is fetched again, so the command that doctor names as the fix
+repairs a damaged copy. The old folder stays until the new copy is downloaded
+and its files match, so a repair without a network changes nothing. Both copies
+need room on the disk for that time.
 
 The scanner checks the model again each time a process loads it, before spaCy
-reads a file. A model that differs, has a file added by hand, or cannot be read
-is refused with "Presidio's English model failed its hash check", and the
-configured failure policy applies. After the repair the next scan loads the
-model; no restart is needed.
+reads a file. A model that differs or has a file added by hand is refused with
+"Presidio's English model failed its hash check", and the configured failure
+policy applies. One that this account may not read is refused with "Presidio's
+English model is there but could not be read": give the account access, because
+the files may be undamaged. After either repair the next scan loads the model;
+no restart is needed.
 
 The model directory is a protected path while Petasos runs in Hermes, and so is
 everything else under `PETASOS_MODEL_DIR`. Point that variable at a folder kept
@@ -135,7 +140,9 @@ five and the repository's `README.md`, `LICENSE`, `USE_POLICY.md` and
 `.gitattributes`, is refused with "PromptGuard's model failed its hash check"
 and the configured failure policy applies; setup removes the added file and
 fetches a changed one again, and the next scan loads the model without a
-restart. Setup reports ready only when the scanner would accept the snapshot.
+restart. A snapshot this account may not read is refused with "PromptGuard's
+model is there but could not be read"; access is the repair. Setup reports ready
+only when the scanner would accept the snapshot.
 When a link below the cache leads the model's folder, `snapshots` or the
 revision folder somewhere else, setup deletes nothing there: it reports
 `extra_files` for added files and `linked_folder` for a changed model file, and
@@ -158,15 +165,18 @@ Otherwise preparation uses `HF_TOKEN`, then `HUGGING_FACE_HUB_TOKEN`. It never
 reads the Hub's saved login. With neither, it asks once through `getpass` only
 if stdin is a terminal; it refuses getpass's echoing fallback. The Hub client
 sends the token to the address in `HF_ENDPOINT`, for a mirror or a private hub;
-when that is not `https://huggingface.co`, the prompt names it.
+when that is not `https://huggingface.co`, the prompt names its host. No message
+shows the whole address, which can hold a password.
 
 Under Hermes the setup child gets only the selected profile's `HF_TOKEN`, read
 through Hermes; token names exported in the calling shell are removed. The
 token is given only to PromptGuard's child, and only when `HF_ENDPOINT` is
 unset or `https://huggingface.co`. For any other address the stored token is
-withheld and setup says so; in a terminal you can type a token for that
-address at the prompt. The child inherits stdin and stderr, so the prompt runs
-where the download runs. A supplied token is passed explicitly to the Hub API and
+withheld and setup says so. In a terminal `scanner add` asks for a missing token
+before it changes the dependency list, keeps it in memory, and gives it to the
+child in its environment, for a mirror too; declining changes nothing. The child
+inherits stdin and stderr, so it can still ask where the parent could not read
+the profile's secrets. A supplied token is passed explicitly to the Hub API and
 downloader, never to login or a persistence API. Token rejection names its
 source. Hub/HTTP logging and output are suppressed while handling credentials,
 including debug diagnostics and hostile error bodies; hf-xet and the legacy

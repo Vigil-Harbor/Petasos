@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import types
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,8 +18,8 @@ from petasos.hermes.dashboard.manifest import render_dashboard_manifest
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.install import dashboard_texts, render_project
 from petasos.hermes.invocation import RELEASED_COMMAND
-from petasos.hermes.manifest import render_manifest
-from petasos.hermes.wheel import wheel_source
+from petasos.hermes.manifest import ENTRY_PATH, render_manifest, render_plugin_project
+from petasos.hermes.wheel import shared_wheels, wheel_source
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,13 +76,11 @@ def test_install_is_idempotent(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert f"Next: {_enable_hint(tmp_path)}" in out
     written = _files(tmp_path)
     assert written["plugin.yaml"] == render_manifest()
-    assert written["__init__.py"] == "from petasos.hermes.plugin import register\n"
+    assert written["__init__.py"] == ENTRY_PATH.read_text(encoding="utf-8")
     target = tmp_path / "plugins" / "petasos"
     wheel = wheel_source(target / "pyproject.toml")
     assert wheel is not None and wheel.is_file()
-    assert written["pyproject.toml"] == render_project(
-        wheel.relative_to(target / "wheels").as_posix()
-    )
+    assert written["pyproject.toml"] == render_project(wheel.as_posix())
     assert "MemoryProvider" not in written["__init__.py"]
     dashboard = tmp_path / "plugins" / "petasos" / "dashboard"
     shipped = dashboard_texts()
@@ -137,6 +136,21 @@ def test_released_route_prints_hermes_command(
     assert RELEASED_COMMAND in out
     assert "Nothing was run" in out
     assert not (tmp_path / "plugins").exists()
+
+
+def test_a_released_install_that_hermes_did_not_turn_on_does_not_say_it_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hermes's installer returns normally when the package it needs cannot be installed."""
+    installer = types.SimpleNamespace(cmd_install=lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        "petasos.hermes.host.load_module",
+        lambda name: installer if name == "hermes_cli.plugins_cmd" else None,
+    )
+    code, out = _run(["hermes", "install", "--home", str(tmp_path), "--released", "--run"], capsys)
+    assert code == 2
+    assert "did not turn the plugin on" in out
+    assert "finished the install" not in out
 
 
 def test_run_without_released_is_rejected(
@@ -211,9 +225,11 @@ def test_refresh_keeps_old_wheels_until_admission_succeeds(
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
     home = tmp_path / "home"
     _install(home)
-    directory = home / "plugins" / "petasos" / "wheels"
+    directory = shared_wheels(home)
     old = next(directory.glob("*/*.whl"))
-    legacy = directory / old.name
+    # Where an install kept its wheel before profiles shared one.
+    legacy = home / "plugins" / "petasos" / "wheels" / old.name
+    legacy.parent.mkdir()
     legacy.write_bytes(b"legacy")
     source.write_bytes(b"new")
     monkeypatch.setattr(
@@ -236,11 +252,51 @@ def test_refresh_keeps_old_wheels_until_admission_succeeds(
     assert calls == [False]
     assert old.exists() is not success
     assert legacy.exists() is not success
-    current = wheel_source(directory.parent / "pyproject.toml")
+    current = wheel_source(home / "plugins" / "petasos" / "pyproject.toml")
     assert current is not None and current.read_bytes() == b"new"
     if not success:
         assert result.exit_code != 0
         assert "hermes petasos refresh" in result.text
+
+
+def test_profiles_of_one_hermes_name_the_same_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One environment serves them all, so a new build moves every profile that runs one."""
+    source = tmp_path / "build.whl"
+    source.write_bytes(b"old")
+    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
+    home = tmp_path / "home"
+    coder, published = home / "profiles" / "coder", home / "profiles" / "published"
+    _install(home)
+    project = home / "plugins" / "petasos" / "pyproject.toml"
+    project.write_text(project.read_text().replace("petasos==", "petasos[pii]=="))
+    released = published / "plugins" / "petasos" / "pyproject.toml"
+    released.parent.mkdir(parents=True)
+    released.write_text(render_plugin_project())
+    (released.parent / "plugin.yaml").write_text(render_manifest())
+    source.write_bytes(b"new")
+
+    planned = install.install_plugin(
+        coder,
+        home_reason="test",
+        dry_run=True,
+        force=False,
+        released=False,
+        run=False,
+        color=False,
+    )
+    assert str(project.parent) in planned.text
+    assert str(released.parent) not in planned.text
+    assert not coder.exists()
+
+    _install(coder)
+    wheel = wheel_source(coder / "plugins" / "petasos" / "pyproject.toml")
+    assert wheel is not None and wheel.read_bytes() == b"new"
+    assert wheel_source(project) == wheel
+    assert "petasos[pii]==" in project.read_text()
+    assert released.read_text() == render_plugin_project()
 
 
 def test_unchanged_build_does_not_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -328,7 +384,11 @@ def test_reinstall_keeps_added_scanners_and_removal_still_works(
 
     monkeypatch.setattr(
         "petasos.hermes.scanners_cmd.prepare_in_runtime",
-        lambda home, spec: PrepareResult("ready", "Scanner is ready."),
+        lambda home, spec, **_: PrepareResult("ready", "Scanner is ready."),
+    )
+    monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    monkeypatch.setattr(
+        "petasos.hermes.scanner_setup.profile_secrets", lambda home: {"HF_TOKEN": "synthetic"}
     )
     home = tmp_path / "profile"
     _install(home)

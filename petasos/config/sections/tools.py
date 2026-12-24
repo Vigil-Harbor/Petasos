@@ -49,7 +49,10 @@ class LineageConfig:
         gt=0,
         audience="expert",
         label="Link lifetime (seconds)",
-        help="How long a helper's link to the conversation that launched it is kept.",
+        help=(
+            "How long a helper takes on the risk of the conversation that launched it. If that "
+            "conversation is stopped, the helper is stopped too, however old the link is."
+        ),
     )
 
 
@@ -203,7 +206,25 @@ class EgressConfig:
         label="Tools that send data out",
         help=(
             "Tools that send content off the machine, such as email or a web request. One per "
-            "line."
+            "line. A call to one is stopped when a check finds what looks like a key, token or "
+            "password in it, or a personal detail rated high or critical, such as an email "
+            "address, phone number, card number or ID number. A name, place or date is rated "
+            "medium and does not stop it. In a call to any other tool a key is "
+            "only recorded in Activity. That includes a key in an address given to a browser "
+            "or web tool, unless you add that tool here. An empty list turns this protection "
+            "off."
+        ),
+    )
+    recognise_tools: bool = setting(
+        default=True,
+        label="Recognise sending tools by name",
+        help=(
+            "Also cover a tool whose name says that it sends, such as "
+            "slack_post_message, and the agent's own messaging tools. A tool whose name "
+            "Hermes had to shorten counts as one that sends, because the name no longer "
+            "says what it does. Turn this off to cover only the tools in the list. "
+            "Terminal, browser and web tools are not recognised. Neither is a sending "
+            "tool whose name does not say so."
         ),
     )
     taint_namespaces: tuple[str, ...] = setting(

@@ -25,6 +25,7 @@ _MAX_INGEST_KEYS = 512
 _INGEST_KEY_LEN = 64
 _MAX_DEGRADED = 10_000
 _MAX_EVAL_KEYS = 10_000
+_MAX_NOTICED = 10_000
 
 _RECONFIGURED = "PETASOS_RECONFIGURED: live config.yaml change applied to the running session"
 
@@ -71,6 +72,43 @@ class KeyCadence:
             return True
 
 
+class NoticeCount:
+    """How many different texts in one conversation carried a notice lately.
+
+    Kept apart from the risk tracker, so that no decision can read it. A
+    conversation holds at most as many texts as the limit.
+    """
+
+    def __init__(self, clock: Clock, cap: int) -> None:
+        self._clock = clock
+        self._cap = cap
+        self._lock = threading.Lock()
+        self._texts: dict[str, dict[str, float]] = {}
+        self._told: dict[str, float] = {}
+
+    def add(self, session: str, text_id: str, *, limit: int, window_s: float) -> int:
+        """Count one text. The answer is ``limit`` when it is reached, once per window, or 0."""
+        now = self._clock.monotonic()
+        with self._lock:
+            held = self._texts.pop(session, {})
+            texts = {seen: at for seen, at in held.items() if now - at <= window_s}
+            # Reading a text again counts once, from its latest reading.
+            texts.pop(text_id, None)
+            texts[text_id] = now
+            while len(texts) > limit:
+                del texts[next(iter(texts))]
+            self._texts[session] = texts
+            if len(self._texts) > self._cap:
+                oldest = next(iter(self._texts))
+                del self._texts[oldest]
+                self._told.pop(oldest, None)
+            told = self._told.get(session)
+            if len(texts) < limit or (told is not None and now - told <= window_s):
+                return 0
+            self._told[session] = now
+            return limit
+
+
 class Book:
     """The counters and latches one enforcer keeps beside its pipeline."""
 
@@ -83,6 +121,7 @@ class Book:
         self.reconfigured = Cadence(clock, interval)
         self.cold_fail = Cadence(clock, interval)
         self.ingest_unscanned = KeyCadence(clock, interval, _MAX_SESSIONS)
+        self.notices = NoticeCount(clock, _MAX_SESSIONS)
         self._bypass: dict[str, int] = {}
         self._agents: dict[int, tuple[weakref.ReferenceType[object], str]] = {}
         # Filled by weak-reference callbacks, which can run on any thread at any
@@ -99,6 +138,7 @@ class Book:
         # ``None`` marks a key that more than one session asked under.
         self._degraded_pending: dict[tuple[str, str, str], str | None] = {}
         self._eval_logged: dict[str | None, None] = {}
+        self._noticed: dict[tuple[str, str], None] = {}
         self._ingest_seen: dict[tuple[str, str], None] = {}
         self._ingest_excluded: set[str] = set()
         self._fallback: threading.local = threading.local()
@@ -223,6 +263,23 @@ class Book:
                 if len(self._eval_logged) > _MAX_EVAL_KEYS:
                     self._eval_logged.pop(next(iter(self._eval_logged)), None)
             return first
+
+    def set_noticed(self, key: tuple[str, str], noticed: bool) -> None:
+        """Remember, or forget, that the agent is owed a notice about its own call."""
+        with self._lock:
+            self._noticed.pop(key, None)
+            if noticed:
+                self._noticed[key] = None
+                if len(self._noticed) > _MAX_NOTICED:
+                    del self._noticed[next(iter(self._noticed))]
+
+    def take_noticed(self, key: tuple[str, str]) -> bool:
+        """True once for a call :meth:`set_noticed` remembered."""
+        with self._lock:
+            if key not in self._noticed:
+                return False
+            del self._noticed[key]
+            return True
 
     def degraded_recorded(self, session_id: str) -> bool:
         """True when a confirmed degraded approve already covers ``session_id``."""

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,7 @@ from petasos.enforce.engine import (
     Engine,
     apply_snapshot,
     build_engine,
+    link_helper,
     syntactic_scanner,
     validate_snapshot,
 )
@@ -28,6 +30,7 @@ from petasos.enforce.events import EventSpool
 from petasos.enforce.guardrail import Grants, record_applied_settings
 from petasos.enforce.replays import Replays
 from petasos.enforce.runtime import AsyncBridge
+from petasos.enforce.sending import sending_tools
 from petasos.enforce.types import (
     Clock,
     EvaluationFault,
@@ -45,7 +48,7 @@ from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.scanners.registry import REGISTRY, ScannerSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from petasos.model import Scanner
 
@@ -53,6 +56,7 @@ logger = logging.getLogger("petasos.enforce")
 
 _UNSET = object()
 _DEFAULT_FAIL = "degraded"
+_MAX_EARLY_LINKS = 10_000
 
 
 class Phase(Enum):
@@ -105,6 +109,9 @@ class Core:
         self.phase = Phase.STARTING
         self.init_error: str | None = None
         self.engine: Engine | None = None
+        # Helpers that started, or stopped (no parent), before there was an engine.
+        self._early_links: deque[tuple[str, str | None]] = deque(maxlen=_MAX_EARLY_LINKS)
+        self._links_lock = threading.Lock()
         self.armed = True
         self._applied_armed = True
         self.fail_mode = _DEFAULT_FAIL
@@ -268,6 +275,15 @@ class Core:
         ):
             self._rejection = detail
 
+    def is_sending(self, tool_name: str, args: Mapping[str, object]) -> bool:
+        """True for a call that sends data out, before the pipeline exists too."""
+        if self.engine is not None:
+            return self.engine.egress.covers(tool_name, args)
+        snap = self._pending
+        config = snap.config if snap is not None else None
+        egress = (config or PetasosConfig()).egress
+        return sending_tools(egress, self.host.sends).covers(tool_name, args)
+
     def fallback_scanner(self) -> Scanner:
         """The syntactic scanner used before the pipeline exists."""
         with self._fallback_lock:
@@ -315,6 +331,8 @@ class Core:
             if snap is not None:
                 self._secret_invalid = snap.secret_invalid
             config, secrets = self._materialise(snap)
+            # Before the build, so the record of a build that fails is signed too.
+            self._install_secret(secrets)
             if snap is not None and snap.error is None:
                 self._token = snap.token
                 self.armed = snap.armed
@@ -331,8 +349,11 @@ class Core:
                 origin=snap.origin if snap is not None and snap.error is None else None,
                 check_failures=self.check_failures,
             )
-            self._install_secret(secrets)
-            self.engine = engine
+            with self._links_lock:
+                for child, parent in self._early_links:
+                    link_helper(engine, child, parent)
+                self._early_links.clear()
+                self.engine = engine
             self.fail_mode = engine.fail_mode()
             self.phase = Phase.READY
         except Exception as exc:
@@ -345,6 +366,15 @@ class Core:
         finally:
             if owns_build:
                 self._init_done.set()
+
+    def link_helper(self, child: str, parent: str | None) -> None:
+        """Link ``child`` to ``parent``, or end its link. Held until there is an engine."""
+        with self._links_lock:
+            if self.engine is None:
+                self._early_links.append((child, parent))
+                return
+            engine = self.engine
+        link_helper(engine, child, parent)
 
     def _observe(self, *, announce: bool) -> None:
         if self._closed:

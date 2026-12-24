@@ -132,6 +132,17 @@ def _by_id(composition: Composition) -> dict[str, ScannerStatus]:
     return {status.id: status for status in composition.statuses}
 
 
+def test_composing_reads_no_model_files() -> None:
+    class Slow(_Stub):
+        def check_model(self) -> str | None:
+            pytest.fail("a gigabyte was read to build the checks")
+
+    specs = (_spec("prompt_guard", lambda *_: Slow("prompt_guard", (True, None, None))),)
+    assert _by_id(compose(_config(), BuildContext(), registry=specs))["prompt_guard"].state == (
+        "active"
+    )
+
+
 def test_registry_declares_the_three_backends() -> None:
     assert [spec.id for spec in REGISTRY] == ["presidio", "prompt_guard", "semgrep"]
     assert [spec.section for spec in REGISTRY] == ["presidio", "prompt_guard", "semgrep"]

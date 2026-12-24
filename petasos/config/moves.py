@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, NoReturn
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -28,6 +28,33 @@ class FieldMove:
     path: str | None
     kind: _Kind = "leaf"
     note: str = ""
+
+
+class Removed:
+    """A method or property that 0.5 had: reading it says what to use instead.
+
+    It raises ``AttributeError``, so ``hasattr`` is false.
+    """
+
+    def __init__(self, advice: str) -> None:
+        self._advice = advice
+
+    def __set_name__(self, owner: type[object], name: str) -> None:
+        self._name = name
+
+    def __get__(self, instance: object, owner: type[object]) -> NoReturn:
+        raise AttributeError(
+            f"{owner.__name__}.{self._name} was removed. {self._advice}", name=self._name
+        )
+
+
+def _where_secret(argument: str) -> str:
+    # 0.5 decoded a stored session secret itself.
+    value = "base64.b64decode(...)" if argument == "session_secret" else "..."
+    return (
+        f"Under Hermes, set PETASOS_{argument.upper()} in Hermes's settings form for Petasos. "
+        f"In the library, pass petasos.Secrets({argument}={value}) as secrets."
+    )
 
 
 def _move(
@@ -121,13 +148,13 @@ MOVES: tuple[FieldMove, ...] = (
         "session_secret",
         None,
         "drop",
-        "is not a setting and was not copied. Set PETASOS_SESSION_SECRET in the environment.",
+        f"is not a setting and was not copied. {_where_secret('session_secret')}",
     ),
     _move(
         "hash_key",
         None,
         "drop",
-        "is not a setting and was not copied. Set PETASOS_HASH_KEY in the environment.",
+        f"is not a setting and was not copied. {_where_secret('hash_key')}",
     ),
     _move(
         "host_id",
@@ -177,14 +204,6 @@ def _written(path: str, *, document: bool, value: str = "...") -> str:
     return value
 
 
-def _secret_advice(argument: str) -> str:
-    return (
-        f"It is a secret, not a setting. Under Hermes, set PETASOS_{argument.upper()} in "
-        "Hermes's settings form for Petasos. In the library, pass "
-        f"petasos.Secrets({argument}=...) as secrets."
-    )
-
-
 def old_setting_advice(name: str, *, document: bool = False) -> str | None:
     """How to write a 0.5 setting now, or ``None`` for a name 0.5 did not have.
 
@@ -197,7 +216,7 @@ def old_setting_advice(name: str, *, document: bool = False) -> str | None:
     if name in ("detect_rtl_override", "fold_leet"):
         return _NO_EFFECT
     if name in ("hash_key", "session_secret"):
-        return _secret_advice(name)
+        return f"It is a secret, not a setting. {_where_secret(name)}"
     if name == "host_id":
         return (
             "It is not a setting. Hermes supplies its own. "
@@ -219,3 +238,22 @@ def old_setting_advice(name: str, *, document: bool = False) -> str | None:
         renamed = [f'"{new}" for {old}' for old, new in PROFILE_TO_ROLE.items() if old != new]
         return f"{advice}, with {_listed(renamed)}. The other profiles keep their names."
     return f"{advice}."
+
+
+def old_setting_read(name: str) -> str | None:
+    """How to read a 0.5 setting from a config now, or ``None`` for a name 0.5 did not have."""
+    move = _BY_NAME.get(name)
+    if move is None:
+        return None
+    if name == "semgrep_enabled":
+        return f'Since 0.6 write config.{move.path} != "off". It is text now, not true or false.'
+    if move.kind in ("leaf", "scanners") and move.path is not None and "<" not in move.path:
+        return f"Since 0.6 read config.{move.path}."
+    if move.path in _BESIDE:
+        return f"It is chosen beside the config: read petasos.resolve(...).settings.{move.path}."
+    if name == "disabled_scanners":
+        return (
+            "Since 0.6 each scanner has its own: Presidio is disabled when "
+            'config.scanners.presidio.enabled == "off".'
+        )
+    return old_setting_advice(name)
