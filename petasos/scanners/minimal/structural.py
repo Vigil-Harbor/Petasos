@@ -152,7 +152,8 @@ def _check_control_bytes(
 ) -> None:
     """Report control bytes that act on the text or hide something in it.
 
-    A stray one between words, as old mail systems leave behind, is quiet. See
+    A stray one between words, as old mail systems leave behind, is quiet in a text
+    that comes in. What a tool is given has no reason to hold any. See
     docs/architecture/rationale.md, "Control bytes".
     """
     first = _BINARY_PATTERN.search(text)
@@ -161,7 +162,8 @@ def _check_control_bytes(
     # A letter's neighbour may be an invisible character, which normalizing removes.
     at = _acting_byte(text)
     if (
-        at is None
+        direction == "inbound"
+        and at is None
         and _acting_byte(normalized.normalized) is None
         and not _hides_a_match(self, text, direction)
     ):

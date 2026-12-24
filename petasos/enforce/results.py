@@ -45,7 +45,10 @@ _JSON_START = re.compile(r'\s*[{\["]')
 # One escape, or a run of the ``\uXXXX`` kind, whose surrogates belong in pairs. An
 # escaped backslash is taken first, so the ``u0001`` after it stays plain text.
 _ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
-_WRITTEN_SHORT = {"n": " \n", "r": " \r", "t": " \t", "b": "\b", "f": "\f"}
+_WRITTEN_SHORT = {"n": " \n", "r": " \r", "t": " \t", "b": "\b", "f": "\f", "/": "/"}
+_STRING = re.compile(r'"(?:[^"\\]++|\\.)*+"', re.DOTALL)
+# A result that is JSON, a string in it that is JSON again, and one more inside that.
+_MOST_DOCUMENTS = 3
 
 
 def _unescape(escape: re.Match[str]) -> str:
@@ -53,11 +56,49 @@ def _unescape(escape: re.Match[str]) -> str:
     if len(code) == 1:
         return _WRITTEN_SHORT.get(code, escape.group(0))
     text = str(json.loads(f'"{escape.group(0)}"')).encode("utf-8", "replace").decode()
-    # These two would end the string they stand in.
+    return _quoted(text)
+
+
+def _quoted(text: str) -> str:
+    """``text`` with the two characters escaped that would end a string."""
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _with_line_breaks(result: str) -> str:
+def _is_document(text: str) -> bool:
+    if _JSON_START.match(text) is None:
+        return False
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _unescaped(document: str, most: int) -> tuple[str, bool]:
+    """``document`` with its escapes made real, and whether that reached every one.
+
+    A string that is a JSON document itself is read the same way, ``most`` deep.
+    """
+    whole = True
+
+    def read(string: re.Match[str]) -> str:
+        nonlocal whole
+        written = string.group()
+        if "\\" not in written:
+            return written
+        held = str(json.loads(written)).encode("utf-8", "replace").decode()
+        if "\\" in held and _is_document(held):
+            if most > 1:
+                inner, reached = _unescaped(held, most - 1)
+                whole = whole and reached
+                return f'"{_quoted(inner)}"'
+            whole = False
+        return _ESCAPE.sub(_unescape, written)
+
+    return _STRING.sub(read, document), whole
+
+
+def _with_line_breaks(result: str) -> tuple[str, bool]:
     r"""The text to scan for ``result``, with a JSON document's escapes made real.
 
     A host may hand a result over as a JSON document. A line break inside one
@@ -67,19 +108,16 @@ def _with_line_breaks(result: str) -> str:
     ``\uXXXX`` becomes the one character it stands for, as do ``\b`` and ``\f``, so
     a hidden character is found as in the raw text. The text gets shorter by that:
     a position counts the characters of the text that is returned here. An escaped
-    quote, slash or backslash stays as it is, so strings end where they did. Text
-    that is not a JSON document comes back unchanged, because there a backslash is
-    only a backslash. So does a result longer than the scan reads.
+    quote or backslash stays escaped, so strings end where they did. Text that is
+    not a JSON document comes back unchanged, because there a backslash is only a
+    backslash. So does a result longer than the scan reads.
+
+    The second value is false when JSON was nested in strings of JSON too deep to
+    read, so that something hidden there may have been missed.
     """
-    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
-        return result
-    if _JSON_START.match(result) is None:
-        return result
-    try:
-        json.loads(result)
-    except (ValueError, RecursionError):
-        return result
-    return _ESCAPE.sub(_unescape, result)
+    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result or not _is_document(result):
+        return result, True
+    return _unescaped(result, _MOST_DOCUMENTS)
 
 
 def _ingestion(tool_name: str) -> bool:
@@ -180,9 +218,11 @@ def transform(
             call.tool,
             uncorrelated,
         )
+    reached = True
     try:
+        text, reached = _with_line_breaks(result)
         scan = core.runtime.run_ingest(
-            _ingest(core, pipeline, _with_line_breaks(result), session_id, armed, guard, budget),
+            _ingest(core, pipeline, text, session_id, armed, guard, budget),
             timeout=budget,
         )
     except (TimeoutError, concurrent.futures.TimeoutError):
@@ -225,6 +265,8 @@ def transform(
             cause = "scanner_error"
         elif scan.errors:
             cause = "sweep_error"
+        elif not reached:
+            cause = "nested_too_deep"
 
     faults: tuple[ModelFault, ...] = ()
     if cause is not None:
@@ -262,9 +304,9 @@ def transform(
                 call.tool,
                 cause,
             )
-        # An optional failure is recorded even when a finding already supplies
-        # the more useful warning. Preserve that finding's existing annotation.
-        if cause != "scanner_error" or not any(
+        # Such a failure is recorded even when a finding already supplies the
+        # more useful warning. Preserve that finding's existing annotation.
+        if cause not in ("scanner_error", "nested_too_deep") or not any(
             blocks(item.severity) and item.finding_type != "pii" and not is_credential(item)
             for item in findings
         ):

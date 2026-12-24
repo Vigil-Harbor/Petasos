@@ -185,7 +185,7 @@ random bytes to this rule. With the header, the credential rule reports it.
 
 `binary-content` blocks, so it must mean something. Old mail systems left stray bytes
 between words, and on 29,797 ordinary texts the rule stopped 222, nearly all mail, for
-one byte that did nothing. It now blocks a byte in three cases:
+one byte that did nothing. In a text that comes in, it now blocks a byte in three cases:
 
 - It acts. NUL ends the text for some programs. Backspace, shift-out and escape change
   what a person sees in a terminal.
@@ -199,9 +199,11 @@ For the last case a text of up to 131,072 characters is read twice more, once wi
 bytes and once without. In a longer one only the 4,096 characters on each side of a byte
 are, and JSON nesting is counted over the whole text. When those stretches add up to more
 than 131,072 characters the text is stopped unread, as before. So one thing can be missed:
-in a longer text, a single match that reaches more than 4,096 characters from the byte
-that breaks it. Only a shell command on one line can be that long, and its "| bash" end is
-reported by itself unless the job has turned that rule off, as Coding does.
+in a longer text, a phrase stretched by more than 4,096 spaces with a byte at one end.
+Tool results are not affected, since they are scanned in pieces of 65,536 characters.
+
+What a tool is given is different: a command or a file name has no reason to hold a
+control byte, so there every one stops the call, stray or not.
 
 **A text that comes in is read as it is shown.** A command's output holds colours, "erase
 to the end of the line" and, from `find -print0`, a NUL after each name. In an incoming
@@ -210,11 +212,14 @@ is read once more with a space in its place, since "ig<NUL>nore" is one word and
 "ignore<NUL>previous" is two. What either reading finds is reported under its own name, so
 colouring part of a phrase hides nothing. Codes that conceal text, move the cursor, erase
 other lines or set a window title still act, and so do the backspaces of a printed manual page.
-In what a tool is given, a colour or a NUL still stops the call.
 
 A host may hand a result over as JSON, where a control byte is written `\u0001` and an
 invisible character can be `\u200b`. The result scan turns these back before it reads, so
-the escaped form gets what the raw form gets. An escaped backslash before `u0001` is text.
+they get what the raw characters get. It does so when the whole result is one JSON document
+of up to 1,000,000 characters, and in a string of it that is a JSON document itself, and in
+a string of that one. JSON nested deeper than those three is read as it is written, and the
+agent is told that the result could not be checked. These are not turned back: JSON Lines,
+JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 
