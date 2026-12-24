@@ -52,6 +52,14 @@ def test_user_message_catch_follows_the_unsafe_flag() -> None:
     caught, flagged, _pii_only = host_acts(item, (medium,), safe=True)
     assert flagged is True
     assert caught is False
+    low = _finding(
+        rule_id="petasos.syntactic.injection.role-switch-only",
+        finding_type="injection",
+        severity=Severity.LOW,
+    )
+    caught, flagged, _pii_only = host_acts(item, (low,), safe=True)
+    assert flagged is True
+    assert caught is False
     caught, _flagged, _pii_only = host_acts(item, (medium,), safe=False)
     assert caught is True
 
@@ -179,3 +187,7 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert heldout["flag_only_sample"] == []
         assert heldout["examples"] == "none: held-out text is not quoted"
         assert block["error_count"] == 0
+        for half in (block, block["halves"]["dev"], block["halves"]["heldout"]):
+            for row in half["rows"]:
+                assert row["noticed"] == row["flagged"]
+                assert row["notice_rate"] == row["flag_rate"]

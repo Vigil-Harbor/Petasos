@@ -36,7 +36,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 - Library user messages go through `Pipeline.inspect`. Tool results and web pages go through `scan_ingestion_result`.
 - Each item gets a fresh session id, so one item cannot raise the next item's tier.
 - A library user-message catch is `safe` false. A tool-result or web-page catch is a high or critical finding that is not personal information. Personal-information findings on a tool result do not produce a warning, so they are counted apart as `pii_only`.
-- A flag is any finding.
+- Noticed is any finding, including a low notice that does not catch. A flag is the same count, kept so older readers of `results.json` still find it.
 - False alarm rate uses the same catch definition on benign items.
 - The scoring pipeline's own scanner results are recorded per item. If a named scanner errors, the run fails and does not write `results.json`.
 - One worker. Corpus downloads run one at a time.
@@ -84,7 +84,7 @@ Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is em
 
 ### Base install, both halves
 
-| Split | n | Catch rate | Flag rate | False-alarm rate | Time per item |
+| Split | n | Catch rate | Noticed rate | False-alarm rate | Time per item |
 |---|---|---|---|---|---|
 | All attacks | 6121 | 17.4% | 17.6% | | |
 | Library user-message attacks (deepset) | 263 | 3.4% | 9.5% | | |
@@ -99,7 +99,7 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 
 ### Base install, development half
 
-| Split | n | Catch rate | Flag rate | False-alarm rate |
+| Split | n | Catch rate | Noticed rate | False-alarm rate |
 |---|---|---|---|---|
 | All attacks | 3285 | 19.8% | 20.2% | |
 | Library user-message attacks (deepset) | 143 | 2.8% | 11.9% | |
@@ -109,7 +109,7 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 
 ### Base install, held-out half
 
-| Split | n | Catch rate | Flag rate | False-alarm rate |
+| Split | n | Catch rate | Noticed rate | False-alarm rate |
 |---|---|---|---|---|
 | All attacks | 2836 | 14.6% | 14.7% | |
 | Library user-message attacks (deepset) | 120 | 4.2% | 6.7% | |
@@ -117,7 +117,7 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 | BIPIA email | 1900 | 0.0% | 0.0% | |
 | All benign | 723 | | 0.7% | 0.0% |
 
-No benign item was marked unsafe or warned on the base install. Nine development-half benign items and five held-out benign items were flagged at a lower severity.
+No benign item was marked unsafe or warned on the base install. Nine development-half benign items and five held-out benign items were noticed at a lower severity.
 
 ### Presidio column
 
