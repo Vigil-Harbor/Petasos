@@ -315,6 +315,9 @@ Found by an outside review of the redesign before release.
   [scanner reference](docs/reference/scanners.md) lists the programs and the
   names. The rule is `petasos.syntactic.command.credential-upload`, and
   `rules.suppress` turns it off.
+- The guard reads Petasos's and Hermes's own commands the same way when `--` or
+  an option such as `--profile` stands between their words, as in `petasos
+  config -- set enabled false`. Newer versions of Python accept that form.
 - The guard judges what `find -execdir` runs from the folders where that could
   reach a protected file, and follows a `cd` that goes through `CDPATH`. In a
   cmd script it writes out `for` loops and cut or replaced values that it can
@@ -707,7 +710,17 @@ Found by an outside review of the redesign before release.
   pick whether the agent reads it, writes it or runs it as a shell command, or
   you name a tool and its arguments. The match is marked in the text. When the
   answer is Allowed, Try it also says if the same text would be caught in one of
-  the other uses.
+  the other uses. It cannot see which plugins the agent has loaded, so for a
+  change to the agent's protection it says that the agent is refused when
+  another plugin's check comes first. It also says that Petasos asks about a
+  very long command itself.
+
+- The description of Balanced says that risky text the agent reads is flagged,
+  and that a risky tool call is stopped or put to a person. The description of
+  "Check tool calls" says what is not checked when it is off: what a call
+  passes in, keys and passwords in a call that sends data out, rising risk and
+  the number of helper agents. A stopped conversation still cannot call tools,
+  and a change to the agent's protection is still refused or needs a person.
 
 - When Hermes serves none of the tab's data, the tab asks Hermes whether Petasos
   is on, names the causes that are left, and shows the command that explains a
