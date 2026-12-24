@@ -180,7 +180,8 @@ def build_engine(
             config,
             secrets=secrets,
             is_pinned=registry_live.is_pinned,
-            on_terminate=registry_live.unregister,
+            on_terminate=registry_live.let_go,
+            helpers_of=registry_live.descendants,
             monotonic=clock.monotonic,
         )
         logger.info("Petasos sub-agent lineage active")

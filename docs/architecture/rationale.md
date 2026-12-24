@@ -195,14 +195,15 @@ remain immutable so tokens minted before reconfiguration remain valid.
 ## Lineage lock order
 
 The host supplies child-to-parent edges; child tool content cannot choose a parent.
-Tracker callbacks run inside the tracker lock, touch only registry state, are O(1)
-and nonblocking, and never call the tracker. The only nested lock order is tracker
+Tracker callbacks run inside the tracker lock, touch only registry state, do not
+block, and never call the tracker. Each is bounded by the number of links it visits. The only nested lock order is tracker
 then registry. Both stores use the monotonic clock for expiry. Registry reconfiguration
 preserves edges and updates cached bounds under the same lock as readers.
 
 Pinned sessions retain tiers needed by live children. TTL passes inspect a snapshot
 of the expiry deque so requeued pinned entries are not revisited in the same call.
-Every removed session drops its outgoing edge, even without a tombstone. When all
+Every removed session lets go of its outgoing edge, even without a tombstone: the
+edge pins nothing and passes on no risk, and is kept only so a stop can find it. When all
 candidates are pinned, the hard twice-max-sessions ceiling bounds memory by sacrificing
 the least-recently-updated session; descendants then use their own tier. Terminated
 ancestor tombstones survive, preserving tier-three inheritance. Existing tombstones
@@ -307,7 +308,10 @@ tier ladder and would defeat fan-out enforcement.
 
 Child tiers combine their own tier with live ancestor tiers. Optional tier-one/two
 inheritance can be disabled, but ancestor termination tombstones always force
-tier three, including after state eviction. An absent registry uses own-tier only.
+tier three, including after state eviction. A live edge is not enough for that: it
+expires, and the helper's own session can be evicted. So a conversation that is
+stopped stops every helper below it at the same moment, and a helper registered
+under a stopped parent starts stopped. Each keeps its own tombstone. An absent registry uses own-tier only.
 Any failure during token minting, state lookup or tier combination returns tier
 three so it cannot reach a host adapter failure path that would allow the call.
 

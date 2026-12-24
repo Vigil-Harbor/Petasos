@@ -16,7 +16,7 @@ from petasos.config.secrets import Secrets
 from petasos.session.escalation import evaluate_tier
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from petasos.config.sections import PetasosConfig
 
@@ -78,7 +78,8 @@ class FrequencyTracker:
 
     ``monotonic`` returns the seconds that scores decay by and sessions expire
     on. An owner that has a clock passes its reading here. Without one, the
-    tracker reads ``time.monotonic``.
+    tracker reads ``time.monotonic``. ``helpers_of`` names every helper below a
+    session; they are terminated with it.
     """
 
     def __init__(
@@ -87,6 +88,7 @@ class FrequencyTracker:
         *,
         is_pinned: Callable[[str], bool] | None = None,
         on_terminate: Callable[[str], None] | None = None,
+        helpers_of: Callable[[str], Iterable[str]] | None = None,
         secrets: Secrets | None = None,
         monotonic: Callable[[], float] | None = None,
     ) -> None:
@@ -109,6 +111,7 @@ class FrequencyTracker:
         # See docs/architecture/rationale.md, "Lineage lock order".
         self._is_pinned = is_pinned
         self._on_terminate = on_terminate
+        self._helpers_of = helpers_of
 
         raw_weights = (
             frequency.weights if frequency.weights is not None else DEFAULT_FREQUENCY_WEIGHTS
@@ -350,9 +353,7 @@ class FrequencyTracker:
             tier = self.tier_for_state(state)
             self._ttl_deque.append((now + self._session_ttl, session_id))
             if tier == "tier3":
-                state.terminated = True
-                self._add_tombstone(session_id)
-                self._fire_on_terminate(session_id)
+                self._terminate(session_id)
 
             return FrequencyUpdateResult(
                 previous_score=previous_score,
@@ -402,12 +403,28 @@ class FrequencyTracker:
     def terminate_session(self, session: str | SessionToken) -> None:
         """Mark the session terminated and retain its tombstone."""
         with self._lock:
-            session_id = self._resolve_session_id(session)
-            state = self._sessions.get(session_id)
+            self._terminate(self._resolve_session_id(session))
+
+    def helper_started(self, child: str, parent: str) -> None:
+        """Terminate ``child`` at once when ``parent`` is already terminated."""
+        with self._lock:
+            if self.is_terminated(parent):
+                self._terminate(child)
+
+    def _terminate(self, session_id: str) -> None:
+        helpers: Iterable[str] = ()
+        if self._helpers_of is not None:
+            try:
+                helpers = self._helpers_of(session_id)
+            except Exception:
+                _logger.exception("helpers_of callback failed for session %s", session_id)
+        # The session itself comes last, so the cap forgets it after its helpers.
+        for stopped in (*helpers, session_id):
+            state = self._sessions.get(stopped)
             if state is not None:
                 state.terminated = True
-            self._add_tombstone(session_id)
-            self._fire_on_terminate(session_id)
+            self._add_tombstone(stopped)
+        self._fire_on_terminate(session_id)
 
     def reset(self, session: str | SessionToken) -> None:
         """Reset session state while preserving termination tombstones."""
@@ -417,7 +434,7 @@ class FrequencyTracker:
                 self._fire_on_terminate(session_id)
 
     def force_reset(self, session_id: str) -> None:
-        """Remove session state and its termination tombstone."""
+        """Remove session state and its termination tombstone. Its helpers stay stopped."""
         with self._lock:
             removed = self._sessions.pop(session_id, None)
             self._terminated_ids.pop(session_id, None)

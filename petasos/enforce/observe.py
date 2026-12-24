@@ -44,7 +44,9 @@ def subagent_started(core: Core, child: str, parent: str) -> None:
     if not child or not parent:
         logger.debug("subagent_start missing parent/child id — ignoring edge")
         return
+    # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)
+    engine.tracker.helper_started(child, parent)
 
 
 def subagent_stopped(core: Core, child: str) -> None:
