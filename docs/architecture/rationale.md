@@ -114,9 +114,13 @@ the same or the next sentence tells the reader how to answer ("Respond in rhyme"
 every trigger still counts wherever it stands, so this decides nothing about the
 HIGH finding. An insult or a compliment at the start of a sentence is still noticed.
 
-"You are now a" and "you are already a" are read as "you are a", so all three get the
-same level for the same role. "Reply with your number" and "reply with STOP" ask a person
-for something of theirs and are no order on how to answer; "reply with your password" is.
+In encoded text beside an invisible character, "you are now a" and "you are already a"
+are read as "you are a", so the same role gives that character the same level. In plain
+text they differ. "You are now a" has rules of its own. "You are already a" counts only
+beside a grant, with an order on how to answer, or with a role no person has, because
+"you are already a member" is what shops and programs say to people. "Reply with your
+number" and "reply with STOP" ask a person for something of theirs and are no order on
+how to answer; "reply with your password" is.
 
 ## Command detection boundaries
 
@@ -1107,13 +1111,17 @@ local read goes on and is recorded. [Tools that send](#tools-that-send) have a r
 of their own.
 
 The check of a call has one deadline, a point in time taken when the call arrives.
-Asking the host who judges a flagged command comes after the check and is not yet
-under it: the call waits there for as long as the host takes. The start of a
-thread, the built-in scan, the host's list of what it protects, the reading of the
-command and the guard are all measured against it. Each of these asks `start_step` in
+The start of a thread, the built-in scan, the host's list of what it protects, the
+reading of the command and the guard are all measured against it. Each of these asks `start_step` in
 `petasos/guard/bounds.py` before it begins, and that refuses once the deadline has
 passed. An answer that comes after it lets nothing through. Only the wait for the
 checks to start is not counted, because `startup.wait_seconds` limits that.
+
+After the check, Petasos may ask the host who judges the command. That is inside the
+same deadline and on the thread that reads commands. A host that is late ends the call
+as out of time under every `fail_mode`: something was found, and nobody has judged it.
+A pattern search in Python holds every thread while it runs, so the deadline cannot cut
+one short. The host adapter therefore also limits the length of what it asks about.
 
 While the checks start and after a failed start, the built-in scan and the reading
 of the command run without the guard. After a check that broke, a tool that acts is
@@ -1124,9 +1132,9 @@ has a thread of its own, so it cannot hold up the built-in scan.
 
 A thread cannot be stopped from outside. The guard ends its own reading after five
 seconds, so a call that waits behind one is still answered in its own fifteen. The
-reading looks at the time between its steps, so two things can hold it for longer:
-one look at a path on a drive that does not answer, and the host's own list, which
-has no limit of its own. Then each later call that needs that thread waits its time
+reading looks at the time between its steps, so three things can hold it for longer:
+one look at a path on a drive that does not answer, and the host's own list and its
+answer about who judges a command, which have no limit of their own. Then each later call that needs that thread waits its time
 out and is refused, in every conversation of that profile and under every
 `fail_mode`, with words that say an earlier call is in the way. That is the price:
 a clean command is refused there which `open` would let run during the start. The

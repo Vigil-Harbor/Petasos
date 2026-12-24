@@ -22,6 +22,7 @@ from petasos.enforce.messages import (
     many_notices_sentence,
 )
 from petasos.enforce.sending import name_was_shortened
+from petasos.enforce.timed_host import HostLate
 from petasos.enforce.types import CommandJudge
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
@@ -91,9 +92,11 @@ def _command_text(args: Any) -> str:
 
 
 def _host_judge(command: str, judge: _Judge) -> CommandJudge:
-    """Who judges ``command``. A failed probe answers nobody."""
+    """Who judges ``command``. A failed probe answers nobody; a late one raises."""
     try:
         return judge(command) if command else CommandJudge.NOBODY
+    except HostLate:
+        raise
     except Exception:
         return CommandJudge.NOBODY
 

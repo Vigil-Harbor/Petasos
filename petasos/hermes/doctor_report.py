@@ -30,7 +30,12 @@ from petasos.hermes.doctor_model import Check, HermesView, Report
 from petasos.hermes.doctor_models import MODEL_WAIT
 from petasos.hermes.doctor_pin import pin_report
 from petasos.hermes.doctor_profiles import other_profiles_checks, profile_name
-from petasos.hermes.doctor_settings import old_settings_check, secret_checks, settings_check
+from petasos.hermes.doctor_settings import (
+    old_secrets_check,
+    old_settings_check,
+    secret_checks,
+    settings_check,
+)
 from petasos.hermes.doctor_support import (
     at_path,
     paths_summary,
@@ -155,16 +160,20 @@ def _build(
             )
         )
     checks.append(settings_line)
-    unconverted = old_settings_check(document, home) if resolved is not None else None
-    if unconverted is not None:
-        checks.append(unconverted)
     session, hashed, secrets = secret_checks(home, resolved)
+    only_copy = old_secrets_check(document, secrets)
+    unconverted = (
+        old_settings_check(document, home, holds_secret=only_copy is not None)
+        if resolved is not None
+        else None
+    )
+    checks.extend(check for check in (unconverted, only_copy) if check is not None)
     checks.extend((session, hashed))
     scanner_lines, suggestions, scanner_rows = scanner_report(
         resolved, registry=registry, model_wait=MODEL_WAIT
     )
     checks.extend(scanner_lines)
-    if legacy and resolved is not None and unconverted is None:
+    if legacy and resolved is not None and unconverted is None and only_copy is None:
         suggestions += (
             f"The old petasos: section in {home / 'config.yaml'} is not read any more. "
             "Delete it when you no longer need it.",
