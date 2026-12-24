@@ -10,6 +10,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from bench.env import drop_hermes_variables
+
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".bench-cache" / "corpora"
 MANIFEST = Path(__file__).resolve().parent / "corpora.json"
@@ -93,6 +95,9 @@ def main(argv: list[str] | None = None) -> int:
         help="fill empty sha256 fields after the first download",
     )
     args = parser.parse_args(argv)
+    dropped = drop_hermes_variables()
+    if dropped:
+        print("dropped HERMES_* variables: " + ", ".join(dropped), flush=True)
     try:
         fetch_all(write_missing_hash=args.write_missing_hash)
     except (OSError, ValueError, json.JSONDecodeError) as exc:

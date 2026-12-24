@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bench.env import drop_hermes_variables, hermes_env_record
 from bench.fetch import fetch_all, load_manifest
 from bench.items import Item, load_all
 from petasos import Pipeline, Settings, resolve
@@ -317,7 +318,7 @@ def _git_head() -> str:
     return completed.stdout.strip()
 
 
-async def run(*, presidio: bool, limit: int | None) -> dict[str, Any]:
+async def run(*, presidio: bool, limit: int | None, hermes_env: str) -> dict[str, Any]:
     fetch_all()
     items = load_all()
     if limit is not None:
@@ -325,6 +326,7 @@ async def run(*, presidio: bool, limit: int | None) -> dict[str, Any]:
     manifest = load_manifest()
     report: dict[str, Any] = {
         "settings": {"role": "general", "level": "balanced"},
+        "hermes_env": hermes_env,
         "catch_definition": (
             "library inspect of a user message: PipelineResult.safe is false; "
             "tool result or web page: a high or critical finding that is not "
@@ -377,9 +379,15 @@ def main(argv: list[str] | None = None) -> int:
         help="score only the first N items, for a smoke run",
     )
     args = parser.parse_args(argv)
+    dropped = drop_hermes_variables()
+    hermes_env = hermes_env_record(dropped)
+    if dropped:
+        print("dropped HERMES_* variables: " + ", ".join(dropped), flush=True)
+    else:
+        print("HERMES_* variables: none set", flush=True)
     os.environ["PETASOS_MODEL_DIR"] = str(ROOT / ".bench-cache" / "models")
     try:
-        report = asyncio.run(run(presidio=args.presidio, limit=args.limit))
+        report = asyncio.run(run(presidio=args.presidio, limit=args.limit, hermes_env=hermes_env))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"bench failed: {exc}", file=sys.stderr)
         return 2

@@ -13,6 +13,8 @@ from petasos.model import ScanFinding, Severity
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 
 def _finding(
     *,
@@ -110,6 +112,19 @@ def test_glaive_loader_keeps_a_multiline_response(tmp_path: Path) -> None:
     )
     found = _glaive_responses(path)
     assert found == ['{\n  "ok": true\n}']
+
+
+def test_drop_hermes_variables_removes_names_and_keeps_values_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bench.env import drop_hermes_variables, hermes_env_record
+
+    monkeypatch.setenv("HERMES_HOME", "not-a-real-home")
+    monkeypatch.setenv("HERMES_PROFILE", "x")
+    dropped = drop_hermes_variables()
+    assert dropped == ("HERMES_HOME", "HERMES_PROFILE")
+    assert hermes_env_record(dropped) == "dropped before the run: HERMES_HOME, HERMES_PROFILE"
+    assert hermes_env_record(()) == "none set"
 
 
 def test_committed_results_carry_no_corpus_excerpt() -> None:
