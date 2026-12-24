@@ -28,7 +28,6 @@ from petasos.enforce.decisions import (
     dangerous_tool_decision,
     guard_denial,
     is_dangerous,
-    is_egress_sink,
 )
 from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_unavailable_block
 from petasos.enforce.guardrail import (
@@ -289,7 +288,7 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[s
             call.tool,
             call.args,
             is_dangerous=_dangerous,
-            is_sending=core.is_sending,
+            is_sending=lambda tool: core.is_sending(tool, call.args),
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
             run=run,
@@ -597,15 +596,15 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
     if result.guardrail_kind:
         return Block(refused_message(call.tool))
     engine = core.engine
-    listed = engine is not None and is_egress_sink(call.tool, engine.egress)
-    if not dangerous and not listed:
+    sink = engine is not None and engine.egress.covers(call.tool, call.args)
+    if not dangerous and not sink:
         return None
     blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
     other = tuple(f for f in blocking if f.finding_type != "pii")
     if other and dangerous:
         return Block(format_content_block("non_pii_param", call.tool, other))
     pii = tuple(f for f in blocking if f.finding_type == "pii")
-    leaves = engine is None or listed
+    leaves = engine is None or sink
     credentials = tuple(f for f in result.findings if is_credential(f))
     if credentials and leaves:
         return Block(format_content_block("credential_egress", call.tool, credentials))
@@ -662,7 +661,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
     engine = core.engine
     namespaces = engine.namespaces if engine is not None else frozenset()
     taint = engine.taint if engine is not None else None
-    sink = False if engine is None else is_egress_sink(call.tool, engine.egress)
+    sink = engine is not None and engine.egress.covers(call.tool, call.args)
     dangerous = _dangerous(call.tool)
     if not dangerous and not sink:
         return Allow()
