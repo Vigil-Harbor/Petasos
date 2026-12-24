@@ -92,7 +92,9 @@ class NoticeCount:
         with self._lock:
             held = self._texts.pop(session, {})
             texts = {seen: at for seen, at in held.items() if now - at <= window_s}
-            texts.setdefault(text_id, now)
+            # Reading a text again counts once, from its latest reading.
+            texts.pop(text_id, None)
+            texts[text_id] = now
             while len(texts) > limit:
                 del texts[next(iter(texts))]
             self._texts[session] = texts

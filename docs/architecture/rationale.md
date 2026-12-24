@@ -210,13 +210,15 @@ The cost is plain. Sixteen low findings in a row used to end a conversation at t
 three, and now any number of them does not. That is the design: one of them says too
 little to act on. Many of them close together say more, so they are counted, not
 scored. The count uses the slow-drip window and limit. Each different tool result
-counts once. At the limit the agent and the record are told so, once per window. That
-is all it does: the count is kept apart from the risk score and the slow-drip check,
+counts once, from the last time it was read. At the limit the agent and the record are
+told so, once per window. That is all it does: the count is kept apart from the risk score and the slow-drip check,
 and no decision about a call reads it. It works with the risk score turned off too.
 Notices spaced so that fewer than the limit fall inside one window never reach it.
 
-Writing text does not count, but reading it back does. An agent that writes ten tests
-quoting attacks and then reads all ten within the window is told. Petasos does not try
+Writing text does not count, but reading it back does. An agent that writes ten files
+with wording that is only noticed, such as "Pretend to be a pirate.", and then reads
+all ten within the window is told. Files quoting an attack that rates high get the
+usual warning on each reading instead, and never enter this count. Petasos does not try
 to leave its own text out: the host returns a file with line numbers and in pages, so
 it no longer looks like what was written, and a page that repeats the agent's words
 would be left out as well.

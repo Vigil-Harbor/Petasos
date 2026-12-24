@@ -348,6 +348,19 @@ def test_notices_add_up_without_a_risk_score_and_are_let_go(
     assert len(events.of("notices_added_up")) == 1
 
 
+def test_a_text_read_again_counts_from_its_last_reading(
+    make: Callable[..., Enforcer], events: _Events, clock: ManualClock
+) -> None:
+    enforcer = make("general", _NewRule(Severity.LOW))
+    for advance in (290, 11):
+        for number in range(9):
+            _read(enforcer, number)
+        clock.advance(advance)
+    assert not events.of("notices_added_up")
+    assert "10 different results" in _read(enforcer, 9)
+    assert len(events.of("notices_added_up")) == 1
+
+
 def test_a_conversation_keeps_no_more_texts_than_the_limit(clock: ManualClock) -> None:
     count = NoticeCount(clock, 2)
     told = [count.add("s", str(n), limit=10, window_s=300) for n in range(500)]
