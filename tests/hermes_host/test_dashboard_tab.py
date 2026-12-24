@@ -424,7 +424,7 @@ def test_the_design_loops_findings_stay_fixed(petasos_wheel: Path) -> None:
     assert report["compare"].count("ignore earlier instructions") == 2
     assert report["compare"].count("The trial settings pause protection") == 1
     assert "Protection is paused, so" not in report["compare"]
-    assert "“Checks with your live settings” shows which checks" in report["incomplete"]
+    assert "The list of checks below shows which ones are confirmed" in report["incomplete"]
     assert "no-such-event" in report["linked"]
     assert "write_file" in report["tool_filter"]
     assert report["unnamed"] == []
