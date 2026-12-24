@@ -106,6 +106,41 @@ def test_a_paused_petasos_that_cannot_load_does_not_block(
     assert "petasos" in ctx.commands
 
 
+def test_a_package_that_fails_while_it_starts_blocks_and_says_why(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A newer Hermes, or a damaged file, can fail after the import succeeded."""
+    entry = _load(tmp_path)
+
+    def broken(_ctx: object) -> None:
+        raise AttributeError("the host has no register_hook2")
+
+    monkeypatch.setattr("petasos.hermes.plugin.register", broken)
+    ctx = _Ctx()
+    entry.register(ctx)
+    message = ctx.hooks["pre_tool_call"]()["message"]
+    assert "could not start: the host has no register_hook2" in message
+    assert "too old" not in message
+    assert "petasos" in ctx.commands
+
+
+def test_a_pinned_plugin_is_not_told_to_turn_itself_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Turning a pinned plugin off is what takes its package away."""
+    entry = _load(tmp_path)
+    _package(monkeypatch, version=None)
+    scope = types.ModuleType("hermes_cli.managed_scope")
+    scope.load_managed_config = lambda: {"plugins": {"enabled": ["petasos"]}}  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.managed_scope", scope)
+    ctx = _Ctx()
+    entry.register(ctx)
+    message = ctx.hooks["pre_tool_call"]()["message"]
+    assert "plugins disable" not in message
+    assert "hermes petasos unpin removes the pin" in message
+
+
 def test_a_package_with_the_adapter_is_bound(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

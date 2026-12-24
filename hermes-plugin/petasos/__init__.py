@@ -1,8 +1,8 @@
 """Expose Hermes plugin registration through the installed Petasos adapter.
 
 Hermes installs this directory and the petasos package separately, so the
-package can be missing or too old to hold the adapter. Hermes only logs a
-plugin that fails to import, and the agent then runs unchecked while the
+package can be missing, too old to hold the adapter, or broken. Hermes only
+logs a plugin that fails to load, and the agent then runs unchecked while the
 plugin list says enabled. This file says what is wrong wherever a person
 looks, and blocks tool calls until it is fixed.
 """
@@ -31,35 +31,60 @@ def _hermes(tail: str) -> str:
     return f"hermes {profile}{tail}"
 
 
-def _explain(exc: ImportError) -> str:
+def _explain(exc: Exception) -> str:
     """What is wrong with the installed package, and the command that fixes it."""
+    later = (
+        "If the command fails or this message comes back, the petasos release this "
+        "plugin needs may not be out yet: look at https://pypi.org/project/petasos/ "
+        "and run the command again after the next release."
+    )
     try:
         from petasos import __version__ as version
     except ImportError:
         cause = "the petasos package it needs is not installed"
     else:
-        cause = f"the installed petasos package ({version}) could not be loaded: {exc}"
-        if (exc.name or "").startswith("petasos"):
+        if isinstance(exc, ImportError) and (exc.name or "").startswith("petasos"):
             cause = f"the installed petasos package ({version}) is too old for this plugin"
+        else:
+            cause = f"the installed petasos package ({version}) could not start: {exc}"
+            later = (
+                "If this message comes back, report it at "
+                "https://github.com/Vigil-Harbor/Petasos/issues."
+            )
     return (
         f"Petasos is turned on but cannot check anything, because {cause}. "
-        f"Run {_hermes(_REINSTALL)} and restart Hermes. "
-        "If the command fails or this message comes back, the petasos release this "
-        "plugin needs may not be out yet: look at https://pypi.org/project/petasos/ "
-        "and run the command again after the next release."
+        f"Run {_hermes(_REINSTALL)} and restart Hermes. {later}"
     )
+
+
+def _pinned() -> bool:
+    """True when a machine-level list keeps this plugin on, whatever a profile says."""
+    try:
+        from hermes_cli.managed_scope import load_managed_config
+
+        return "petasos" in load_managed_config()["plugins"]["enabled"]
+    except Exception:
+        return False
+
+
+def _without_petasos() -> str:
+    """How to work without Petasos. Turning a pinned plugin off does not."""
+    if _pinned():
+        return (
+            "Petasos is pinned on for this machine. "
+            f"After that restart, {_hermes('petasos unpin')} removes the pin."
+        )
+    return f"To work without Petasos, run {_hermes('plugins disable petasos')} and restart Hermes."
 
 
 def _register_unusable(ctx: Any, problem: str) -> None:
     """Block tool calls with ``problem``, and answer ``hermes petasos`` with it."""
     logging.getLogger("petasos.hermes").error(problem)
 
+    problem = f"{problem} {_without_petasos()}"
+
     def block(**_call: object) -> dict[str, str]:
-        disable = _hermes("plugins disable petasos")
-        return {
-            "action": "block",
-            "message": f"{problem} To work without Petasos, run {disable} and restart Hermes.",
-        }
+        return {"action": "block", "message": problem}
 
     def accept_any(parser: Any) -> None:
         # The person may type any Petasos command, such as "doctor --json".
@@ -69,8 +94,12 @@ def _register_unusable(ctx: Any, problem: str) -> None:
         print(problem)
         return 2
 
+    try:
+        paused = ctx.get_config("enabled", True) is False
+    except Exception:
+        paused = False
     # A person who paused Petasos already chose to run unchecked.
-    if ctx.get_config("enabled", True) is not False:
+    if not paused:
         ctx.register_hook("pre_tool_call", block)
     ctx.register_cli_command("petasos", "Say why Petasos cannot run.", accept_any, answer)
 
@@ -79,7 +108,8 @@ def register(ctx: Any) -> None:
     """Bind Petasos to this Hermes, or say why it cannot be bound."""
     try:
         from petasos.hermes.plugin import register as bind
-    except ImportError as exc:
+
+        bind(ctx)
+    except Exception as exc:
+        # Any failure here would leave the agent running with no hook at all.
         _register_unusable(ctx, _explain(exc))
-        return
-    bind(ctx)

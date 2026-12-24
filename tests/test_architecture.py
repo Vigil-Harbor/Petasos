@@ -985,7 +985,10 @@ def test_plugin_directory_only_binds_the_package() -> None:
                 assert node not in at_top
                 taken.add((module, name))
             else:
-                assert module.partition(".")[0] in sys.stdlib_module_names
+                assert (
+                    module == "hermes_cli.managed_scope"
+                    or module.partition(".")[0] in sys.stdlib_module_names
+                )
     assert taken == {("petasos.hermes.plugin", "register"), ("petasos", "__version__")}
 
 
