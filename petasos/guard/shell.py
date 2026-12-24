@@ -22,6 +22,7 @@ from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
 from petasos.guard.directories import folders_for, followed, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
+from petasos.guard.file_calls import _file_script
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -1343,4 +1344,11 @@ def _judge_code(
     if question is None and runs_decoded(visible):
         question = GuardrailHit("settings", _UNREAD)
     question = owned.work.set_aside(question)
+    if question is None:
+        script = _file_script(text, env)
+        if script is None or (script and depth >= _MAX_DEPTH):
+            unknown = GuardrailHit("settings", _TOO_LONG if script is None else _TOO_DEEP)
+            question = owned.work.set_aside(unknown)
+        elif script:
+            question = _command_change(script, owned, surface, env, cwd, depth=depth + 1)
     return question or _code_names_path(visible, owned, env, cwd)
