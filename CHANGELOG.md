@@ -203,20 +203,24 @@ Found by an outside review of the redesign before release.
   when another finding overlaps one of them.
 - A session approval for guardrail changes opens only on a person's answer.
 - "For this session", as a person's answer about a change to the agent's own
-  protection, covers later changes of the same kind in that conversation, for
-  `tools.self_change_minutes`, 30 by default. The question says what the kind
-  covers, and a change of another kind asks again. "Once" covers one call.
-  "Always" counts as "for this session". There are ten kinds: a single Petasos
-  setting; a single setting that can switch off Petasos or one of its
-  protections, such as turning a scanner off; a whole settings file; which
-  commands Hermes runs without asking; the Petasos plugin and its files; the
-  Hermes profile in use; a restart or update of Hermes; what is installed for
-  Petasos and its scanners; the event record; and a whole Hermes home. Each
-  change still adds to the risk score, so several in quick succession can stop
-  the conversation's tool calls. One command that makes two kinds of change is
-  judged by the first one Petasos finds, so an answer for that kind lets both
-  through. 0.5.0 had no such answer. An earlier form that covered every kind for
-  30 minutes was never in a release.
+  protection, covers later changes of the same kind in that conversation. It
+  lasts `tools.self_change_minutes`, 30 by default, or until Hermes is
+  restarted, whichever comes first. The question says what the kind covers, and
+  a change of another kind asks again. "Once" covers one call. "Always" counts
+  as "for this session". There are ten kinds: a single Petasos setting; a
+  single setting that can switch off Petasos or one of its protections, such as
+  turning a scanner off; a whole settings file; which commands Hermes runs
+  without asking; the Petasos plugin and its files; the Hermes profile in use;
+  a restart or update of Hermes; what is installed for Petasos and its
+  scanners; the event record; and a whole Hermes home. Each change still adds
+  to the risk score, so several in quick succession can stop the conversation's
+  tool calls. One command that makes two kinds of change is judged by the first
+  one Petasos finds, so an answer for that kind lets both through. For a simple
+  command that changes Hermes's own approval settings, such as `hermes config
+  set approvals.mode manual`, the question can come from Hermes. A "for this
+  session" answer there belongs to Hermes, and Petasos may still ask once
+  itself. 0.5.0 had no session answer for these changes. An earlier form that
+  covered every kind for 30 minutes was never in a release.
 - The guard reads commands that are put together while they run: held in
   variables, aliases, functions or encoded text, written to a script by the same
   command, or handed to another shell or to `node`, `perl`, `ruby`, `php` or
@@ -725,12 +729,15 @@ Found by an outside review of the redesign before release.
   says Semgrep cannot run there yet and gives the command that turns it off.
   A hand-written `on` or `auto` is left as it is and still blocks.
 - For library users: the Semgrep rules find more ways to start a shell or load
-  unsafe YAML. They now report `exec` and `execSync` from `child_process` through
-  every ordinary `require` and `import` form; from `subprocess`, `getoutput`,
-  `getstatusoutput`, and `check_output` and `check_call` with `shell=True`;
-  `asyncio.create_subprocess_shell`; `yaml.unsafe_load_all`; and `yaml.load` and
-  `yaml.load_all` with an unsafe loader. A function fetched with `getattr`,
-  assigned to another variable or looked up by a computed name is still missed.
+  unsafe YAML. They now report `exec` and `execSync` from `child_process` when
+  the module comes from `require` or a static `import`, whole, by name or
+  renamed; from `subprocess`, `getoutput`, `getstatusoutput`, and `check_output`
+  and `check_call` with `shell=True`; `asyncio.create_subprocess_shell`;
+  `yaml.unsafe_load_all`; and `yaml.load` and `yaml.load_all` with `yaml.Loader`
+  or `yaml.UnsafeLoader`. Still missed: a dynamic
+  `await import("node:child_process")`, `yaml.CLoader` and `yaml.CUnsafeLoader`,
+  and a function fetched with `getattr`, assigned to another variable or looked
+  up by a computed name.
   After `import { exec } from "child_process"`, a function whose own parameter
   is called `exec` is reported by mistake.
 - New command `petasos config set <setting> <value>` (also `hermes petasos
