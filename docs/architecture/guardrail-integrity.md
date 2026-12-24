@@ -536,12 +536,27 @@ A path is compared by where it leads and by the links it crosses:
   changes.
 - A link that a protected path itself goes through (a `plugins` folder linked
   to another disk) is protected as a link: removing or replacing it asks.
-  Passing through it to a file that is not protected does not.
+  Passing through it to a file that is not protected does not, and neither
+  does copying another plugin into the folder it leads to. `ln -n`, and `-T`
+  on `ln`, `cp`, `mv` and `install`, replace the link and ask.
+- The folder such a link leads to counts like the folder it stands in: a
+  command that names it, or a wildcard in it, asks when that covers a
+  protected path (`rm -rf ~/.hermes/plugins/petas*`). A wildcard written before
+  the link (`~/.hermes/plug*/petasos`) is compared with the path as written
+  through the link.
+- An interpreter that is a link is run, not written, as the value of an option
+  named for Python (`--python`, `--python-executable`, `-p` for `pip`, `uv` and
+  the like) or as the program `xargs`, `watch`, `strace` and similar start. As
+  the operand of any other program it asks (`./run.sh <env>/bin/python`).
+- `find` reads the folders it starts in when every command it runs is a plain
+  reader. Links are then compared only by where they lead, so
+  `find <linked package> -exec grep x {} +` is quiet.
 - A directory entered through a link keeps the way it was entered, for `cd`,
   `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
   the shell's reading and the system's are candidates.
 
-A path that crosses no link costs nothing extra. Reads through a link are free,
+A path that crosses no link costs nothing extra, except that one with a `..`
+is walked, because it can cross a link and still come back to its own text. Reads through a link are free,
 like other reads. On Windows this covers junctions as well as symbolic links.
 
 ## Corrections after outside review, 2026-12-02

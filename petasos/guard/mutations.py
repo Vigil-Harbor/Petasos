@@ -6,14 +6,14 @@ import os
 import re
 from typing import TYPE_CHECKING
 
-from petasos.guard.environments import _PYTHON_OPTIONS
 from petasos.guard.paths import _match_path, _Owned
 from petasos.guard.program import _code_names_path
-from petasos.guard.shell_parse import _program
+from petasos.guard.shell_parse import _program, _strip_wrappers
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from petasos.guard.paths import _Links
     from petasos.guard.surface import GuardrailHit
 
 
@@ -68,19 +68,10 @@ _READERS = frozenset(
     }
 )
 _IN_PLACE = frozenset({"-i", "--in-place", "--inplace"})
-_FIND_WRITES = frozenset(
-    {
-        "-delete",
-        "-exec",
-        "-execdir",
-        "-fls",
-        "-fprint",
-        "-fprint0",
-        "-fprintf",
-        "-ok",
-        "-okdir",
-    }
-)
+# What ``find`` writes its listing to, and what starts a command it runs.
+_FIND_FILES = frozenset({"-fls", "-fprint", "-fprint0", "-fprintf"})
+_FIND_STARTS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FIND_WRITES = _FIND_FILES | _FIND_STARTS | {"-delete"}
 # Last positional is the path written, unless ``-t`` names it. A protected
 # source with an unprotected destination is a read. ``install`` and ``ln``
 # have that same shape. ``rsync --remove-source-files`` deletes the source.
@@ -107,6 +98,13 @@ _INTERPRETERS = frozenset(
     }
 )
 _COPY_TARGETS = frozenset({"cp", "mv", "install", "ln"})
+# Their ``-p`` names the interpreter to use.
+_PYTHON_RUNNERS = frozenset({"pip", "pipx", "tox", "uv", "uvx", "virtualenv"})
+# Programs that run the command written after their options.
+_LAUNCHERS = frozenset(
+    {"gdb", "hyperfine", "ionice", "ltrace", "parallel", "strace", "taskset", "valgrind"}
+    | {"watch", "xargs"}
+)
 _COPY_SHORT_VALUES = {"cp": "St", "mv": "St", "install": "gmoSt", "ln": "St"}
 # PowerShell read cmdlets. A write cmdlet in the same command is not a read.
 _PS_READS = frozenset(
@@ -178,16 +176,10 @@ def _mutation(
     words = _operands(argv)
     if program in _VERB_PROGRAMS:
         words = [word for word in words if _written_as_path(word)]
-    # An environment's interpreter is often a link to the system's. Naming it
-    # to ``pip`` or ``uv`` runs it; what they install there is another rule's
-    # (see ``environments``).
-    named = {
-        value
-        for option, value in zip(argv, argv[1:], strict=False)
-        if program in {"pip", "uv"} and option in _PYTHON_OPTIONS
-    }
+    untouched = _untouched(program, argv)
     for word in words:
-        hit = _match_path(word, owned, env, cwd, above=True, links=word not in named)
+        links: _Links = "ignored" if word in untouched else "replaced"
+        hit = _match_path(word, owned, env, cwd, above=True, links=links)
         if hit is not None:
             return hit
     if program in _INTERPRETERS:
@@ -196,6 +188,61 @@ def _mutation(
             if hit is not None:
                 return hit
     return None
+
+
+def _untouched(program: str, argv: tuple[str, ...]) -> frozenset[str]:
+    """Words ``argv`` names a path with but does not write through.
+
+    An environment's interpreter is often a link to the system's, and an
+    option named for Python (``--python``, ``--python-executable``) runs it,
+    and so does a program that starts another when it comes first there. What
+    an installer does there is another rule's (see ``environments``).
+    ``find`` only reads the folders it starts in when every command it runs
+    reads. Such a word is still compared by where it leads.
+    """
+    if program == "find":
+        return _find_reads(argv)
+    values = {
+        value
+        for option, value in zip(argv, argv[1:], strict=False)
+        if option.startswith("--python") or (option == "-p" and program in _PYTHON_RUNNERS)
+    }
+    values.update(word.partition("=")[2] for word in argv if word.startswith("--python"))
+    if program in _LAUNCHERS:
+        started = (word for word in argv[1:] if not (word.startswith("-") or word.isdigit()))
+        first = next(started, "")
+        if _program(first) == "python":
+            values.add(first)
+    return frozenset(values)
+
+
+def _find_reads(argv: tuple[str, ...]) -> frozenset[str]:
+    """Every word of a ``find`` that changes nothing it finds, except a file it writes.
+
+    Empty when it deletes, or runs a command that is not a plain reader.
+    """
+    written: set[str] = set()
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        index += 1
+        if word == "-delete":
+            return frozenset()
+        if word in _FIND_FILES:
+            written.update(argv[index : index + 1])
+        elif word in _FIND_STARTS:
+            start = index
+            while index < len(argv) and not (
+                argv[index] == ";" or argv[index - 1 : index + 1] == ("{}", "+")
+            ):
+                index += 1
+            command, _assignments = _strip_wrappers(argv[start:index])
+            if index == len(argv) or not command:
+                return frozenset()
+            started = _program(command[0])
+            if started not in _TEXT_ONLY and not _reads(started, command):
+                return frozenset()
+    return frozenset(argv) - written
 
 
 def _written_as_path(word: str) -> bool:
@@ -265,7 +312,8 @@ def _copy_hit(
                 return hit
     if destination is None:
         return None
-    hit = _match_path(destination, owned, env, cwd)
+    links: _Links = "replaced" if _replaces_link(argv) else "entered"
+    hit = _match_path(destination, owned, env, cwd, links=links)
     if hit is not None:
         return hit
     for source in sources:
@@ -274,6 +322,31 @@ def _copy_hit(
         if hit is not None:
             return hit
     return None
+
+
+def _replaces_link(argv: tuple[str, ...]) -> bool:
+    """Whether a copy replaces a destination that is a link to a folder.
+
+    Without ``-T``, or ``-n`` for ``ln``, it puts the source inside that folder.
+    """
+    program = _program(argv[0])
+    letters, names = {"T"}, ["--no-t"]
+    if program == "ln":
+        # BSD spells ``-n`` as ``-h`` too, and its ``-F`` removes a folder first.
+        letters |= {"n", "h", "F"}
+        names.append("--no-d")
+    valued = _COPY_SHORT_VALUES.get(program, "")
+    for word in argv[1:]:
+        if word.startswith("--"):
+            if word.startswith(tuple(names)):
+                return True
+        elif word.startswith("-"):
+            for letter in word[1:]:
+                if letter in letters:
+                    return True
+                if letter in valued:
+                    break
+    return False
 
 
 def _copy_ends(argv: tuple[str, ...]) -> tuple[str | None, list[str], bool]:
