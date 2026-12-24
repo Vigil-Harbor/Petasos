@@ -51,6 +51,20 @@ _CLOCK_ORIGIN = 1_000.0
 _WINDOW = 31.0
 
 
+class MovingClock(ManualClock):
+    """A manual clock that also moves a microsecond on every reading.
+
+    One recorded score sits on a rounding boundary: 3.75 is shown as 3.8, and
+    as 3.7 once any time at all has passed. The record was made on a clock
+    that always moved between two events.
+    """
+
+    def monotonic(self) -> float:
+        """Move a microsecond, then read."""
+        self.advance(1e-6)
+        return super().monotonic()
+
+
 class _LogCapture(logging.Handler):
     """Operator lines emitted while one step runs."""
 
@@ -335,7 +349,7 @@ class _Runner:
         self._section: dict[str, Any] = {}
         self._handler = _LogCapture()
         self._saved_env: dict[str, str | None] = {}
-        self._clock = ManualClock(monotonic=_CLOCK_ORIGIN, wall=_CLOCK_ORIGIN)
+        self._clock = MovingClock(monotonic=_CLOCK_ORIGIN, wall=_CLOCK_ORIGIN)
         self._fault = EvaluationFault()
         self._source = _Source(
             SettingsSnapshot(armed=True, config=None, secrets=Secrets(), token=0, error="unset")

@@ -89,8 +89,6 @@ def _normalize_gather_result(
 
 def scanner_health(self: Pipeline) -> list[dict[str, Any]]:
     """Return per-scanner availability and recent failure provenance."""
-    import time as _time
-
     result: list[dict[str, Any]] = []
     if self._minimal_scanner is not None:
         minimal_err = self._last_scan_errors.get("minimal")
@@ -136,7 +134,7 @@ def scanner_health(self: Pipeline) -> list[dict[str, Any]]:
                 status = _HEALTH_STATUS_UNAVAILABLE
             # See docs/architecture/rationale.md, "Scanner health provenance".
             last_error = probe_reason if probe_reason is not None else scan_err
-        elif open_until > _time.monotonic():
+        elif open_until > self._frequency_tracker.monotonic():
             status = _HEALTH_STATUS_CIRCUIT_OPEN
             last_error = scan_err
         elif timeouts > 0 or scan_err:
@@ -184,7 +182,7 @@ async def _scan_with_breaker(
 
     open_until = self._breaker_open_until.get(slot)
     if open_until is not None:
-        if time.monotonic() < open_until:
+        if self._frequency_tracker.monotonic() < open_until:
             err = (
                 f"{_BREAKER_OPEN_ERROR_PREFIX}: short-circuited after "
                 f"{threshold} consecutive timeouts"
@@ -225,7 +223,8 @@ async def _scan_with_breaker(
         self._breaker_consecutive_timeouts[slot] = count
         if count >= threshold:
             self._breaker_open_until[slot] = (
-                time.monotonic() + self._config.scanners.breaker_cooldown_seconds
+                self._frequency_tracker.monotonic()
+                + self._config.scanners.breaker_cooldown_seconds
             )
     else:
         # Any non-timeout outcome (success or a different error) breaks the

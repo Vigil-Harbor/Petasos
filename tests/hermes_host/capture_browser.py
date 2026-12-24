@@ -560,7 +560,12 @@ def main() -> None:
     from tests.hermes_host.dashboard_current import check_current
     from tests.hermes_host.dashboard_entries import edit_entries
     from tests.hermes_host.dashboard_findings import check_findings
-    from tests.hermes_host.dashboard_tryit import check_first, first_look, not_served
+    from tests.hermes_host.dashboard_tryit import (
+        check_compare_while_loading,
+        check_first,
+        first_look,
+        not_served,
+    )
 
     request = json.loads(sys.stdin.read() or "{}")
     action = str(request.get("action", ""))
@@ -576,6 +581,7 @@ def main() -> None:
         "not_served": not_served,
         "entries": edit_entries,
         "findings": check_findings,
+        "compare_while_loading": check_compare_while_loading,
     }
     handler = handlers.get(action)
     if handler is None:
