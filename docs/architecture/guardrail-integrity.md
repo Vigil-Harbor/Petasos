@@ -184,8 +184,10 @@ be surprised that the yes also covered another.
 | `package` | What is installed for Petasos and its scanners |
 | `record` | The Petasos event record |
 | `whole` | A whole Hermes home, with its settings, its plugins and its event record |
+| `upload` | Nothing beyond the one call: the next command may send another file, or this one somewhere else |
 
-A command Petasos cannot read has no kind. An answer about it covers that one call.
+A command Petasos cannot read has no kind. An answer about it covers that one call,
+and so does an answer about an upload.
 
 The rules, what each changes, and its kind. A test compares this table with the
 rules, so a rule without a row fails the suite.
@@ -225,6 +227,7 @@ rules, so a rule without a row fails the suite.
 | The scanner folders, the package folder and the Python environments | What Petasos and its scanners load | `package` |
 | Any other path a host protects | Unknown, so it is read as a settings file | `files` |
 | A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
+| Any protected file in a command that only sends it (`petasos.syntactic.command.credential-upload`) | Nothing here: the file leaves the machine | `upload` |
 
 The protection switches are the single settings one value of which can end a
 protection by itself:
