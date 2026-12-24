@@ -848,6 +848,11 @@ set membership is harmless. Sweep counts vary by Unicode version: 266 on UCD 13,
 267 on UCD 14 and potentially more later, so membership rather than a count floor
 is pinned. Attack source spells unusual characters with chr() where ambiguity matters.
 
+Whether a character is invisible or a combining mark is asked of Python once for each
+different character of a text, because prose has a hundred of them and a million places.
+The answers come from the running Python's own tables and are dropped after the call.
+Past 50,000 different characters each place is asked again, which is then quicker.
+
 ## Hermes tool-name shapes
 
 The library has no host tool registry and must emit a single deterministic canonical
