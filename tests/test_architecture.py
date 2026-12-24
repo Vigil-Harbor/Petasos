@@ -1119,3 +1119,23 @@ def test_no_em_dash_in_the_words_petasos_shows() -> None:
 )
 def test_the_em_dash_check_reads_literals_only(source: str, lines: list[int]) -> None:
     assert _shown_em_dashes(source, "x.py") == lines
+
+
+def test_every_clock_entry_names_a_test() -> None:
+    """A renamed test would drop out of CI's clock step and nobody would notice."""
+    from tests.conftest import CLOCK_FILES, CLOCK_TESTS
+
+    root = Path(__file__).resolve().parents[1]
+    missing = sorted(file for file in CLOCK_FILES if not (root / file).is_file())
+    for file, names in CLOCK_TESTS.items():
+        path = root / file
+        tree = (
+            ast.parse(path.read_text(encoding="utf-8")) if path.is_file() else ast.Module([], [])
+        )
+        defined = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        }
+        missing += [f"{file}::{name}" for name in sorted(names - defined)]
+    assert not missing

@@ -39,8 +39,9 @@ def _encoded(text: str, coding: str = "utf-8") -> str:
 
 _BASE64 = _encoded(_CHANGE)
 _POWERSHELL = _encoded(_CHANGE, "utf-16-le")
-_PACKED = base64.b64encode(gzip.compress(_CHANGE.encode())).decode()
-_HARMLESS_PACKED = base64.b64encode(gzip.compress(b"echo hello")).decode()
+# A fixed time stamp, so every test process builds the same test names.
+_PACKED = base64.b64encode(gzip.compress(_CHANGE.encode(), mtime=0)).decode()
+_HARMLESS_PACKED = base64.b64encode(gzip.compress(b"echo hello", mtime=0)).decode()
 _ARGUMENTS = "printf 'plugins disable petasos' > x; "
 # A change that shows only once the script itself is written out.
 _IN_PIECES = "p=hermes; $p plugins disable petasos"

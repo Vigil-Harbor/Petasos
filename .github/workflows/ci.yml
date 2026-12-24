@@ -44,11 +44,13 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: mypy --strict .
 
+  # The suite runs on every core of the runner (pytest-xdist). The tests that read
+  # the clock fail at random when they share a processor, so they run afterwards
+  # on two workers, which leaves each a core to itself: tests/conftest.py marks
+  # them `clock` from a table.
   test:
     runs-on: ubuntu-latest
-    # The suite takes 7 to 8 minutes here (measured 2026-12-23), and jobs on a
-    # busy runner were being stopped at 10.
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       matrix:
         # The master ruleset requires each cell by its check name, `test (3.11)`
@@ -60,11 +62,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       # FastAPI is in the dev extra. The dashboard tests import it; Hermes
       # supplies it in a real install. There is no Node job: the tab's script
       # is tested from Python.
       - run: pip install -e ".[dev]"
-      - run: pytest tests/ -v --tb=short --benchmark-disable
+      - run: pytest tests/ -q --tb=short --benchmark-disable -n auto -m "not clock"
+      - run: pytest tests/ -q --tb=short --benchmark-disable -n 2 -m clock
 
   # Hermes Desktop runs on Windows, where paths, the shell and the clock all
   # differ. A separate job, so the check names the master ruleset requires
@@ -72,19 +77,24 @@ jobs:
   # and `test-windows (3.14)` are added to that ruleset.
   test-windows:
     runs-on: windows-latest
-    # The suite takes 9 to 12 minutes here on a busy day (measured 2026-12-23),
-    # and jobs were being stopped at 15.
-    timeout-minutes: 35
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # 3.11 is the oldest supported Python. 3.14 is the one Hermes runs on
         # Windows, and from 3.13 a path with no drive is no longer absolute.
         python-version: ["3.11", "3.14"]
+        # Windows is the slower system, so the two halves get a runner each.
+        part: [parallel, clock]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
-      - run: pytest tests/ -v --tb=short --benchmark-disable
+      - if: matrix.part == 'parallel'
+        run: pytest tests/ -q --tb=short --benchmark-disable -n auto -m "not clock"
+      - if: matrix.part == 'clock'
+        run: pytest tests/ -q --tb=short --benchmark-disable -n 2 -m clock
