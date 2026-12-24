@@ -43,6 +43,7 @@ from petasos.hermes.dashboard.words import (
 )
 from petasos.hermes.home import display_path
 from petasos.hermes.host import (
+    _ASKED_CHARS,
     GUARDIAN_NAME,
     approval_grant,
     approval_policy_command,
@@ -86,8 +87,6 @@ MAX_CHARS = 200_000
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
 _KEEP_EACH = 2
-# Hermes takes under a second to judge a command this long, and time grows with the square.
-_JUDGED_CHARS = 10_000
 
 # What each decision means, in words. ``sentence`` is said of a tool call, and
 # ``text_in`` of text the agent reads.
@@ -576,9 +575,8 @@ def _judge_with_a_person(
         return None
 
 
-_TOO_LONG_TO_ASK = (
-    " This command is too long for the page to ask Hermes what it does with a person in the "
-    "conversation, which can be something else."
+_PETASOS_ASKS = (
+    " Petasos asks about a command this long itself. Hermes may then ask about it again."
 )
 
 
@@ -714,8 +712,8 @@ def _answer(
             command = str(call.args.get("command") or "")
             body["outcome"]["sentence"] += (
                 _with_a_person(refused, _judge_with_a_person(host.command_judge, command))
-                if len(command) <= _JUDGED_CHARS
-                else _TOO_LONG_TO_ASK
+                if len(command) <= _ASKED_CHARS
+                else _PETASOS_ASKS
             )
     if decision == "approve" and (
         body["guardrail"] or any(f.rule_id == UPLOAD_RULE for f in seen.findings)

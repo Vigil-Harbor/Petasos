@@ -508,10 +508,10 @@ def test_a_long_command_is_not_put_to_hermes_twice(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(context, "_hermes_interactive_ctx", ContextVar("unused"), raising=False)
     short = _ask("terminal", command="rm -rf ~/projects")["outcome"]["sentence"]
     assert len(asked) == 1
-    assert "too long" not in short
+    assert "a command this long" not in short
     long = _ask("terminal", command="rm -rf ~/projects " + "a" * 20_000)["outcome"]["sentence"]
     assert len(asked) == 1
-    assert "too long for the page to ask Hermes" in long
+    assert "Petasos asks about a command this long itself" in long
 
 
 @pytest.mark.parametrize(
