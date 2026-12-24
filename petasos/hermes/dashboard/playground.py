@@ -50,7 +50,7 @@ from petasos.model import (
 )
 from petasos.normalize import canonicalize_tool_name, normalize
 from petasos.pipeline import Pipeline
-from petasos.pipeline.findings import _is_floor_rule
+from petasos.pipeline.findings import _is_floor_rule, is_turned_off
 from petasos.scanners.registry import (
     REGISTRY,
     BuildContext,
@@ -744,8 +744,7 @@ async def _turned_off(resolved: Any, text: str, direction: Direction) -> dict[st
     seen = {
         item.rule_id: item.message
         for item in scan.findings
-        if item.rule_id in rules.suppress
-        and not _is_floor_rule(item.rule_id, direction, rules.injection_floor_scope)
+        if is_turned_off(item.rule_id, rules.suppress, direction, rules.injection_floor_scope)
     }
     names = sorted(seen)
     if not names:

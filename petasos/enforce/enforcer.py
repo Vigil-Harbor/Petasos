@@ -22,7 +22,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
-from petasos.enforce.calls import _terminated, decide
+from petasos.enforce.calls import _terminated, add_call_notice, decide
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
 from petasos.enforce.fallback import tier3_unavailable_block
@@ -155,6 +155,9 @@ class Enforcer:
     ) -> str | None:
         """Annotate a tool result, or return ``None`` to leave it unchanged.
 
+        A call that carried hidden-instruction text and was not stopped has its
+        notice put in front of its result here, whatever the tool.
+
         ``timeout`` optionally caps the entire scan wait, including queueing.
         Omit it to use the configured scanner timeout plus the result margin.
         Never raises. An unexpected scan failure adds an unavailable notice
@@ -162,6 +165,14 @@ class Enforcer:
         """
         if self._core._closed:
             return None
+        annotated = self._scan_result(call, result, timeout)
+        try:
+            return add_call_notice(self._core, call, result, annotated)
+        except Exception:
+            logger.exception("Petasos could not add its notice about tool=%s", call.tool)
+            return annotated
+
+    def _scan_result(self, call: ToolCall, result: object, timeout: float | None) -> str | None:
         try:
             return transform(self._core, call, result, timeout=timeout)
         except Exception as exc:

@@ -24,6 +24,7 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
+    at_least,
     severity_rank,
 )
 from petasos.normalize import normalize
@@ -33,6 +34,7 @@ from petasos.pipeline.findings import (
     _merge_backend_coverage,
     _standalone_tier3_check,
     _suppress_scanner_findings,
+    is_notice,
     merge_findings,
     suppressed_matches,
 )
@@ -668,7 +670,10 @@ class Pipeline:
                 weight_cap,
             )
             raise ValueError(f"weight_cap must be non-negative and finite: {weight_cap!r}")
-        rule_ids = [f.rule_id for f in findings]
+        # A notice adds no risk by itself. Beside a serious finding every match counts,
+        # because a capped step is all or nothing and the serious one may be too light alone.
+        serious = any(at_least(f.severity, Severity.HIGH) for f in findings)
+        rule_ids = [f.rule_id for f in findings if serious or not is_notice(f)]
         if self._secrets.session_secret is not None:
             token = self._frequency_tracker.mint_token(session_id, self._host_id)
             result = self._frequency_tracker.update(token, rule_ids, weight_cap=weight_cap)
