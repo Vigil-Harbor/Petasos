@@ -10,6 +10,8 @@ from petasos.guard.mutations import _NAME_END
 from petasos.guard.options import _received
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from petasos.guard.surface import CommandRule
 
 # Words that name every plugin.
@@ -18,6 +20,9 @@ _ALL_NAMES = frozenset({"*", "--all", "-a", "all"})
 # carriage returns passes one as an argument of its own where a Windows line is
 # continued with a backslash. A shell that drops them gets its own reading.
 _STRICT = frozenset({"hermes", "petasos"})
+# A verb repeated behind more options than this is no command anybody writes. It counts
+# as a match, so that a long one does not take long to read.
+_MOST_STARTS = 8
 
 
 def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
@@ -26,14 +31,18 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
         return False
     if rule.words[0] in _STRICT and "\r" in argv:
         return False
-    start = _after_verbs(argv, rule)
-    if start is None:
-        return False
     if rule.requires_flag is not None and not any(
         word == rule.requires_flag or word.startswith(rule.requires_flag + "=") for word in argv
     ):
         return False
-    rest = argv[start:]
+    starts = _after_verbs(argv, rule)
+    if len(starts) > _MOST_STARTS:
+        return True
+    return any(_rest_matches(argv[start:], rule) for start in starts)
+
+
+def _rest_matches(rest: tuple[str, ...], rule: CommandRule) -> bool:
+    """True when ``rest``, the words after ``rule``'s verbs, are what the rule is about."""
     if rule.unless_flags:
         flags = frozenset(rule.unless_flags)
         if not flags.isdisjoint(_received(rest, flags)):
@@ -60,19 +69,21 @@ def _rule_matches(argv: tuple[str, ...], rule: CommandRule) -> bool:
     return rule.bare and not _names_target(rest)
 
 
-def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
-    """Where the words after ``rule``'s verbs start, or ``None`` when they are not there.
+def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> Sequence[int]:
+    """Each place where the words after ``rule``'s verbs may start; none without the verbs.
 
     A package manager takes its options before, between and after its verbs
-    (``pip -q uninstall``, ``uv tool --quiet uninstall``). Which of them take
-    a value differs by version, so each option is read both ways: with the
-    next word as its value, and without. That can only add a match. Other
-    programs' options are set aside before this, see ``_readings``.
+    (``pip -q uninstall``, ``uv tool --quiet uninstall``), and so do Petasos and
+    Hermes, which also take a ``--`` before any verb on newer versions of Python
+    (``petasos config -- set``). Which options take a value differs by version,
+    so each option is read both ways: with the next word as its value, and
+    without. That can only add a match. Other programs' options are set aside
+    before this, see ``_readings``.
     """
     verbs = [word.casefold() for word in rule.words[1:]]
-    if rule.kind != "package":
+    if rule.kind != "package" and rule.words[0] not in _STRICT:
         end = len(rule.words)
-        return end if [word.casefold() for word in argv[1:end]] == verbs else None
+        return (end,) if [word.casefold() for word in argv[1:end]] == verbs else ()
     starts = {1}
     for verb in verbs:
         reached, starts = starts, set()
@@ -84,8 +95,8 @@ def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
             elif argv[index].casefold() == verb:
                 starts.add(index + 1)
         if not starts:
-            return None
-    return min(starts)
+            return ()
+    return sorted(starts)
 
 
 _PLAIN_SETTING = re.compile(r"[A-Za-z_][\w.]*")
