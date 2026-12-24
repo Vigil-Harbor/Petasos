@@ -358,7 +358,7 @@ def test_a_home_with_the_sdk_plugin_keeps_it(
     assert b"from hermes_sdk import" in before[0]
     _protected_with_nothing_to_do(petasos_wheel, home)
 
-    ours[1].unlink()
+    ours[1].write_bytes(before[1] + b"# edited\n")
     broken = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
     step = next(
         check["next_step"]
