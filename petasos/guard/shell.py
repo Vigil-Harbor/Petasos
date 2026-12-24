@@ -14,7 +14,7 @@ from petasos.guard.bounds import (
     _TOO_LONG,
     _UNREADABLE,
 )
-from petasos.guard.environments import environment_hit
+from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -33,7 +33,7 @@ from petasos.guard.native_shell import (
     _ps_home,
 )
 from petasos.guard.options import _readings, _received
-from petasos.guard.paths import _expand_path, _Owned, _Unreadable
+from petasos.guard.paths import _entered, _Owned, _Unreadable
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
 from petasos.guard.shell_parse import (
@@ -44,6 +44,7 @@ from petasos.guard.shell_parse import (
     _program,
     _python_module,
     _python_selector,
+    _quoted_substitutions,
     _Simple,
     _spelled,
     _strip_wrappers,
@@ -186,6 +187,42 @@ def _shell_change(
     depth: int,
     plain: tuple[str, ...] | None = None,
     quoted: bool = False,
+) -> GuardrailHit | None:
+    """Judge ``text`` as written, then without its carriage returns.
+
+    Git Bash drops every carriage return from what it runs, so a line that
+    ends in one, a backslash before one and a word with one inside all read
+    there as if it were not present. A shell that keeps them gets the first
+    reading. The second can only add a hit, and shares the work budgets.
+    A substitution inside double quotes is one word to these readings, so
+    what it runs is judged on its own, one level deeper.
+    """
+    for reading in dict.fromkeys((text, text.replace("\r", ""))):
+        hit = _shell_readings(
+            reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
+        )
+        if hit is not None:
+            return hit
+        for script in dict.fromkeys(_quoted_substitutions(reading)):
+            if depth > _MAX_DEPTH:
+                return GuardrailHit("settings", _TOO_DEEP)
+            hit = _nested(script, owned, surface, rules, env, cwd, depth)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _shell_readings(
+    text: str,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    plain: tuple[str, ...] | None,
+    quoted: bool,
 ) -> GuardrailHit | None:
     """Judge each whole-text reading, each with its own directory history.
 
@@ -364,7 +401,12 @@ def _each_command(
     chain: tuple[str, ...] | None = None
     scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
+    carried = False
     for command, spelled in commands:
+        # The rest of a Windows line continued with a backslash. A shell that keeps
+        # carriage returns takes it for a command, and an option runs nothing.
+        continued = carried and bool(command.argv) and command.argv[0].startswith("-")
+        carried = bool(command.argv) and command.argv[-1].endswith("\r")
         if command.scope == "(":
             scopes.append((directories, chain))
             chain = None
@@ -384,7 +426,15 @@ def _each_command(
             if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
                 return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
-                command, owned, surface, rules, env, directory, depth=depth, plain=plain
+                command,
+                owned,
+                surface,
+                rules,
+                env,
+                directory,
+                depth=depth,
+                plain=plain,
+                continued=continued,
             )
             if hit is None and spelled is not None:
                 hit = _one_command(
@@ -401,11 +451,10 @@ def _each_command(
             if hit is not None:
                 return hit
             isolated = piped or command.ending in {"|", "&"}
-            moved = directory if isolated else _after_cd(command, owned, env, directory)
+            moved = (directory,) if isolated else _after_cd(command, owned, env, directory)
             if moved is None:
                 return GuardrailHit("settings", _UNREADABLE)
-            moved_directories[directory] = None
-            moved_directories[moved] = None
+            moved_directories.update(dict.fromkeys((directory, *moved)))
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
         directories = (
@@ -421,8 +470,10 @@ def _each_command(
 
 def _after_cd(
     command: _Simple, owned: _Owned, env: Mapping[str, str], cwd: str, *, native: bool = False
-) -> str | None:
+) -> tuple[str, ...] | None:
     """The working directory after ``command``, when it is a ``cd``.
+
+    More than one when ``..`` leaves a link (see ``_entered``).
 
     On Windows a relative directory has two readings. Git Bash's own ``cd``
     takes the shell's, and ``cd`` inside a PowerShell or cmd script
@@ -432,20 +483,19 @@ def _after_cd(
     """
     argv, _assignments = _strip_wrappers(command.argv)
     if not argv or _program(argv[0]) not in {"cd", "pushd"}:
-        return cwd
+        return (cwd,)
     targets = _operands(argv)
     if not targets:
-        return env.get("HOME") or cwd
+        return (env.get("HOME") or cwd,)
     if len(targets) != 1 or targets[0] == "-":
-        return cwd
+        return (cwd,)
     if not owned.work.spend_path(len(targets[0]) + len(cwd)):
-        return cwd
+        return (cwd,)
     try:
-        readings = _expand_path(targets[0], env, cwd, hedge=False)
+        return _entered(targets[0], env, cwd, native=native, shell=True)
     except _Unreadable:
         owned.work.unreadable = True
         return None
-    return readings[0] if native else readings[-1]
 
 
 def _heredoc_hit(
@@ -511,12 +561,15 @@ def _one_command(
     known_program: bool = False,
     plain: tuple[str, ...] | None = None,
     checks_only: bool = False,
+    continued: bool = False,
 ) -> GuardrailHit | None:
     """The first guardrail change ``command`` makes.
 
     ``checks_only`` judges what the command names (its program, rules, flags,
     paths and redirects, and a command it starts) without entering a script
     or program text it carries.
+    ``continued`` says it is an option left over from the line before it, which
+    starts nothing.
 
     ``depth`` counts the steps into nested text that led here, one for each
     (see ``_MAX_DEPTH``). A command at the limit is still judged by what it
@@ -548,7 +601,7 @@ def _one_command(
         if not owned.work.spend_path(len(directory) + len(cwd)):
             return GuardrailHit("settings", _TOO_LONG)
         try:
-            cwd = _expand_path(directory, env, cwd, hedge=False)[0 if shell else -1]
+            cwd = _entered(directory, env, cwd, native=shell is not None)[0]
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     if written and _program(written[0]) == "python":
@@ -600,9 +653,10 @@ def _one_command(
     exported = _export_hit(prepared, surface)
     if exported is not None:
         return exported
-    module = _python_module(prepared) if program == "python" else None
+    acted = _without_examined(prepared)
+    module = _python_module(acted) if program == "python" else None
     # The word after ``-m`` is a module name, not a file.
-    acted = (prepared[0], *module[1:]) if module else prepared
+    acted = (acted[0], *module[1:]) if module else acted
     hit = _mutation(acted, command.redirects, owned, env, cwd)
     hit = hit or _as_written(written, program, owned, env, cwd)
     if hit is None:
@@ -636,6 +690,8 @@ def _one_command(
             found = _native(script, shell, owned, surface, rules, env, cwd, depth + 1)
     if found is not None:
         return found
+    if continued:
+        return None
     for launch in _launches(prepared, program):
         if launch is not prepared and not owned.work.spend_words(len(launch)):
             return GuardrailHit("settings", _TOO_LONG)
@@ -941,13 +997,12 @@ def _native(
                     hit = _native(rest, shell, owned, surface, rules, env, directory, depth + 1)
                 if hit is not None:
                     return hit
-                moved: str | None = directory
+                moved: tuple[str, ...] | None = (directory,)
                 if shell != "cmd" or len(pipeline) == 1:
                     moved = _after_cd(command, owned, env, directory, native=True)
                 if moved is None:
                     return GuardrailHit("settings", _UNREADABLE)
-                moved_directories[directory] = None
-                moved_directories[moved] = None
+                moved_directories.update(dict.fromkeys((directory, *moved)))
                 if owned.work.spent:
                     return GuardrailHit("settings", _TOO_LONG)
             directories = tuple(moved_directories)

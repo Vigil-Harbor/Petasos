@@ -78,6 +78,10 @@ _registrations: dict[str, _Registration] = {}
 _registration_lock = threading.Lock()
 
 
+# Turns and helpers whose ``task_id`` one registration remembers; the oldest goes first.
+_MAX_TASKS = 4096
+
+
 class PluginContext(Protocol):
     """The Hermes context methods ``register`` calls."""
 
@@ -156,6 +160,27 @@ class _Registration:
         self.enforcer = enforcer
         self.source = source
         self.context = ctx
+        self._tasks: dict[str, str] = {}
+        self._tasks_lock = threading.Lock()
+
+    def note_task(self, key: str, task_id: str) -> None:
+        """Remember the ``task_id`` that a turn's, or a helper session's, tools carry.
+
+        Petasos judges a call by its ``task_id``. The sub-agent hooks do not send
+        one: they name the parent's turn and the helper's session.
+        """
+        if not key or not task_id:
+            return
+        with self._tasks_lock:
+            self._tasks.pop(key, None)
+            self._tasks[key] = task_id
+            if len(self._tasks) > _MAX_TASKS:
+                del self._tasks[next(iter(self._tasks))]
+
+    def task_of(self, key: str, default: str) -> str:
+        """The ``task_id`` noted for ``key``, or ``default``."""
+        with self._tasks_lock:
+            return self._tasks.get(key, default)
 
     def live(self) -> _Registration | None:
         """The registration serving this home now, if ``close`` has not dropped it."""
@@ -174,6 +199,7 @@ class _Registration:
         try:
             name, resolved_args = resolve_tool_call(tool_name, args)
             call = _tool_call(name, resolved_args, task_id, kwargs)
+            reg.note_task(call.turn_id or "", call.session)
             return directive(reg.enforcer.tool_call(call))
         except Exception:
             logger.exception("Petasos pre_tool_call failed")
@@ -232,7 +258,10 @@ class _Registration:
     def subagent_start(
         self,
         parent_session_id: str = "",
+        parent_turn_id: str = "",
+        parent_subagent_id: str = "",
         child_session_id: str = "",
+        child_subagent_id: str = "",
         **kwargs: object,
     ) -> None:
         del kwargs
@@ -240,10 +269,16 @@ class _Registration:
         if reg is None:
             return
         try:
-            reg.enforcer.subagent_started(
-                child_session_id if isinstance(child_session_id, str) else "",
-                parent_session_id if isinstance(parent_session_id, str) else "",
+            # Hermes runs a helper's tools with its subagent id as ``task_id``. Any
+            # other parent called ``delegate_task`` in the turn named here, so that
+            # call has already shown the parent's ``task_id``.
+            session = _text(child_session_id)
+            child = _text(child_subagent_id) or session
+            parent = _text(parent_subagent_id) or reg.task_of(
+                _text(parent_turn_id), _text(parent_session_id)
             )
+            reg.note_task(session, child)
+            reg.enforcer.subagent_started(child, parent)
         except Exception:
             logger.exception("Petasos subagent_start failed")
 
@@ -253,8 +288,8 @@ class _Registration:
         if reg is None:
             return
         try:
-            child = child_session_id if isinstance(child_session_id, str) else ""
-            reg.enforcer.subagent_stopped(child)
+            session = _text(child_session_id)
+            reg.enforcer.subagent_stopped(reg.task_of(session, session))
         except Exception:
             logger.exception("Petasos subagent_stop failed")
 

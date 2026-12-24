@@ -112,11 +112,16 @@ class BuildContext:
     ``semgrep_scheduling_key`` groups scans that share one engine lease.
     Without a lifecycle owner the Semgrep adapter is not constructed, and
     ``compose`` registers an ``UnavailableScanner`` in its place.
+    ``check_models`` reads the files of each prepared model and compares them
+    with the digests Petasos ships. A scan does that anyway before it loads a
+    model. It is for a report from a process that never scans, which would
+    otherwise call a damaged model active; it reads up to a gigabyte once.
     """
 
     semgrep_lifecycle: object | None = None
     semgrep_scheduling_key: object | None = None
     allow_model_download: bool = True
+    check_models: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,14 +237,24 @@ def _read_probe(scanner: Scanner) -> tuple[bool, str | None, str | None]:
     return bool(result[0]), reason, cause
 
 
+def _model_fault(scanner: Scanner) -> str | None:
+    check = getattr(scanner, "check_model", None)
+    fault = check() if callable(check) else None
+    return fault if isinstance(fault, str) else None
+
+
 def _after_build(
     spec: ScannerSpec,
     enabled: Enabled,
     instance: Scanner,
+    *,
+    check_models: bool,
 ) -> tuple[ScannerStatus, Scanner | None]:
     # See docs/architecture/rationale.md, "Scanner availability failures".
     try:
         ok, reason, cause = _read_probe(instance)
+        if ok and check_models and (fault := _model_fault(instance)):
+            ok, reason = False, fault
     except Exception as exc:
         text = str(exc).strip() or f"{spec.label} availability probe failed."
         return _status(spec, "unavailable", text), instance
@@ -289,7 +304,7 @@ def _compose_one(
     except Exception as exc:
         reason = str(exc).strip() or f"{spec.label} could not be built."
         return _status(spec, "unavailable", reason), UnavailableScanner(spec.id, reason)
-    return _after_build(spec, enabled, instance)
+    return _after_build(spec, enabled, instance, check_models=context.check_models)
 
 
 def _build_prompt_guard(section: Any, context: BuildContext) -> Scanner:

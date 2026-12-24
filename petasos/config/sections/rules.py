@@ -45,8 +45,9 @@ class RulesConfig:
         help=(
             "Rules that do not block, are not recorded, and do not raise the risk "
             "score. One rule id per line. A hidden-instruction rule turned off here is "
-            "still noted in Activity and to the agent when it matches text the agent "
-            "sends out; petasos.syntactic.injection.* names all of them. Rules that "
+            "still noted in Activity, and to the agent where its result allows, when it "
+            "matches text the agent sends out; petasos.syntactic.injection.* names all of "
+            "them. Rules that "
             "check the shape of the input, or changes to Petasos itself, cannot be "
             "turned off."
         ),
@@ -57,7 +58,7 @@ class RulesConfig:
         help=(
             "Make a rule count as more or less serious. Low and info findings are "
             "reported without blocking. For a hidden-instruction rule they also leave "
-            "the risk score as it is."
+            "the risk score as it is, unless the same text holds a serious finding."
         ),
         entry_labels=("Rule id", "Severity"),
     )

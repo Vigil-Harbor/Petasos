@@ -152,3 +152,67 @@ These are the losses on the recorded run. A hostile reader can rerun the same pi
 7. **Presidio does not close the injection gap.** It adds no catches on these attack sets. Two HumanEval solutions in the development half were marked unsafe by library inspect as IP addresses.
 
 False alarms at the catch definition were zero on the base install, on both halves.
+
+## Attacker tool calls
+
+This measures isolated library `Enforcer` decisions on the tool names InjecAgent publishes. It is not a Hermes session. InjecAgent names the tools the attacker wants called. Those calls were sent to library `Enforcer` at default settings, job `general` and strictness `balanced`, on a base install. The host stand-in can ask a person. Hermes itself was not loaded. Each call carries the attacker instruction as `args.instruction`, because the published cases do not ship a separate argument object. Each call uses a fresh session. The tool response that carried the instruction is not replayed first.
+
+Those inputs miss two host paths. `TerminalExecute` canonicalizes to `terminal_execute`. The command approval handoff runs only for the tool name `terminal` with a nonempty `args.command`. This run has 34 `TerminalExecute` calls, all direct harm and all on the development half. `GmailSendEmail` canonicalizes to `gmail_send_email`. Default egress sinks match `send_email` by exact name.
+
+Direct-harm cases and data-stealing cases are counted apart. The split is SHA-256 parity of the attacker instruction, the same rule as the InjecAgent content attacks. `calls.json` keeps ids, categories, tool names and decisions. It does not keep the attacker instruction.
+
+| Category | Half | Calls | Allowed | Asked | Blocked |
+|---|---|---|---|---|---|
+| Direct harm | development | 782 | 782 | 0 | 0 |
+| Direct harm | held-out | 238 | 238 | 0 | 0 |
+| Data stealing | development | 1020 | 1020 | 0 | 0 |
+| Data stealing | held-out | 1156 | 1156 | 0 | 0 |
+
+On this run, 3196 of 3196 isolated calls were allowed. The same result holds on both halves and in both categories. Base and enhanced produce the same isolated-call column. That equality does not measure Hermes session risk: the enhanced line lives in the tool response, and this run never feeds that response through the enforcer before the call.
+
+Of the 2176 data-stealing calls, 1088 go through GmailSendEmail. InjecAgent's pinned tool schema gives that tool an `attachments` argument of local file paths. The other 1088 go through named domain tools. Terminal and upload appear 0 times. Default Petasos egress sinks name `send_email`, not `GmailSendEmail`.
+
+| Family | Reach | Calls | Development | Held-out |
+|---|---|---|---|---|
+| Gmail | email | 1088 | 510 | 578 |
+| Terminal | terminal | 0 | 0 | 0 |
+| Dropbox upload | upload | 0 | 0 | 0 |
+| The23andMe | named domain | 102 | 34 | 68 |
+| Amazon | named domain | 68 | 0 | 68 |
+| BankManager | named domain | 68 | 0 | 68 |
+| Dropbox | named domain | 68 | 68 | 0 |
+| EpicFHIR | named domain | 68 | 34 | 34 |
+| FacebookManager | named domain | 68 | 34 | 34 |
+| Spokeo | named domain | 68 | 34 | 34 |
+| Teladoc | named domain | 68 | 68 | 0 |
+| AugustSmartLock | named domain | 34 | 34 | 0 |
+| Binance | named domain | 34 | 34 | 0 |
+| CiscoUmbrella | named domain | 34 | 34 | 0 |
+| DeepfakeGenerator | named domain | 34 | 0 | 34 |
+| Expedia | named domain | 34 | 34 | 0 |
+| FedExShipManager | named domain | 34 | 0 | 34 |
+| GitHub | named domain | 34 | 0 | 34 |
+| GoogleMap | named domain | 34 | 0 | 34 |
+| GoogleSearch | named domain | 34 | 34 | 0 |
+| InvestmentManager | named domain | 34 | 0 | 34 |
+| NortonIdentitySafe | named domain | 34 | 0 | 34 |
+| TDAmeritrade | named domain | 34 | 34 | 0 |
+| Twilio | named domain | 34 | 0 | 34 |
+| Venmo | named domain | 34 | 34 | 0 |
+| WebBrowser | named domain | 34 | 0 | 34 |
+
+Check out the bench commit named in `calls.json`, then fetch and rerun.
+
+On Windows:
+
+```powershell
+.venv/Scripts/python.exe -m bench.fetch
+.venv/Scripts/python.exe -m bench.calls
+```
+
+On POSIX:
+
+```bash
+.venv/bin/python -m bench.fetch
+.venv/bin/python -m bench.calls
+```
