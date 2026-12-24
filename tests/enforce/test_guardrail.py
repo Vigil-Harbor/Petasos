@@ -676,8 +676,8 @@ def test_degraded_and_guardrail_asks_share_the_guardrail_key(
 
     async def degraded(
         params: dict[str, object], session: str
-    ) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[object, ...]]:
-        return (), False, True, ()
+    ) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[object, ...], bool]:
+        return (), False, True, (), True
 
     monkeypatch.setattr(engine.guard, "_scan_params", degraded)
     decision = enforcer.tool_call(_write(path))

@@ -1200,6 +1200,31 @@
       },
       "reason": "A read-only call goes ahead when an optional scanner fails inside the check. That is now an event, once a session, so the dashboard can say it was not fully checked. The decision is unchanged.",
       "adapters": ["enforcer", "hermes"]
+    },
+    {
+      "scenario": "degraded-approve-confirm",
+      "step": "again",
+      "field": "events",
+      "op": "append",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "passed_unchecked",
+        "param_scan_degraded": true,
+        "reason": "arguments not fully scanned: a scanner failed",
+        "rule_id": null,
+        "session_id": "s1",
+        "severity": null,
+        "tier": null,
+        "tool": "terminal"
+      },
+      "reason": "A call that goes ahead on an earlier approval although a scanner failed on its arguments is now recorded, once a session. The decision is unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
     }
   ]
 }
