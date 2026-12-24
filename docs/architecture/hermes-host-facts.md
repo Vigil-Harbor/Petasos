@@ -324,11 +324,33 @@ payloads, and `_fire_approval_hook`.
 and the tool does not run. The agent gets `pre_tool_call plugin '<name>' timed
 out or is still running (disable or fix plugin '<name>' if tools remain
 blocked)` as the tool's result. v0.23.1 does not name the plugin. For the next 60
-seconds Hermes refuses every tool call in that profile without asking the hook,
-in other conversations too, even when the hook would be quick again. Then it asks
+seconds that Hermes process refuses every tool call without asking the hook, in
+other conversations too, even when the hook would be quick again. Then it asks
 the hook again. A hook that never returns is given up on after three calls, and
-every call is refused until one of the three ends. On v1.1.0 a plugin written for
-the plugin SDK behaves the same.
+every call is refused until one of the three ends. Hermes keeps all of this in the
+process's memory, so another process on the same profile, such as a command-line
+session beside the gateway, still runs a call whose hook answers in time.
+
+**A result hook that is too slow, run** in the same test. The tool has already
+run. Hermes skips the `transform_tool_result` hook, and the agent gets the tool's
+result as it was, with nothing said about the skip. For the next 60 seconds that
+process skips the hook for every result. `post_tool_call` has the same time limit
+and is skipped the same way (read).
+
+So a Petasos that is too slow for Hermes fails in two directions:
+
+| Petasos part | `register(ctx)` hook | Plugin SDK event (v1.1.0) | When it runs out of Hermes's time |
+|---|---|---|---|
+| Check before a call | `pre_tool_call` | `tool.before_call` | the call is refused |
+| Scan of a result | `transform_tool_result` | `tool.transform_result` | the agent reads the result unscanned, with no notice |
+| Record of a finished call | `post_tool_call` | `tool.finished` | the record is missing |
+
+The first two rows ran with both kinds of plugin. The SDK also has
+`tool.observe_call`, which only watches: when that is slow, Hermes skips it and the
+tool runs. Petasos does not use it. The second row is a real limit. Petasos stops
+waiting for its scan at four fifths of Hermes's limit and adds a "could not scan
+the content below" notice itself, so a slow scanner does not get there. A process too busy to
+run Petasos's own code in the last fifth does.
 
 `transform_tool_result` kwargs add `result`, `duration_ms`, `status`,
 `error_type`, `error_message` and omit `middleware_trace`. A string return
@@ -385,8 +407,11 @@ compaction that rotates the session id, and a restart: **ran** on v1.1.0 and
 v0.23.4 with a conversation resumed by id and a gateway chat found again
 (`tests/hermes_host/test_restart.py`). **Read** in `agent/prompt_cache_scope.py`:
 `/new` and `/branch` start a new one, and a helper reports its parent's. It is the
-first session's id, looked up in the session store. When that session has been
-deleted, or the store cannot be read, it is a later session's id. No hook names
+first session's id, looked up in the session store and remembered by the running
+agent for each session. When that first session has been deleted, a lookup gives a
+later session's id. When the store cannot be read, an agent that has looked it up
+before still gives the right id, and any other gives its current session's id. That
+is still the first id unless a compaction has rotated it. No hook names
 the conversation a branch came from: `pre_llm_call` has a `parent_session_id`,
 which the command line's `/branch` leaves empty. On v0.23.1 a
 tool called from inside `execute_code` sends its `task_id` and no session or
@@ -989,10 +1014,13 @@ by default, defaults negatives/invalid input, caps at 600, and preserves zero.
 Zero disables the worker timeout and runs callbacks inline, rather than
 switching callbacks off. Petasos pins the effective value returned by this
 helper. Real tests covered zero, negative, and above-cap input, a later hand
-edit, and a refused `hermes config set`. A call whose hook runs out of time is
-refused (section 4), so a very low value stops every tool call, and zero lets a
-hung hook hold a call forever. The setting belongs in the pin for that. Pinning
-it does not choose a different time limit.
+edit, and a refused `hermes config set`. Section 4 has what happens when a hook
+runs out of time. A call whose check does not finish within the limit is refused,
+and one whose check does finish still runs, so a low value makes refusals more
+likely and does not stop every call. It also makes it more likely that a result
+reaches the agent unscanned. Zero lets a hung hook hold a call forever. The setting
+belongs in the pin for these reasons. Pinning it does not choose a different time
+limit.
 
 ## 14. Commands that change a guardrail
 
