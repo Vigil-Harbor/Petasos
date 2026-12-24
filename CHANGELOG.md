@@ -349,8 +349,10 @@ Found by an outside review of the redesign before release.
   being a key. At strict, its body or a comment in it can still be reported as
   encoded text, which does add risk. Findings, messages and records give the
   kind of key and never its value. A token from an issuer Petasos does not
-  know, with no word such as `token` before it, is missed, and so is the body
-  of a private key without its header line. A key that is encoded is reported
+  know, with no word such as `token` before it, is missed. The body of a
+  private key is found without its header line too, except in the old DSA
+  format and for an RSA, EC or PKCS#8 key locked with a password.
+  A key that is encoded is reported
   as encoded text at most, and can still be sent.
 - A finding from the built-in check no longer quotes a key the check recognises.
   In 0.5.0 the rule for long encoded text kept the first 50 characters of a

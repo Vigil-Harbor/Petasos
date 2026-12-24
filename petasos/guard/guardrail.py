@@ -44,7 +44,7 @@ from petasos.guard.bounds import (
     UNREAD_KIND,
     _Work,
 )
-from petasos.guard.paths import _match_path, _Owned, _owned
+from petasos.guard.paths import _match_path, _Owned, _owned, _Unreadable, _written_paths
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
     _command_change,
@@ -187,13 +187,26 @@ def recognize(
         return None
     host = surface if surface is not None else GuardrailSurface()
     env = os.environ if environ is None else environ
-    work = os.getcwd() if cwd is None else cwd
+    try:
+        work = _named_folder(params, env, os.getcwd() if cwd is None else cwd)
+    except _Unreadable:
+        return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())
     owned = replace(owned, straight=_runs_straight(params))
     hit = _read(tool, params, owned, host, env, work)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
         also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
     return hit and _labelled(hit)
+
+
+def _named_folder(params: Mapping[str, object], env: Mapping[str, str], cwd: str) -> str:
+    """The folder the call says it runs in, or ``cwd`` when it names none."""
+    for name in ("workdir", "cwd"):
+        folder = params.get(name)
+        if isinstance(folder, str) and folder.strip():
+            # The last reading is the shell's own.
+            return _written_paths(folder, env, cwd, hedge=False)[-1]
+    return cwd
 
 
 def _labelled(hit: GuardrailHit) -> GuardrailHit:

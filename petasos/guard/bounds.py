@@ -9,6 +9,7 @@ allowed: a person is asked about it.
 from __future__ import annotations
 
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,26 @@ _PATH_BUDGET = 1_000_000
 _MOST_SECONDS = 5.0
 # Characters the cache of worked-out paths may keep.
 _SEEN_LIMIT = 1_000_000
+
+# When the call that is being checked runs out of time, on the monotonic clock.
+_CALL_ENDS: ContextVar[float | None] = ContextVar("petasos_call_ends", default=None)
+
+
+class OutOfTime(TimeoutError):
+    """The time of a call was up before the next step of its check."""
+
+
+def limit_call(until: float) -> None:
+    """Give the check that runs in this task until ``until``."""
+    _CALL_ENDS.set(until)
+
+
+def start_step() -> None:
+    """Each step of a check asks here before it starts. Without a limit it may."""
+    until = _CALL_ENDS.get()
+    if until is not None and time.monotonic() >= until:
+        raise OutOfTime("the time of this call is up")
+
 
 _TOO_DEEP = "command nested too deeply to inspect"
 _TOO_LONG = "command too long to inspect"
