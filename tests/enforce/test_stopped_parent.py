@@ -218,6 +218,19 @@ def test_the_fresh_link_still_blocks_a_helper_whose_own_record_was_pushed_out(
         assert _blocked(host.enforcer, "late")
 
 
+@pytest.mark.parametrize("copies", [False, True])
+def test_a_later_helper_does_not_free_an_earlier_one(clock: ManualClock, copies: bool) -> None:
+    with _limited(clock, {"tools": {"lineage": {"max_edges": 1}}}) as host:
+        _raise_to(host.enforcer, "parent", "tier3")
+        started = host.enforcer.session_branched if copies else host.enforcer.subagent_started
+        names = [f"helper-{number}" for number in range(4)]
+        for name in names:
+            started(name, "parent")
+        host.enforcer.subagent_started("elsewhere", "unrelated")
+        assert [name for name in names if not _blocked(host.enforcer, name)] == []
+        assert not _blocked(host.enforcer, "elsewhere")
+
+
 def test_stopping_a_helper_does_not_free_another_conversation(clock: ManualClock) -> None:
     with _limited(clock, {"sessions": {"max_tombstones": 2}}) as host:
         _raise_to(host.enforcer, "first", "tier3")
@@ -287,6 +300,47 @@ def test_a_helper_started_before_the_scanners_were_up(clock: ManualClock) -> Non
         assert not _blocked(enforcer, "finished")
     finally:
         enforcer.close()
+
+
+def test_the_stops_of_helpers_have_a_limit_and_finished_ones_go_first(clock: ManualClock) -> None:
+    with _limited(clock, {"sessions": {"max_stopped_helpers": 3}}) as host:
+        enforcer = host.enforcer
+        _raise_to(enforcer, "parent", "tier3")
+        for child in ("one", "two", "three"):
+            enforcer.subagent_started(child, "parent")
+        enforcer.subagent_stopped("two")
+        enforcer.subagent_stopped("three")
+        for child in ("four", "five"):
+            enforcer.subagent_started(child, "parent")
+        engine = enforcer._core.engine
+        assert engine is not None
+        stopped = engine.tracker.is_terminated
+        names = ("one", "two", "three", "four", "five")
+        # The two that finished made room, the oldest first.
+        assert [name for name in names if stopped(name)] == ["one", "four", "five"]
+        enforcer.subagent_started("six", "parent")
+        assert [name for name in names if stopped(name)] == ["four", "five"]
+        assert stopped("six") and stopped("parent")
+
+
+def test_the_helper_that_finished_first_is_forgotten_first(clock: ManualClock) -> None:
+    with _limited(clock, {"sessions": {"max_stopped_helpers": 3}}) as host:
+        enforcer = host.enforcer
+        _raise_to(enforcer, "parent", "tier3")
+        for child in ("one", "two", "three"):
+            enforcer.subagent_started(child, "parent")
+        # Stopped after "two", finished before it.
+        enforcer.subagent_stopped("three")
+        enforcer.subagent_stopped("two")
+        enforcer.subagent_started("four", "parent")
+        engine = enforcer._core.engine
+        assert engine is not None
+        stopped = engine.tracker.is_terminated
+        assert [name for name in ("one", "two", "three", "four") if stopped(name)] == [
+            "one",
+            "two",
+            "four",
+        ]
 
 
 def test_a_branch_of_a_stopped_conversation(enforcer: Enforcer, clock: ManualClock) -> None:

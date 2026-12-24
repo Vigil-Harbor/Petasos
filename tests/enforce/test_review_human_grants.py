@@ -27,7 +27,7 @@ def test_nonhuman_answer_keeps_the_ask_open_for_a_person(tmp_path: Path, choice:
             decided_by="aux_llm",
         )
         enforcer.approval_answered(notice)
-        assert not enforcer._core.grants.live("s1", enforcer._core.clock.monotonic())
+        assert not enforcer._core.grants.any_live(enforcer._core.clock.monotonic())
         enforcer.approval_answered(replace(notice, decided_by="human", choice="session"))
         assert isinstance(enforcer.tool_call(_write(path)), Allow)
     finally:
