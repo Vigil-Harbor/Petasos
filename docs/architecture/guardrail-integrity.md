@@ -110,7 +110,9 @@ must be fresh and must come from a person:
   enforcer's own clock for `tools.self_change_minutes` (default 30, at most
   1440). While that grant is live, later guardrail changes in the same session
   are allowed without asking again. When the clock passes it, the next ask uses
-  a new generation. "Once" does not start a grant. If the answer is missed, the
+  a new generation. "Once" does not start a grant. When more than 10,000
+  conversations have an open ask, the one that asked longest ago is dropped, and
+  an answer to it starts no grant. If the answer is missed, the
   next ask is new and Hermes's memory of the old key does not apply.
 - **A person, not a policy.** If Hermes would grant the approval without
   asking anyone (approvals switched off, yolo, or a cron, single-query or

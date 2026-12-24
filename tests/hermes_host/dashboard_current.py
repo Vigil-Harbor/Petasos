@@ -892,15 +892,12 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             if request["input"] == "retry":
                 _release(page, "examples")
                 page.get_by_role("button", name="Try again", exact=True).wait_for()
-            editor_toggle = page.get_by_role("button", name="Edit the input", exact=True)
-            if editor_toggle.count():
-                editor_toggle.click()
             kind = request["input"]
             if kind != "tool":
-                page.get_by_role("radio", name="Text", exact=True).click()
                 page.locator("#petasos-try-text").fill("The person's own meeting notes.")
                 locator = page.locator("#petasos-try-text")
             else:
+                page.get_by_role("radio", name="Calls a tool", exact=True).click()
                 page.locator("#petasos-try-tool").fill("terminal")
                 page.locator("#petasos-try-args").fill('{"command":"echo own-input"}')
                 locator = page.locator("#petasos-try-args")
