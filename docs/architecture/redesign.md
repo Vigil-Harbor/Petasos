@@ -758,7 +758,10 @@ live pipeline. A non-clean scan stays on the fallback.
 No host-facing method raises. `tool_call` turns an internal failure into
 `Allow` or `Block` under `fail_mode`, with an event and a log line. Under
 `open` a failure after the scan made a blocking finding still blocks on that
-finding (PET-299). A block always has a message. `tool_result` returns `None` when the text is unchanged
+finding (PET-299). A block always has a message. The event for a call that
+`open` let through this way is `passed_unchecked`. Settings that are read but
+not applied are a `settings_rejected` event, once per distinct failure, beside
+the rate-limited `PETASOS_RELOAD_FAILED` line. `tool_result` returns `None` when the text is unchanged
 or the scan fails, which is the host's signal to keep the original string. A
 value that is not text is not scanned.
 

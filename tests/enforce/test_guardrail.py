@@ -22,7 +22,7 @@ from petasos.enforce import (
     ToolCall,
 )
 from petasos.enforce.decisions import Approve
-from petasos.enforce.guardrail import Grants
+from petasos.enforce.guardrail import Grants, parse_rule_key
 from petasos.enforce.types import ApprovalGrant
 from petasos.guard.surface import GuardrailSurface
 from petasos.hermes.guardrail import hermes_surface
@@ -380,7 +380,23 @@ def test_another_session_is_not_covered(tmp_path: Path) -> None:
     other = enforcer.tool_call(_write(path, session="s2"))
 
     assert isinstance(other, Approve)
-    assert other.rule_key == "petasos.guardrail.1.s2"
+    assert other.rule_key != first.rule_key
+    assert other.rule_key.endswith(".s2")
+
+
+def test_what_grants_remember_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("petasos.enforce.guardrail._MAX_ASKING_SESSIONS", 5)
+    grants = Grants()
+    keys = [grants.issue(f"s{index}", lambda _rule: False) for index in range(50)]
+    generations = [parse_rule_key(key)[0] for key in keys if key is not None]  # type: ignore[index]
+    assert len(set(generations)) == 50
+    # The oldest unanswered ask is gone, so its answer starts nothing.
+    assert not grants.claim("s0", generations[0])
+    assert grants.claim("s49", generations[49])
+    for index in range(50):
+        grants.accept(f"s{index}", now=float(index * 100), seconds=60, until_wall=0.0)
+    assert len(grants._until) == 1
+    assert grants.live("s49", 4_901.0) is not None
 
 
 def test_an_always_entry_for_the_old_key_does_not_auto_approve(tmp_path: Path) -> None:
@@ -486,7 +502,7 @@ def test_switch_changes_are_recorded_on_every_observation_path(
     enforcer, source, _target = _enforcer(tmp_path, sink)
     if live:
         clock = enforcer._core.clock
-        enforcer._core.grants.accept("s1", clock.monotonic() + 60, clock.time() + 60)
+        enforcer._core.grants.accept("s1", clock.monotonic(), 60, clock.time() + 60)
     try:
         for token, armed in [(2, False), (3, True)]:
             sink.events.clear()
