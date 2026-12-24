@@ -6,6 +6,7 @@ import importlib
 import os
 import sys
 import types
+import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
 
 @pytest.fixture
@@ -43,6 +45,40 @@ def _default_token_reader() -> Iterator[None]:
     install_token_reader(None)
     yield
     install_token_reader(None)
+
+
+@pytest.fixture(autouse=True)
+def engine_job_totals(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[object]]:
+    """How many processes each Semgrep engine's job on Windows ever held.
+
+    More than one fails the test, whether or not cleanup succeeded. The engine has no
+    console, so a console program it started would open a window. Only jobs of the
+    engine itself count: other tests start helpers on purpose. macOS keeps no such
+    count, so the list stays empty there.
+    """
+    totals: list[object] = []
+    engine = os.environ.get("SEMGREP_ENGINE_PATH")
+    if sys.platform == "win32" and engine:
+        from petasos.scanners.semgrep.process import _WindowsChild
+
+        start, cleaned = _WindowsChild.__init__, _WindowsChild.cleaned
+        engines: weakref.WeakSet[_WindowsChild] = weakref.WeakSet()
+
+        def recorded_start(child: _WindowsChild, argv: list[str], root: Path) -> None:
+            if os.path.basename(argv[0]) == os.path.basename(engine):
+                engines.add(child)
+            start(child, argv, root)
+
+        def recorded_cleaned(child: _WindowsChild) -> bool:
+            result = cleaned(child)
+            if child in engines:
+                totals.append(child._last_cleanup_state["total"])
+            return result
+
+        monkeypatch.setattr(_WindowsChild, "__init__", recorded_start)
+        monkeypatch.setattr(_WindowsChild, "cleaned", recorded_cleaned)
+    yield totals
+    assert all(total in (0, 1) for total in totals), totals
 
 
 def drop_inherited_hermes_variables(monkeypatch: pytest.MonkeyPatch) -> None:

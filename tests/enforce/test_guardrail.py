@@ -964,6 +964,22 @@ def test_a_session_answer_covers_the_same_kind_of_change_only(tmp_path: Path, ki
     assert isinstance(enforcer.tool_call(calls["unread"]), Approve)
 
 
+def test_a_session_answer_for_a_job_does_not_cover_turning_a_scanner_off(tmp_path: Path) -> None:
+    surface, _ = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, _Sink(), surface=surface, tiers=(500.0, 600.0, 700.0)
+    )
+
+    def change(what: str) -> ToolCall:
+        return ToolCall("terminal", {"command": f"hermes petasos config set {what}"}, "s1")
+
+    _answer(enforcer, change("role coding"), "session")
+    assert isinstance(enforcer.tool_call(change("role general")), Allow)
+    for scanner in ("presidio", "prompt_guard", "semgrep"):
+        off = change(f"scanners.{scanner}.enabled off")
+        assert isinstance(enforcer.tool_call(off), Approve), scanner
+
+
 @pytest.mark.parametrize("choice", ["once", "session", "always"])
 @pytest.mark.parametrize("question", _QUESTIONS)
 def test_an_answer_about_an_unread_command_covers_that_call_only(

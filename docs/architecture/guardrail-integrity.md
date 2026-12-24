@@ -251,6 +251,13 @@ protection by itself:
 - `egress.taint_min_span_length`: a length no text reaches means that private text is
   never remembered.
 - `rules.confidence_floor`: at 1.0 it drops every match that is less than certain.
+- `scanners.prompt_guard.enabled`, `scanners.presidio.enabled` and
+  `scanners.semgrep.enabled`: a scanner the user turned on no longer runs. Without
+  Presidio, for one, personal details are not found, and the exit rule has less to
+  match.
+- `scanners.prompt_guard.threshold` and `scanners.presidio.score_threshold`: at 1.0 the
+  scanner runs and says nothing about a match that is less than certain, such as a
+  phone number.
 - `anonymization.enabled`: personal details are no longer hidden.
 - `audit.enabled` and `alerting.enabled`: no record of the checks, or no warning.
 
@@ -260,11 +267,12 @@ What stays an ordinary setting, and why:
   protection.
 - `normalization.*`, `direction` and `rules.injection_floor_scope` each change one step
   of a check, and the built-in checks still run.
-- `scanners.prompt_guard.*`, `scanners.presidio.*` and `scanners.semgrep.*` reach one
-  scanner, and the built-in checks still run.
-- `scanners.timeout_seconds`, `scanners.breaker_threshold` and
-  `scanners.breaker_cooldown_seconds`: a check that runs out of time or is paused is a
-  check that broke, and `fail_mode` decides about it.
+- `scanners.presidio.language`, `scanners.semgrep.engine_path`,
+  `scanners.semgrep.engine_sha256`, `scanners.semgrep.request_timeout_seconds`,
+  `scanners.timeout_seconds`, `scanners.breaker_threshold` and
+  `scanners.breaker_cooldown_seconds`: a value a scanner cannot work with makes it a
+  check that broke, not one that is silent, and `fail_mode` decides about it.
+- `scanners.semgrep.max_source_bytes` cannot go below 4,096, and that much is still read.
 - `startup.wait_seconds`: while the checks start, the built-in check decides.
 - `tools.dangerous_posture`: a dangerous action is blocked, or a person is asked.
 - `tools.self_change_minutes` is held between one minute and one day.
