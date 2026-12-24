@@ -649,5 +649,8 @@ Found by one judge:
 
 Not changed: "Let through while paused" counts records, and one record can stand
 for more than one action. The Petasos tabs scroll away in a long Settings
-section. Three of the five judges again named a sentence that belongs to the
-settings.
+section.
+
+Three of the five judges again named a sentence that belongs to the settings. The
+three sentences noted under round 8 have since been changed at their source, with
+the label of the tools that keep working while tool calls are blocked.
