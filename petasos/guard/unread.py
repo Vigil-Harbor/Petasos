@@ -1,3 +1,4 @@
+# One module: every rule here reads the same text, its marks, and the files and aliases met so far.
 """Ask when a command runs text this reading cannot see whole.
 
 The rest of the guard judges the words it can read. A shell can also run text
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING
 from petasos.guard.bounds import _MAX_DEPTH, _TOO_DEEP, _TOO_LONG, _UNREAD
 from petasos.guard.code_text import code_hit
 from petasos.guard.decoded import encoded_command
+from petasos.guard.functions import calls_written_out
 from petasos.guard.mutations import _INTERPRETERS, _READERS, _TEXT_ONLY, _mutation
 from petasos.guard.native_shell import _native_script, _native_shell
 from petasos.guard.options import _asks_help, _passes, _readings
@@ -95,6 +97,8 @@ class _Reader:
     went: list[str] = field(default_factory=list)
     # Whether what is piped came from a group, whose commands ran one after another.
     grouped: bool = False
+    # What each file written so far holds, by its last name.
+    kept: dict[str, str] = field(default_factory=dict)
 
     def read(self, folded: str, *, level: int = 0) -> GuardrailHit | None:
         """Judge each command of ``folded`` that runs something not seen whole."""
@@ -152,6 +156,7 @@ class _Reader:
             if program == "tee":
                 for target in argv[1:]:
                     _add(files, target, self._kept(feeding))
+            self.kept |= files
             feeding = [*feeding, argv] if command.ending == "|" else []
             self.grouped = self.grouped and bool(feeding)
         return None
@@ -415,9 +420,13 @@ class _Reader:
         said = None if text is None else text.split("\n")
         if said is None:
             words = [word for fed in feeding for word in fed]
+            # ``xargs hermes < x`` and ``xargs -a x hermes``.
+            words += [word for word in argv if _base(word) in self.kept]
             decodes = any(_decodes(fed) for fed in feeding)
             source = _Source("\n".join(words), decoded=decodes, outside=True)
             said = [self.text.mark(source)]
+            # The name after ``<`` is among the words. What it holds stands there.
+            inner = (inner[0], *(said[0] if _base(w) in self.kept else w for w in inner[1:]))
         for line in said:
             if not self.owned.work.spend_words(len(inner) + 1):
                 return GuardrailHit("settings", _TOO_LONG)
@@ -471,11 +480,15 @@ class _Reader:
             if program not in names and not (anything and named):
                 continue
             for reading in _readings((program, *rest), self.surface):
-                if _rule_matches(reading, rule):
-                    return GuardrailHit(rule.kind, rule.label)
+                if _rule_matches(reading, rule) and (new := self.owned.new(rule.kind, rule.label)):
+                    return new
         for flag in self.surface.flags:
-            if flag.program.casefold() in names and flag.flag in rest:
-                return GuardrailHit(flag.kind, flag.label)
+            if (
+                flag.program.casefold() in names
+                and flag.flag in rest
+                and (new := self.owned.new(flag.kind, flag.label))
+            ):
+                return new
         for source in lead:
             hit = self._protected(source)
             if hit is not None:
@@ -508,13 +521,17 @@ class _Reader:
                     _rule_matches(reading, rule)
                     for reading in _readings((program, *filled), self.surface)
                 )
-            if hit:
-                return GuardrailHit(rule.kind, rule.label)
+            if hit and (new := self.owned.new(rule.kind, rule.label)):
+                return new
         if helping:
             return None
         for flag in self.surface.flags:
-            if flag.program.casefold() == program and flag.flag.casefold() in found:
-                return GuardrailHit(flag.kind, flag.label)
+            if (
+                flag.program.casefold() == program
+                and flag.flag.casefold() in found
+                and (new := self.owned.new(flag.kind, flag.label))
+            ):
+                return new
         if any(re.search(r"[/\\]" + _MARK.pattern, word) for word in argv):
             # A name not known, in a folder that is, may be any name there.
             anywhere = tuple(_MARK.sub("*", word) for word in argv)
@@ -564,11 +581,15 @@ class _Reader:
         sources = [_Source(text), *(self.text.source(mark) for mark in set(_MARK.findall(text)))]
         found = self._words(sources)
         for rule in self.rules:
-            if self._fits(rule, found):
-                return GuardrailHit(rule.kind, rule.label)
+            if self._fits(rule, found) and (new := self.owned.new(rule.kind, rule.label)):
+                return new
         for flag in self.surface.flags:
-            if flag.program.casefold() in found and flag.flag.casefold() in found:
-                return GuardrailHit(flag.kind, flag.label)
+            if (
+                flag.program.casefold() in found
+                and flag.flag.casefold() in found
+                and (new := self.owned.new(flag.kind, flag.label))
+            ):
+                return new
         for source in sources:
             hit = self._protected(source)
             if hit is not None:
@@ -594,6 +615,11 @@ class _Reader:
         found: set[str] = set()
         for source in sources:
             found |= self._everything() if source.text is None else _pieces(source.text)
+            if self.kept and source.text is not None:
+                # What a file holds that this command wrote and now reads.
+                for name in set(map(_base, _PATH_SPLIT.split(source.text))) & self.kept.keys():
+                    self.owned.work.spend_words(len(self.kept[name]) // 8)
+                    found |= _pieces(self.kept[name])
         for program in self.surface.programs:
             if not found.isdisjoint(
                 name.casefold() for name in (*program.aliases, *program.modules)
@@ -748,7 +774,13 @@ def unread_hit(
     if _SIGNS.search(text) is None:
         return None
     work = owned.work
-    read = _Text(_MARK.sub("", text), work)
+    called = calls_written_out(text)
+    if called is not None:
+        hit = work.set_aside(judge(called, depth))
+        hit = hit or unread_hit(called, owned, surface, rules, env, cwd, depth=depth, judge=judge)
+        if hit is not None:
+            return hit
+    read = _Text(_MARK.sub("", text), work, given=called is not None)
     try:
         latest = read.written_out(latest=True)
         read.settled = True
