@@ -1,19 +1,23 @@
+# One file: the order of these checks decides a call, and it is read from top to bottom.
 """The tool-call decision.
 
 Disarmed calls are counted and not scanned. A call that arrives before the
 pipeline is ready, or after initialisation has failed, goes through the
 syntactic fallback. A clean scan that finishes as the pipeline becomes ready
 falls through to the guard. The guard's own failure uses the same fallback,
-except a terminated session, which is a tier-3 block.
+except a terminated session, which is a tier-3 block, and a call that ran out
+of time, which is not read a second time.
 """
 
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import contextlib
 import logging
 import math
+import threading
+import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
@@ -33,6 +37,7 @@ from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_una
 from petasos.enforce.guardrail import (
     hidden_by,
     hit_for,
+    how_late,
     note_blocked,
     note_covered,
     refused_message,
@@ -44,6 +49,7 @@ from petasos.enforce.messages import (
     format_content_block,
     shorten_rule_id,
 )
+from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, unavailable_message
 from petasos.guard.params import render_param_text
 from petasos.guard.selfmod import UNREAD_RULE, rule_of
@@ -56,6 +62,7 @@ from petasos.pipeline.ingest import _acquire_inspect_lock
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ToolCall
     from petasos.guard.guard import GuardResult
     from petasos.guard.surface import GuardrailHit
@@ -83,11 +90,68 @@ _COLD_BLOCK = "cold-window block: scanners not up, no finding; blocked by fail-m
 _FAILED_BLOCK = (
     "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy"
 )
+_LATE = {
+    "out_of_time": "the call took too long to read",
+    "busy": "an earlier call was still being read",
+}
 _EVAL_TIMEOUT = "evaluation_timeout"
 _EVAL_ERROR = "evaluation_error"
 _EVAL_TIMEOUT_REASON = "guard evaluation unavailable: evaluation_timeout"
 _EVAL_ERROR_REASON = "guard evaluation unavailable: evaluation_error"
 _MAX_INIT_ERROR = 60
+
+
+@dataclass(slots=True)
+class Checked:
+    """What the check for keys, tokens and passwords made of one call.
+
+    ``done`` is true once it read the whole call and found none, ``found`` when it did
+    find one. ``late`` says why it ran out of time. ``off`` is the main switch.
+    ``uploads`` is true for a command that sends a file which a person is asked about,
+    whatever its tool.
+    """
+
+    done: bool = False
+    found: bool = False
+    late: TimedOut | None = None
+    off: bool = False
+    uploads: bool = False
+
+
+def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decision) -> Decision:
+    """The one rule for a tool that sends: it goes only after a completed check.
+
+    A question to a person is refused as well: a yes would send what nobody checked.
+    Every decision passes here on its way out (``Enforcer.tool_call``). It is asked
+    earlier too, where a record says that a call went ahead. A person can turn the
+    check off, with the main switch or ``tools.enabled``. Nothing else gets past.
+    """
+    if isinstance(decision, Block) or checked.done or checked.off:
+        return decision
+    engine = core.engine
+    if engine is not None and not engine.config.tools.enabled:
+        return decision
+    if not checked.uploads and not _sends(core, call):
+        return decision
+    session_id = core.book.session_id(call.session, call.agent)
+    logger.warning(
+        "PETASOS_QUARANTINE tool=%s session=%s — it sends, and its check did not complete",
+        call.tool,
+        session_id,
+    )
+    core.emit(
+        session_id=session_id,
+        tool=call.tool,
+        event_type="quarantine",
+        param_scan_degraded=True,
+        reason=(
+            "a tool that sends; what looks like a key, token or password is in the call"
+            if checked.found
+            else "a tool that sends; the check for keys in the call did not complete"
+        ),
+    )
+    path = checked.late or ("credential_egress" if checked.found else "unchecked_send")
+    return Block(format_content_block(path, call.tool, ()))
 
 
 def _dangerous(tool_name: str) -> bool:
@@ -283,9 +347,13 @@ def add_call_notice(
     return f"{format_call_notice(call.tool)}\n\n{text}"
 
 
-def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[str, ...]]:
-    def run(coro: Any) -> Any:
-        return core.run(coro)
+def _scan(
+    core: Core, call: ToolCall, until: float, checked: Checked
+) -> tuple[Block | None, str | None, tuple[str, ...]]:
+    began = threading.Event()
+
+    def run(work: Any) -> Any:
+        return core.runtime.run(work, until, began)
 
     try:
         scanned = scan_fallback(
@@ -303,7 +371,25 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[s
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
         return None, None, ()
-    return scanned.block, scanned.outcome, scanned.credentials
+    checked.uploads = scanned.uploads
+    checked.found = bool(scanned.credentials)
+    checked.done = scanned.outcome == "clean" and scanned.whole and not checked.found
+    outcome = scanned.outcome
+    if outcome == "late":
+        outcome = checked.late = how_late(began)
+    return scanned.block, outcome, scanned.credentials
+
+
+def _uploads(kind: str | None, also: Sequence[tuple[str, str]]) -> bool:
+    """True when one of the things a call does is to send a file of the host's."""
+    return "upload" in (kind, *(other for other, _target in also))
+
+
+def _sends(core: Core, call: ToolCall) -> bool:
+    try:
+        return core.is_sending(call.tool, call.args)
+    except Exception:
+        return True
 
 
 def _fallback(
@@ -314,7 +400,9 @@ def _fallback(
     session_id: str,
     log_cause: str,
     block_reason: str,
+    acts: bool = False,
 ) -> Block | None:
+    """The failure policy's answer. ``acts`` judges a tool that only reads as one that acts."""
     return fallback_decision(
         call.tool,
         outcome,
@@ -322,13 +410,14 @@ def _fallback(
         log_cause=log_cause,
         block_reason=block_reason,
         fail_mode=core.fail_mode,
-        is_dangerous=_dangerous,
+        is_dangerous=(lambda _tool: True) if acts else _dangerous,
         logger=logger,
         emit=core.emit,
     )
 
 
-async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
+async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threading.Event) -> Any:
+    """Run the guard on one call. ``began`` is clear while another scan is in the way."""
     kind, _timeout = core.fault.current()
     if kind == "error":
         raise RuntimeError("guard evaluation failed")
@@ -338,8 +427,11 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str) -> Any:
     try:
         # Wait for a scan that is running; the caller's deadline bounds the wait.
         # Only applying new settings is skipped when the pipeline is busy.
+        began.clear()
         await _acquire_inspect_lock(core.runtime.inspect)
         acquired = True
+        start_step()
+        began.set()
         engine = core.engine
         if engine is None:
             raise RuntimeError("pipeline is not ready")
@@ -426,10 +518,15 @@ def _always(core: Core, rule_key: str) -> bool:
         return False
 
 
-def decide(core: Core, call: ToolCall) -> Decision:
-    """Decide one tool call. Raises only on a programming error the caller wraps."""
+def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
+    """Decide one tool call. Raises only on a programming error the caller wraps.
+
+    ``checked`` is filled for :func:`only_checked`, which the caller asks last.
+    """
+    entered = time.monotonic()
     core.observe(announce=False)
     if not core.armed:
+        checked.off = True
         session_id = core.book.session_id(call.session, call.agent)
         count = core.book.bump_bypass(session_id)
         if core.book.disarm.due():
@@ -446,7 +543,11 @@ def decide(core: Core, call: ToolCall) -> Decision:
             )
         return Allow()
 
+    waiting = time.monotonic()
     ready = core.ensure()
+    # One deadline for everything below. Only the wait for the checks to start is
+    # not counted: it has a limit of its own, ``startup.wait_seconds``.
+    until = entered + (time.monotonic() - waiting) + core.limits.eval_timeout_s
     session_id = core.book.session_id(call.session, call.agent)
     if not ready:
         latch = _latch_key(call, session_id)
@@ -462,10 +563,11 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     event_type="init_failed",
                     reason=_FAILED_PREFIX + detail,
                 )
-            block, outcome, keys = _scan(core, call)
+            block, outcome, keys = _scan(core, call, until, checked)
             decision = _guardrail_or_fallback(
                 core,
                 call,
+                checked,
                 session_id,
                 block
                 or _fallback(
@@ -476,7 +578,10 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="init failed",
                     block_reason=_FAILED_BLOCK,
                 ),
+                found=block is not None,
+                until=until,
             )
+            decision = only_checked(core, call, checked, decision)
             _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
@@ -491,11 +596,12 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 event_type="cold_start_degraded",
                 reason=reason,
             )
-        block, outcome, keys = _scan(core, call)
+        block, outcome, keys = _scan(core, call, until, checked)
         if block is not None or outcome != "clean" or core.phase is not Phase.READY:
             decision = _guardrail_or_fallback(
                 core,
                 call,
+                checked,
                 session_id,
                 block
                 or _fallback(
@@ -506,7 +612,10 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="cold window",
                     block_reason=_COLD_BLOCK,
                 ),
+                found=block is not None,
+                until=until,
             )
+            decision = only_checked(core, call, checked, decision)
             _note_keys(core, call, session_id, keys, decision)
             return _noting_unchecked(
                 core, call, decision, session_id=session_id, why="scanners not up"
@@ -515,32 +624,54 @@ def decide(core: Core, call: ToolCall) -> Decision:
     core.observe(announce=True)
     session_id = core.book.session_id(call.session, call.agent)
     kind, fault_timeout = core.fault.current()
-    timeout = fault_timeout if kind == "timeout" and fault_timeout is not None else None
+    if kind == "timeout" and fault_timeout is not None:
+        until = time.monotonic() + fault_timeout
+    began = threading.Event()
+    checked.done = False
     try:
-        result = core.run(_evaluate(core, call, session_id), timeout)
+        result = core.runtime.run(lambda: _evaluate(core, call, session_id, began), until, began)
+        checked.found = any(map(is_credential, result.findings))
+        checked.done = result.params_checked and not checked.found
+        checked.uploads = _uploads(result.guardrail_kind, result.guardrail_also) or any(
+            f.rule_id == UPLOAD_RULE for f in result.findings
+        )
     except Exception as exc:
-        if isinstance(exc, concurrent.futures.TimeoutError):
+        found, outcome = None, "errored"
+        broke = not isinstance(exc, TimeoutError)
+        if not broke:
             cause = _EVAL_TIMEOUT
             reason = _EVAL_TIMEOUT_REASON
+            outcome = checked.late = how_late(began)
         else:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
         _note_eval(core, call, session_id, exc, cause)
         if _terminated(core, session_id):
             return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
-        decision = _guardrail_or_fallback(
+        # A tool that only reads but sends gets the built-in scan after a check that
+        # broke, and then the failure policy decides about it as about one that acts.
+        sends = broke and _read_only(call.tool) and _sends(core, call)
+        if sends:
+            found, outcome, _keys = _scan(core, call, until, checked)
+        fallback = found or _fallback(
             core,
             call,
-            session_id,
-            _fallback(
-                core,
-                call,
-                "errored",
-                session_id=session_id,
-                log_cause=reason,
-                block_reason=reason,
-            ),
+            outcome,
+            session_id=session_id,
+            log_cause=reason,
+            block_reason=reason,
+            acts=sends,
         )
+        # A call that ran out of time is not read again: it could run out once more.
+        # ``fallback`` refuses every tool that acts, whatever the failure policy.
+        decision = (
+            _guardrail_or_fallback(
+                core, call, checked, session_id, fallback, found=found is not None, until=until
+            )
+            if broke
+            else fallback or Allow()
+        )
+        decision = only_checked(core, call, checked, decision)
         if isinstance(decision, Allow):
             core.emit(
                 session_id=session_id,
@@ -552,7 +683,8 @@ def decide(core: Core, call: ToolCall) -> Decision:
         return decision
 
     try:
-        decision = _decide_evaluated(core, call, session_id, result)
+        decision = _decide_evaluated(core, call, checked, session_id, result)
+        decision = only_checked(core, call, checked, decision)
         # Last, so a call that something else stopped is not recorded as let through.
         # A person who is asked about one call has a record of that.
         if isinstance(decision, Allow) and getattr(result, "param_scan_incomplete", False) is True:
@@ -620,7 +752,9 @@ def _held_block(core: Core, call: ToolCall, result: Any, *, dangerous: bool) -> 
     return None
 
 
-def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) -> Decision:
+def _decide_evaluated(
+    core: Core, call: ToolCall, checked: Checked, session_id: str, result: Any
+) -> Decision:
     target = getattr(result, "selfmod_target", None)
     if target is not None:
         finding = getattr(result, "selfmod_finding", None)
@@ -633,8 +767,17 @@ def _decide_evaluated(core: Core, call: ToolCall, session_id: str, result: Any) 
             target=str(target),
         )
 
-    denied = guard_denial(call.tool, session_id, result, logger=logger, emit=core.emit)
-    decision = denied or _dangerous_or_allow(core, call, session_id, result)
+    decision: Decision | None = guard_denial(
+        call.tool, session_id, result, logger=logger, emit=core.emit
+    )
+    # The rule for a tool that sends comes before any question, so nobody is told that
+    # a person could approve this call, and no question is recorded that nobody saw.
+    # A key that a sending tool carries is refused below, with its rule in the words.
+    if decision is None and (checked.uploads or not checked.found):
+        refused = only_checked(core, call, checked, Allow())
+        decision = refused if isinstance(refused, Block) else None
+    if decision is None:
+        decision = _dangerous_or_allow(core, call, session_id, result)
     kind = getattr(result, "guardrail_kind", None)
     if isinstance(kind, str) and kind:
         target = str(getattr(result, "selfmod_target", "") or "")
@@ -753,39 +896,58 @@ def _note_recognised(
 def _guardrail_or_fallback(
     core: Core,
     call: ToolCall,
+    checked: Checked,
     session_id: str,
     fallback: Block | None,
+    *,
+    found: bool,
+    until: float,
 ) -> Decision:
-    """A fallback block wins. A recognised change is still not allowed through."""
+    """A fallback block wins. A recognised change is still not allowed through.
+
+    ``found`` says that the block is about something the scan found. ``until`` is the
+    end of the time for this call, on ``time.monotonic``. A call not read by then is
+    refused, under every failure policy, and one an earlier call held up is told so.
+    """
     others: list[GuardrailHit] = []
-    hit = hit_for(core, call, session_id, others)
+    hit = hit_for(core, call, session_id, others, until=until)
     if isinstance(hit, CheckFailure):
         if core.fail_mode != "open":
             return Block(unavailable_message(call.tool))
         return fallback or Allow()
     if hit is None:
         return fallback or Allow()
-    rule = rule_of(hit)
+    if isinstance(hit, str):
+        rule, kind, target, sent = UNREAD_RULE, UNREAD_KIND, _LATE[hit], False
+        if fallback is None or (hit == "busy" and not found):
+            fallback = Block(format_content_block(hit, call.tool, ()))
+    else:
+        rule, kind, target, sent = rule_of(hit), hit.kind, hit.target, hit.sent
     _note_recognised(
         core,
         call,
         session_id,
         rule_id=rule,
         severity="high" if rule == UNREAD_RULE else "critical",
-        target=hit.target,
+        target=target,
     )
-    kind = hit.kind
     if fallback is not None:
-        note_blocked(core, call, session_id, kind=kind, target=hit.target)
+        note_blocked(core, call, session_id, kind=kind, target=target)
         return fallback
+    also = tuple((other.kind, other.target) for other in others)
+    checked.uploads = checked.uploads or _uploads(kind, also)
+    refused = only_checked(core, call, checked, Allow())
+    if isinstance(refused, Block):
+        note_blocked(core, call, session_id, kind=kind, target=target)
+        return refused
     ruling = ruling_for(
         core,
         call,
         session_id,
         kind=kind,
-        target=hit.target,
-        sent=hit.sent,
-        also=tuple((other.kind, other.target) for other in others),
+        target=target,
+        sent=sent,
+        also=also,
     )
     if ruling.decision is not None:
         return ruling.decision

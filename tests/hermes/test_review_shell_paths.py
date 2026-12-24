@@ -42,8 +42,7 @@ def test_advice_round_trips_shell_characters(tmp_path: Path, suffix: str) -> Non
     for advice in (config, scanner, install_command(home)):
         assert _words(advice)[-2:] == ["--home", str(home)]
     if os.name == "nt":
-        # There the home is named in words after the command, not in a shell assignment.
-        assert str(home) in enable_command(home)
+        assert str(home) in _words(enable_command(home))
     else:
         assert shlex.split(enable_command(home))[0] == f"HERMES_HOME={home}"
     assert _words(command("hermes install", home=home))[-2:] == ["--home", str(home)]

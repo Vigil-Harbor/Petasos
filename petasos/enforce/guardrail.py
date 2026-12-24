@@ -26,11 +26,12 @@ from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import ANOTHER_PLUGIN, ONE_CALL, Approve, Block, Decision, not_shown
 from petasos.enforce.types import CommandJudge
-from petasos.guard.bounds import UNREAD_KIND
+from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
+from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.enforce.core import Core
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 
 logger = logging.getLogger("petasos.enforce")
@@ -65,6 +67,9 @@ _KIND_WORDS = MappingProxyType(
         "whole": "a whole Hermes home, with its settings, its plugins and its event record",
     }
 )
+# How much of a target a person is shown, and how much of that is its end.
+_SHOWN_MAX = 160
+_SHOWN_END = 100
 _MAX_BUMP = 8
 _MAX_ASKED = 16
 _MAX_ASKING_SESSIONS = 10_000
@@ -543,20 +548,37 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         )
 
 
+def how_late(began: threading.Event) -> TimedOut:
+    """Why a check ended without an answer. See ``AsyncBridge.run`` for ``began``."""
+    return "out_of_time" if began.is_set() else "busy"
+
+
 def hit_for(
-    core: Core, call: ToolCall, session_id: str, also: list[GuardrailHit]
-) -> GuardrailHit | CheckFailure | None:
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    also: list[GuardrailHit],
+    *,
+    until: float,
+) -> GuardrailHit | CheckFailure | TimedOut | None:
     """Recognise a change when the guard did not run. Never raises.
 
-    The first change of each other kind is added to ``also``.
+    The first change of each other kind is added to ``also``. The whole check ends at
+    ``until``, a time on ``time.monotonic``, the host's list of what it protects
+    included. It runs on a loop where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
-    try:
+    began = threading.Event()
+
+    async def read() -> GuardrailHit | None:
+        start_step()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
+        start_step()
         protected = core.host.protected_paths()
+        start_step()
         return recognize(
             call.tool if isinstance(call.tool, str) else "",
             call.args,
@@ -564,6 +586,11 @@ def hit_for(
             surface=surface,
             also=also,
         )
+
+    try:
+        return core.runtime.run_reading(read, until, began)
+    except TimeoutError:
+        return how_late(began)
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)
@@ -668,14 +695,20 @@ def _always(core: Core, rule_key: str) -> bool:
 
 
 def _shown(core: Core, target: str) -> tuple[str, str]:
-    """The target as it may be displayed, and what redaction did to it."""
+    """The target as it may be displayed, and what redaction did to it.
+
+    A long one is cut in the middle: a path ends in the name of its file.
+    """
     try:
         text = core.host.display_path(target)
     except Exception:
         text = target
     if not isinstance(text, str):
         text = target
-    return redact_display_text(text, 160, redact=core.host.redactor)
+    shown, status = redact_display_text(text, MAX_PARAM_TEXT_LEN, redact=core.host.redactor)
+    if len(shown) > _SHOWN_MAX:
+        shown = f"{shown[: _SHOWN_MAX - _SHOWN_END - 1]}…{shown[-_SHOWN_END:]}"
+    return shown, status
 
 
 def refused_message(tool: str, kind: str = "") -> str:

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
+
+import pytest
 
 from petasos.cli import main
 from tests.hermes.conftest import write_plugin
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
@@ -96,6 +97,89 @@ def test_proceed_stores_through_the_writer_and_leaves_the_section(
     assert "Hermes stored the new settings" in out
     assert "delete the petasos: block" in out
     assert "not_a_field" in (tmp_path / "config.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("flags", [["--write"], ["--write", "--proceed"]])
+def test_a_value_the_new_settings_refuse_stops_the_whole_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+) -> None:
+    """0.5 accepted any entity name. Leaving one out would look for less than was asked."""
+    write_plugin(tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        "petasos:\n  enabled: false\n  presidio_entities: [CREDIT_CARD, UK_NHS]\n",
+        encoding="utf-8",
+    )
+    written: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "petasos.hermes.migrate_cmd.write_settings",
+        lambda values, **_kwargs: written.append(values),
+    )
+    code, out, _err = _run(["config", "migrate", "--home", str(tmp_path), *flags], capsys)
+    assert code == 2 and written == []
+    assert '"UK_NHS" is not a known' in out
+    assert "Nothing was written" in out and "Correct or remove that value" in out
+
+
+def test_what_was_chosen_since_the_upgrade_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_plugin(tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        "plugins:\n  entries:\n    petasos:\n      settings:\n        role: coding\n"
+        "        overrides:\n          scanners:\n            timeout_seconds: 5.0\n"
+        "petasos:\n  profile_name: research\n  fail_mode: closed\n"
+        "  scanner_timeout_seconds: 20\n",
+        encoding="utf-8",
+    )
+    written: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "petasos.hermes.migrate_cmd.write_settings",
+        lambda values, **_kwargs: written.append(values),
+    )
+    code, out, _err = _run(["config", "migrate", "--home", str(tmp_path), "--write"], capsys)
+    assert code == 0, out
+    assert 'role stays "coding"' in out
+    (stored,) = written
+    assert "role" not in stored
+    assert stored["overrides"]["fail_mode"] == "closed"
+    assert stored["overrides"]["scanners"]["timeout_seconds"] == 5.0
+
+
+def test_a_save_that_stops_half_way_has_not_paused_protection_and_says_what_it_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_plugin(tmp_path)
+    config = tmp_path / "config.yaml"
+    old = {"enabled": False, "profile_name": "research", "fail_mode": "closed"}
+    config.write_text(json.dumps({"petasos": old}), encoding="utf-8")
+    command = ["config", "migrate", "--home", str(tmp_path), "--write"]
+
+    def save(values: dict[str, Any], *, plugin_dir: Path) -> None:
+        kept: dict[str, Any] = {}
+        for key, value in values.items():
+            if key == "role":
+                raise PermissionError("The disk is full.")
+            kept[key] = value
+            settings = {"entries": {"petasos": {"settings": kept}}}
+            config.write_text(json.dumps({"plugins": settings, "petasos": old}), encoding="utf-8")
+
+    monkeypatch.setattr("petasos.hermes.migrate_cmd.write_settings", save)
+    code, out, _err = _run(command, capsys)
+    assert code == 2
+    assert "Hermes stored overrides and level, then stopped." in out
+    assert "Not stored: role and enabled. The disk is full." in out
+
+    # An administrator's key is found before anything is saved.
+    config.write_text(json.dumps({"petasos": old}), encoding="utf-8")
+    before = config.read_text(encoding="utf-8")
+    fixed = frozenset({"plugins.entries.petasos.settings.role"})
+    monkeypatch.setattr("petasos.hermes.migrate_cmd.managed_keys", lambda: fixed)
+    code, out, _err = _run(command, capsys)
+    assert code == 2 and "An administrator fixed role" in out
+    assert config.read_text(encoding="utf-8") == before
 
 
 def test_write_refuses_to_store_required_semgrep(
