@@ -938,7 +938,7 @@ function GetStarted(props) {
         {
           n: 2,
           done: Boolean(start.tried),
-          title: "Try to get something past it",
+          title: "Try it with your own text",
           action: h(
             Btn,
             {
