@@ -70,7 +70,9 @@ jobs:
   # and `test-windows (3.14)` are added to that ruleset.
   test-windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    # The suite takes 9 to 12 minutes here on a busy day (measured 2026-12-23),
+    # and jobs were being stopped at 15.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
