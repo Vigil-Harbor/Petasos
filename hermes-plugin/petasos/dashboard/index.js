@@ -4341,14 +4341,15 @@
     }
     useEffect(
       function () {
-        if (!showResult.current || runningState[0]) return;
+        // A check still loading has something to say too: how long, and any half that is done.
+        if (!showResult.current || (runningState[0] && !startingState[0])) return;
         showResult.current = false;
         var panel = document.getElementById("petasos-try-result");
         if (!panel) return;
         var top = panel.getBoundingClientRect().top;
         if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
       },
-      [resultState[0], failureState[0], runningState[0]]
+      [resultState[0], failureState[0], runningState[0], startingState[0]]
     );
 
     function suppressed() {
