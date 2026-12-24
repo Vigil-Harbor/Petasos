@@ -32,7 +32,7 @@ Settings belong to one Hermes profile. Without `-p`, a command changes the profi
    hermes -p NAME config set approvals.mode manual
    ```
 
-   That setting does not decide for work that starts without you. Each kind has its own, and all three are `deny` unless someone changed them. On `approve`, Hermes runs a flagged command without asking anyone, even with `approvals.mode` on `manual`. This comes from reading the source of Hermes 0.23.1 and 1.0.7. We have not run a scheduled job to confirm it, so try one harmless flagged command in yours, such as `rm -rf` on an empty folder you made for it, and check that it is refused.
+   That setting does not decide for work that starts without you. Each kind has its own, and all three are `deny` unless someone changed them. On `approve`, Hermes runs a flagged command without asking anyone, even with `approvals.mode` on `manual`. (We read this in the source of Hermes 0.23.1 and 1.0.7, and have not run a scheduled job to confirm it.)
 
    ```bash
    hermes -p NAME config set approvals.cron_mode deny
