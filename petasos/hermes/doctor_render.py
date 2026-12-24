@@ -120,7 +120,13 @@ def _running(report: Report) -> list[str]:
     rows = report.detail.get("scanners")
     if not isinstance(rows, list):
         return []
-    return [str(row["label"]) for row in rows if row.get("state") == "active"]
+    unread = {check.id for check in report.checks if check.status == "info"}
+    return [
+        str(row["label"])
+        + (" (its model was not checked)" if f"scanner_{row['id']}" in unread else "")
+        for row in rows
+        if row.get("state") == "active"
+    ]
 
 
 def _check_lines(report: Report, *, color: bool) -> list[str]:

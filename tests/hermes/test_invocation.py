@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -179,3 +180,27 @@ def test_a_profile_of_the_usual_root_is_named_the_way_every_shell_accepts(
     # A shell that points at another home would look for the profile there.
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "other"))
     assert "HERMES_HOME" in in_home(coder, line)
+
+
+def test_doctor_on_the_home_in_hermes_home_does_not_read_the_account_s_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    own = hermes_root()
+    own.mkdir(parents=True, exist_ok=True)
+    (own / "active_profile").write_text("work", encoding="utf-8")
+    (own / "profiles" / "work").mkdir(parents=True)
+    home = healthy_home(tmp_path / "throwaway", monkeypatch)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    opened: list[str] = []
+
+    def watch(event: str, args: tuple[object, ...]) -> None:
+        if event == "open" and watching and str(args[0]).startswith(str(own)):
+            opened.append(str(args[0]))
+
+    # An audit hook cannot be removed, so it only records during this run.
+    watching = True
+    sys.addaudithook(watch)
+    main(["doctor"])
+    watching = False
+    assert opened == []
+    assert str(home) in capsys.readouterr().out

@@ -66,6 +66,9 @@ def fresh_shell_home(target: Path) -> Path | None:
         inherited = os.environ.get("HERMES_HOME", "").strip()
         if inherited and Path(inherited).resolve() != target.resolve():
             return target
+        if not target.resolve().is_relative_to(hermes_root().resolve()):
+            # No plain command reaches it, so this account's own home is not read.
+            return target
         default = resolve_hermes_config_path(use_override=False, use_environment=False)
         if default.warning is None and default.path.is_absolute():
             current = os.path.normcase(str(target.resolve()))
