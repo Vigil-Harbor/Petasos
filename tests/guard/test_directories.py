@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from base64 import b64encode
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,7 +20,6 @@ from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from petasos.guard.surface import GuardrailHit
 
@@ -137,6 +137,41 @@ def test_a_look_at_the_disk_that_returns_late_ends_the_reading(
         assert hit is not None and hit.target == _TOO_LONG
         # It did not look again.
         assert looks[0] == at
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "touch " + "/".join("abcdefghijkl"),
+        "touch " + " ".join(f"f{n}" for n in range(12)),
+        "cd " + "/".join("abcdefghijkl") + "; ls",
+        "cp -r f0 " + "/".join("abcdefghijkl"),
+    ],
+    ids=["one deep path", "many paths", "cd", "copy"],
+)
+def test_twelve_slow_looks_stop_at_the_first_after_five_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    (tmp_path / "work" / Path(*"abcdefghijkl")).mkdir(parents=True)
+    clock = [0.0]
+    looks: list[float] = []
+
+    def slowly(look: Callable[[str], str | None]) -> Callable[[str], str | None]:
+        def looked(path: str) -> str | None:
+            looks.append(clock[0])
+            clock[0] += 1.2
+            return look(path)
+
+        return looked
+
+    monkeypatch.setattr(paths, "_look", slowly(paths._look))
+    monkeypatch.setattr(directories, "_look", paths._look)
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+    monkeypatch.setattr("petasos.guard.bounds.time.monotonic", lambda: clock[0])
+    hit = _hit(tmp_path, command)
+    assert hit is not None and hit.target == _TOO_LONG
+    # The fifth begins at 4.8 seconds and returns at 6. No other begins.
+    assert len(looks) == 5
 
 
 def test_a_reading_that_ends_late_keeps_its_answer(
