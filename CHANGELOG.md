@@ -315,6 +315,14 @@ Found by an outside review of the redesign before release.
   [scanner reference](docs/reference/scanners.md) lists the programs and the
   names. The rule is `petasos.syntactic.command.credential-upload`, and
   `rules.suppress` turns it off.
+- The guard reads what one call of `process_manage` types into a running
+  process as it reads a terminal command, so `hermes plugins disable petasos`
+  typed into a background shell asks. It cannot know the folder there, so `rm
+  -rf plugins` asks wherever it is typed. A typed line that starts with a
+  variable asks as well, and that can be a password such as `$ecret1`. Python
+  given to `browser_exec` is read too. The guard in 0.5.0 noticed neither.
+  Still missed: a command typed in pieces over several calls, and the own
+  commands of a program started in that shell, such as a database client.
 - The guard reads Petasos's and Hermes's own commands the same way when `--` or
   an option such as `--profile` stands between their words, as in `petasos
   config -- set enabled false`. Newer versions of Python accept that form.
