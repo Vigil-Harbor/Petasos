@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import fields, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -20,10 +21,9 @@ from petasos.enforce import (
     SettingsSnapshot,
     ToolCall,
 )
-from petasos.hermes.dashboard.playground import _name_the_notice, _noticed, try_input
+from petasos.hermes.dashboard.playground import _host, _name_the_notice, _noticed, try_input
+from petasos.hermes.plugin import host_info
 from petasos.model import Direction, ScanResult
-from petasos.pipeline import findings as finding_kinds
-from petasos.scanners.minimal.taxonomy import RULE_TAXONOMY
 from petasos.scanners.registry import ScannerSpec
 
 if TYPE_CHECKING:
@@ -182,10 +182,6 @@ class _Kept:
         return True
 
 
-@pytest.mark.skipif(
-    _KEY_RULE not in RULE_TAXONOMY or not hasattr(finding_kinds, "is_credential"),
-    reason="needs the credential rule and the enforcer's handling of it",
-)
 @pytest.mark.parametrize("severity", [None, "high"])
 @pytest.mark.parametrize(
     ("use", "outcome"),
@@ -235,6 +231,56 @@ def test_a_key_gets_the_answer_the_live_agent_gets(
         assert told is not None
         assert "Do not repeat it or send it anywhere." in str(told)
         assert "Do not repeat it or send it anywhere." in answer["message"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "egress", "blocked"),
+    [
+        ("mcp__acme__slack_post_message", {}, True),
+        ("mcp__acme__slack_post_message", {"recognise_tools": False}, False),
+        ("discord", {}, True),
+        ("web_search", {}, False),
+        ("web_search", {"sink_tools": ["web_search"]}, True),
+        ("terminal", {}, False),
+    ],
+    ids=["by-name", "names-off", "hermes-own", "reads", "reads-but-listed", "command"],
+)
+def test_try_it_knows_a_sending_tool_as_live_does(
+    tool: str, egress: dict[str, Any], blocked: bool
+) -> None:
+    """A tool counts as sending by its name, by Hermes's word or because it is listed."""
+    document = {"overrides": {"egress": egress}}
+    arguments = {"action": "send", "text": _KEY}
+    resolved = resolve(document)
+    enforcer = Enforcer(
+        lambda: SettingsSnapshot(True, resolved.config, Secrets(), 0, origin=resolved.origin),
+        host=replace(host_info(), approve_directive=True, redactor=_as_is),
+        registry=(),
+    )
+    enforcer.start()
+    assert enforcer.settle(10)
+    try:
+        live = enforcer.tool_call(ToolCall(tool, arguments, session="s"))
+    finally:
+        enforcer.close()
+    answer = asyncio.run(try_input(document, tool=tool, arguments=arguments, redactor=_as_is))
+    assert isinstance(live, Block) is blocked
+    assert (answer["outcome"]["code"] == "block") is blocked
+    assert answer["risk"]["score"] == 0.0
+
+
+def test_try_it_answers_with_everything_the_plugin_tells_the_enforcer() -> None:
+    """Regression: a new host fact reached the live enforcer and not this page."""
+    live, page = host_info(), _host(_as_is, frozenset, None)
+    unset = HostInfo()
+    missing = {
+        field.name
+        for field in fields(HostInfo)
+        if getattr(live, field.name) is not getattr(unset, field.name)
+        and getattr(page, field.name) is getattr(unset, field.name)
+    }
+    # The page answers for a first call, and shows no path of its own.
+    assert missing <= {"rule_always_approved", "display_path"}
 
 
 def test_a_weak_sign_in_what_the_agent_reads_is_a_notice() -> None:
