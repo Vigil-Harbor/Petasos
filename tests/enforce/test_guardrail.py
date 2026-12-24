@@ -1065,6 +1065,29 @@ def test_a_call_that_changes_two_kinds_needs_an_answer_about_both(
     assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
 
 
+def test_with_nobody_there_every_kind_needs_its_own_earlier_yes(tmp_path: Path) -> None:
+    sink = _Sink()
+    grant = SimpleNamespace(unattended=False, nobody=False)
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(
+        tmp_path, sink, surface=surface, grant=grant, tiers=(500.0, 600.0, 700.0)
+    )
+    both = ToolCall(
+        "terminal", {"command": "hermes gateway restart; hermes plugins disable petasos"}, "s1"
+    )
+    _answer(enforcer, calls["restart"], "session")
+    grant.nobody = True
+    assert isinstance(enforcer.tool_call(calls["restart"]), Allow)
+    assert isinstance(enforcer.tool_call(both), Block)
+    refused = [row for row in sink.events if row.get("decision") == "unattended"]
+    assert [row["kind"] for row in refused] == ["plugin"]
+
+    grant.nobody = False
+    _answer(enforcer, calls["plugin"], "session")
+    grant.nobody = True
+    assert isinstance(enforcer.tool_call(both), Allow)
+
+
 def test_a_package_approval_does_not_cover_a_plugin_change_inside_a_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
