@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 import pytest
 
 from petasos.enforce.events import EventSpool, verification_key
+from petasos.enforce.guardrail import _KIND_WORDS
+from petasos.guard.bounds import _QUESTIONS
 from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
 from petasos.hermes.dashboard.errors import ApiError
 from petasos.hermes.dashboard.words import describe_event, kind_label, outcome
@@ -971,6 +973,38 @@ def test_a_pair_split_between_pages_keeps_its_outcome(tmp_path: Path) -> None:
     assert first["summary"]["blocked"] == 1
 
 
+@pytest.mark.parametrize("rotated", [False, True])
+def test_an_answer_on_a_newer_page_belongs_to_its_question(tmp_path: Path, rotated: bool) -> None:
+    """The question is on the older page, or in the older file, and still has its answer."""
+    live = tmp_path / "events.jsonl"
+    question = {
+        "event_type": "unread_text",
+        "session_id": "s1",
+        "tool": "terminal",
+        "tool_call_id": "c1",
+        "rule_id": "petasos.selfmod.unread",
+        "reason": "command that runs text the guard cannot read",
+    }
+    answer = {
+        "event_type": "guardrail",
+        "decision": "blocked",
+        "kind": "unread",
+        "session_id": "s1",
+        "tool": "terminal",
+        "tool_call_id": "c1",
+    }
+    _emit(live, [question])
+    if rotated:
+        live.rename(_rot(live))
+    _emit(live, [answer])
+    both = _page(live)["events"]
+    first = _page(live, query=ActivityQuery(limit=1))
+    second = _page(live, query=ActivityQuery(limit=1), cursor=first["next_cursor"])
+    assert [row["event_type"] for row in second["events"]] == ["unread_text"]
+    assert second["events"][0]["outcome"] == both[1]["outcome"]
+    assert second["events"][0]["summary"] == both[1]["summary"]
+
+
 def test_an_append_during_presentation_cannot_change_the_same_responses_figures(
     tmp_path: Path,
 ) -> None:
@@ -1113,10 +1147,35 @@ def test_an_answer_for_the_session_says_which_later_changes_it_covers(tmp_path: 
     answer = _decision("session", kind="plugin", until=1_700_000_000, scope="session")
     _emit(live, [answer, {**answer, "kind": ""}])
     unnamed, plugin = (event["summary"] for event in _page(live)["events"])
-    assert "a change to the Petasos plugin for this session" in plugin
-    assert "covers later changes of the same kind until then" in plugin
+    assert "allowed the agent to change the Petasos plugin" in plugin
+    assert "later changes of this kind in this conversation, until 2023-11-14" in plugin
+    assert "no other kind" in plugin
     # A record from before the kind was kept claims no more than it holds.
-    assert "same kind" not in unnamed
+    assert "later changes" not in unnamed
+
+
+def test_every_kind_of_change_is_told_apart(tmp_path: Path) -> None:
+    """A person can see which kind they were asked about, for each kind an approval can have."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    kinds = list(_KIND_WORDS)
+    _emit(live, [_decision("held", kind=kind) for kind in kinds])
+    said = {
+        kind: event["summary"]
+        for kind, event in zip(reversed(kinds), _page(live)["events"], strict=True)
+    }
+    assert len(set(said.values())) == len(kinds)
+    assert "restarting or updating Hermes" in said["restart"]
+    assert "can switch Petasos off" in said["files"]
+
+
+@pytest.mark.parametrize("reason", sorted(_QUESTIONS))
+def test_an_unread_command_says_why_it_could_not_be_read(tmp_path: Path, reason: str) -> None:
+    """Each reason the guard records has its own words, ahead of what the row does not mean."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(live, [{**_UNREAD, "tool_call_id": "c", "reason": reason}])
+    note = _page(live)["events"][0]["outcome_note"]
+    assert note.startswith("It ")
+    assert note.endswith("it adds no risk.")
 
 
 def test_a_conversation_stays_whole_after_hermes_shortens_it(tmp_path: Path) -> None:

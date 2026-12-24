@@ -112,3 +112,27 @@ async def test_a_hermes_guardrail_command_previews_as_the_live_policy(
     assert live.get_state("petasos-playground") is None
     assert records == []
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+async def test_a_command_petasos_cannot_read_is_a_question_and_not_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unattended: bool
+) -> None:
+    """Try it says the command could not be read, not that it would change a guardrail."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        "petasos.hermes.dashboard.playground.approval_grant",
+        lambda: ApprovalGrant(yolo=unattended),
+    )
+    body = await try_input(
+        {"role": "general"},
+        tool="terminal",
+        arguments={"command": 'eval "$STEP"'},
+        registry=(),
+        redactor=lambda text, **_kw: text,
+    )
+    assert body["decision"] == ("block" if unattended else "approve")
+    assert "could not read part of this command" in body["message"]
+    assert "guardrail" not in body["message"].casefold()
+    assert body["risk"]["score"] == 0
+    assert body["findings"] == []
