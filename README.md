@@ -26,13 +26,19 @@ Hermes already screens dangerous terminal commands. Petasos also checks the othe
 
 - **Checks each tool call before it runs.** Its rules cover commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. The job you pick decides whether a match is put to you or blocked. When nobody is there to answer, it is blocked.
 - **Leaves some terminal commands to Hermes.** When Hermes will judge the same command itself, Petasos records what it found and lets Hermes decide, so you are not asked twice. Hermes's default setting sends the command to a model, which judges it before a person is asked. Once a conversation looks risky, Petasos asks you itself.
-- **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), run at default settings, the built-in check marked none of 1,469 ordinary texts unsafe and gave none a warning. It flagged a few at a lower severity.
+- **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. In our [benchmark](bench/README.md), run at default settings, the built-in check marked none of 1,469 ordinary texts unsafe and gave none a warning. It noticed 10 of those texts at a lower severity.
+- **Notices keys and tokens.** When a tool that sends data out, such as one that posts to Slack, would carry what looks like an access token, a private key or a database password, the call is blocked. In any other call, a terminal command included, it is only recorded, unless you have added that tool to the [list of sending tools](docs/deployment/banking-egress.md).
 - **Adds up warning signs.** Past a limit, tool calls stop for that conversation.
 - **Guards its own settings.** When Petasos recognises the agent trying to switch off or loosen its protection, the change needs your approval or is refused. A disguised attempt can get past it.
 - **Keeps a record.** A Petasos tab in the Hermes web dashboard (`hermes dashboard`) lists what was flagged, asked and blocked.
 - **Lets you try it.** Paste some text into Try it and see what Petasos would do. Nothing runs and nothing is recorded.
 
-The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. When it did notice warning signs, it is stricter with the calls that follow.
+The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it.
+
+When Petasos finds a match in the text a tool returned, the kind of match decides what happens:
+
+- **A known attack phrase.** The agent gets a warning above the text, and Activity records it. If the phrase is in the first 2,048 characters of the result, it also counts as a warning sign. One such match does not stop the next tool call. When enough of them add up, tool calls stop. A phrase further down brings the warning only.
+- **Wording that may be an instruction.** The agent gets a short notice telling it to treat the wording as data, and Activity records it. A notice adds no risk, so a later ordinary write is still allowed.
 
 ## What it misses
 

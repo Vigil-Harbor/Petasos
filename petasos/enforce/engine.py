@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 from petasos.config.schema import apply_live
 from petasos.config.secrets import require_hash_key
 from petasos.config.sections import PetasosConfig
+from petasos.enforce.sending import SendingTools, canonical_names, sending_tools
 from petasos.guard.guard import ToolCallGuard
-from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline import Pipeline
 from petasos.scanners.registry import REGISTRY, BuildContext, ScannerSpec, compose
 from petasos.session.frequency import FrequencyTracker
@@ -56,10 +56,6 @@ def syntactic_scanner() -> Scanner:
     return composed.scanners[0]
 
 
-def _names(values: Sequence[str]) -> frozenset[str]:
-    return frozenset(canon for canon in (canonicalize_tool_name(item) for item in values) if canon)
-
-
 @dataclass
 class Engine:
     """The live pipeline and the state that sits beside it."""
@@ -69,7 +65,7 @@ class Engine:
     tracker: FrequencyTracker
     lineage: LineageRegistry | None
     taint: SessionTaintStore
-    egress: frozenset[str]
+    egress: SendingTools
     namespaces: frozenset[str]
     config: PetasosConfig
     secrets: Secrets
@@ -89,6 +85,7 @@ def link_helper(engine: Engine, child: str, parent: str | None) -> None:
         return
     if parent is None:
         engine.lineage.unregister(child)
+        engine.tracker.helper_finished(child)
         return
     # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)
@@ -221,9 +218,9 @@ def build_engine(
         guardrail_surface=host.guardrail_surface,
         check_failures=check_failures,
     )
-    egress = _names(config.egress.sink_tools)
-    namespaces = _names(config.egress.taint_namespaces)
-    if not egress:
+    egress = sending_tools(config.egress, host.sends)
+    namespaces = canonical_names(config.egress.taint_namespaces)
+    if not egress.names:
         logger.warning(
             "egress_sink_tools is empty (or all names canonicalized away) — "
             "PII will not be blocked on any egress tool"
@@ -280,11 +277,11 @@ def apply_snapshot(
     """
     validate_snapshot(engine, proposed)
     live, result = apply_live(engine.config, proposed)
-    egress = _names(live.egress.sink_tools)
-    namespaces = _names(live.egress.taint_namespaces)
+    egress = sending_tools(live.egress, engine.egress.host_sends)
+    namespaces = canonical_names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
-    # two collections it trims in place, so even a failure after validation can
+    # tombstones it trims in place, so even a failure after validation can
     # restore the exact state (including alert buffers and guard tripwires).
     # The caller holds the inspect lock; the tracker lock also protects against
     # concurrent session bookkeeping while its tombstone cap changes.
@@ -303,8 +300,7 @@ def apply_snapshot(
         if engine.lineage is not None:
             owners.append(engine.lineage)
         saved = [(owner, vars(owner).copy()) for owner in owners]
-        records = (engine.tracker._terminated_ids, engine.tracker._stopped_helpers)
-        remembered = [record.copy() for record in records]
+        tombstones = engine.tracker._terminated_ids.copy()
         try:
             engine.pipeline.reconfigure(proposed)
             engine.guard.apply_config(live, origin=origin)
@@ -315,9 +311,8 @@ def apply_snapshot(
         except Exception:
             for owner, state in saved:
                 vars(owner).update(state)
-            for record, kept in zip(records, remembered, strict=True):
-                record.clear()
-                record.update(kept)
+            engine.tracker._terminated_ids.clear()
+            engine.tracker._terminated_ids.update(tombstones)
             raise
     engine.egress = egress
     engine.namespaces = namespaces
