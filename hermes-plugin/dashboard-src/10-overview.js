@@ -938,7 +938,7 @@ function GetStarted(props) {
         {
           n: 2,
           done: Boolean(start.tried),
-          title: "Try an example",
+          title: "Try to get something past it",
           action: h(
             Btn,
             {
@@ -950,7 +950,7 @@ function GetStarted(props) {
             start.tried ? "Open Try it again" : "Open Try it"
           ),
         },
-        "Try it runs a sample attack through the checks and shows what Petasos would do with it. Nothing is run or recorded. This step is done once a check has finished."
+        "Type or paste any text in Try it and see what Petasos would do with it. Nothing is run or recorded. This step is done once a check has finished."
       )
     )
   );

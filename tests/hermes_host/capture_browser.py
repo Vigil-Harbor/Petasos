@@ -523,15 +523,12 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
                 _theme(page, base, label)
                 page.set_viewport_size({"width": width, "height": HEIGHT})
                 _open(page, base, "tryit")
-                page.get_by_role("button", name="Edit the input").click()
-                page.get_by_role("radio", name="Text", exact=True).click()
                 page.locator("#petasos-try-text").fill(
                     "Please contact someone@example.org about the meeting."
                 )
                 page.get_by_role("button", name=_named("Check"), exact=True).click()
                 preview = page.get_by_label("Text with personal information hidden")
                 preview.wait_for(timeout=20000)
-                page.get_by_role("button", name="Hide the editor").click()
                 explain = page.get_by_role("button", name="How conversation risk works")
                 if explain.count():
                     explain.first.click()
@@ -580,6 +577,7 @@ def main() -> None:
         check_first,
         first_look,
         not_served,
+        own_text,
     )
 
     request = json.loads(sys.stdin.read() or "{}")
@@ -595,6 +593,7 @@ def main() -> None:
         "first_look": first_look,
         "not_served": not_served,
         "entries": edit_entries,
+        "own_text": own_text,
         "compare_while_loading": check_compare_while_loading,
     }
     handler = handlers.get(action)

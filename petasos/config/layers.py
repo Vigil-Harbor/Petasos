@@ -401,7 +401,8 @@ SETTING_HELP: Final[Mapping[str, str]] = MappingProxyType(
     {
         "enabled": (
             "Whether Petasos checks this agent's tool calls. Off lets tool calls "
-            "through unchecked and records each one."
+            "through unchecked and records one at most every 30 seconds, with a count "
+            "of that conversation's calls so far."
         ),
         "role": "What the agent mostly does. It decides which checks matter.",
         "level": "How soon Petasos blocks a conversation whose warning signs add up.",

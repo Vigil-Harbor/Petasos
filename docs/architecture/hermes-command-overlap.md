@@ -342,8 +342,8 @@ sessions that contain a terminal command keep the same tier sequence
 either way. Their scores differ by less than 0.00001, which is the
 half-life moving between the two replays.
 
-**Fail mode.** **Read**, `petasos/enforce/calls.py` lines 364–395 and
-`decisions.py` lines 226–252. If the parameter scan errors, a dangerous
+**Fail mode.** **Read**, `_dangerous_or_allow` in `petasos/enforce/calls.py`
+and `dangerous_tool_decision` in `decisions.py`. If the parameter scan errors, a dangerous
 tool is blocked, or asked once per session when the posture is `approve`.
 Hermes's detector does not have this branch. Dropping the command rules
 does not drop it.
@@ -693,9 +693,9 @@ checker's name or none (`petasos/enforce/types.py` lines 167–187).
 `petasos/hermes/plugin.py` lines 332–346 implement the runtime probe;
 `host_info` supplies it and names Hermes's prompt at lines 357–364. The
 registration updates its context on every `register` call.
-`petasos/enforce/calls.py` lines 397–415 pass those facts and the same
-unattended-grant condition as before. `decisions.py` lines 302–342 require
-an owner for every remaining command finding and emit `deferred_to`.
+`_dangerous_or_allow` in `petasos/enforce/calls.py` passes those facts and the
+same unattended-grant condition as before. `dangerous_tool_decision` in
+`decisions.py` requires an owner for every remaining command finding and emits `deferred_to`.
 No scoring code changes: the parameter scan still runs and contributes as
 before; the decision adds no score and removes no score.
 
