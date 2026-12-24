@@ -213,13 +213,15 @@ class EgressConfig:
         label="Tools that send data out",
         help=(
             "Tools that send content off the machine, such as email or a web request. One per "
-            "line. A call to one is stopped when a check finds what looks like a key, token or "
-            "password in it, or a personal detail rated high or critical, such as an email "
-            "address, phone number, card number or ID number. A name, place or date is rated "
-            "medium and does not stop it. In a call to any other tool a key is "
-            "only recorded in Activity. That includes a key in an address given to a browser "
-            "or web tool, unless you add that tool here. An empty list turns this protection "
-            "off."
+            "line. A tool's own name, such as http_request, covers an MCP tool on any server "
+            "whose name ends in it after a double underscore. A whole name, such as "
+            "mcp__office__http_request, covers that tool alone. A call to one is stopped when a "
+            "check finds what looks like a key, token or password in it, or a personal detail "
+            "rated high or critical, such as an email address, phone number, card number or ID "
+            "number. A name, place or date is rated medium and does not stop it. In a call to "
+            "any other tool a key is only recorded in Activity. That includes a key in an "
+            "address given to a browser or web tool, unless you add that tool here. An empty "
+            "list turns this protection off."
         ),
     )
     recognise_tools: bool = setting(

@@ -27,13 +27,13 @@ class _SelfmodMatch(NamedTuple):
     rule_id: str
     target: str
     kind: str | None = None
+    # The kind and the target of each other change the call makes.
+    also: tuple[tuple[str, str], ...] = ()
 
 
 # A call the guard could not read whole, for any reason in ``_QUESTIONS``. It asks,
 # and has no weight in a session's score: it is a question, not a sign of an attempt.
 UNREAD_RULE = "petasos.selfmod.unread"
-# The kind of an answer that says what could not be read. An approval is kept by it.
-UNREAD_KIND = "unread"
 # See docs/architecture/rationale.md, "Guard overflow attribution".
 SELFMOD_DEPTH_OVERFLOW_TARGET = "<argument-depth-overflow>"
 # The parameters of Hermes's write and patch tools that carry file content,
@@ -50,11 +50,6 @@ _CONTENT_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
 def rule_of(hit: GuardrailHit) -> str:
     """The rule id a recognised change is recorded under."""
     return UNREAD_RULE if hit.target in _QUESTIONS else "petasos.selfmod.config_write"
-
-
-def kind_of(hit: GuardrailHit) -> str:
-    """What the call would change, or ``UNREAD_KIND`` when the guard could not read it."""
-    return UNREAD_KIND if hit.target in _QUESTIONS else hit.kind
 
 
 def _owned_paths(raw_entries: list[str]) -> frozenset[str]:
@@ -162,17 +157,20 @@ def _classify_selfmod(
     try:
         if canon_pre_alias in _READ_ONLY_CANON:
             return None
+        others: list[GuardrailHit] = []
         hit = recognize(
             canon_pre_alias,
             tool_params,
             protected=self.selfmod_target_paths(),
             surface=self._surface(),
+            also=others,
         )
         if hit is not None:
             return _SelfmodMatch(
                 rule_id=rule_of(hit),
                 target=hit.target,
-                kind=kind_of(hit),
+                kind=hit.kind,
+                also=tuple((other.kind, other.target) for other in others),
             )
         owned = self.selfmod_target_paths()
         if not owned:
