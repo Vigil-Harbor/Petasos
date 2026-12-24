@@ -185,7 +185,6 @@ def test_a_damaged_model_is_reported_before_anything_loads_it(
         # Asked again about the same files, it does not read them again.
         monkeypatch.setattr(presidio_model, "model_matches", lambda *_: pytest.fail("read again"))
         assert scanner.check_model() == presidio_model.MODEL_ALTERED
-        monkeypatch.undo()
     finally:
         presidio._reset_for_tests()
 
