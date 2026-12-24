@@ -123,9 +123,10 @@ options:
                      profile.
   --dry-run          Show what would change, and change nothing.
   --force            Replace a plugin directory that is not already Petasos.
-  --released         Print Hermes's install command for the published plugin instead of
-                     writing files.
-  --run              With --released, run Hermes's installer from this Python.
+  --released         Print the README's install command, for this home, instead of
+                     writing files. A normal install runs that command directly and does
+                     not need this option.
+  --run              With --released, run that command from this Python.
 ```
 
 ## `petasos config`
@@ -332,7 +333,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
   --write            Prepare the change shown above.
 ```
 
@@ -348,7 +352,10 @@ options:
   -h, --help            show this help message and exit
   --home HOME           Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE     Profile name under that home. 'default' is the home with no
-                        profile.
+                        profile. Hermes reads this too, and stops when the home it
+                        starts in has no such profile. For a profile that only the home
+                        you name has, leave this out and name the profile's folder:
+                        --home HOME/profiles/NAME.
   --write               Prepare the change shown above.
   --accept-profile-changes
                         Accept the profile changes that will take effect when the pin is
@@ -366,7 +373,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
 ```
 
 ## `hermes petasos doctor`
@@ -380,7 +390,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
   --json             Print the same report as JSON for a script.
   --verbose          Add paths, versions, and every setting with where it came from.
 ```
@@ -397,12 +410,16 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
   --dry-run          Show what would change, and change nothing.
   --force            Replace a plugin directory that is not already Petasos.
-  --released         Print Hermes's install command for the published plugin instead of
-                     writing files.
-  --run              With --released, run Hermes's installer from this Python.
+  --released         Print the README's install command, for this home, instead of
+                     writing files. A normal install runs that command directly and does
+                     not need this option.
+  --run              With --released, run that command from this Python.
 ```
 
 ## `hermes petasos config`
@@ -434,7 +451,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
   --write            Store the new settings through Hermes. The old section is left in
                      place.
   --proceed          With --write, store the settings even when some old values were not
@@ -459,7 +479,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
 ```
 
 ## `hermes petasos scanner`
@@ -513,7 +536,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
 ```
 
 ## `hermes petasos scanner remove`
@@ -532,7 +558,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
 ```
 
 ## `hermes petasos stops`
@@ -552,7 +581,10 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
 ```
 
 ## `hermes petasos stops lift`
@@ -571,5 +603,8 @@ options:
   -h, --help         show this help message and exit
   --home HOME        Hermes home to use. The default is the one the plugin would use.
   --profile PROFILE  Profile name under that home. 'default' is the home with no
-                     profile.
+                     profile. Hermes reads this too, and stops when the home it starts
+                     in has no such profile. For a profile that only the home you name
+                     has, leave this out and name the profile's folder: --home
+                     HOME/profiles/NAME.
 ```

@@ -1,10 +1,10 @@
 # Everyday commands
 
-Run Petasos commands in your own terminal, outside the guarded conversation. Use `--home` or `--profile` when you need to select a particular Hermes profile. Check the home printed by doctor before changing anything.
+Run Petasos commands in your own terminal, outside the guarded conversation. Use `--home` or `--profile` when you need to select a particular Hermes profile. After `hermes petasos`, `--profile` finds only profiles of the Hermes home you started, so name a profile of another home by its folder: `--home HOME/profiles/NAME`. Check the home printed by doctor before changing anything.
 
 ## Find out what is running
 
-Run `hermes petasos doctor`. Add `--verbose` for paths, versions and each resolved setting's origin, or `--json` for a script. Read the verdict and its next steps. Doctor examines the install and can ask Hermes to validate the plugin; it does not check that every running agent has restarted.
+Run `hermes petasos doctor`. Add `--verbose` for paths, versions and each resolved setting's origin, or `--json` for a script. Read the verdict and its next steps. The exit status is 0 when everything is in order, 1 when something needs a look and 2 when doctor could not confirm protection. A profile of the same Hermes that still has the 0.5 plugin counts as something to look at. A profile that is a link to a folder elsewhere is not read: doctor names it, with the command that checks it, and the status stays about the profile you asked for. Doctor examines the install and can ask Hermes to validate the plugin; it does not check that every running agent has restarted.
 
 ## Change protection
 
@@ -16,7 +16,9 @@ Run `hermes petasos config set enabled false` to pause protection and `hermes pe
 
 When a conversation reaches the last limit, Petasos stops it. The stop holds after Hermes restarts. The usual way on is a new conversation, because what stopped the old one is still in its history.
 
-`hermes petasos stops` lists the stopped conversations with their ids, the time of the stop, and where and when each began if Hermes can say. `hermes petasos stops lift <id>` lets one go on from a risk score of zero, with no restart. Activity then shows who lifted the stop and when. Run it yourself: when the agent tries to, Petasos treats it as a change to its protection.
+`hermes petasos stops` lists the stopped conversations with their ids, the time of the stop, and where and when each began if Hermes can say. `hermes petasos stops lift <id>` lets one go on from a risk score of zero, with no restart. Activity then shows who lifted the stop and when. Run it yourself, in a terminal that Hermes did not open: when the agent tries to, Petasos treats it as a change to its protection, and the command refuses when it sees that Hermes ran it for an agent.
+
+If a line of the list is damaged, a stop on that line does not hold. `hermes petasos doctor` says so.
 
 Risk scores are not kept. After a restart, a conversation that was close to a stop starts from zero.
 

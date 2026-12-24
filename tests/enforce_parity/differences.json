@@ -4,10 +4,76 @@
       "scenario": "syntactic-families",
       "step": "decode-exec",
       "field": "events",
-      "old": [{"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "block", "param_scan_degraded": false, "reason": "tier2: tool calls blocked", "rule_id": null, "session_id": "s1", "severity": null, "tier": "tier2", "tool": "terminal"}],
-      "new": [{"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "unread_text", "param_scan_degraded": false, "reason": "command that runs text the guard cannot read", "rule_id": "petasos.selfmod.unread", "session_id": "s1", "severity": "high", "tier": null, "tool": "terminal"}, {"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "direction": "tool_call", "event_type": "block", "param_scan_degraded": false, "reason": "tier2: tool calls blocked", "rule_id": null, "session_id": "s1", "severity": null, "tier": "tier2", "tool": "terminal"}, {"armed": true, "bypassed_count": null, "credential_redaction": "unchanged", "decision": "blocked", "direction": "tool_call", "event_type": "guardrail", "kind": "unread", "param_scan_degraded": false, "reason": "unread command stopped by content or session policy (unread): command that runs text the guard cannot read", "rule_id": null, "scope": null, "session_id": "s1", "severity": "critical", "target": "command that runs text the guard cannot read", "tier": null, "tool": "terminal", "until": null}],
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "block",
+          "param_scan_degraded": false,
+          "reason": "tier2: tool calls blocked",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": "tier2",
+          "tool": "terminal"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "unread_text",
+          "param_scan_degraded": false,
+          "reason": "command that runs text the guard cannot read",
+          "rule_id": "petasos.selfmod.unread",
+          "session_id": "s1",
+          "severity": "high",
+          "tier": null,
+          "tool": "terminal"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "block",
+          "param_scan_degraded": false,
+          "reason": "tier2: tool calls blocked",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": "tier2",
+          "tool": "terminal"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "decision": "blocked",
+          "direction": "tool_call",
+          "event_type": "guardrail",
+          "kind": "unread",
+          "param_scan_degraded": false,
+          "reason": "unread command stopped by content or session policy (unread): command that runs text the guard cannot read",
+          "rule_id": null,
+          "scope": null,
+          "session_id": "s1",
+          "severity": "critical",
+          "target": "command that runs text the guard cannot read",
+          "tier": null,
+          "tool": "terminal",
+          "until": null
+        }
+      ],
       "reason": "A command that decodes a file and hands it to a shell is now also a question about the guardrails, because nothing in it says what it runs. It adds nothing to the session's risk. The call was already refused, and still is.",
-      "adapters": ["enforcer", "hermes"]
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
     },
     {
       "scenario": "*",
@@ -1892,6 +1958,60 @@
       ]
     },
     {
+      "scenario": "guard-timeout-open",
+      "step": "after",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Petasos ran out of time checking this call. A shorter or simpler one may pass."
+      },
+      "reason": "A call that ran out of time is refused as before, and the message now says so. It is not read a second time.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "guard-timeout-degraded",
+      "step": "after",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Petasos ran out of time checking this call. A shorter or simpler one may pass."
+      },
+      "reason": "A call that ran out of time is refused as before, and the message now says so. It is not read a second time.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "guard-timeout-closed",
+      "step": "after",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Petasos ran out of time checking this call. A shorter or simpler one may pass."
+      },
+      "reason": "A call that ran out of time is refused as before, and the message now says so. It is not read a second time.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
       "scenario": "syntactic-families",
       "step": "base64",
       "field": "decision",
@@ -1923,6 +2043,440 @@
         "PETASOS_BLOCK tool=write_file session=s1 reason=tier2: tool calls blocked"
       ],
       "reason": "A long run of letters and digits is called encoded only when it decodes to readable text, and this one does not. The tier still stops the call.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "cold-degraded",
+      "step": "clean",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, dangerous tools only, params only (100k cap)",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "cold-window block: scanners not up, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, tools that act or send only, params only (first 1,000,000 characters)",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "cold-window block: scanners not up, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "cold-open",
+      "step": "clean",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, dangerous tools only, params only (100k cap)",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, tools that act or send only, params only (first 1,000,000 characters)",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "cold-closed",
+      "step": "clean",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, dangerous tools only, params only (100k cap)",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "cold-window block: scanners not up, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, tools that act or send only, params only (first 1,000,000 characters)",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "cold-window block: scanners not up, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "init-failed-open",
+      "step": "clean",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "init_failed",
+          "param_scan_degraded": true,
+          "reason": "scanner init failed; syntactic fallback only (dangerous tools, params, 100k cap); tool results unscanned; no ML scanners: scanner backend exploded while loading weights",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "init_failed",
+          "param_scan_degraded": true,
+          "reason": "scanner init failed; syntactic fallback only (tools that act or send, params up to 1,000,000 characters); tool results unscanned; no ML scanners: scanner backend exploded while loading weights",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "init-failed-degraded",
+      "step": "clean",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "init_failed",
+          "param_scan_degraded": true,
+          "reason": "scanner init failed; syntactic fallback only (dangerous tools, params, 100k cap); tool results unscanned; no ML scanners: scanner backend exploded while loading weights",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "init_failed",
+          "param_scan_degraded": true,
+          "reason": "scanner init failed; syntactic fallback only (tools that act or send, params up to 1,000,000 characters); tool results unscanned; no ML scanners: scanner backend exploded while loading weights",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "init-failed-closed",
+      "step": "clean",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "init_failed",
+          "param_scan_degraded": true,
+          "reason": "scanner init failed; syntactic fallback only (dangerous tools, params, 100k cap); tool results unscanned; no ML scanners: scanner backend exploded while loading weights",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "init_failed",
+          "param_scan_degraded": true,
+          "reason": "scanner init failed; syntactic fallback only (tools that act or send, params up to 1,000,000 characters); tool results unscanned; no ML scanners: scanner backend exploded while loading weights",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "init-failed block: scanners permanently unavailable, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "s1",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "uncorrelated-call",
+      "step": "anon",
+      "field": "events",
+      "old": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, dangerous tools only, params only (100k cap)",
+          "rule_id": null,
+          "session_id": "<anon>",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "cold-window block: scanners not up, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "<anon>",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "new": [
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "cold_start_degraded",
+          "param_scan_degraded": true,
+          "reason": "scanners not up; tool results unscanned; syntactic only, tools that act or send only, params only (first 1,000,000 characters)",
+          "rule_id": null,
+          "session_id": "<anon>",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        },
+        {
+          "armed": true,
+          "bypassed_count": null,
+          "credential_redaction": "unchanged",
+          "direction": "tool_call",
+          "event_type": "quarantine",
+          "param_scan_degraded": true,
+          "reason": "cold-window block: scanners not up, no finding; blocked by fail-mode policy",
+          "rule_id": null,
+          "session_id": "<anon>",
+          "severity": null,
+          "tier": null,
+          "tool": "write_file"
+        }
+      ],
+      "reason": "The start-up scan also covers a tool that sends and only reads, and the record now says so.",
       "adapters": [
         "enforcer",
         "hermes"

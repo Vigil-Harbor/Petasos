@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from petasos.enforce.core import Core
+
 import pytest
 
 from petasos.enforce import Allow, ApprovalNotice, Block, ManualClock, ToolCall
@@ -229,7 +231,7 @@ def test_slow_call_does_not_hold_up_an_unrelated_hook(
     entered = threading.Event()
     release = threading.Event()
 
-    def decide(_core: object, call: ToolCall) -> Decision:
+    def decide(_core: object, call: ToolCall, _checked: object) -> Decision:
         if call.tool == "slow":
             entered.set()
             release.wait(10)
@@ -250,4 +252,33 @@ def test_slow_call_does_not_hold_up_an_unrelated_hook(
             assert isinstance(slow.result(timeout=5), Block)
     finally:
         release.set()
+        enforcer.close()
+
+
+def test_a_repeat_after_a_stop_is_refused_and_one_before_it_is_not_checked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from petasos.enforce.calls import Checked
+    from petasos.enforce.calls import decide as original
+    from petasos.enforce.decisions import Decision
+
+    decided: list[str] = []
+
+    def decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
+        decided.append(call.tool)
+        return original(core, call, checked)
+
+    monkeypatch.setattr("petasos.enforce.enforcer.decide", decide)
+    enforcer, _source, _path = _enforcer(tmp_path, _Sink())
+    try:
+        assert isinstance(enforcer.tool_call(_call()), Allow)
+        assert isinstance(enforcer.tool_call(_call()), Allow)
+        assert decided == ["terminal"]
+        engine = enforcer._core.engine
+        assert engine is not None and engine.tracker is not None
+        engine.tracker.update("task", ["petasos.syntactic.structural.binary-content"] * 100)
+        for _ in range(2):
+            refused = enforcer.tool_call(_call())
+            assert isinstance(refused, Block) and "tier3" in refused.message
+    finally:
         enforcer.close()

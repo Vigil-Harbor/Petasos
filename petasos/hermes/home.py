@@ -227,6 +227,19 @@ def profile_directories(root: Path) -> list[Path]:
     return out
 
 
+def leads_outside(root: Path, profile: Path) -> bool:
+    """True when ``profile`` is a link out of ``root``, the home it is listed under.
+
+    The folder behind such a link can belong to somebody's separate home, so a
+    command that was given ``root`` neither reads nor writes there. A link that
+    cannot be resolved proves nothing, and counts as leading outside.
+    """
+    try:
+        return not profile.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return True
+
+
 def list_hermes_profiles(
     *, use_override: bool = True, root: Path | None = None
 ) -> list[dict[str, Any]]:

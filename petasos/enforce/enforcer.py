@@ -22,7 +22,13 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
-from petasos.enforce.calls import _terminated, add_call_notice, decide
+from petasos.enforce.calls import (
+    Checked,
+    _terminated,
+    add_call_notice,
+    decide,
+    only_checked,
+)
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
 from petasos.enforce.fallback import tier3_unavailable_block
@@ -133,17 +139,26 @@ class Enforcer:
         decision: Decision | None = None
         key = None
         reservation = None
+        checked = Checked()
         try:
+            session_id = self._core.book.session_id(call.session, call.agent)
             with self._core.replays.lock:
-                key = self._core.replays.key(
-                    call, self._core.book.session_id(call.session, call.agent)
-                )
+                key = self._core.replays.key(call, session_id)
                 reused = self._core.replays.allowed(key)
                 reservation = None if reused else self._core.replays.reserve(key)
+            # A stop that came after the first answer wins over it.
+            if reused:
+                up = self._core.phase is Phase.READY
+                reused = not (
+                    self._core.kept_stop(session_id, call.host_session)
+                    or (up and _terminated(self._core, session_id))
+                )
             if reused:
                 decision = Allow()
             else:
-                decision = decide(self._core, call)
+                decision = only_checked(
+                    self._core, call, checked, decide(self._core, call, checked)
+                )
                 with self._core.replays.lock:
                     self._core.replays.finish(key, reservation, decision)
         except Exception as exc:
@@ -151,7 +166,7 @@ class Enforcer:
             with contextlib.suppress(Exception), self._core.replays.lock:
                 self._core.replays.cancel(key, reservation)
             if decision is None:
-                decision = self._failed_call(call)
+                decision = self._failed_call(call, checked)
         return _CLOSED_CALL if self._core._closed else decision
 
     def tool_result(
@@ -282,7 +297,7 @@ class Enforcer:
         except Exception:
             logger.exception("Petasos close failed")
 
-    def _failed_call(self, call: ToolCall) -> Decision:
+    def _failed_call(self, call: ToolCall, checked: Checked) -> Decision:
         if self._core.fail_mode == "open":
             try:
                 if self._core.phase is Phase.READY and self._core.engine is not None:
@@ -295,6 +310,9 @@ class Enforcer:
                             emit=self._core.emit,
                             ways_on=self._core.ways_on(session_id),
                         )
+                decision = only_checked(self._core, call, checked, Allow())
+                if isinstance(decision, Block):
+                    return decision
                 self._core.emit(
                     session_id=call.session,
                     tool=call.tool,

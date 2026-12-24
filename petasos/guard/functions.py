@@ -80,7 +80,7 @@ def _inlined(name: str, body: str, text: str) -> str | None:
     said = "\n".join("\n".join((*c.argv, *c.redirects)) for c in commands)
     if not calls or not len(found) == len(calls) == len(word.findall(said)):
         return None
-    if word.search(body) or "#" in body or "<<" in body or not _passes_on(body, inner):
+    if not _runs_program(name, body) or "#" in body or "<<" in body or not _passes_on(body, inner):
         return None
     if any(map(_may_call_unseen, (*inner, *commands))):
         return None
@@ -107,7 +107,16 @@ def _inlined(name: str, body: str, text: str) -> str | None:
         out += [text[done : match.start()], "{\n", *(f"{each}\n" for each in bodies), "}"]
         done = end
     result = "".join((*out, text[done:]))
-    return None if word.search(result) else result
+    return result if _runs_program(name, result) else None
+
+
+def _runs_program(name: str, text: str) -> bool:
+    """Whether ``text`` holds ``name`` only as ``command NAME``, which passes the function by."""
+    apart = rf"(?<![\w-]){re.escape(name)}(?![\w-])"
+    direct = re.findall(rf"(?:^|(?<=[\s;&|({{]))command[ \t]+{apart}", text)
+    if direct and re.search(r"\bcommand[ \t]*\(|\bfunction[ \t]+command\b", text):
+        return False
+    return len(direct) == len(re.findall(apart, text))
 
 
 def _called(command: _Simple) -> str:

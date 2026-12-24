@@ -9,6 +9,7 @@ allowed: a person is asked about it.
 from __future__ import annotations
 
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,26 @@ _PATH_BUDGET = 1_000_000
 _MOST_SECONDS = 5.0
 # Characters the cache of worked-out paths may keep.
 _SEEN_LIMIT = 1_000_000
+
+# When the call that is being checked runs out of time, on the monotonic clock.
+_CALL_ENDS: ContextVar[float | None] = ContextVar("petasos_call_ends", default=None)
+
+
+class OutOfTime(TimeoutError):
+    """The time of a call was up before the next step of its check."""
+
+
+def limit_call(until: float) -> None:
+    """Give the check that runs in this task until ``until``."""
+    _CALL_ENDS.set(until)
+
+
+def start_step() -> None:
+    """Each step of a check asks here before it starts. Without a limit it may."""
+    until = _CALL_ENDS.get()
+    if until is not None and time.monotonic() >= until:
+        raise OutOfTime("the time of this call is up")
+
 
 _TOO_DEEP = "command nested too deeply to inspect"
 _TOO_LONG = "command too long to inspect"
@@ -90,6 +111,8 @@ class _Work:
     # Variables some text of this recognition sets. A script inside another
     # does not know the values, but the text around it is read for them.
     named: set[str] = field(default_factory=set, init=False)
+    # Every ``CDPATH`` the call sets, for the ``cd`` after it.
+    cdpath: dict[str, None] = field(default_factory=dict, init=False)
 
     def spend_words(self, count: int) -> bool:
         """Spend ``count`` words. False once the budget is gone."""
@@ -106,6 +129,11 @@ class _Work:
     def _watch(self) -> None:
         if time.monotonic() > self.until:
             self.words = self.path_chars = -1
+
+    def late(self) -> bool:
+        """Whether to stop here. Asked before each look at the disk, which can take long."""
+        self._watch()
+        return self.spent
 
     def set_aside(self, hit: GuardrailHit | None) -> GuardrailHit | None:
         """``hit`` when it ends the reading, or ``None`` when the reading goes on.

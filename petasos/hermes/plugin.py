@@ -28,7 +28,6 @@ from petasos.enforce import Allow, Approve, Block, Enforcer
 from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 from petasos.hermes.guardrail import hermes_surface
 from petasos.hermes.home import (
-    EVENTS_NAME,
     STOPS_NAME,
     display_path,
     profile_directories,
@@ -55,7 +54,6 @@ from petasos.hermes.invocation import command, fresh_shell_home
 from petasos.hermes.managed import hook_timeout
 from petasos.hermes.scanner_paths import environment_folders, scanner_paths
 from petasos.hermes.settings import PLUGIN_ID, HermesSettings
-from petasos.hermes.stops_cmd import lift_command
 from petasos.hermes.wheel import shared_wheels
 from petasos.normalize import canonicalize_tool_name
 from petasos.scanners.credentials import install_token_reader
@@ -377,10 +375,11 @@ def directive(decision: Decision) -> dict[str, str] | None:
 def protected_paths() -> frozenset[str]:
     """Paths the agent must not modify, under the resolved Hermes home.
 
-    The settings and env files, the plugin directory, the event spool and its
-    rotation, and the file of stopped conversations, for this home, its root
-    and every directory Hermes could load as a profile. Then the profile
-    pointer and the wheel a development install gives every profile.
+    The set is the profile config and env file, the plugin directory, the
+    wheel a development install gives every profile, the event spool and its
+    rotation, the file of stopped conversations, the profile pointer, and the
+    same entries in every directory Hermes could load as a profile. Of the
+    root home's records, a named profile protects the stops and not the events.
     Resolution follows ``HERMES_HOME`` when it is set, so a caller that has not pointed the
     process at a home is the one that falls through to the account default.
     """
@@ -389,25 +388,34 @@ def protected_paths() -> frozenset[str]:
     root = home.parent.parent if home.parent.name == "profiles" else home
     paths = [
         res.path,
+        home / ".env",
+        home / "plugins" / PLUGIN_ID,
         Path(spool_path(res)),
         Path(spool_rot_path(res)),
+        home / STOPS_NAME,
+        root / STOPS_NAME,
         root / "active_profile",
+        root / "config.yaml",
+        root / ".env",
+        root / "plugins" / PLUGIN_ID,
         shared_wheels(root),
     ]
     managed = managed_config_path()
     if managed is not None:
         paths.append(Path(managed))
-    # Exact entries only: the agent's own home can sit under profiles/. A
-    # directory without an identity marker can still become a profile.
-    for folder in (home, root, *profile_directories(root)):
+    # Exact entries only: the agent's own home can sit under profiles/, so the
+    # directory itself is not protected. A directory without an identity
+    # marker can still become a profile, so its settings files and its copy
+    # of the plugin count too.
+    for child in profile_directories(root):
         paths.extend(
             (
-                folder / "config.yaml",
-                folder / ".env",
-                folder / "plugins" / PLUGIN_ID,
-                folder / EVENTS_NAME,
-                folder / f"{EVENTS_NAME}.rot",
-                folder / STOPS_NAME,
+                child / "config.yaml",
+                child / ".env",
+                child / "plugins" / PLUGIN_ID,
+                child / "petasos-enforcement.jsonl",
+                child / "petasos-enforcement.jsonl.rot",
+                child / STOPS_NAME,
             )
         )
     return frozenset(str(path) for path in paths)
@@ -547,9 +555,7 @@ def host_info() -> HostInfo:
         guardrail_surface=guardrail_surface,
         retry_command=retry_command,
         sends=sends,
-        lift_command=lambda key: lift_command(
-            key, fresh_shell_home(resolve_hermes_config_path().path.parent)
-        ),
+        stops_command=command("stops", registered=True, home=False),
     )
 
 

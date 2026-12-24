@@ -9,7 +9,6 @@ readable snapshot.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import threading
 from collections import deque
@@ -52,6 +51,7 @@ from petasos.scanners.registry import REGISTRY, ScannerSpec
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from petasos.config.sections import RulesConfig
     from petasos.model import Scanner
 
 logger = logging.getLogger("petasos.enforce")
@@ -123,6 +123,8 @@ class Core:
         self._pending: SettingsSnapshot | None = None
         self._secret_invalid = False
         self._rejection: str | None = None
+        # Whether the last look at the settings failed. The good tree before it stays.
+        self._unread = False
         self._init_done = threading.Event()
         self._init_lock = threading.Lock()
         self._deadline: float | None = None
@@ -249,6 +251,8 @@ class Core:
                 event["score"] = kwargs.get("score")
             if kwargs.get("event_type") == "deferred" and "deferred_to" in kwargs:
                 event["deferred_to"] = kwargs["deferred_to"]
+            if "decision" in kwargs:
+                event["decision"] = kwargs["decision"]
             if kwargs.get("host_refuses") is True:
                 event["host_refuses"] = True
             # The host's ids for the call, when it supplied them, tie an attempt
@@ -270,6 +274,7 @@ class Core:
         The log line repeats on its interval while the settings stay wrong. The
         event does not, until usable settings have been read again.
         """
+        self._unread = True
         self.book.log_reload_failure(detail)
         self._record_rejection(detail)
 
@@ -297,10 +302,15 @@ class Core:
                 self._fallback = syntactic_scanner()
             return self._fallback
 
-    def run(self, coro: Any, timeout: float | None = None) -> Any:
-        """Run ``coro`` on the evaluation loop."""
-        limit = self.limits.eval_timeout_s if timeout is None else timeout
-        return self.runtime.run(coro, limit)
+    def rules(self) -> RulesConfig | None:
+        """The rule settings in use. Before there is an engine, those last read, or
+        ``None`` when the last look at the settings failed."""
+        if self.engine is not None:
+            return self.engine.config.rules
+        snap = self._pending
+        if self._unread or snap is None or snap.config is None:
+            return None
+        return snap.config.rules
 
     def _budget(self) -> float:
         value = self._init_wait_override
@@ -429,15 +439,15 @@ class Core:
         return self.stops.find(session_id, host_session)
 
     def ways_on(self, session_id: str) -> str:
-        """What a person can do about a stopped conversation, or ``""`` when no stop is kept."""
+        """What a person can do about a stopped conversation, or ``""`` when no stop is kept.
+
+        The model reads this, so it names no conversation and no folder.
+        """
         if self.stops is None:
             return ""
         lift = ""
-        if self.stops.find(session_id) is not None:
-            with contextlib.suppress(Exception):
-                lift = self.host.lift_command(session_id)
-        if lift:
-            lift = f", or lift this stop by running `{lift}` in a terminal"
+        if self.host.stops_command and self.stops.find(session_id) is not None:
+            lift = f", or lift this stop with `{self.host.stops_command}` in a terminal"
         return f" A person can go on in a new conversation{lift}."
 
     def link_helper(self, child: str, parent: str | None) -> None:
@@ -480,6 +490,7 @@ class Core:
         self.fail_mode = snap.config.fail_mode
         self._pending = snap
         self._rejection = None
+        self._unread = False
         if engine is not None and self.phase is Phase.READY and before_armed != snap.armed:
             record_applied_settings(self, engine.config, before_armed=before_armed)
         if announce:

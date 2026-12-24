@@ -64,13 +64,15 @@ def _after_verbs(argv: tuple[str, ...], rule: CommandRule) -> int | None:
     """Where the words after ``rule``'s verbs start, or ``None`` when they are not there.
 
     A package manager takes its options before, between and after its verbs
-    (``pip -q uninstall``, ``uv tool --quiet uninstall``). Which of them take
+    (``pip -q uninstall``, ``uv tool --quiet uninstall``). Petasos and Hermes take
+    some there too (``petasos stops --home X lift``), and with a newer Python a
+    ``--`` before any verb. Which of them take
     a value differs by version, so each option is read both ways: with the
     next word as its value, and without. That can only add a match. Other
     programs' options are set aside before this, see ``_readings``.
     """
     verbs = [word.casefold() for word in rule.words[1:]]
-    if rule.kind != "package":
+    if rule.kind != "package" and rule.words[0] not in _STRICT:
         end = len(rule.words)
         return end if [word.casefold() for word in argv[1:end]] == verbs else None
     starts = {1}

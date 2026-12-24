@@ -15,14 +15,14 @@ import pytest
 from petasos.cli import main
 from petasos.config.sections import PetasosConfig
 from petasos.enforce.events import verification_key, verify_event
-from petasos.enforce.stops import LIFTED, STOPPED, StopLine, add_stop_line, read_stops
+from petasos.enforce.stops import LIFTED, add_stop, read_stops
 from petasos.guard.guard import ToolCallGuard
 from petasos.guard.surface import path_kind
 from petasos.hermes.commands import install_registered_cli, run_registered
 from petasos.hermes.dashboard.words import describe_event
 from petasos.hermes.home import EVENTS_NAME, STOPS_NAME
-from petasos.hermes.plugin import protected_paths
-from petasos.hermes.stops_cmd import lift_command, stops_check
+from petasos.hermes.plugin import host_info, protected_paths
+from petasos.hermes.stops_cmd import _AGENT_MARKS, stops_check
 from petasos.pipeline import Pipeline
 from petasos.session.frequency import FrequencyTracker
 from tests.hermes.conftest import healthy_home
@@ -36,7 +36,7 @@ _OTHER = "20261223_111500_ef34ab"
 
 def _stop(home: Path, *ids: str) -> None:
     for number, key in enumerate(ids):
-        add_stop_line(str(home / STOPS_NAME), key, StopLine(STOPPED, 1_700_000_000.0 + number))
+        add_stop(str(home / STOPS_NAME), key, 1_700_000_000.0 + number)
 
 
 def _stopped(home: Path) -> list[str]:
@@ -65,6 +65,8 @@ def run(request: pytest.FixtureRequest) -> Callable[[list[str]], int]:
 @pytest.fixture(autouse=True)
 def _account(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("petasos.hermes.stops_cmd.getpass.getuser", lambda: "sam")
+    for name in _AGENT_MARKS:
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_the_list_says_when_and_where_and_never_what_was_said(
@@ -93,21 +95,24 @@ def test_the_list_says_when_and_where_and_never_what_was_said(
     assert second.startswith(f"  {_ID}  stopped 2023-11-1")
     assert ", from telegram, begun 2023-11-1" in second
     assert "Tax letter" not in out
-    assert f"stops lift --home {tmp_path}" in out.replace('"', "").replace("'", "")
+    how = out.splitlines()[-1]
+    assert "stops lift" in how and str(tmp_path) in how and how.endswith(" <id>")
 
 
 def test_the_list_works_when_hermes_cannot_say_more(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], run: Callable[[list[str]], int]
 ) -> None:
     assert run(["stops", "--home", str(tmp_path)]) == 0
-    assert "No conversation is stopped." in capsys.readouterr().out
+    # In another profile than the one that was meant, the folder shows it.
+    out = capsys.readouterr().out
+    assert "No conversation is stopped in " in out and tmp_path.name in out
     _stop(tmp_path, "a\x1b[2Jb")
     with (tmp_path / STOPS_NAME).open("ab") as handle:
         handle.write(b"not a line\n")
     assert run(["stops", "--home", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "a?[2Jb  stopped" in out and "\x1b" not in out
-    assert "could not be read, and may name others: 1" in out
+    assert "could not be read, so a stop on one does not hold: 1" in out
 
 
 @pytest.mark.parametrize("home_first", [True, False])
@@ -163,10 +168,26 @@ def test_a_list_that_cannot_be_read_is_said_without_a_traceback(
         assert "could not be" in capsys.readouterr().out
 
 
-def test_the_command_in_the_message_lifts_the_stop(tmp_path: Path) -> None:
-    text = lift_command(_ID, None)
-    assert text == f"hermes petasos stops lift {_ID}"
-    assert "--home" in lift_command(_ID, tmp_path)
+@pytest.mark.parametrize("mark", _AGENT_MARKS)
+def test_a_lift_that_hermes_ran_for_an_agent_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    run: Callable[[list[str]], int],
+    mark: str,
+) -> None:
+    _stop(tmp_path, _ID)
+    monkeypatch.setenv(mark, "anything")
+    assert run(["stops", "lift", _ID, "--home", str(tmp_path)]) == 2
+    out = capsys.readouterr().out
+    assert "Not lifted." in out and "only a person lifts a stop" in out
+    assert _stopped(tmp_path) == [_ID]
+    assert _records(tmp_path) == []
+    assert run(["stops", "--home", str(tmp_path)]) == 0
+
+
+def test_the_message_of_a_stop_names_the_list_and_no_folder() -> None:
+    assert host_info().stops_command == "hermes petasos stops"
 
 
 def test_doctor_says_what_is_stopped_and_what_is_wrong(tmp_path: Path) -> None:
@@ -178,11 +199,20 @@ def test_doctor_says_what_is_stopped_and_what_is_wrong(tmp_path: Path) -> None:
     with (tmp_path / STOPS_NAME).open("ab") as handle:
         handle.write(b"not a line\n")
     found = stops_check(tmp_path)
-    assert found is not None and found.status == "warn" and "not read: 1" in found.summary
+    assert found is not None and found.status == "warn"
+    assert "damaged" in found.summary and "not read: 1" in found.summary
+    assert "does not hold" in found.meaning
     (tmp_path / STOPS_NAME).unlink()
     (tmp_path / STOPS_NAME).mkdir()
     found = stops_check(tmp_path)
     assert found is not None and found.status == "warn" and "cannot be used" in found.summary
+
+
+def test_doctor_says_when_more_are_stopped_than_the_limit(tmp_path: Path) -> None:
+    _stop(tmp_path, _ID, _OTHER)
+    within, over = stops_check(tmp_path, 2), stops_check(tmp_path, 1)
+    assert within is not None and not within.meaning
+    assert over is not None and "All of them are kept" in over.meaning
 
 
 def test_the_doctor_report_holds_the_line(
@@ -190,8 +220,16 @@ def test_the_doctor_report_holds_the_line(
 ) -> None:
     home = healthy_home(tmp_path, monkeypatch)
     _stop(home, _ID)
+    line = "Conversations stopped until a person lifts the stop: 1."
+    assert main(["doctor", "--home", str(home), "--verbose"]) == 0
+    assert line in capsys.readouterr().out
+    # The plain report says what is wrong and nothing else.
     assert main(["doctor", "--home", str(home)]) == 0
-    assert "Conversations stopped until a person lifts the stop: 1." in capsys.readouterr().out
+    assert line not in capsys.readouterr().out
+    with (home / STOPS_NAME).open("ab") as handle:
+        handle.write(b"not a line\n")
+    main(["doctor", "--home", str(home)])
+    assert "The list of stopped conversations is damaged." in capsys.readouterr().out
 
 
 def test_both_lists_of_protected_files_hold_the_file_of_stops(
@@ -214,3 +252,6 @@ def test_both_lists_of_protected_files_hold_the_file_of_stops(
     assert wanted <= resolved(protected_paths())
     assert wanted <= resolved(guard.selfmod_target_paths())
     assert {path_kind(path) for path in wanted} == {"stops"}
+    # A named profile may archive the root home's event record without a question.
+    record = resolved([root / EVENTS_NAME, root / f"{EVENTS_NAME}.rot"])
+    assert not record & resolved(protected_paths())

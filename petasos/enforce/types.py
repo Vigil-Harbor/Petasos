@@ -123,11 +123,15 @@ class ApprovalGrant:
     person: approvals are off, yolo is on, or this process is a single-query,
     cron, or unattended session whose matching mode grants the call. A rule
     that is permanently approved is a separate question.
+
+    ``nobody`` is not a grant. It says this turn is such a session, whatever
+    its mode does with a question, so nobody will see one.
     """
 
     mode_off: bool = False
     yolo: bool = False
     context: bool = False
+    nobody: bool = False
 
     @property
     def unattended(self) -> bool:
@@ -172,10 +176,6 @@ def _no_surface() -> GuardrailSurface:
     return GuardrailSurface()
 
 
-def _no_lift_command(_session_id: str) -> str:
-    return ""
-
-
 def library_retry_command(scanner_id: str) -> str:
     """The library's repair command for a scanner's model."""
     return f"petasos scanner prepare {scanner_id}"
@@ -203,8 +203,8 @@ class HostInfo:
     repairs that scanner's model; the default is the library's.
     ``sends`` takes a tool's name and its arguments, and says whether that call to
     one of the host's own tools reaches a person or another agent.
-    ``lift_command`` takes a conversation and returns the command that lifts its
-    stop, or ``""`` when there is none.
+    ``stops_command`` lists the stopped conversations, and how a person lifts a stop.
+    ``""`` when there is none. The model reads it, so it holds no path.
     """
 
     host_id: str = "petasos"
@@ -224,7 +224,7 @@ class HostInfo:
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
     sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
-    lift_command: Callable[[str], str] = _no_lift_command
+    stops_command: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,14 +8,22 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor import examine, render_json, render_text
+from petasos.hermes.home import resolve_hermes_config_path
 from petasos.hermes.install import install_plugin, refresh_plugin
-from petasos.hermes.invocation import advice_home, fresh_shell_home, invocation
+from petasos.hermes.invocation import (
+    advice_home,
+    fresh_shell_home,
+    invocation,
+    started_in,
+    under_hermes,
+)
 from petasos.hermes.invocation import command as advice_command
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
@@ -23,10 +31,14 @@ from petasos.hermes.scanners_cmd import change_scanner
 from petasos.hermes.stops_cmd import add_stops_parser, lift_stop, list_stops
 from petasos.hermes.target import resolve_target
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 @invocation(registered=False)
 def main(argv: list[str] | None = None) -> int:
     """Parse ``argv`` and run one subcommand. Return the exit status."""
+    _survive_any_name()
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -37,6 +49,16 @@ def main(argv: list[str] | None = None) -> int:
         return _prepare(args)
     with _advice_for(args):
         return _dispatch(args, parser)
+
+
+def _survive_any_name() -> None:
+    """Print a letter the output cannot carry as an escape instead of crashing.
+
+    Windows sends piped output through a code page that cannot hold every
+    name, so a home under one of those names would end the command.
+    """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
 
 
 def _advice_for(args: argparse.Namespace) -> contextlib.AbstractContextManager[None]:
@@ -102,6 +124,16 @@ def _doctor(args: argparse.Namespace) -> int:
         return 2
 
 
+def _tell(text: str) -> None:
+    """Print ``text`` now, so a person can read it before the next write."""
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def _tell_home(home: Path, reason: str) -> None:
+    _tell(f"Home: {home} ({reason})\n")
+
+
 def _install(args: argparse.Namespace) -> int:
     if args.run and not args.released:
         print(
@@ -124,6 +156,7 @@ def _install(args: argparse.Namespace) -> int:
         released=bool(args.released),
         run=bool(args.run),
         color=_color(False),
+        tell=_tell,
     )
     sys.stdout.write(result.text)
     return result.exit_code
@@ -135,6 +168,7 @@ def _refresh(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     result = refresh_plugin(home, home_reason=reason, color=_color(False))
     sys.stdout.write(result.text)
     return result.exit_code
@@ -150,10 +184,11 @@ def _refresh_parser(sub: Any) -> None:
 
 def _pin(args: argparse.Namespace, *, remove: bool) -> int:
     try:
-        home, _reason = resolve_target(home=args.home, profile=args.profile)
+        home, reason = resolve_target(home=args.home, profile=args.profile)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     text, code = change_pin(
         home,
         remove=remove,
@@ -186,10 +221,11 @@ def _scanner(args: argparse.Namespace) -> int:
         )
         return 2
     try:
-        home, _reason = resolve_target(home=args.home, profile=args.profile)
+        home, reason = resolve_target(home=args.home, profile=args.profile)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     text, code = change_scanner(home, str(args.name), present=action == "add")
     sys.stdout.write(text)
     return code
@@ -232,10 +268,11 @@ def _config(args: argparse.Namespace) -> int:
 
 def _config_set(args: argparse.Namespace) -> int:
     try:
-        home, _reason = resolve_target(home=args.home, profile=args.profile)
+        home, reason = resolve_target(home=args.home, profile=args.profile)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    _tell_home(home, reason)
     text, code = set_one(home, str(args.key), str(args.value))
     sys.stdout.write(text)
     return code
@@ -247,6 +284,8 @@ def _migrate(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    if args.write:
+        _tell_home(home, reason)
     result = migrate_profile(
         home,
         home_reason=reason,
@@ -315,12 +354,15 @@ def _parser() -> argparse.ArgumentParser:
     install.add_argument(
         "--released",
         action="store_true",
-        help="Print Hermes's install command for the published plugin instead of writing files.",
+        help=(
+            "Print the README's install command, for this home, instead of writing files. "
+            "A normal install runs that command directly and does not need this option."
+        ),
     )
     install.add_argument(
         "--run",
         action="store_true",
-        help="With --released, run Hermes's installer from this Python.",
+        help="With --released, run that command from this Python.",
     )
     install.set_defaults(command="hermes", hermes_command="install")
 
@@ -403,10 +445,14 @@ def _target_flags(parser: argparse.ArgumentParser) -> None:
         "--home",
         help="Hermes home to use. The default is the one the plugin would use.",
     )
-    parser.add_argument(
-        "--profile",
-        help="Profile name under that home. 'default' is the home with no profile.",
-    )
+    text = "Profile name under that home. 'default' is the home with no profile."
+    if under_hermes():
+        text += (
+            " Hermes reads this too, and stops when the home it starts in has no such "
+            "profile. For a profile that only the home you name has, leave this out and "
+            "name the profile's folder: --home HOME/profiles/NAME."
+        )
+    parser.add_argument("--profile", help=text)
 
 
 @invocation(registered=True)
@@ -452,12 +498,15 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
     install.add_argument(
         "--released",
         action="store_true",
-        help="Print Hermes's install command for the published plugin instead of writing files.",
+        help=(
+            "Print the README's install command, for this home, instead of writing files. "
+            "A normal install runs that command directly and does not need this option."
+        ),
     )
     install.add_argument(
         "--run",
         action="store_true",
-        help="With --released, run Hermes's installer from this Python.",
+        help="With --released, run that command from this Python.",
     )
     config = sub.add_parser("config", help="Work with Petasos settings.")
     config_sub = config.add_subparsers(dest="config_command")
@@ -484,8 +533,28 @@ def install_registered_cli(parser: argparse.ArgumentParser) -> None:
 @invocation(registered=True)
 def run_registered(args: argparse.Namespace) -> int:
     """Run the subcommand Hermes parsed for ``hermes petasos``. Return the exit status."""
-    with _advice_for(args):
+    if getattr(args, "home", None) is not None and getattr(args, "profile", None) is None:
+        args.profile = _profile_hermes_took()
+    with started_in(resolve_hermes_config_path().path.parent), _advice_for(args):
         return _dispatch_registered(args)
+
+
+def _profile_hermes_took() -> str | None:
+    """The ``--profile`` typed after ``petasos``, which Hermes reads and removes first.
+
+    Without ``--home`` it already chose the home. With one, that choice is
+    replaced, and the profile is under the home that was named. Typed before
+    ``petasos`` it only says where Hermes starts, as in the commands Petasos
+    prints, and the words after it are still as they were typed. The module is
+    not imported here: importing it applies the flag again.
+    """
+    if "petasos" in sys.argv:
+        words = sys.argv[sys.argv.index("petasos") :]
+        if sys.orig_argv[-len(words) :] == words:
+            return None
+    asked = getattr(sys.modules.get("hermes_cli.main"), "explicit_cli_profile", None)
+    name = asked() if callable(asked) else None
+    return name if isinstance(name, str) else None
 
 
 def _dispatch_registered(args: argparse.Namespace) -> int:

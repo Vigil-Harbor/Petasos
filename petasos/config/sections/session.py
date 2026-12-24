@@ -317,7 +317,8 @@ class SessionsConfig:
         label="Stopped conversations remembered",
         help=(
             "How many stopped conversations are remembered, also after a restart, so one cannot "
-            "go on with a clean score."
+            "go on with a clean score. Where stops are kept in a file, one that nobody lifted "
+            "is never forgotten, also above this number."
         ),
     )
     max_stopped_helpers: int = setting(
@@ -344,6 +345,7 @@ class StartupConfig:
         label="Startup wait (seconds)",
         help=(
             "How long a tool call waits for the checks to finish starting. After that, the basic "
-            "checks decide alone, with every rule on and at its own severity."
+            "checks decide alone, by the same rule settings. A settings file that cannot be read "
+            "turns every rule back on until it can."
         ),
     )

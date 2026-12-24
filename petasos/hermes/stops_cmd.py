@@ -2,7 +2,7 @@
 
 ``hermes petasos stops`` and ``petasos stops`` run this. It is for a person in
 a terminal: the guard asks about ``stops lift`` like any other way round
-Petasos, so an agent cannot lift its own stop unasked.
+Petasos, and the command refuses when Hermes ran it for an agent.
 """
 
 from __future__ import annotations
@@ -10,15 +10,16 @@ from __future__ import annotations
 import argparse
 import base64
 import getpass
+import os
 import time
 from typing import TYPE_CHECKING, Any
 
 from petasos.enforce.events import EventSpool
-from petasos.enforce.stops import LIFTED, StopLine, add_stop_line, read_stops
+from petasos.enforce.stops import StopLine, lift, read_stops
 from petasos.hermes.doctor_model import Check
 from petasos.hermes.home import EVENTS_NAME, STOPS_NAME, display_path
 from petasos.hermes.host import profile_secrets, session_rows
-from petasos.hermes.invocation import command, quote_path
+from petasos.hermes.invocation import command
 from petasos.hermes.settings import SESSION_ENV, secret_value
 
 if TYPE_CHECKING:
@@ -29,13 +30,19 @@ if TYPE_CHECKING:
 _STORE_WAIT = 2.0
 
 
-def lift_command(session_id: str, home: Path | None) -> str:
-    """The command that lifts the stop of ``session_id``. ``home`` is named when given."""
-    return command(
-        f"stops lift {quote_path(session_id)}",
-        registered=True,
-        home=False if home is None else home,
-    )
+# Hermes gives these to every command and script that an agent runs, and to no
+# terminal of a person. An agent that clears them is not seen here.
+_AGENT_MARKS = (
+    "HERMES_SESSION_ID",
+    "HERMES_SESSION_KEY",
+    "HERMES_RPC_SOCKET",
+    "HERMES_RPC_DIR",
+)
+
+
+def run_by_agent() -> bool:
+    """True when Hermes started this command for an agent, as far as its marks show."""
+    return any(os.environ.get(name) for name in _AGENT_MARKS)
 
 
 def list_stops(home: Path) -> tuple[str, int]:
@@ -52,23 +59,31 @@ def list_stops(home: Path) -> tuple[str, int]:
             lines.append(f"  {_shown(key)}  stopped {_when(line.at)}{about.get(key, '')}")
         lines.append(f"To let one go on: {command('stops lift', registered=True)} <id>")
     else:
-        lines.append("No conversation is stopped.")
+        lines.append(f"No conversation is stopped in {display_path(home)}.")
     if found.skipped:
-        lines.append(f"Lines that could not be read, and may name others: {found.skipped}")
+        lines.append(
+            f"Lines that could not be read, so a stop on one does not hold: {found.skipped}"
+        )
     return "\n".join(lines) + "\n", 0
 
 
 def lift_stop(home: Path, session_id: str) -> tuple[str, int]:
     """Let one conversation go on from a score of zero, and record who did it."""
+    if run_by_agent():
+        return (
+            "Not lifted. Hermes started this command for an agent, and only a person lifts a "
+            "stop. If you are one, run it in a terminal that Hermes did not open.\n"
+        ), 2
     path = str(home / STOPS_NAME)
     try:
-        if session_id not in read_stops(path).stopped:
+        who = _who()
+        # Looked at first, so that a wrong id leaves no file behind.
+        known = session_id in read_stops(path).stopped
+        if not (known and lift(path, session_id, time.time(), who)):
             listing = command("stops", registered=True)
             return (
                 f"No stopped conversation has the id {_shown(session_id)}. List them: {listing}\n"
             ), 2
-        who = _who()
-        add_stop_line(path, session_id, StopLine(LIFTED, time.time(), who))
     except OSError as exc:
         return f"The stop could not be lifted: {exc.strerror}\n", 2
     text = (
@@ -80,36 +95,52 @@ def lift_stop(home: Path, session_id: str) -> tuple[str, int]:
     return text, 0
 
 
-def stops_check(home: Path) -> Check | None:
-    """The doctor line about kept stops, or ``None`` when there is nothing to say."""
+def stops_check(home: Path, limit: int | None = None) -> Check | None:
+    """The doctor line about kept stops, or ``None`` when there is nothing to say.
+
+    ``limit`` is ``sessions.max_tombstones``, when the settings could be read.
+    """
     path = home / STOPS_NAME
     try:
         found = read_stops(str(path))
-        if path.exists():
-            with path.open("ab"):
-                pass
+        for used in (path, path.with_name(path.name + ".lock")):
+            if used.exists():
+                with used.open("ab"):
+                    pass
     except OSError as exc:
         return Check(
             id="stops",
             status="warn",
             summary=f"The list of stopped conversations cannot be used: {exc.strerror}.",
-            meaning="A conversation Petasos stopped can go on after Hermes restarts.",
+            meaning="The stops in it do not hold after Hermes restarts, and new ones are lost.",
             next_step=f"Make {display_path(path)} a file this account can read and write.",
         )
     if found.skipped:
         return Check(
             id="stops",
             status="warn",
-            summary=f"Lines of the list of stopped conversations not read: {found.skipped}.",
-            meaning="A conversation named only there can go on after Hermes restarts.",
-            next_step=f"See which are known: {command('stops', registered=True)}",
+            summary=(
+                f"The list of stopped conversations is damaged. Lines not read: {found.skipped}."
+            ),
+            meaning="A stop on such a line does not hold: that conversation can go on.",
+            next_step=(
+                f"See which stops hold: {command('stops', registered=True)}. Then repair or "
+                f"remove the damaged lines in {display_path(path)}."
+            ),
         )
     if not found.stopped:
         return None
+    more = ""
+    if limit is not None and len(found.stopped) > limit:
+        more = (
+            f"That is more than the {limit} that sessions.max_tombstones allows. "
+            "All of them are kept, and only a lift takes one off the list."
+        )
     return Check(
         id="stops",
         status="info",
         summary=f"Conversations stopped until a person lifts the stop: {len(found.stopped)}.",
+        meaning=more,
         next_step=f"List them: {command('stops', registered=True)}",
     )
 
@@ -164,7 +195,7 @@ def _about(home: Path, stopped: Mapping[str, StopLine]) -> Mapping[str, str]:
     try:
         with session_rows(str(home), _STORE_WAIT) as row_of:
             for key, line in stopped.items():
-                row = row_of(key) or row_of(line.session or key)
+                row = next((r for name in (key, *line.sessions) if (r := row_of(name))), {})
                 source, began = row.get("source"), row.get("started_at")
                 if isinstance(source, str) and source:
                     about[key] = f", from {_shown(source)}"

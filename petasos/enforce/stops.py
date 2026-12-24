@@ -1,48 +1,58 @@
 """The conversations Petasos stopped, in a file that outlasts the process.
 
-One JSON line for each stop and each lift, with the conversation's id and the
-time, and the host's session id when that is another one: the host can lose the
-way from a session to its conversation, and the stop must hold all the same. A
-line holds no text, no rule and no score. Lines are only added, so two
-processes on one file do not undo each other. The last line about a
-conversation is the one that counts.
+JSON lines, each with a conversation's id, a time and what happened: it was
+``stopped``, it was ``lifted``, or it was ``named``, which adds a session id the
+host uses for a stopped conversation. The host can lose the way from a session
+to its conversation, and the stop must hold all the same. A line holds no text,
+no rule and no score.
+
+Every write happens under one lock that all processes share, and looks at the
+file as it is then. A lift is final: only a ``stopped`` line with a later time,
+written for a new stop, stops that conversation again.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import math
 import os
+import sys
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 logger = logging.getLogger("petasos.enforce")
 
 STOPPED: Final = "stopped"
 LIFTED: Final = "lifted"
-State = Literal["stopped", "lifted"]
+NAMED: Final = "named"
+State = Literal["stopped", "lifted", "named"]
 _MAX_SESSIONS = 10_000
+# A writer holds the lock for as long as it takes to read the file and add a line.
+_LOCK_WAIT = 2.0
 
 
 @dataclass(frozen=True, slots=True)
 class StopLine:
-    """What the file last says about one conversation. ``at`` is wall-clock time."""
+    """What the file says about one conversation. ``at`` is wall-clock time."""
 
     state: State
     at: float
     by: str = ""
-    session: str = ""
+    sessions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class StopFile:
-    """The file as read: the last line for each conversation, oldest first."""
+    """The file as read: what holds for each conversation, oldest first."""
 
     last: dict[str, StopLine]
     skipped: int = 0
@@ -58,15 +68,38 @@ def _parse(raw: bytes) -> tuple[str, StopLine] | None:
     try:
         found = json.loads(raw)
         key, state, at = found["id"], found["state"], found["at"]
-        by, session = found.get("by", ""), found.get("session", "")
+        by, sessions = found.get("by", ""), found.get("sessions", [])
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
-    if not isinstance(key, str) or not key or state not in (STOPPED, LIFTED):
+    if not isinstance(key, str) or not key or state not in (STOPPED, LIFTED, NAMED):
         return None
     if isinstance(at, bool) or not isinstance(at, int | float) or not math.isfinite(at):
         return None
-    by, session = (text if isinstance(text, str) else "" for text in (by, session))
-    return key, StopLine(state, float(at), by, session)
+    names = sessions if isinstance(sessions, list) else []
+    return key, StopLine(
+        state,
+        float(at),
+        by if isinstance(by, str) else "",
+        tuple(name for name in names if isinstance(name, str) and name),
+    )
+
+
+def _apply(last: dict[str, StopLine], key: str, line: StopLine) -> None:
+    """Add what ``line`` says to ``last``. It cannot undo a lift that came later."""
+    old = last.get(key)
+    if old is not None:
+        line = replace(line, sessions=tuple(dict.fromkeys(old.sessions + line.sessions)))
+    if line.state == NAMED:
+        if old is not None:
+            last[key] = replace(old, sessions=line.sessions)
+        return
+    if old is not None and line.state == STOPPED:
+        if old.state == STOPPED:
+            line = replace(line, at=old.at)
+        elif line.at <= old.at:
+            return
+    last.pop(key, None)
+    last[key] = line
 
 
 def read_stops(path: str) -> StopFile:
@@ -82,48 +115,125 @@ def read_stops(path: str) -> StopFile:
         parsed = _parse(raw)
         if parsed is None:
             skipped += 1
-            continue
-        key, line = parsed
-        last.pop(key, None)
-        last[key] = line
+        else:
+            _apply(last, *parsed)
     return StopFile(last, skipped, len(raw_lines))
+
+
+def add_stop(path: str, key: str, at: float, session: str = "") -> StopLine:
+    """Keep a new stop of ``key``. Raises ``OSError`` when it cannot be written."""
+    names = (session,) if session else ()
+    with _writing(path) as found:
+        old = found.last.get(key)
+        if old is not None and old.state == STOPPED:
+            if set(names) <= set(old.sessions):
+                return old
+            line = StopLine(NAMED, at, sessions=names)
+        else:
+            # Later than the lift before it, also when the clock was set back.
+            at = at if old is None else max(at, math.nextafter(old.at, math.inf))
+            line = StopLine(STOPPED, at, sessions=names)
+        _append(path, key, line)
+        _apply(found.last, key, line)
+        return found.last[key]
+
+
+def name_session(path: str, key: str, session: str) -> None:
+    """Add ``session`` to the stop of ``key``, unless that was lifted. Raises ``OSError``."""
+    with _writing(path) as found:
+        old = found.stopped.get(key)
+        if old is not None and session not in old.sessions:
+            _append(path, key, StopLine(NAMED, old.at, sessions=(session,)))
+
+
+def lift(path: str, key: str, at: float, by: str = "") -> bool:
+    """Lift the stop of ``key``. False when it is not stopped. Raises ``OSError``."""
+    with _writing(path) as found:
+        old = found.stopped.get(key)
+        if old is None:
+            return False
+        _append(path, key, StopLine(LIFTED, max(at, old.at), by))
+        return True
+
+
+def trim_stops(path: str, cap: int) -> None:
+    """Rewrite a file of more than ``cap`` lines, one line for each conversation.
+
+    Only lifted conversations go, the oldest first. A stop that was not lifted stays,
+    also when there are more than ``cap``. A file with a line that cannot be read is
+    left alone: that line may name a stop. Raises ``OSError`` when it fails, and the
+    file is then as it was.
+    """
+    with _writing(path) as found:
+        spare = len(found.last) - cap
+        kept = dict(found.last)
+        for key, line in found.last.items():
+            if spare > 0 and line.state == LIFTED:
+                del kept[key]
+                spare -= 1
+        if found.skipped or found.lines <= cap or len(kept) == found.lines:
+            return
+        target = os.path.realpath(path)
+        temporary = f"{target}.tmp"
+        try:
+            with open(temporary, "wb") as handle:
+                now = os.stat(target)
+                if sys.platform != "win32":
+                    os.fchown(handle.fileno(), now.st_uid, now.st_gid)
+                    os.fchmod(handle.fileno(), now.st_mode & 0o777)
+                handle.writelines(_line(key, line) for key, line in kept.items())
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, target)
+        except OSError:
+            Path(temporary).unlink(missing_ok=True)
+            raise
+
+
+@contextmanager
+def _writing(path: str) -> Iterator[StopFile]:
+    """The file as it is now, with every other writer kept out for as long as this lasts."""
+    # Not at the top: the module brings what a download needs.
+    from petasos.scanners.model_store import ModelBusyError, model_lock
+
+    guard = f"{path}.lock"
+    try:
+        with model_lock(Path(guard), timeout=_LOCK_WAIT):
+            _share(guard)
+            yield read_stops(path)
+    except ModelBusyError as exc:
+        raise TimeoutError(errno.EAGAIN, "another process holds it") from exc
+
+
+def _share(path: str) -> None:
+    """Give a file that root made to the owner of the folder, whose Hermes writes it too."""
+    if sys.platform != "win32" and os.geteuid() == 0:
+        folder = os.stat(os.path.dirname(os.path.abspath(path)))
+        os.chown(path, folder.st_uid, folder.st_gid)
 
 
 def _line(key: str, line: StopLine) -> bytes:
     fields: dict[str, object] = {"id": key, "state": line.state, "at": line.at}
     if line.by:
         fields["by"] = line.by
-    if line.session:
-        fields["session"] = line.session
+    if line.sessions:
+        fields["sessions"] = line.sessions
     return json.dumps(fields).encode("ascii") + b"\n"
 
 
-def add_stop_line(path: str, key: str, line: StopLine) -> None:
-    """Add one line to ``path``. Raises ``OSError`` when it cannot be written."""
+def _append(path: str, key: str, line: StopLine) -> None:
     text = _line(key, line)
-    with open(path, "a+b") as handle:
+    is_new = not os.path.exists(path)
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "r+b") as handle:
         if handle.seek(0, os.SEEK_END):
             handle.seek(-1, os.SEEK_END)
             # A line that was cut off must not swallow this one.
             if handle.read(1) != b"\n":
                 text = b"\n" + text
         handle.write(text)
-
-
-def _trim(path: str, found: StopFile, size: int, cap: int) -> None:
-    """Rewrite ``path`` with the newest ``cap`` conversations. Keeps the file on any failure."""
-    temporary = f"{path}.{os.getpid()}.tmp"
-    try:
-        with open(temporary, "wb") as handle:
-            for key, line in list(found.last.items())[-cap:]:
-                handle.write(_line(key, line))
-        # Another process added a line since the read: leave it for the next start.
-        if os.path.getsize(path) == size:
-            os.replace(temporary, path)
-        else:
-            os.unlink(temporary)
-    except OSError as exc:
-        logger.warning("PETASOS_STOPS_TRIM_FAILED: %s", exc)
+    if is_new:
+        _share(path)
 
 
 class KeptStops:
@@ -138,6 +248,7 @@ class KeptStops:
         self.path = path
         self._now = now
         self._lock = threading.Lock()
+        self._cap: int | None = None
         self._seen: tuple[int, int, int] | None = None
         self._last: dict[str, StopLine] = {}
         # The conversation each session id in the file belongs to.
@@ -147,15 +258,18 @@ class KeptStops:
         self._reported: str | None = None
 
     def trim(self, cap: int) -> None:
-        """Cut a file with more than ``cap`` lines to the newest ``cap`` conversations."""
+        """Keep the file near ``cap`` lines, now and after each line added from here on."""
         with self._lock:
-            try:
-                size = os.path.getsize(self.path)
-                found = read_stops(self.path)
-            except OSError:
-                return  # ``refresh`` reports a file that is there and cannot be read.
-            if found.lines > cap:
-                _trim(self.path, found, size, cap)
+            self._cap = cap
+            self._trim()
+
+    def _trim(self) -> None:
+        if self._cap is None or not os.path.exists(self.path):
+            return
+        try:
+            trim_stops(self.path, self._cap)
+        except OSError as exc:
+            logger.warning("PETASOS_STOPS_TRIM_FAILED: %s", exc.strerror)
 
     def refresh(self) -> tuple[list[str], list[str], str | None]:
         """Conversations newly stopped, those lifted, and a problem not reported yet."""
@@ -178,10 +292,14 @@ class KeptStops:
                 k for k, line in found.last.items() if line.state == LIFTED and self._is_stopped(k)
             ]
             self._last.update(found.last)
-            self._sessions.update({line.session: k for k, line in found.last.items()})
+            for key, line in found.last.items():
+                self._sessions.update(dict.fromkeys(line.sessions, key))
             problem = None
             if found.skipped:
-                problem = self._problem(f"Lines of the file of stops not read: {found.skipped}")
+                problem = self._problem(
+                    f"Lines of the file of stops that cannot be read: {found.skipped}. "
+                    "A stop on such a line does not hold"
+                )
             return stopped, lifted, problem
 
     def _problem(self, text: str) -> str | None:
@@ -221,14 +339,13 @@ class KeptStops:
             return None
 
     def _name_session(self, key: str, session: str) -> None:
-        line = replace(self._last[key], session=session)
         try:
-            add_stop_line(self.path, key, line)
+            name_session(self.path, key, session)
         except OSError as exc:  # The next call tries again.
             logger.warning("PETASOS_STOPS_SESSION_NOT_SAVED: %s", exc.strerror)
             return
-        self._last[key] = line
         self._sessions[session] = key
+        self._trim()
 
     def lifted(self, key: str) -> bool:
         """True when a person lifted the stop of ``key`` and nothing stopped it again."""
@@ -242,12 +359,12 @@ class KeptStops:
             if self._is_stopped(key):
                 return None
             session = self._current.get(key, "")
-            line = StopLine(STOPPED, self._now(), session=session)
             try:
-                add_stop_line(self.path, key, line)
+                line = add_stop(self.path, key, self._now(), session)
             except OSError as exc:
                 return f"The stop could not be saved: {exc.strerror}"
             self._last.pop(key, None)
             self._last[key] = line
-            self._sessions[session] = key
+            self._sessions.update(dict.fromkeys(line.sessions, key))
+            self._trim()
             return None

@@ -47,22 +47,31 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     assert again["history"]
     assert not again["written"]
     assert "Session terminated" in again["told"]
-    found = re.search(r"`hermes petasos (stops lift [^`]+)`", again["told"])
-    assert found, again["told"]
+    # The model reads this: no conversation, no folder.
+    assert "`hermes petasos stops` in a terminal" in again["told"]
+    assert first["session"] not in again["told"] and str(installed.home) not in again["told"]
 
     other = call(installed, {"write": "other"}, harness=_HARNESS)
     assert other["written"], other
 
     listed = _command(installed, "stops")
-    key = found[1].split()[2]
-    assert key in listed
+    (key,) = re.findall(r"^  (\S+)  stopped ", listed, re.M)
+    assert key not in again["told"]
     assert _NOTE not in listed
     kept = (installed.home / "petasos-stops.jsonl").read_text(encoding="utf-8")
     assert _NOTE not in kept
     assert (first["session"] in kept) and (key != first["session"]) == bool(compact)
 
-    # The command as the message gives it.
-    _command(installed, *found[1].split())
+    # The guard stops an agent that lifts a stop. With the guard paused, the command does.
+    lift = f"hermes petasos stops lift {key}"
+    for paused in (False, True):
+        request = {"write": "tried", "command": lift, "paused": paused}
+        tried = call(installed, request, harness=_HARNESS)
+        print("tried", paused, tried)
+        assert ("Not lifted." in tried["told"]) == paused, tried
+        assert key in _command(installed, "stops")
+
+    _command(installed, "stops", "lift", key)
     lifted = call(installed, {"resume": first["session"], "write": "lifted"}, harness=_HARNESS)
     print("lifted", lifted)
     assert lifted["written"], lifted
