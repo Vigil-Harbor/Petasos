@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import shutil
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from tests.hermes_host.client import fresh_home
@@ -19,6 +20,7 @@ from tests.hermes_host.test_environment import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     import pytest
@@ -29,6 +31,23 @@ _BUILD = (
     "import json, hermes_cli.main, petasos\n"
     "print(json.dumps({'build': getattr(petasos, 'PET265_BUILD', None)}))\n"
 )
+
+
+@contextmanager
+def _hermes_alone(sandbox: Path, home: Path) -> Iterator[None]:
+    """Take this checkout's package out of Hermes's own Python, where only the harness puts it.
+
+    A home with no environment of its own runs that Python, and would find it there.
+    """
+    python = str(sandbox / "venv" / "bin" / "python")
+    wheel = next((sandbox / "dist" / "petasos").glob("petasos-*.whl"))
+    removed = _run(sandbox, home, ["uv", "pip", "uninstall", "--python", python, "petasos"])
+    try:
+        assert removed.returncode == 0, removed.stderr
+        yield
+    finally:
+        restored = _run(sandbox, home, ["uv", "pip", "install", "--python", python, str(wheel)])
+        assert restored.returncode == 0, restored.stderr
 
 
 def test_a_second_profile_is_protected_and_both_move_to_a_new_build(
@@ -86,10 +105,12 @@ def test_a_profile_moved_to_another_hermes_says_how_to_get_its_build_back(
     archive.unlink()
     assert imported.returncode == 0, imported.stdout + imported.stderr
     coder = new / "profiles" / "coder"
-    doctor = _hermes(petasos_wheel, coder, ["petasos", "doctor"])
+    with _hermes_alone(petasos_wheel, new):
+        doctor = _hermes(petasos_wheel, coder, ["petasos", "doctor"])
     fix = re.search(r"Run petasos (hermes install --home \S+) and restart", doctor.stdout)
     assert doctor.returncode == 2 and fix is not None, doctor.stdout + doctor.stderr
     fixed = _petasos(petasos_wheel, new, shlex.split(fix.group(1)))
     assert fixed.returncode == 0, fixed.stdout[-3000:] + fixed.stderr[-3000:]
-    state = _enforcing(petasos_wheel, coder)
+    with _hermes_alone(petasos_wheel, new):
+        state = _enforcing(petasos_wheel, coder)
     assert state["error"] is None and state["block"] and state["clean"] is None, state
