@@ -9,6 +9,7 @@ failure.
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 import textwrap
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.hermes_host.capture_browser import _enter
 from tests.hermes_host.client import fresh_home, sandbox_env
 from tests.hermes_host.dashboard_server import TOKEN, start, stop
 from tests.hermes_host.marks import requires_hermes_sandbox
@@ -114,17 +116,18 @@ def _probe(sandbox: Path, home: Path) -> dict[str, Any]:
             {{"path": "notes/meeting.md", "content": {_HIDDEN!r}}},
             task_id={_SESSION!r}, session_id={_SESSION!r},
             tool_call_id="call-1", turn_id="turn-1", api_request_id="api-1",
-            conversation_id="conv-1",
+            conversation_id={_SESSION!r},
         )
         clean, _ = _dispatch_pre_tool_call_hooks(
             "write_file",
             {{"path": "notes/ok.md", "content": {_CLEAN!r}}},
             task_id={_SESSION!r}, session_id={_SESSION!r},
             tool_call_id="call-2", turn_id="turn-1", api_request_id="api-1",
-            conversation_id="conv-1",
+            conversation_id={_SESSION!r},
         )
         ids = model_tools._CallIds(
-            {_RESULT_SESSION!r}, {_RESULT_SESSION!r}, "call-3", "turn-1", "api-1", "conv-1"
+            {_RESULT_SESSION!r}, {_RESULT_SESSION!r}, "call-3", "turn-1", "api-1",
+            {_RESULT_SESSION!r},
         )
         original = {_RESULT!r}
         replaced = model_tools._apply_transform_tool_result_hook(
@@ -177,8 +180,16 @@ def _activity_events(port: int) -> list[dict[str, Any]]:
     return [event for event in events if isinstance(event, dict)]
 
 
-_TAB_SCRIPT = """\
+# The script goes to a Python that may not read this checkout (Windows, below), so it
+# carries the sign-in itself. Each run asks the dashboard for its own one-use ticket.
+_TAB_SCRIPT = (
+    f"""\
+from __future__ import annotations
 import json, sys
+TOKEN = {TOKEN!r}
+{inspect.getsource(_enter)}
+"""
+    + """\
 from playwright.sync_api import sync_playwright
 url = sys.argv[1]
 session = sys.argv[2]
@@ -190,8 +201,7 @@ with sync_playwright() as play:
         launch["channel"] = channel
     browser = play.chromium.launch(**launch)
     page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.goto(url.rstrip("/") + "/petasos", wait_until="domcontentloaded", timeout=30000)
-    page.locator(".petasos-topbar").wait_for(timeout=30000)
+    _enter(page, url)
     page.get_by_text("Activity", exact=True).first.click()
     page.get_by_text(session).first.wait_for(timeout=20000)
     page.get_by_text(result_session).first.wait_for(timeout=20000)
@@ -199,6 +209,7 @@ with sync_playwright() as play:
     browser.close()
 print(json.dumps({"text": text}))
 """
+)
 
 
 def _read_tab(

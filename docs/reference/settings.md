@@ -440,7 +440,7 @@ What happens when a tool call that can change things, such as a shell command or
 
 ### `tools.exempt` — Tools still allowed while tool calls are blocked
 
-Tools that keep working after a conversation's tool calls are blocked, but not once the conversation is stopped. One tool name per line, such as web_search.
+Tools that keep working after a conversation's tool calls are blocked, but not once the conversation is stopped. One tool name per line, such as search_files.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
