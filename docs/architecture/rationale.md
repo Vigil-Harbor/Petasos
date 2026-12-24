@@ -215,11 +215,12 @@ other lines or set a window title still act, and so do the backspaces of a print
 
 A host may hand a result over as JSON, where a control byte is written `\u0001` and an
 invisible character can be `\u200b`. The result scan turns these back before it reads, so
-they get what the raw characters get. It does so when the whole result is one JSON document
-of up to 1,000,000 characters, and in a string of it that is a JSON document itself, and in
-a string of that one. JSON nested deeper than those three is read as it is written, and the
-agent is told that the result could not be checked. These are not turned back: JSON Lines,
-JSON inside other text, and longer results. An escaped backslash before `u0001` is text.
+they get what the raw characters get. It does so in the JSON a result of up to 1,000,000
+characters starts with: one document, or one after another as in JSON Lines. It does so too
+in a string that starts with JSON itself, and in a string of that one. JSON nested deeper
+than those three is read as it is written, and the agent is told that the result could not
+be checked. These are not turned back: JSON after other text, such as a record after a line
+that is not JSON, and longer results. An escaped backslash before `u0001` is text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 

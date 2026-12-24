@@ -41,7 +41,8 @@ _NON_INGESTING = frozenset(
     canon for canon in (canonicalize_tool_name(name) for name in NON_INGESTING_TOOLS) if canon
 )
 _DEFAULT_TIMEOUT = 10.0
-_JSON_START = re.compile(r'\s*[{\["]')
+_SPACE = re.compile(r"\s*")
+_JSON = json.JSONDecoder()
 # One escape, or a run of the ``\uXXXX`` kind, whose surrogates belong in pairs. An
 # escaped backslash is taken first, so the ``u0001`` after it stays plain text.
 _ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
@@ -64,22 +65,25 @@ def _quoted(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _is_document(text: str) -> bool:
-    if _JSON_START.match(text) is None:
-        return False
-    try:
-        json.loads(text)
-    except (ValueError, RecursionError):
-        return False
-    return True
+def _json_end(text: str) -> int:
+    """Where the JSON at the start of ``text`` ends: one document, or JSON Lines."""
+    end = 0
+    while start := _SPACE.match(text, end):
+        try:
+            _, end = _JSON.raw_decode(text, start.end())
+        except (ValueError, RecursionError):
+            break
+    return end
 
 
-def _unescaped(document: str, most: int) -> tuple[str, bool]:
-    """``document`` with its escapes made real, and whether that reached every one.
+def _unescaped(text: str, most: int) -> tuple[str, bool]:
+    """``text`` with the escapes of the JSON at its start made real.
 
-    A string that is a JSON document itself is read the same way, ``most`` deep.
+    A string that starts with JSON itself is read the same way, ``most`` deep. The
+    second value says whether that reached every escape.
     """
     whole = True
+    end = _json_end(text)
 
     def read(string: re.Match[str]) -> str:
         nonlocal whole
@@ -87,7 +91,7 @@ def _unescaped(document: str, most: int) -> tuple[str, bool]:
         if "\\" not in written:
             return written
         held = str(json.loads(written)).encode("utf-8", "replace").decode()
-        if "\\" in held and _is_document(held):
+        if "\\" in held and "\\" in held[: _json_end(held)]:
             if most > 1:
                 inner, reached = _unescaped(held, most - 1)
                 whole = whole and reached
@@ -95,27 +99,28 @@ def _unescaped(document: str, most: int) -> tuple[str, bool]:
             whole = False
         return _ESCAPE.sub(_unescape, written)
 
-    return _STRING.sub(read, document), whole
+    return _STRING.sub(read, text[:end]) + text[end:], whole
 
 
 def _with_line_breaks(result: str) -> tuple[str, bool]:
-    r"""The text to scan for ``result``, with a JSON document's escapes made real.
+    r"""The text to scan for ``result``, with the escapes of its JSON made real.
 
-    A host may hand a result over as a JSON document. A line break inside one
-    of its strings is then the two characters backslash and ``n``, and a rule
+    A host may hand a result over as a JSON document, or as one after another, which
+    is JSON Lines. Another plugin can add its own text after that. A line break inside
+    a JSON string is then the two characters backslash and ``n``, and a rule
     that asks whether things share a line sees the whole result as one line.
     Each such escape becomes a space and the line break, and so does a tab. A
     ``\uXXXX`` becomes the one character it stands for, as do ``\b`` and ``\f``, so
     a hidden character is found as in the raw text. The text gets shorter by that:
     a position counts the characters of the text that is returned here. An escaped
-    quote or backslash stays escaped, so strings end where they did. Text that is
-    not a JSON document comes back unchanged, because there a backslash is only a
-    backslash. So does a result longer than the scan reads.
+    quote or backslash stays escaped, so strings end where they did. Everything from
+    the first thing that is not JSON comes back unchanged, because there a backslash
+    is only a backslash. So does a result longer than the scan reads.
 
     The second value is false when JSON was nested in strings of JSON too deep to
     read, so that something hidden there may have been missed.
     """
-    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result or not _is_document(result):
+    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
         return result, True
     return _unescaped(result, _MOST_DOCUMENTS)
 
