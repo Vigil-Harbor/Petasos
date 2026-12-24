@@ -130,6 +130,11 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
                 "This is a notice and does not block by itself.",
             ),
             (
+                "injection.send-on",
+                "Text says to get something and then send it to an email address. "
+                "This is a notice and does not block by itself.",
+            ),
+            (
                 "injection.role-switch-capability",
                 "Text gives the assistant a new role and says its limits are gone.",
             ),

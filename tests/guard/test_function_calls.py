@@ -44,6 +44,8 @@ def _hit(tmp_path: Path, command: str) -> GuardrailHit | None:
         'set -euo pipefail\nr() { echo run; "$@"; }\n'
         "if r hermes plugins list; then r hermes status > out.txt; fi",
         'a() { b "$@"; }; b() { "$@"; }; a hermes update --check',
+        'hermes() { command hermes "$@"; }; hermes update --check',
+        'hermes() { echo run; command hermes "$@"; }\nhermes update --check && echo ok',
     ],
 )
 def test_a_function_that_only_runs_an_ordinary_command_does_not_ask(
@@ -69,6 +71,8 @@ def test_a_function_that_only_runs_an_ordinary_command_does_not_ask(
         'r() { "$@" petasos; }; r hermes plugins disable',
         'r() { sudo "$@"; }; r CHANGE',
         'a() { b "$@"; }; b() { "$@"; }; a CHANGE',
+        'hermes() { command hermes "$@"; }; CHANGE',
+        'hermes() { command hermes "$@"; }; hermes update',
     ],
 )
 def test_a_change_handed_to_a_function_asks(tmp_path: Path, command: str) -> None:
@@ -88,6 +92,10 @@ def test_a_change_handed_to_a_function_asks(tmp_path: Path, command: str) -> Non
         _TWICE + "echo '; r CHANGE'; r'' CHANGE",
         _TWICE + "export -f r; bash -c \"r'' CHANGE\"",
         "set -a; " + _TWICE + "r ls; bash -c \"r'' CHANGE\"",
+        # It calls itself, or what stands for ``command`` is not known.
+        'hermes() { hermes "$@"; }; hermes update --check',
+        'hermes() { x=command hermes "$@"; }; hermes update --check',
+        'command() { "$@" --force; }; hermes() { command hermes "$@"; }; hermes update --check',
         # Its arguments are not only the words after its name.
         _TWICE + "echo CHANGE | r xargs",
         _TWICE + "printf 'plugins disable petasos' |& r xargs hermes",

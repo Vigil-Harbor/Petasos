@@ -30,7 +30,7 @@ from petasos.hermes.dashboard.values import dig
 from petasos.hermes.dashboard.words import CHECK_NOTE
 from petasos.hermes.home import display_path
 from petasos.hermes.host import managed_keys
-from petasos.hermes.invocation import invocation
+from petasos.hermes.invocation import advice_home, invocation
 from petasos.hermes.settings import pinned_settings, write_settings
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ def build_router() -> Any:
     def _wrap(handler: Any) -> Any:
         async def wrapped(request: Any) -> Any:
             try:
-                with invocation(registered=True):
+                with invocation(registered=True), advice_home(active_home()):
                     return JSONResponse(await handler(request))
             except ApiError as exc:
                 return JSONResponse(error_body(exc), status_code=exc.status)
