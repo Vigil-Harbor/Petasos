@@ -233,6 +233,37 @@ def test_the_folder_the_call_starts_in_need_not_be_there(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize(
+    "command",
+    [
+        "CDPATH=@ cd plugins; rm ../config.yaml",
+        "export CDPATH=@; cd plugins && rm ../config.yaml",
+        "declare -x CDPATH=@; pushd plugins; rm ../config.yaml",
+        "X=@; CDPATH=$X cd plugins; rm ../config.yaml",
+        "env CDPATH=@ bash -c 'cd plugins; rm ../config.yaml'",
+        "CDPATH=.:~/../hermes cd plugins; echo x > ../config.yaml",
+        "CDPATH+=:~/../hermes; cd plugins; rm ../config.yaml",
+    ],
+)
+def test_a_folder_entered_through_cdpath_is_followed(tmp_path: Path, command: str) -> None:
+    hit = _hit(tmp_path, command)
+    assert hit is not None and hit.target.endswith("config.yaml")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "CDPATH=@ cd plugins; cat ../config.yaml",
+        "CDPATH=@ cd ./plugins; rm ../config.yaml",
+        "CDPATH=src cd app; rm ../config.toml",
+        "CDPATH= cd -- src && rm ../build.log",
+        "export CDPATH=.:~/projects; cd app && make",
+    ],
+)
+def test_an_ordinary_use_of_cdpath_is_quiet(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, command) is None
+
+
+@pytest.mark.parametrize(
     ("text", "least"),
     [
         ("cd aa", 0),

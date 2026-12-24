@@ -488,7 +488,9 @@ A shell function that runs its arguments (`retry() { "$@" || "$@"; }; retry
 hermes update --check`) gets the answer of the command it is given
 (`petasos/guard/functions.py`). That needs every call of it to be written plainly
 in the text. If another shell, an alias, a pipe or a changed argument list could
-be involved, `"$@"` counts as any word of the text, as in point 2.
+be involved, `"$@"` counts as any word of the text, as in point 2. A function that
+wraps the program it is named after (`hermes() { command hermes "$@"; }`) is read
+the same way.
 
 These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
 `$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
@@ -848,7 +850,9 @@ Each is now read as described here; the limits listed above still stand.
   `cd` may have left the shell in.
 - **Working directory.** A `cd` in a subshell, a pipeline or a background job
   does not move the directory for later commands, and one that may fail leaves
-  both directories as candidates; a relative path is checked against each.
+  both directories as candidates; a relative path is checked against each. A
+  plain name after `cd` is also looked for in each folder of every `CDPATH` the
+  call or its environment sets.
   `pwsh -WorkingDirectory`, `env -C` and `git -C` set the directory their
   command runs in.
 - **Target directories.** `-tDIR` and `-vt DIR` are read as GNU target

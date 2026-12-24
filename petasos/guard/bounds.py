@@ -90,6 +90,8 @@ class _Work:
     # Variables some text of this recognition sets. A script inside another
     # does not know the values, but the text around it is read for them.
     named: set[str] = field(default_factory=set, init=False)
+    # Every ``CDPATH`` the call sets, for the ``cd`` after it.
+    cdpath: dict[str, None] = field(default_factory=dict, init=False)
 
     def spend_words(self, count: int) -> bool:
         """Spend ``count`` words. False once the budget is gone."""

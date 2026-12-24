@@ -92,6 +92,9 @@ _BLANKS = (" ", "\t", "\n")
 _PASSIVE = _READERS | _TEXT_ONLY
 # ``xargs`` options that take the next word as their value.
 _XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
+_CDPATH = frozenset({"CDPATH", "CDPATH+"})
+# Where ``cd`` goes without looking in ``CDPATH``.
+_FROM_HERE = re.compile(r"\.{0,2}(?:/|$)|~|[A-Za-z]:")
 _CLIMB = re.compile(r"(?<![\w.])\.\.(?![\w.])")
 # More steps up than this in what ``find`` runs are asked about, not followed.
 _MOST_CLIMBS = 32
@@ -593,10 +596,20 @@ def _after_cd(
         return (env.get("HOME") or cwd,)
     if len(targets) != 1 or targets[0] == "-":
         return (cwd,)
-    if not owned.work.spend_path(len(targets[0]) + len(cwd)):
-        return (cwd,)
+    target = targets[0]
+    bases: list[str] = []
+    if not native and not _FROM_HERE.match(target):
+        # A plain name is looked for in the folders ``CDPATH`` lists first.
+        for value in (*owned.work.cdpath, env.get("CDPATH", "")):
+            bases += filter(None, dict.fromkeys((value, *value.split(":"))))
+    found: dict[str, None] = {}
     try:
-        return _entered(targets[0], env, cwd, native=native, shell=True, owned=owned)
+        for name in (target, *(f"{base}/{target}" for base in bases)):
+            if not owned.work.spend_path(len(name) + len(cwd)):
+                return (cwd,)
+            entered = _entered(name, env, cwd, native=native, shell=True, owned=owned)
+            found.update(dict.fromkeys(entered))
+        return tuple(found)
     except _Unreadable:
         owned.work.unreadable = True
         return None
@@ -768,6 +781,10 @@ def _one_command(
     """
     directories: list[str] = []
     written, assignments = _strip_wrappers(command.argv, directories=directories)
+    # ``export`` and ``declare`` carry theirs as a word.
+    given = (word.partition("=") for word in command.argv if word.startswith("CDPATH"))
+    settings = (*command.assignments, *((name, value) for name, _sign, value in given))
+    owned.work.cdpath.update((value, None) for name, value in settings if name in _CDPATH)
     shell = _native_shell(written[0]) if written else None
     if shell is not None:
         native_directories: list[str] = []
