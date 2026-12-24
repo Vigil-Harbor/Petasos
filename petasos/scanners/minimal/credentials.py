@@ -5,6 +5,7 @@ See docs/architecture/rationale.md, "Credentials in text".
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -193,30 +194,62 @@ def find_credentials(text: str) -> list[Credential]:
     return sorted(found, key=lambda credential: credential.start)
 
 
-# What the leet and decode rules quote in a message is decoded text, in which a
-# credential reads differently and cannot be looked for.
-_QUOTED = re.compile(r"-decoded: .*\)", re.DOTALL)
 _PIECE = 8
+# The shortest credential, 20 characters, has 27 in Base64.
+_RUN = re.compile(r"[A-Za-z0-9+/]{24,}")
+_MOST_PAST_A_QUOTE = 8_192
+_HEX_PAIRS = re.compile(r"(?:[0-9A-Fa-f]{2}){20,}")
+
+
+def decodings(run: str) -> list[bytes]:
+    """What a run of letters, digits, "+" and "/" says as hexadecimal and as Base64.
+
+    Up to three characters of something else may stand before the encoding.
+    """
+    decoded = [bytes.fromhex(m.group()) for m in _HEX_PAIRS.finditer(run)]
+    for at in range(min(4, len(run))):
+        part = run[at:]
+        part = part[: len(part) - (len(part) % 4 == 1)]
+        decoded.append(base64.b64decode(part + "=" * (-len(part) % 4)))
+    return decoded
+
+
+def _hides_a_credential(text: str, start: int, end: int) -> bool:
+    """Whether an encoded credential begins in ``text[start:end]``.
+
+    It is read past ``end``, because rules cut their quotes short.
+    """
+    return any(
+        find_credentials(raw.decode("latin-1"))
+        for run in _RUN.finditer(text, start, end + _MOST_PAST_A_QUOTE)
+        if run.start() < end
+        for raw in decodings(run.group())
+    )
 
 
 def _without_credentials(
     finding: ScanFinding, text: str, credentials: list[Credential], pieces: set[str]
 ) -> ScanFinding:
     """``finding`` without any part of a credential in what it quotes."""
-    message = _QUOTED.sub("-decoded)", finding.message)
     quoted = finding.matched_text
     if quoted is not None:
         start = finding.position.start if finding.position is not None else 0
-        if finding.position is not None and text.startswith(quoted, start):
+        in_place = finding.position is not None and text.startswith(quoted, start)
+        source, at = (text, start) if in_place else (quoted, 0)
+        hidden = _hides_a_credential(source, at, at + len(quoted))
+        if in_place:
             stops = [
                 c.start for c in credentials if c.start < start + len(quoted) and c.end > start
             ]
             quoted = text[start : max(start, min(stops))] if stops else quoted
         elif any(_touches(quoted, text[c.start : c.end]) for c in credentials):
             quoted = ""
-        if any(quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1)):
+        if hidden or (
+            pieces
+            and any(quoted[i : i + _PIECE] in pieces for i in range(len(quoted) - _PIECE + 1))
+        ):
             quoted = ""
-    return replace(finding, message=message, matched_text=quoted or None)
+    return replace(finding, matched_text=quoted or None)
 
 
 def _touches(quoted: str, value: str) -> bool:
@@ -237,8 +270,6 @@ def _check_credentials(
     """Report each credential, and take its value out of what other rules quoted."""
     text = normalized.normalized
     credentials = find_credentials(text)
-    if not credentials:
-        return
     pieces = {
         text[i : i + _PIECE] for c in credentials for i in range(c.start, c.end - _PIECE + 1)
     }

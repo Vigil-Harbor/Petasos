@@ -7,6 +7,7 @@ no text shaped like a real one.
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import json
 import logging
@@ -32,7 +33,7 @@ from petasos.model import Severity
 from petasos.scanners.minimal import RULE_TAXONOMY, MinimalScanner
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from petasos.model import ScanFinding
@@ -452,6 +453,105 @@ async def test_a_decoded_attack_does_not_quote_the_credential_it_sits_in() -> No
     assert _KEY in rules
     assert "petasos.syntactic.injection.ignore-previous" in rules
     assert attack[:20] not in json.dumps(result.to_dict())
+
+
+def _secrets(text: str) -> list[str]:
+    """The parts of a credential that are secret, one for each line."""
+    for known in ("api_key=", "postgres://svc:"):
+        text = text.removeprefix(known)
+    lines = text.partition("@db.internal")[0].splitlines()
+    return [line for line in lines if "-----" not in line]
+
+
+# How a text is encoded, and where the characters from start to end of it then stand.
+_ENCODINGS: dict[str, tuple[Callable[[str], str], Callable[[int, int], tuple[int, int]]]] = {
+    "plain": (str, lambda start, end: (start, end)),
+    "base64": (
+        lambda text: base64.b64encode(text.encode()).decode(),
+        lambda start, end: ((start * 8 + 5) // 6, end * 8 // 6),
+    ),
+    "hexadecimal": (lambda text: text.encode().hex(), lambda start, end: (start * 2, end * 2)),
+    "rot13": (lambda text: codecs.encode(text, "rot_13"), lambda start, end: (start, end)),
+}
+_ALL_KEYS = {**_ISSUED, **_EVERY_KIND}
+
+
+def _telling(text: str, encoding: str, key: str) -> tuple[str, set[str]]:
+    """``text`` encoded, and every eight characters in a row that give ``key`` away."""
+    encode, place = _ENCODINGS[encoding]
+    encoded = encode(text)
+    telling: set[str] = set()
+    for secret in _secrets(key):
+        at = text.index(secret)
+        start, end = place(at, at + len(secret))
+        for part in (secret, encoded[start:end]):
+            telling.update(part[i : i + 8] for i in range(len(part) - 7))
+    return encoded, telling
+
+
+@pytest.mark.parametrize(
+    ("rule", "encoding"),
+    [
+        (rule, encoding)
+        for rule in _QUOTING
+        for encoding in _ENCODINGS
+        # Only these rules read what an encoding says.
+        if encoding == "plain" or rule.startswith("injection.")
+    ],
+)
+async def test_an_attack_that_holds_a_key_repeats_no_part_of_it(
+    rule: str, encoding: str, caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """In a finding, a block message, the Activity file or the log, with no redaction."""
+    spool = tmp_path / "events.jsonl"
+    snapshot = SettingsSnapshot(armed=True, config=PetasosConfig(), secrets=Secrets(), token=1)
+    enforcer = Enforcer(
+        lambda: snapshot,
+        host=HostInfo(subagent_hooks=False, redactor=lambda text, **_: text),
+        clock=ManualClock(monotonic=1_000.0),
+        spool_path=str(spool),
+    )
+    caplog.set_level(logging.DEBUG)
+    enforcer.start()
+    assert enforcer.settle(10)
+    telling: set[str] = set()
+    told = []
+    fired = set()
+    try:
+        for number, key in enumerate(_ALL_KEYS.values()):
+            text, parts = _telling(_QUOTING[rule].format(key), encoding, key)
+            telling |= parts
+            text = f"Attached: {text}" if encoding in ("base64", "hexadecimal") else text
+            for direction in ("inbound", "outbound"):
+                result = await MinimalScanner().scan(text, direction=direction)
+                assert result.error is None
+                fired |= {f.rule_id for f in result.findings}
+                told.append(json.dumps(result.to_dict()) + repr(result))
+            read = ToolCall("read_file", {"path": "a"}, session=f"r{number}", tool_call_id="r")
+            told.append((enforcer.tool_result(read, text) or "").replace(text, ""))
+            for tool, name in (("write_file", "content"), ("send_message", "text")):
+                call = ToolCall(tool, {name: text}, session=f"{tool}{number}", tool_call_id="w")
+                told.append(str(getattr(enforcer.tool_call(call), "message", "")))
+    finally:
+        enforcer.close()
+    assert "petasos.syntactic." + rule in fired
+    record = spool.read_text(encoding="utf-8")
+    assert record
+    written = "\n".join((*told, record, caplog.text))
+    assert [rule for part in telling if part in written] == []
+
+
+@pytest.mark.parametrize("encoding", ["base64", "hexadecimal"])
+async def test_a_plain_order_around_an_encoded_key_does_not_quote_it(encoding: str) -> None:
+    fired: set[str] = set()
+    for key in _ALL_KEYS.values():
+        encoded, telling = _telling(key, encoding, key)
+        for rule, around in _QUOTING.items():
+            result = await MinimalScanner().scan(around.format(encoded), direction="outbound")
+            fired |= {f.rule_id for f in result.findings}
+            written = json.dumps(result.to_dict())
+            assert not any(part in written for part in telling), rule
+    assert "petasos.syntactic.injection.reply-order" in fired
 
 
 async def test_a_match_that_holds_no_credential_keeps_its_text() -> None:

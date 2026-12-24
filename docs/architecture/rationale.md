@@ -93,8 +93,10 @@ or homoglyphs must receive the same normalization as plain text.
 
 ROT13 primary-view offsets index the normalized origin text one for one. Further
 NFKC normalization would invalidate those offsets. Non-length-preserving separator
-or composed extras omit position and matched text; blob extras still retain their
-fixed carrier span. Role-switch triggers and capability grants must occur in the
+or composed extras omit the position; blob extras still retain their
+fixed carrier span. A finding from decoded text names the rule, the encoding and the
+place, and quotes neither the carrier nor what it says: a credential in it can be read
+from both. Role-switch triggers and capability grants must occur in the
 same view. A suppressed capability match must not fall through to a LOW finding.
 
 A trigger without a grant is a notice, and "you are a" and "act as" are ordinary
@@ -153,10 +155,13 @@ words examples use, so a weak real password is missed on purpose.
 A finding names the kind and the position. Its value is in no field, and this family
 runs last so that it can take the value out of what the other rules quoted: the
 encoding rule used to keep the first 50 characters of any key body. A quote stops
-where a credential begins, however little of it was inside, and a message no longer
-quotes decoded text when the same input holds a credential. That happens
-when the credential rules are turned off too. A finding by another scanner, such
-as Presidio, still holds the text it matched, as anonymization needs it.
+where a credential begins, however little of it was inside, and a quote that holds an
+encoded credential is dropped. A message quotes nothing: hosts show it, record it and
+write it to their log. Two cases remain. In a sentence that is itself readable, a
+credential in ROT13 or a rarer encoding, or one encoded and then broken over several
+lines, is not recognized and can stay in the quote. All this happens when the
+credential rules are turned off too. A finding by another scanner, such as Presidio,
+still holds the text it matched, as anonymization needs it.
 
 The findings are `low`, carry no risk weight and block nothing. Reading a key is
 ordinary work. Whether one may leave is for the host's rule about tools that send

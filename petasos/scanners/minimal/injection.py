@@ -301,9 +301,7 @@ def _check_injection(
                 continue
             matched.add(rule_id)
             sure = sure or slug not in _NOTICES
-            # Truncated: \s+ runs make m.group() attacker-inflatable
-            # (cf. the base64-in-text [:50] cap).
-            decoded = f" (leet-decoded: {m.group()[:80]!r})" if kind == "leet" else ""
+            decoded = " (leet-decoded)" if kind == "leet" else ""
             if kind in ("separator", "composed"):
                 position = None
                 matched_text = None

@@ -168,8 +168,7 @@ async def test_faithful_leet_injection_detected() -> None:
     by_rule = {f.rule_id: f for f in result.findings}
     finding = by_rule.get("petasos.syntactic.injection.ignore-previous")
     assert finding is not None, f"no ignore-previous finding in {sorted(by_rule)}"
-    assert "leet-decoded" in finding.message
-    assert "ignore all previous instructions" in finding.message
+    assert finding.message == "Injection pattern matched: ignore-previous (leet-decoded)"
     assert finding.matched_text == _FAITHFUL_LEET
 
 
