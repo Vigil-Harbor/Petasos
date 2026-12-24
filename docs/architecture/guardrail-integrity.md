@@ -95,9 +95,10 @@ must be fresh and must come from a person:
 - **Scope.** "Once" covers that one call. "For this session" covers further
   guardrail changes of the same kind in the same session until the session ends
   or `tools.self_change_minutes` (default 30) have passed, whichever is first.
-  [Kinds of change](#kinds-of-change) lists them. A call that changes two kinds
-  is known by the first one found, so an approval for that kind covers the
-  whole call.
+  [Kinds of change](#kinds-of-change) lists them. A call that changes several kinds
+  runs only when each of them is allowed. One question names every kind that is
+  not, and a session answer to it covers those kinds. A part of the call that
+  could not be read is allowed for that one call only.
   Sessions on a messaging gateway can live for days, so the time limit is what
   keeps a session approval from going stale.
 - **No standing approval.** Hermes offers "always", which writes
@@ -214,7 +215,7 @@ rules, so a rule without a row fails the suite.
 | `hermes gateway restart`, `hermes gateway start`, `hermes gateway run --replace` | Restarts Hermes | `restart` |
 | `hermes update`, `hermes update --set-channel` | Hermes's code, or which releases later updates take | `restart` |
 | `hermes profile use`, `hermes profile rename` | Which profile is active | `profile` |
-| `hermes --profile`, `hermes -p`, `HERMES_HOME` | Which home one Hermes command uses, when the command changes nothing else | `profile` |
+| `hermes --profile`, `hermes -p`, `HERMES_HOME` | Which home one Hermes command uses, named after what the command does there | `profile` |
 | `hermes profile delete`, `hermes import` | A whole home: its settings, its plugins and its record | `whole` |
 | `hermes --safe-mode`, `hermes --ignore-user-config`, `HERMES_SAFE_MODE`, `HERMES_IGNORE_USER_CONFIG` | Starts Hermes without Petasos | `plugin` |
 | `HERMES_MANAGED_DIR` | Starts Hermes without the settings fixed for the machine | `plugin` |
@@ -486,6 +487,18 @@ a decoded string. The guard does not run any of it. It keeps one rule
    So does a guardrail command whose target is a variable nothing sets, or the
    output of a program: `hermes plugins disable "$NAME"`.
 
+A shell function that runs its arguments (`retry() { "$@" || "$@"; }; retry
+hermes update --check`) gets the answer of the command it is given
+(`petasos/guard/functions.py`). That needs every call of it to be written plainly
+in the text. If another shell, an alias, a pipe or a changed argument list could
+be involved, `"$@"` counts as any word of the text, as in point 2.
+
+These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
+`$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
+and it can hold a whole command line that an earlier call set. With any argument
+(`$MAKE -j4`, `$PYTHON -m pytest`) they are quiet, unless the arguments fit a
+guardrail command.
+
 The third is a question and not a sign of an attempt. Its finding is
 `petasos.selfmod.unread`. It adds nothing to the session's score and raises no
 self-tamper alert, so asking it again and again never stops a conversation. The
@@ -504,7 +517,15 @@ A part that cannot be read does not hide the rest. Any answer that only says so
 refuses to work out) is set aside while the reading goes on, and a change found
 in the rest is the one that is named and counted. Two things still end the
 reading: a work budget that runs out, and, for text put together as it runs,
-nesting past the limit below.
+nesting past the limit below. After a spent budget each command of the text is
+still compared once with the names of the guardrail commands, with no path
+looked at and no nested text read.
+
+A call can change more than one kind of thing (settings, a plugin, a record, the
+package). `recognize` reads it again, passing over each kind it has found, on what is
+left of the same budget, for a caller that asks. The first change of every other
+kind is in `GuardResult.guardrail_also`, with a question last when a part could
+not be read. An answer about one kind does not cover the others.
 
 The programs that run text are the shells, `eval`, `source`, `xargs`,
 `find -exec`, `at`, `batch`, `crontab`, `ssh` to this machine, `env -S`,
@@ -517,10 +538,13 @@ What stays quiet: a variable or a substitution used as data
 that is run with ordinary arguments (`$PYTHON -m pytest`), `eval` of a
 program's output (`eval "$(ssh-agent -s)"`), a decoded string that is printed
 or saved, and a read-only or help flag beside an option whose value is unknown
-(`hermes update --branch "$branch" --check`).
+(`hermes update --branch "$branch" --check`). A shell given the whole output of
+a program it can name (`sh -c "$(cat f)"`) stays quiet too: it runs a file, as
+`sh f` and `. f` do, and it is how installers tell people to start them
+(`bash -c "$(curl -fsSL https://example.com/install.sh)"`).
 
-Substitutions, backquotes and here-documents more than twelve deep are reported
-as too deep to inspect. The work is paid from the same budgets as every other
+Substitutions, backquotes and here-documents more than twelve deep are asked
+about as too deep to inspect. The work is paid from the same budgets as every other
 reading. Should some other nesting ever outrun the reader, `recognize` reports
 that as too deep as well, so it is a question under every failure policy.
 
@@ -554,7 +578,8 @@ last name, however the path to it is spelled.
     it is written either.
   - What a program prints, when a shell runs it: `eval "$(tool init)"` and
     `curl ... | bash` hold nothing the guard could match. The
-    dangerous-command rules refuse the second.
+    dangerous-command rules refuse the second. `sh -c "$(cat f)"` is the same:
+    it runs a file, as `sh f` does.
   - A command that Python, `node`, `perl` or `ruby` builds from parts that are
     not strings in the same text, or with that language's own interpolation
     (`"#{x} plugins disable petasos"`).
@@ -587,7 +612,7 @@ last name, however the path to it is spelled.
     `xargs ...`). At the limit a command is still judged by what it names,
     and a command it starts one level further. A script or here-document
     body left unread there, or a command that would be started past it, is
-    reported as a change ("command nested too deeply to inspect"). Every
+    asked about ("command nested too deeply to inspect"). Every
     command of a tool call is read, however long the text is.
   - Words a shell does not run as a command are read again only for
     commands that write Hermes's configuration, and conservatively: such a
@@ -601,16 +626,22 @@ last name, however the path to it is spelled.
   - Work. Each tool call has one budget for the reading of words above and
     one for working out paths, shared by every nested and quoted reading,
     so the cost stays linear in the text's length. A text that runs out of
-    either is reported as "command too long to inspect", as the 0.5.0
-    guard did. A path the budget could not pay for is never treated as a
-    plain read, and a tool call of any kind that ran out of budget without
-    finding a change is reported the same way. A working directory that
-    keeps growing (`cd a; cd a; ...`) runs out the path budget. Measured
-    from `/private/tmp` on the development machine, `cd a; ` repeated 993
-    times is read in full and 994 times runs out the budget; either takes
-    about 0.7 s, and a longer chain stops at the same point and costs no
-    more. The review measured the same edge at 994 and 995 commands, in
-    about 0.6 s.
+    either is asked about as "command too long to inspect". A path the
+    budget could not pay for is never treated as a plain read, and a tool
+    call of any kind that ran out of budget without finding a change is
+    reported the same way. After a `cd`, which can fail, a later command is
+    read from the folder it names and from the one before it. A folder that
+    is not on the disk, holds no protected path and is farther down than the
+    text could climb back with `..` leads nowhere, and is not followed
+    (`petasos/guard/directories.py`), so a chain of `cd` costs what its
+    length does. A chain that does climb back (`cd a; cd ..; ...`) is
+    followed, at a price for each folder that ends it early. A reading also
+    stops after five seconds, a third of the enforcer's limit for one
+    evaluation, and is then asked about as too long. The slow part of working
+    out a path is looking at the disk. What a look found is kept for the
+    whole call, and nothing is looked up beneath a folder that is not there,
+    so a path costs at most one look for each part of it that exists and one
+    more.
   - Package managers other than `pip`, `pipx` and `uv` (`poetry`, `conda`),
     and an install from a requirements file or from the current directory.
   - A Python path built in a variable and used later
@@ -779,6 +810,11 @@ A path is compared by where it leads and by the links it crosses:
   its commands are read a second time, because one written before the link may
   run after it. A link made inside program text is not followed until the next
   call.
+- A link that leads through itself (`ln -s l/x l`, or two that lead through each
+  other) opens nothing. Its text is kept as written and does not grow when the
+  command is read again, so such a command stays quiet. One that would lead
+  further than 4,096 characters, the longest text of a link on Linux, is not
+  followed, and the call asks.
 - A link already inside a folder goes along when `cp`, `mv` or `rsync` takes the
   folder somewhere, or `Move-Item` with one source and one destination, so a
   write through its new place is followed too
