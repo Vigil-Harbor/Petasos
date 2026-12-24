@@ -24,13 +24,12 @@ from petasos.enforce import (
 from petasos.enforce.decisions import Approve
 from petasos.enforce.guardrail import Grants, parse_rule_key
 from petasos.enforce.types import ApprovalGrant
+from petasos.guard.params import ParamScan
 from petasos.guard.surface import GuardrailSurface
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from petasos.model import ScanFinding
 
 
 class _Source:
@@ -674,10 +673,8 @@ def test_degraded_and_guardrail_asks_share_the_guardrail_key(
     engine = enforcer._core.engine
     assert engine is not None
 
-    async def degraded(
-        params: dict[str, object], session: str
-    ) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[object, ...]]:
-        return (), False, True, ()
+    async def degraded(params: dict[str, object], session: str) -> ParamScan:
+        return ParamScan(degraded=True, incomplete=True)
 
     monkeypatch.setattr(engine.guard, "_scan_params", degraded)
     decision = enforcer.tool_call(_write(path))

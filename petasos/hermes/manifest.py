@@ -24,8 +24,20 @@ MIN_HERMES = ">=0.23.1"
 _PLUGIN_DIR = Path(__file__).resolve().parents[2] / "hermes-plugin" / "petasos"
 MANIFEST_PATH = _PLUGIN_DIR / "plugin.yaml"
 PROJECT_PATH = _PLUGIN_DIR / "pyproject.toml"
+ENTRY_PATH = _PLUGIN_DIR / "__init__.py"
+_PACKAGED_ENTRY = Path(__file__).resolve().parent / "plugin_entry.txt"
 _PROJECT_NAME = "petasos-hermes-plugin"
 _PROJECT_DESCRIPTION = "Hermes directory plugin for Petasos. Behaviour lives in the petasos wheel."
+
+
+def entry_source() -> Path | None:
+    """The plugin's own ``__init__.py``, or None when this copy has none.
+
+    Both installs use this one file, because it is what blocks tool calls when
+    the package is missing. A checkout has it in the plugin directory. An
+    installed wheel carries a copy.
+    """
+    return next((path for path in (ENTRY_PATH, _PACKAGED_ENTRY) if path.is_file()), None)
 
 
 def release_version() -> str:
@@ -34,17 +46,16 @@ def release_version() -> str:
 
 
 def plugin_requirement() -> str:
-    """The wheel range for this minor line, derived from :func:`release_version`.
+    """The package the published plugin asks for: this version or a later one.
 
-    ``0.4.0`` is ``petasos>=0.4,<0.5``. A release that bumps the version and
-    forgets the range fails the manifest test, because both strings come from
-    here.
+    The full version, because Hermes keeps an installed package that still
+    fits, and reinstalling the plugin must bring its own release with it. No
+    upper limit, because every profile shares one environment: with one, two
+    profiles would each hold the other to its release and neither could move.
+    A later package that cannot run this plugin is reported by the plugin's
+    own ``__init__.py``.
     """
-    version = release_version()
-    major_text, minor_text, *_rest = version.split(".")
-    major = int(major_text)
-    minor = int(minor_text)
-    return f"petasos>={major}.{minor},<{major}.{minor + 1}"
+    return f"petasos>={release_version()}"
 
 
 def _quote(value: str) -> str:

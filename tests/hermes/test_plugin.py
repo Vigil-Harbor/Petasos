@@ -580,6 +580,65 @@ def test_outer_only_host_passes_the_resolved_call_to_enforcement(
     )
 
 
+def test_a_helper_is_linked_by_the_ids_its_tools_arrive_under(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hermes names sessions when a helper starts, and task ids when a tool runs."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    started: list[tuple[str, str]] = []
+    stopped: list[str] = []
+
+    class _Record(Enforcer):
+        def tool_call(self, call: ToolCall) -> Allow:
+            return Allow()
+
+        def subagent_started(self, child: str, parent: str) -> None:
+            started.append((child, parent))
+
+        def subagent_stopped(self, child: str) -> None:
+            stopped.append(child)
+
+    _install_host(monkeypatch, approve=True, subagent=True, yolo=False)
+    monkeypatch.setattr(plugin_mod, "Enforcer", _Record)
+    ctx = _Ctx()
+    try:
+        register(ctx)
+        tool, start, stop = (
+            ctx.hooks[name][0] for name in ("pre_tool_call", "subagent_start", "subagent_stop")
+        )
+        # Two turns of one session, each with a task id of its own.
+        for turn in ("1", "2"):
+            tool(
+                tool_name="delegate_task",
+                args={},
+                task_id=f"task-{turn}",
+                session_id="session",
+                turn_id=f"turn-{turn}",
+            )
+        start(
+            parent_session_id="session",
+            parent_turn_id="turn-1",
+            child_session_id="child",
+            child_subagent_id="sa-1",
+        )
+        # The helper starts one of its own.
+        start(
+            parent_session_id="child",
+            parent_turn_id="unseen",
+            parent_subagent_id="sa-1",
+            child_session_id="nested",
+            child_subagent_id="sa-2",
+        )
+        # A host that sends sessions only is linked by session, as before.
+        start(parent_session_id="other", child_session_id="plain")
+        stop(child_session_id="nested")
+        stop(child_session_id="plain")
+    finally:
+        close()
+    assert started == [("sa-1", "task-1"), ("sa-2", "sa-1"), ("plain", "other")]
+    assert stopped == ["sa-2", "plain"]
+
+
 def test_retry_command_names_the_home_only_when_a_fresh_shell_would_miss_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

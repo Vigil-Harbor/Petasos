@@ -64,6 +64,7 @@ def main() -> int:
                 print(
                     f"{row['corpus']}\t{_arrival(str(row['arrival']))}\t{row['label']}\t"
                     f"n={row['n']}\tcatch={_pct(row['catch_rate'])}\t"
+                    f"noticed={_pct(row.get('notice_rate', row['flag_rate']))}\t"
                     f"flag={_pct(row['flag_rate'])}\tfa={_pct(row['false_alarm_rate'])}\t"
                     f"pii_only={_pct(row.get('pii_only_rate'))}"
                 )
