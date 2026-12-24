@@ -6,7 +6,6 @@ import ast
 import asyncio
 import importlib
 import importlib.util
-import inspect
 import pathlib
 import re
 import subprocess
@@ -828,13 +827,10 @@ def test_no_async_test_is_unrun(request: pytest.FixtureRequest) -> None:
     """Pin that every collected async test binds to the anyio runner.
 
     See docs/architecture/rationale.md, "Test runner fixture binding"."""
-    unrun = sorted(
-        item.nodeid
-        for item in request.session.items
-        if isinstance(item, pytest.Function)
-        and inspect.iscoroutinefunction(item.obj)
-        and "anyio_backend" not in item.fixturenames
-    )
+    # tests/conftest.py looks at the whole collection, before ``-m`` drops part of it.
+    from tests.conftest import UNBOUND_ASYNC_TESTS
+
+    unrun = request.config.stash[UNBOUND_ASYNC_TESTS]
     assert not unrun, (
         "async test(s) not bound to the anyio runner - under anyio strict mode "
         "(no auto-mode) these never await, a green suite that exercises nothing. "

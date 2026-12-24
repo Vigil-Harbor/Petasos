@@ -69,12 +69,14 @@ jobs:
       # is tested from Python.
       - run: pip install -e ".[dev]"
       - run: pytest tests/ -q --tb=short --benchmark-disable -n auto -m "not clock"
-      - run: pytest tests/ -q --tb=short --benchmark-disable -n 2 -m clock
+      # Also after a failure above, so one red step does not hide the other's result.
+      - if: ${{ !cancelled() }}
+        run: pytest tests/ -q --tb=short --benchmark-disable -n 2 -m clock
 
   # Hermes Desktop runs on Windows, where paths, the shell and the clock all
   # differ. A separate job, so the check names the master ruleset requires
-  # above do not change. It does not block a merge until `test-windows (3.11)`
-  # and `test-windows (3.14)` are added to that ruleset.
+  # above do not change. It does not block a merge until its six checks,
+  # `test-windows (3.11, guard)` and so on, are added to that ruleset.
   test-windows:
     runs-on: windows-latest
     timeout-minutes: 30

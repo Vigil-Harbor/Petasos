@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import itertools
 import os
 import sys
@@ -440,6 +441,11 @@ CLOCK_TESTS: dict[str, frozenset[str]] = {
             "test_redos_with_flexible_whitespace",
         }
     ),
+    "tests/enforce/test_enforcer.py": frozenset(
+        {
+            "test_eval_timeout_is_bounded_by_the_supplied_deadline",
+        }
+    ),
     "tests/enforce/test_closed_calls.py": frozenset(
         {
             "test_close_while_deciding_cannot_return_an_open_policy_allow",
@@ -548,6 +554,12 @@ CLOCK_TESTS: dict[str, frozenset[str]] = {
             "test_hostile_repetition_costs_in_proportion_to_length",
         }
     ),
+    "tests/scanners/semgrep/test_source.py": frozenset(
+        {
+            "test_million_character_dotted_input_has_bounded_candidate_cost",
+            "test_million_character_header_fence_and_search_attacks_are_bounded",
+        }
+    ),
     "tests/scanners/test_prompt_guard_prepare.py": frozenset(
         {
             "test_terminal_prompt_does_not_echo_or_save_the_token",
@@ -561,12 +573,18 @@ CLOCK_TESTS: dict[str, frozenset[str]] = {
 }
 
 
+# Async tests that anyio's auto mode did not bind, found before ``-m`` drops anything,
+# so tests/test_architecture.py sees the whole collection in every CI step.
+UNBOUND_ASYNC_TESTS: pytest.StashKey[list[str]] = pytest.StashKey()
+
+
 def _reads_the_clock(item: pytest.Item) -> bool:
     file, _, rest = item.nodeid.partition("::")
     name = rest.rpartition("::")[2].partition("[")[0]
     return file in CLOCK_FILES or name in CLOCK_TESTS.get(file, ())
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Mark the tests that read the clock, then guard the non-skipping extras lanes.
 
@@ -586,6 +604,13 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if _reads_the_clock(item):
             item.add_marker(pytest.mark.clock)
+    config.stash[UNBOUND_ASYNC_TESTS] = sorted(
+        item.nodeid
+        for item in items
+        if isinstance(item, pytest.Function)
+        and inspect.iscoroutinefunction(item.obj)
+        and "anyio_backend" not in item.fixturenames
+    )
     if hasattr(config, "workerinput"):
         return
     for ln in NONSKIPPING_LANES:
