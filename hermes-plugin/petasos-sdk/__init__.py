@@ -13,6 +13,7 @@ nothing here raises: whatever goes wrong ends with tool calls blocked and a
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 
 from hermes_sdk import CliArgument, CliResult, Plugin, approval, session, subagent, tool
@@ -22,6 +23,14 @@ plugin = Plugin()
 
 _HOME = Path(__file__).absolute().parents[2]
 _PROFILE = _HOME.name if _HOME.parent.name == "profiles" else "default"
+_WHERE = f"the Hermes profile {_PROFILE} ({_HOME})"
+if _HOME.name.startswith("hermes-plugin-doctor-"):
+    # "hermes plugins doctor" loads a copy from a temporary home. Only the
+    # command line says which profile the person asked about.
+    _typed = getattr(sys.modules.get("hermes_cli.main"), "explicit_cli_profile", None)
+    _PROFILE = _typed() if callable(_typed) else None
+    _WHERE = "this Hermes profile"
+_HERMES = f"hermes -p {_PROFILE}" if _PROFILE else "hermes"
 _SOURCE = "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos-sdk"
 
 # What setup leaves: the running adapter under "host", or why there is none under "problem".
@@ -33,13 +42,13 @@ def _fail(exc):
     if "problem" in _state:
         return
     _state["problem"] = (
-        f"Petasos is turned on for the Hermes profile {_PROFILE} ({_HOME}) but cannot check "
+        f"Petasos is turned on for {_WHERE} but cannot check "
         f"anything, because its petasos package is missing, too old or broken "
         f"({type(exc).__name__}: {exc}). Until that is fixed, it blocks every tool call. "
-        f"Run hermes -p {_PROFILE} plugins install {_SOURCE} --enable --yes-deps --force "
+        f"Run {_HERMES} plugins install {_SOURCE} --enable --yes-deps --force "
         "and restart Hermes. If this message comes back, report it at "
         "https://github.com/Vigil-Harbor/Petasos/issues. To work without Petasos, run "
-        f"hermes -p {_PROFILE} plugins disable petasos and restart Hermes. On a machine where "
+        f"{_HERMES} plugins disable petasos and restart Hermes. On a machine where "
         "an administrator pinned Petasos on, ask them instead."
     )
     logging.getLogger("petasos.hermes").error("%s", _state["problem"])

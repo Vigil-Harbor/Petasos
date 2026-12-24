@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 
 from tests.hermes_host.client import PETASOS_HARNESS, Sandbox, call, fresh_home
 from tests.hermes_host.marks import requires_hermes_at_least, requires_hermes_sandbox
+from tests.hermes_host.test_environment import _run
 
 pytestmark = [requires_hermes_sandbox, requires_hermes_at_least((1, 1, 0))]
 
@@ -70,3 +72,20 @@ def test_a_missing_package_blocks_every_call_and_says_why(sdk: Sandbox, enabled:
         assert "#hermes-plugin/petasos-sdk --enable --yes-deps --force" in seen["block"]
     else:
         assert seen["block"] is None
+
+
+def test_the_plugin_doctor_repairs_the_profile_it_was_asked_about(
+    sdk: Sandbox, tmp_path: Path
+) -> None:
+    """It loads a copy from a temporary home, whose name is not a profile's."""
+    work = sdk.home / "profiles" / "work"
+    shutil.copytree(sdk.home / "plugins" / "petasos", work / "plugins" / "petasos")
+    shutil.copy(sdk.home / "config.yaml", work / "config.yaml")
+    broken = tmp_path / "petasos"
+    broken.mkdir()
+    (broken / "__init__.py").write_text("raise ImportError('broken here')\n", encoding="utf-8")
+    asked = ["env", f"PYTHONPATH={tmp_path}", "hermes", "-p", "work", "plugins", "doctor"]
+    shown = _run(sdk.root, sdk.home, [*asked, "petasos"])
+    said = " ".join((shown.stdout + shown.stderr).split())
+    assert "broken here" in said, said
+    assert "Run hermes -p work plugins install" in said, said

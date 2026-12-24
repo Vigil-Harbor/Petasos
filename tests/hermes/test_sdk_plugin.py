@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import runpy
+import shutil
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -21,6 +25,34 @@ def test_the_two_plugin_directories_agree() -> None:
     for name, content in files().items():
         committed = (TARGET / name).read_text(encoding="utf-8")
         assert committed == content.decode().replace("\r\n", "\n"), fix
+
+
+@pytest.mark.parametrize(
+    ("folder", "typed", "names"),
+    [
+        ("profiles/coder", None, "hermes -p coder"),
+        ("root", None, "hermes -p default"),
+        # Hermes's plugin doctor checks a copy in a temporary home.
+        ("hermes-plugin-doctor-x", "coder", "hermes -p coder"),
+        ("hermes-plugin-doctor-x", None, "hermes"),
+    ],
+)
+def test_the_repair_names_the_profile_that_was_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str, typed: str | None, names: str
+) -> None:
+    main = MagicMock()
+    main.explicit_cli_profile.return_value = typed
+    for name in ("hermes_sdk", "hermes_sdk.hooks", "hermes_cli"):
+        monkeypatch.setitem(sys.modules, name, MagicMock())
+    monkeypatch.setitem(sys.modules, "hermes_cli.main", main)
+    monkeypatch.setitem(sys.modules, "petasos.hermes.sdk", None)
+    entry = tmp_path / folder / "plugins" / "petasos" / "__init__.py"
+    entry.parent.mkdir(parents=True)
+    shutil.copy(TARGET / "__init__.py", entry)
+    problem = runpy.run_path(str(entry))["_state"]["problem"]
+    assert f"Run {names} plugins install https" in problem
+    assert f"run {names} plugins disable petasos" in problem
+    assert "hermes-plugin-doctor" not in problem
 
 
 @dataclass
