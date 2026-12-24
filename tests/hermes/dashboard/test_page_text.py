@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from itertools import product
 from typing import TYPE_CHECKING, Any
 
@@ -105,18 +106,25 @@ def test_no_answer_in_try_it_shows_an_unfilled_field(
 
 
 def test_an_answer_with_a_missing_check_shows_no_unfilled_field() -> None:
-    """The optional checks are not installed for this, so each message names one."""
-    enabled = {spec.id: {"enabled": "on"} for spec in REGISTRY if spec.id != "semgrep"}
+    """The optional checks cannot be imported here, so the answers say what is missing."""
+
+    def missing(_section: Any, _context: Any) -> Any:
+        raise ImportError("not installed")
+
+    # Semgrep cannot be turned on inside Hermes.
+    registry = tuple(replace(spec, build=missing) for spec in REGISTRY if spec.id != "semgrep")
+    enabled = {spec.id: {"enabled": "on"} for spec in registry}
     for fail_mode, direction in product(("open", "degraded", "closed"), ("inbound", "outbound")):
         body = asyncio.run(
             try_input(
                 {"overrides": {"fail_mode": fail_mode, "scanners": enabled}},
                 text="Lunch is at noon.",
                 direction=direction,
-                registry=tuple(spec for spec in REGISTRY if spec.id != "semgrep"),
+                registry=registry,
                 redactor=lambda text, **_kw: text,
             )
         )
+        assert body["checks_incomplete"] is True
         assert _unfilled(body) == []
 
 
