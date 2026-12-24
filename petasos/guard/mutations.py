@@ -18,6 +18,7 @@ from petasos.guard.paths import (
     _BraceLimit,
     _holds_home,
     _is_folder,
+    _is_root,
     _links_carried,
     _match_path,
     _names_made_link,
@@ -639,7 +640,8 @@ def _keeps_name(
 
     ``cp -r notes/ x`` makes ``x/notes`` when ``x`` is a folder. The ``cp`` of
     BSD and macOS copies what ``notes`` holds instead, as ``-T`` and ``rsync``
-    do. Anything but the plain form of ``cp`` or ``mv`` says no.
+    do. Anything but the plain form of ``cp`` or ``mv`` says no, and so does
+    a protected root itself, where the contents would land on the settings.
     """
     if not owned.straight or argv[0] not in {"cp", "mv"} or sys.platform not in _GNU:
         return False
@@ -649,6 +651,7 @@ def _keeps_name(
         and _plain_name(_unslashed(source))
         and not _MORE.search(destination)
         and _surely_folder(owned, destination, env, cwd)
+        and not _is_root(owned, destination, env, cwd)
     )
 
 

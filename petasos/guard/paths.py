@@ -566,6 +566,12 @@ def _is_folder(raw: str, env: Mapping[str, str], cwd: str) -> bool:
     return any(os.path.isdir(item) for item in _written_paths(raw, env, cwd, hedge=False))
 
 
+def _is_root(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) -> bool:
+    """Whether ``raw`` is a protected root, or a folder above one."""
+    places = [_resolved(item) for item in _written_paths(raw, env, cwd, hedge=False)]
+    return any(_within(root, places) for root in owned.roots)
+
+
 def _native_drive(text: str) -> str:
     """``/c/Users/x`` as ``c:/Users/x``. Anything else is returned unchanged.
 
