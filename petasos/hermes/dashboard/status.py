@@ -29,7 +29,7 @@ from petasos.hermes.dashboard.words import (
 )
 from petasos.hermes.doctor import examine, report_payload
 from petasos.hermes.environment import runtime_python
-from petasos.hermes.invocation import command, invocation
+from petasos.hermes.invocation import command, fresh_shell_home, invocation
 from petasos.scanners.registry import spec_for
 
 if TYPE_CHECKING:
@@ -149,12 +149,16 @@ def status(
         coverage=coverage(scanners, list(report.suggestions), registry=registry),
         who_can_change=_who(report, paused=loaded and paused),
         pin=detail.get("pin", {"state": "unknown", "known": False}),
-        record_signing=record_signing(
-            secrets,
-            home_label,
-            session_check=next(
-                (check for check in report.checks if check.id == "session_secret"), None
+        record_signing=dict(
+            record_signing(
+                secrets,
+                home_label,
+                session_check=next(
+                    (check for check in report.checks if check.id == "session_secret"), None
+                ),
             ),
+            # Names the profile when a plain command would look at another one.
+            doctor_command=command("doctor", home=fresh_shell_home(state.home)),
         ),
         recommendations=list(report.suggestions),
         role=role if isinstance(role, str) else None,

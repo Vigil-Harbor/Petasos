@@ -121,7 +121,9 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
         page.locator(".petasos-verdict [data-petasos-state=protected]").wait_for()
 
         def refresh(code: str) -> None:
-            page.get_by_role("button", name="Refresh now").click()
+            # Two states can share a chip, so the chip alone does not say the answer is in.
+            with page.expect_response(re.compile(r"/api/plugins/petasos/status(?:\?|$)")):
+                page.get_by_role("button", name="Refresh now").click()
             page.locator(f".petasos [data-petasos-state={code}]").first.wait_for()
             _settle(page, 50)
 
