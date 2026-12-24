@@ -331,7 +331,8 @@ def _leaf_line(
     if path == "fail_mode" and isinstance(value, str):
         return f"{sentence(_FAIL_PLAIN.get(value, value))} This comes from {where}."
     if path == "rules.suppress" and isinstance(value, list):
-        return f"{len(value)} built-in checks are quieted. This comes from {where}."
+        # One entry can quiet several checks, so there is no count to give.
+        return f"{'Some' if value else 'No'} built-in checks are quieted. This comes from {where}."
     shown = json.dumps(value, ensure_ascii=False, default=str)
     lead = sentence(help_text) if help_text[:1].islower() else help_text
     return f"{lead} It is {shown}. This comes from {where}."
