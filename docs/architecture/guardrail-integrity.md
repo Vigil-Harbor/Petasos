@@ -575,6 +575,19 @@ A path is compared by where it leads and by the links it crosses:
   its commands are read a second time, because one written before the link may
   run after it. A link made inside program text is not followed until the next
   call.
+- A link already inside a folder goes along when `cp`, `mv` or `rsync` takes the
+  folder somewhere, or `Move-Item` with one source and one destination, so a
+  write through its new place is followed too
+  (`cp -a staging backup; echo x > backup/view/config.yaml`). The folder lands
+  under its own name in a folder that is there, and as the destination
+  otherwise. When an earlier command may have changed that, both are read. A
+  relative link is read from its new place. A copy that writes what links lead
+  to (`cp -aL`) and a dry run take none along. Nothing is listed: a path under
+  the new place is looked up under the old one.
+- A `..` after a link leaves the folder the link leads to, whatever that folder
+  is (`ln -s ~/.hermes/skills v; echo x > v/../config.yaml`). An absolute Git
+  Bash path on Windows (`/c/work/v/../config.yaml`) is read with the `..` taken
+  out first, and is not followed this way.
 - A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
   it is made. A later write to the new name would change the file, and nothing
   about that name shows it.
