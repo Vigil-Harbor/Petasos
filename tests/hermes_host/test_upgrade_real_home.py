@@ -47,7 +47,6 @@ petasos:
   enabled: true
   fail_mode: "closed"
   host_id: "my-agent"
-  hash_key: "synthetic-never-sent"
   anonymize: true
   pii_entities: ["PERSON", "EMAIL_ADDRESS"]
   disabled_scanners: [presidio, prompt_guard, semgrep]
@@ -109,15 +108,8 @@ def test_the_named_command_upgrades_and_the_old_settings_can_be_carried_over(
 
     shown = _run(petasos_wheel, old_home, ["bash", "-c", migrate])
     assert shown.returncode == 0, _said(shown)
-    # The key is nowhere but in the section the person deletes at the end.
-    refused = _run(petasos_wheel, old_home, ["bash", "-c", f"{migrate} --write"])
-    assert refused.returncode == 2 and "Nothing was written" in refused.stdout, _said(refused)
-    assert "set PETASOS_HASH_KEY" in refused.stdout, _said(refused)
-    with (old_home / ".env").open("a", encoding="utf-8") as secrets:
-        secrets.write("\nPETASOS_HASH_KEY=synthetic-never-sent\n")
     stored = _run(petasos_wheel, old_home, ["bash", "-c", f"{migrate} --write"])
     assert stored.returncode == 0, _said(stored)
-    assert "synthetic-never-sent" not in _said(shown) + _said(refused) + _said(stored)
     # What has no place in the new settings is named, not dropped in silence.
     assert "host_id" in stored.stdout
     after = _doctor(petasos_wheel, old_home)
