@@ -333,9 +333,21 @@ def record_expected(path: Path, layout: Layout, readings: Sequence[Reading]) -> 
     for key in _LIST_KEYS:
         mine = {row["id"]: row for row in this[key]}
         theirs = _full_part(payload, other, key)
-        shared = sorted(set(mine) & set(theirs))
+        shared = sorted(
+            item
+            for item in set(mine) & set(theirs)
+            if mine[item]["digest"] == theirs[item]["digest"]
+        )
         common[key] = [mine[item] for item in shared]
-        this_part[key] = [mine[item] for item in sorted(set(mine) - set(theirs))]
-        other_part[key] = [theirs[item] for item in sorted(set(theirs) - set(mine))]
+        this_part[key] = [
+            mine[item]
+            for item in sorted(mine)
+            if item not in theirs or mine[item]["digest"] != theirs[item]["digest"]
+        ]
+        other_part[key] = [
+            theirs[item]
+            for item in sorted(theirs)
+            if item not in mine or mine[item]["digest"] != theirs[item]["digest"]
+        ]
     written = {"common": common, platform: this_part, other: other_part}
     path.write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8")

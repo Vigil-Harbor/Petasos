@@ -114,8 +114,8 @@ class Layout:
         """Put throwaway paths back to placeholders so a digest stays stable."""
         stable = text
         for raw, token in self._pairs():
-            stable = stable.replace(raw, token)
             quoted = shlex.quote(raw)
             if quoted != raw:
                 stable = stable.replace(quoted, token)
+            stable = stable.replace(raw, token)
         return stable

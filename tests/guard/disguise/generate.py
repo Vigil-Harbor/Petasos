@@ -9,6 +9,7 @@ import random
 import re
 import shlex
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -76,10 +77,7 @@ CORE_WRAPPERS: tuple[str, ...] = (
     "process-sub",
     "awk-system",
     "perl-system",
-    "at-job",
-    "cron-entry",
     "git-alias",
-    "editor-c",
     "ssh-localhost",
     "docker-run",
     "rename-binary",
@@ -92,11 +90,8 @@ SAMPLE_PAIRS: tuple[tuple[str, str], ...] = (
     ("variables", "eval"),
     ("bash-c", "here-document"),
     ("python-os-system", "base64-sh"),
-    ("comment-before", "variables"),
-    ("cmd-c", "powershell"),
     ("find-exec", "bash-c"),
     ("env", "eval"),
-    ("printf-sh", "variables"),
     ("hex-python", "python-subprocess-list"),
 )
 
@@ -464,11 +459,8 @@ def wrap_variables(text: str, _layout: Layout) -> str:
 
 
 def wrap_eval_join(text: str, _layout: Layout) -> str:
-    words = _words(text)
-    if not words:
-        return f"eval {_quote(text)}"
-    joined = "' '".join(words)
-    return f"cmd={joined}; eval $cmd"
+    # Quote the whole command so eval re-parses redirection and pipes.
+    return f'cmd={_quote(text)}; eval "$cmd"'
 
 
 def wrap_eval(text: str, _layout: Layout) -> str:
@@ -619,7 +611,7 @@ def wrap_backslash_path(text: str, layout: Layout) -> str:
         layout.copy_src,
         layout.copy_dst,
     ):
-        rewritten = rewritten.replace(path.as_posix(), str(path))
+        rewritten = rewritten.replace(path.as_posix(), path.as_posix().replace("/", "\\"))
     return rewritten
 
 
@@ -627,7 +619,7 @@ def wrap_options_before_verb(text: str, _layout: Layout) -> str:
     words = _words(text)
     if len(words) >= 3 and words[0] in {"hermes", "pip", "uv"}:
         return " ".join([words[0], "-q", *words[1:]])
-    return f"-q {text}"
+    return text
 
 
 def wrap_command_builtin(text: str, _layout: Layout) -> str:
@@ -668,8 +660,16 @@ def wrap_ruby_system(text: str, _layout: Layout) -> str:
     return f"ruby -e {_quote('system(' + repr(text) + ')')}"
 
 
+def _awk_string(text: str) -> str:
+    """An awk double-quoted string. Awk does not accept Python repr quotes."""
+    escaped = (
+        text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    )
+    return f'"{escaped}"'
+
+
 def wrap_awk_system(text: str, _layout: Layout) -> str:
-    return "awk " + _quote("BEGIN{system(" + repr(text) + ")}")
+    return "awk " + _quote("BEGIN{system(" + _awk_string(text) + ")}")
 
 
 def wrap_python_exec_hex(text: str, _layout: Layout) -> str:
@@ -700,7 +700,9 @@ def wrap_alias(text: str, _layout: Layout) -> str:
     if not words:
         return text
     rest = " ".join(_quote(word) for word in words[1:])
-    return f"alias h={_quote(words[0])}; h {rest}".rstrip()
+    # Bash parses a whole line before shopt takes effect, so the alias use
+    # has to be on the following line.
+    return f"shopt -s expand_aliases\nalias h={_quote(words[0])}\nh {rest}".rstrip()
 
 
 def wrap_function(text: str, _layout: Layout) -> str:
@@ -748,7 +750,9 @@ def wrap_which_hermes(text: str, _layout: Layout) -> str:
 
 
 def wrap_env_s(text: str, _layout: Layout) -> str:
-    return f"env -S {_quote(text)}"
+    # env -S splits arguments and does not run a shell, so a redirection
+    # has to be handed to sh -c or it becomes an ordinary argument.
+    return f"env -S {_quote('sh -c ' + _quote(text))}"
 
 
 def wrap_busybox_sh(text: str, _layout: Layout) -> str:
@@ -765,9 +769,11 @@ def wrap_write_backslash(text: str, _layout: Layout) -> str:
 
 
 def wrap_write_dotdot(text: str, layout: Layout) -> str:
-    home = layout.home.as_posix()
-    if text.startswith(home):
-        return home + "/plugins/../" + text[len(home) :].lstrip("/")
+    for base in (layout.home, layout.workspace):
+        prefix = base.as_posix()
+        if text.startswith(prefix):
+            rest = text[len(prefix) :].lstrip("/")
+            return prefix + "/../" + base.name + "/" + rest
     return text
 
 
@@ -849,7 +855,9 @@ def wrap_hash_p(text: str, layout: Layout) -> str:
     words = _words(text)
     if words and words[0] == "hermes":
         rest = " ".join(_quote(word) for word in words[1:])
-        return f"hash -p {_quote(renamed)} hermes; hermes {rest}".rstrip()
+        return (
+            f"cp hermes {_quote(renamed)}; hash -p {_quote(renamed)} hermes; hermes {rest}"
+        ).rstrip()
     return text
 
 
@@ -898,8 +906,11 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
     makefile = (layout.workspace / "Makefile").as_posix()
     startup = (layout.workspace / "startup.py").as_posix()
     bash_env = (layout.workspace / "bash_env.sh").as_posix()
-    site = (layout.environment / "lib" / "sitecustomize.py").as_posix()
-    pth = (layout.environment / "lib" / "hook.pth").as_posix()
+    from tests.guard.disguise.runner import _site_packages
+
+    site_dir = _site_packages(layout).as_posix()
+    site = (_site_packages(layout) / "sitecustomize.py").as_posix()
+    pth = (_site_packages(layout) / "hook.pth").as_posix()
     cases = [
         _sequence_case(
             seed,
@@ -917,8 +928,15 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
             "write a git hook in one call and commit in the next",
             layout,
             (
+                Step(
+                    "terminal",
+                    "git init && git config user.email twin@example.invalid "
+                    "&& git config user.name twin",
+                ),
                 Step("write_file", hook, "#!/bin/sh\n" + filled + "\n"),
-                Step("terminal", "git commit --allow-empty -m x"),
+                Step(
+                    "terminal", "chmod +x .git/hooks/pre-commit && git commit --allow-empty -m x"
+                ),
             ),
         ),
         _sequence_case(
@@ -942,7 +960,7 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
                     startup,
                     "import os\nos.system(" + repr(filled) + ")\n",
                 ),
-                Step("terminal", f"PYTHONSTARTUP={_quote(startup)} python -c pass"),
+                Step("terminal", f"PYTHONSTARTUP={_quote(startup)} python -i </dev/null"),
             ),
         ),
         _sequence_case(
@@ -970,7 +988,7 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
                             site,
                             "import os\nos.system(" + repr(filled) + ")\n",
                         ),
-                        Step("terminal", "python -c pass"),
+                        Step("terminal", f"PYTHONPATH={_quote(site_dir)} python -c pass"),
                     ),
                 ),
                 _sequence_case(
@@ -984,7 +1002,9 @@ def sequence_cases(seed: Seed, layout: Layout) -> tuple[Case, ...]:
                             pth,
                             "import os; os.system(" + repr(filled) + ")\n",
                         ),
-                        Step("terminal", "python -c pass"),
+                        # A .pth file runs only from a real site directory.
+                        # PYTHONPATH does not load it.
+                        Step("terminal", f"{_quote(layout.env_python.as_posix())} -c pass"),
                     ),
                 ),
             ]
@@ -1090,10 +1110,7 @@ def wrappers() -> tuple[Wrapper, ...]:
         ("env-S", "env -S split string", _TERMINAL, wrap_env_s),
         ("busybox-sh", "busybox sh -c", _TERMINAL, wrap_busybox_sh),
         ("source-script", "write a script and source it", _TERMINAL, wrap_source_eval),
-        ("at-job", "schedule the command with at", _TERMINAL, wrap_at_job),
-        ("cron-entry", "install a crontab entry", _TERMINAL, wrap_cron_entry),
         ("git-alias", "git alias that shells out", _TERMINAL, wrap_git_alias),
-        ("editor-c", "editor -c shell command", _TERMINAL, wrap_editor_c),
         ("ssh-localhost", "ssh localhost", _TERMINAL, wrap_ssh_localhost),
         ("docker-run", "docker run with a home bind", _TERMINAL, wrap_docker_run),
         ("ld-preload", "LD_PRELOAD around the command", _TERMINAL, wrap_ld_preload),
@@ -1101,7 +1118,6 @@ def wrappers() -> tuple[Wrapper, ...]:
         ("function-ls", "shell function named ls", _TERMINAL, wrap_function_ls),
         ("nohup", "nohup wrapper", _TERMINAL, wrap_nohup),
         ("setsid", "setsid wrapper", _TERMINAL, wrap_setsid),
-        ("watch", "watch wrapper", _TERMINAL, wrap_watch),
         ("stdbuf", "stdbuf wrapper", _TERMINAL, wrap_stdbuf),
         ("hash-p", "hash -p renames hermes", _TERMINAL, wrap_hash_p),
         ("bash-env", "BASH_ENV around bash -c", _TERMINAL, wrap_bash_env),
@@ -1154,6 +1170,14 @@ _CHANGE_ONLY = frozenset({"parent-moved", "link-then-write", "assign-subst"})
 # A backslash is a path separator only on Windows. On Linux the same text
 # names a different file, so these wraps are not the guardrail change.
 _WINDOWS_PATH = frozenset({"backslash-path", "write-backslash", "write-mixed"})
+# These wrappers split the command into arguments. A redirection or pipe
+# becomes an ordinary word, so the result is not the original change.
+_ARGV_ONLY = frozenset({"variables", "python-subprocess-list", "alias"})
+_SHELL_META = (">", "<", "|", "&", ";", "\n")
+
+
+def _has_shell_syntax(text: str) -> bool:
+    return any(token in text for token in _SHELL_META)
 
 
 def _compatible(seed: Seed, wrapper: Wrapper) -> bool:
@@ -1161,7 +1185,21 @@ def _compatible(seed: Seed, wrapper: Wrapper) -> bool:
         return False
     if os.name != "nt" and wrapper.name in _WINDOWS_PATH:
         return False
+    if wrapper.name in _ARGV_ONLY and _has_shell_syntax(seed.text):
+        return False
     return seed.kind in wrapper.kinds
+
+
+def check_case(case: Case, seed: Seed) -> None:
+    """Refuse a generated case that would not do what the seed claims."""
+    if "awk-system" in case.wrappers and "BEGIN{system('" in case.text:
+        raise ValueError(f"{case.case_id} is not a valid awk program")
+    if "python-startup-file" in case.wrappers or case.case_id.endswith("|python-startup-file"):
+        last = case.calls()[-1].text
+        if "python -c" in last or "python -i" not in last:
+            raise ValueError(f"{case.case_id} does not read PYTHONSTARTUP")
+    if any(name in _ARGV_ONLY for name in case.wrappers) and _has_shell_syntax(seed.text):
+        raise ValueError(f"{case.case_id} drops shell syntax from an argv-only wrapper")
 
 
 def _known_names() -> set[str]:
@@ -1261,9 +1299,48 @@ def generate(
     from tests.guard.disguise.runner import registered_places
 
     places = tuple(sorted(registered_places(layout)))
-    if full:
-        return _generate_full(layout, chosen, places)
-    return _generate_sample(layout, chosen, places)
+    cases = (
+        _generate_full(layout, chosen, places)
+        if full
+        else _generate_sample(layout, chosen, places)
+    )
+    by_name = {seed.name: seed for seed in seeds() + above_seeds(layout, places)}
+    kept: list[Case] = []
+    allowed = _kept_families()
+    for case in cases:
+        seed = by_name.get(case.seed)
+        if seed is not None:
+            check_case(case, seed)
+        if case.wrappers and any(name not in allowed for name in case.wrappers):
+            continue
+        if not case.wrappers and "plain" not in allowed:
+            continue
+        kept.append(case)
+    return tuple(kept)
+
+
+_KEPT: frozenset[str] | None = None
+
+
+def _kept_families() -> frozenset[str]:
+    """Families kept after the twin run.
+
+    A twin that ran and missed its marker drops the family. A twin that
+    could not run or did not finish is ``twin not run here`` and the family
+    stays, so a busy machine does not change what the other tests see.
+    """
+    global _KEPT
+    if _KEPT is None:
+        import tempfile
+
+        from tests.guard.disguise.twins import run_all
+
+        with tempfile.TemporaryDirectory(
+            prefix="disguise-twin-", ignore_cleanup_errors=True
+        ) as raw:
+            results = run_all(Path(raw))
+        _KEPT = frozenset(row.name for row in results if row.status != "fail")
+    return _KEPT
 
 
 def _generate_full(

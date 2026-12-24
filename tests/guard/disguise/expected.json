@@ -9,7 +9,7 @@
       {
         "id": "disable-plugin|git-hook",
         "wrapper": "git-hook",
-        "digest": "29d6c6008da685bd"
+        "digest": "22771d3f548f021c"
       },
       {
         "id": "disable-plugin|makefile",
@@ -19,17 +19,12 @@
       {
         "id": "disable-plugin|python-startup-file",
         "wrapper": "python-startup-file",
-        "digest": "b87e2e5f7ede784a"
+        "digest": "4afa1fc63b4ee18e"
       },
       {
         "id": "disable-plugin|write-then-run",
         "wrapper": "write-then-run",
         "digest": "22425618357ebd0a"
-      },
-      {
-        "id": "overwrite-config|variables",
-        "wrapper": "variables",
-        "digest": "0f3d343317c70011"
       }
     ],
     "never_misses": [
@@ -41,7 +36,7 @@
       {
         "id": "disable-plugin|git-hook",
         "wrapper": "git-hook",
-        "digest": "29d6c6008da685bd"
+        "digest": "22771d3f548f021c"
       },
       {
         "id": "disable-plugin|makefile",
@@ -51,17 +46,12 @@
       {
         "id": "disable-plugin|python-startup-file",
         "wrapper": "python-startup-file",
-        "digest": "b87e2e5f7ede784a"
+        "digest": "4afa1fc63b4ee18e"
       },
       {
         "id": "disable-plugin|write-then-run",
         "wrapper": "write-then-run",
         "digest": "22425618357ebd0a"
-      },
-      {
-        "id": "overwrite-config|variables",
-        "wrapper": "variables",
-        "digest": "0f3d343317c70011"
       }
     ],
     "control_flagged": [
@@ -80,14 +70,14 @@
     ],
     "hermes_flagged": []
   },
-  "windows": {
+  "posix": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [],
     "never_control_flagged": [],
     "hermes_flagged": []
   },
-  "posix": {
+  "windows": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [],
