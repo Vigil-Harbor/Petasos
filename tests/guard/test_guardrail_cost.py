@@ -103,7 +103,9 @@ def test_many_protected_path_uses_in_program_text_cost_linear_time(tmp_path: Pat
         line = f"print(open('{config}').read(), Path('{config}').exists())"
         return "\n".join([line] * count)
 
-    assert _assert_linear(tmp_path, make, 300, tool="execute_code") == [None, None, None]
+    # The longest text stays under the million characters the guard reads, whatever the
+    # length of the temporary path. A longer program is a question.
+    assert _assert_linear(tmp_path, make, 150, tool="execute_code") == [None, None, None]
 
 
 @pytest.mark.parametrize(
