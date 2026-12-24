@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -139,6 +140,174 @@ def _make_hmac_operator_class() -> type:
     return _HmacSha256Operator
 
 
+@dataclass(frozen=True)
+class _SharedEngine:
+    """The loaded analyzer, and the prepared model folder it was read from."""
+
+    model: Path | None
+    """``None`` when Presidio found the model itself, as a plain library may allow."""
+    files: Signature | None
+    """The folder's signature when its files last matched the shipped digest."""
+    engine: Any
+
+
+# One analyzer for the process. It holds the English model, several hundred
+# megabytes, and one process builds several scanners: one for each Hermes profile
+# and one for each Try it request. Entities, language and score threshold are
+# arguments of each call, so they stay with the scanner. So does a load failure,
+# except an altered model, which is a fact about the folder and is kept here.
+_SHARED: _SharedEngine | None = None
+# A prepared model that failed its hash check, with the signature of its files
+# then. Live while the files keep that signature; never latched.
+_ALTERED: tuple[Path, Signature] | None = None
+_SHARED_LOCK = threading.Lock()
+# What ``check_model`` last found, for a folder that still has that signature.
+# A load never relies on it: a load hashes the files itself.
+_REPORTED: tuple[Path, Signature, str | None] | None = None
+# How many texts one scanner reads at once. Analysis is mostly Python, so more
+# threads only contend for the interpreter: eight 2,000-character scans together
+# took 5 to 27 seconds unbounded. The slots belong to the scanner and not to the
+# process, so one profile's scans never wait for another's, and a short text
+# never waits behind a long one.
+_SLOTS = 2
+_LONG_TEXT = 8_000
+_SLOT_POLL_SECONDS = 0.25
+
+
+class _Turn:
+    """One scan's place among the scans its scanner runs at once.
+
+    The caller gives the slot back, not the worker thread. A scan whose caller
+    has gone cannot be stopped, but it holds up nobody.
+    """
+
+    def __init__(self, slots: threading.BoundedSemaphore) -> None:
+        self._slots = slots
+        self._lock = threading.Lock()
+        self._holds = False
+        self._over = False
+
+    def wait(self) -> bool:
+        """Take a slot, or return False once the caller has gone."""
+        while not self._over:
+            if self._slots.acquire(timeout=_SLOT_POLL_SECONDS):
+                with self._lock:
+                    if not self._over:
+                        self._holds = True
+                        return True
+                self._slots.release()
+        return False
+
+    def end(self) -> None:
+        with self._lock:
+            self._over = True
+            if self._holds:
+                self._holds = False
+                self._slots.release()
+
+
+def _reset_for_tests() -> None:
+    global _SHARED, _ALTERED, _REPORTED
+    _SHARED = None
+    _ALTERED = None
+    _REPORTED = None
+
+
+def _check_model(path: Path) -> Signature:
+    """The signature of a prepared model whose files match the shipped digest.
+
+    Runs before spaCy reads the folder, and raises when the files differ. A
+    failure found after reading every file is remembered against the files'
+    signature, so an unchanged folder is not hashed again; a read error is
+    not remembered. Caller holds ``_SHARED_LOCK``.
+    """
+    global _ALTERED
+    from petasos.scanners.model_check import signature
+    from petasos.scanners.presidio_model import (
+        MODEL_ALTERED,
+        MODEL_MISSING,
+        model_matches,
+        prepared_release,
+    )
+
+    found = prepared_release()
+    if found is None:
+        # The folder went between the two looks.
+        raise RuntimeError(MODEL_MISSING)
+    release = found[1]
+    try:
+        current = signature(path)
+        if (path, current) != _ALTERED:
+            if model_matches(path, release):
+                _ALTERED = None
+                return current
+            _ALTERED = (path, current)
+    except Exception:
+        raise RuntimeError(MODEL_ALTERED if path.is_dir() else MODEL_MISSING) from None
+    raise RuntimeError(MODEL_ALTERED)
+
+
+def _engine_from_folder(model: Path) -> Any:
+    from presidio_analyzer import AnalyzerEngine
+    from presidio_analyzer.nlp_engine import SpacyNlpEngine
+
+    from petasos.scanners.presidio_model import MODEL_MISSING
+
+    class PreparedNlpEngine(SpacyNlpEngine):
+        # The whole load is replaced, not Presidio's private download
+        # hook: whatever a Presidio release does for a model that is
+        # not an installed package, a directory is only ever read.
+        def load(self) -> None:
+            import spacy
+
+            if not model.is_dir():
+                raise RuntimeError(MODEL_MISSING)
+            enable_gpu = getattr(self, "_enable_gpu", None)
+            if callable(enable_gpu):
+                enable_gpu()
+            self.nlp = {"en": spacy.load(str(model))}
+
+    nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": str(model)}])
+    return AnalyzerEngine(nlp_engine=nlp)
+
+
+def _engine_with_fallback() -> Any:
+    from presidio_analyzer import AnalyzerEngine
+
+    try:
+        return AnalyzerEngine()
+    except SystemExit as exc:
+        # spaCy's downloader ends the process when its installer fails.
+        raise RuntimeError("spaCy model download did not complete") from exc
+
+
+def _shared_engine(*, allow_model_download: bool) -> Any:
+    """This process's analyzer, loaded on first use.
+
+    A scanner that loads after another still sees the folder as it is now: a
+    model that is gone, was altered or cannot be read is refused, as it would be
+    by a load of its own. Files that changed and still match are the model
+    already in memory.
+    """
+    global _SHARED
+    from petasos.scanners.model_check import readable, signature
+    from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
+
+    with _SHARED_LOCK:
+        model = prepared_model()
+        if model is None and not allow_model_download:
+            raise RuntimeError(MODEL_MISSING)
+        held = _SHARED if _SHARED is not None and _SHARED.model == model else None
+        if model is None:
+            held = held or _SharedEngine(None, None, _engine_with_fallback())
+        elif held is None or held.files != signature(model) or not readable(model):
+            files = _check_model(model)
+            engine = _engine_from_folder(model) if held is None else held.engine
+            held = _SharedEngine(model, files, engine)
+        _SHARED = held
+        return held.engine
+
+
 class PresidioScanner:
     """Detect configured personal-information entities without mutating per-scan scope."""
 
@@ -156,13 +325,12 @@ class PresidioScanner:
         self._allow_model_download = allow_model_download
         self._score_threshold = score_threshold
         self._analyzer: Any = None
-        self._anonymizer: Any = None
         self._loaded = False
         self._load_error: BaseException | None = None
         self._load_error_retryable: bool = False
-        # A prepared model that failed its hash check, with the signature of
-        # its files then. Live while the files keep that signature; never latched.
-        self._model_failure: tuple[Path, Signature] | None = None
+        self._failed_beside: _SharedEngine | None = None
+        self._short_slots = threading.BoundedSemaphore(_SLOTS)
+        self._long_slots = threading.BoundedSemaphore(_SLOTS)
         self._load_lock = threading.Lock()
 
     @property
@@ -175,7 +343,7 @@ class PresidioScanner:
 
         Returns ``(ok, reason, cause)``; a missing-package load error is absent,
         while other terminal load errors are load_failed."""
-        if self._load_error is not None and not self._load_error_retryable:
+        if self._load_error is not None and not self._may_retry():
             msg = self._load_error_message(self._load_error)
             cause: AvailabilityCause = (
                 AVAILABILITY_CAUSE_ABSENT
@@ -192,21 +360,52 @@ class PresidioScanner:
                 return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
             if spec is None or spec.origin is None:
                 return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
-        if not self._allow_model_download and not self._loaded:
-            from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
-
-            if prepared_model() is None:
-                return (False, MODEL_MISSING, None)
-        failure = self._model_failure
-        if failure is not None and not self._loaded:
+        if not self._loaded:
             from petasos.scanners.model_check import signature
-            from petasos.scanners.presidio_model import MODEL_ALTERED
+            from petasos.scanners.presidio_model import (
+                MODEL_ALTERED,
+                MODEL_MISSING,
+                prepared_model,
+            )
 
-            path, remembered = failure
-            if signature(path) == remembered:
+            model = prepared_model()
+            if model is None:
+                if not self._allow_model_download:
+                    return (False, MODEL_MISSING, None)
+            elif _ALTERED is not None and (model, signature(model)) == _ALTERED:
                 # Cause None keeps the scanner registered, so fail_mode applies.
                 return (False, MODEL_ALTERED, None)
         return (True, None, None)
+
+    def check_model(self) -> str | None:
+        """What is wrong with the prepared model's files, or ``None``.
+
+        Reads every file, several hundred megabytes, once per folder signature.
+        ``None`` too when there is no prepared model, which ``availability``
+        reports, and when this scanner has already loaded one.
+        """
+        global _REPORTED
+        from petasos.scanners.model_check import signature
+        from petasos.scanners.presidio_model import (
+            MODEL_ALTERED,
+            MODEL_MISSING,
+            model_matches,
+            prepared_release,
+        )
+
+        found = None if self._loaded else prepared_release()
+        if found is None:
+            return None
+        path, release = found
+        current = signature(path)
+        if _REPORTED is not None and _REPORTED[:2] == (path, current):
+            return _REPORTED[2]
+        try:
+            fault = None if model_matches(path, release) else MODEL_ALTERED
+        except OSError:
+            return MODEL_ALTERED if path.is_dir() else MODEL_MISSING
+        _REPORTED = (path, current, fault)
+        return fault
 
     @staticmethod
     def _load_error_message(exc: BaseException) -> str:
@@ -221,107 +420,37 @@ class PresidioScanner:
             return "Presidio's spaCy model unavailable; run petasos scanner prepare presidio."
         return msg
 
+    def _may_retry(self) -> bool:
+        """Whether a failed load is worth another try.
+
+        True when a missing package may have been installed since, and when
+        another scanner has loaded the analyzer after this one failed.
+        """
+        return self._load_error_retryable or (
+            _SHARED is not None and _SHARED is not self._failed_beside
+        )
+
     def _ensure_loaded(self) -> None:
         if self._loaded:
             return
-        if self._load_error is not None:
-            if not self._load_error_retryable:
-                raise self._load_error
-            with self._load_lock:
-                if self._loaded:
-                    return
-                if self._load_error is not None and not self._load_error_retryable:
-                    raise self._load_error
-                if self._load_error is not None and self._load_error_retryable:
-                    avail, _reason, _cause = self.availability()
-                    if not avail:
-                        raise self._load_error
-                    self._load_error = None
-                    self._load_error_retryable = False
-                    self._loaded = False
-                self._do_load()
-            return
+        if self._load_error is not None and not self._may_retry():
+            raise self._load_error
         with self._load_lock:
             if self._loaded:
                 return
             if self._load_error is not None:
-                raise self._load_error
+                if not self._may_retry() or not self.availability()[0]:
+                    raise self._load_error
+                self._load_error = None
+                self._load_error_retryable = False
             self._do_load()
-
-    def _check_model(self, path: Path) -> None:
-        """Refuse a prepared model whose files differ from the shipped digest.
-
-        Runs before spaCy reads the folder. A failure found after reading every
-        file is remembered against the files' signature, so an unchanged
-        folder is not hashed again; a read error is not remembered.
-        """
-        from petasos.scanners.model_check import signature
-        from petasos.scanners.presidio_model import (
-            MODEL_ALTERED,
-            MODEL_MISSING,
-            model_matches,
-            prepared_release,
-        )
-
-        found = prepared_release()
-        if found is None:
-            # The folder went between the two looks.
-            raise RuntimeError(MODEL_MISSING)
-        release = found[1]
-        try:
-            current = signature(path)
-            if self._model_failure != (path, current):
-                if model_matches(path, release):
-                    self._model_failure = None
-                    return
-                self._model_failure = (path, current)
-        except Exception:
-            raise RuntimeError(MODEL_ALTERED if path.is_dir() else MODEL_MISSING) from None
-        raise RuntimeError(MODEL_ALTERED)
 
     def _do_load(self) -> None:
         try:
-            from petasos.scanners.presidio_model import MODEL_MISSING, prepared_model
-
-            model = prepared_model()
-            if model is None and not self._allow_model_download:
-                raise RuntimeError(MODEL_MISSING)
-            if model is not None:
-                self._check_model(model)
-            from presidio_analyzer import AnalyzerEngine
-            from presidio_anonymizer import AnonymizerEngine
-
-            if model is not None:
-                from pathlib import Path
-
-                from presidio_analyzer.nlp_engine import SpacyNlpEngine
-
-                directory = str(model)
-
-                class PreparedNlpEngine(SpacyNlpEngine):
-                    # The whole load is replaced, not Presidio's private download
-                    # hook: whatever a Presidio release does for a model that is
-                    # not an installed package, a directory is only ever read.
-                    def load(self) -> None:
-                        import spacy
-
-                        if not Path(directory).is_dir():
-                            raise RuntimeError(MODEL_MISSING)
-                        enable_gpu = getattr(self, "_enable_gpu", None)
-                        if callable(enable_gpu):
-                            enable_gpu()
-                        self.nlp = {"en": spacy.load(directory)}
-
-                nlp = PreparedNlpEngine(models=[{"lang_code": "en", "model_name": directory}])
-                self._analyzer = AnalyzerEngine(nlp_engine=nlp)
-            else:
-                try:
-                    self._analyzer = AnalyzerEngine()
-                except SystemExit as exc:
-                    # spaCy's downloader ends the process when its installer fails.
-                    raise RuntimeError("spaCy model download did not complete") from exc
-            self._anonymizer = AnonymizerEngine()  # type: ignore[no-untyped-call]
-            self._anonymizer.add_anonymizer(_make_hmac_operator_class())
+            self._analyzer = _shared_engine(allow_model_download=self._allow_model_download)
+            # Loaded here, so a Presidio too old for the operator hook fails the
+            # scan and not the later anonymization.
+            _get_module_anonymizer()
             self._loaded = True
         except Exception as exc:
             from petasos.scanners import _is_missing_package
@@ -331,6 +460,7 @@ class PresidioScanner:
             # effect without a restart.
             if str(exc) in (MODEL_MISSING, MODEL_ALTERED):
                 raise
+            self._failed_beside = _SHARED
             if isinstance(exc, ImportError) and _is_missing_package(exc, set(_REQUIRED_PACKAGES)):
                 self._load_error = exc
                 self._load_error_retryable = True
@@ -356,13 +486,14 @@ class PresidioScanner:
 
         Per-call entity additions preserve the scanner base and concurrent scope.
         Loading and analysis run off the event loop. Cancellation propagates;
-        a cancelled load does not analyze abandoned text, while an in-flight
-        analysis thread runs to completion."""
+        a scan cancelled while loading or waiting for a slot does not analyze its
+        abandoned text, while an in-flight analysis thread runs to completion."""
         start_time = time.perf_counter()
+        turn = _Turn(self._long_slots if len(text) > _LONG_TEXT else self._short_slots)
         try:
             await asyncio.to_thread(self._ensure_loaded)
             effective = self._effective_entities(extra_entities)
-            findings = await asyncio.to_thread(self._scan_sync, text, effective)
+            findings = await asyncio.to_thread(self._scan_in_turn, turn, text, effective)
             elapsed = (time.perf_counter() - start_time) * 1000
             return ScanResult(
                 scanner_name=self.name,
@@ -390,6 +521,11 @@ class PresidioScanner:
                 duration_ms=elapsed,
                 error=msg,
             )
+        finally:
+            turn.end()
+
+    def _scan_in_turn(self, turn: _Turn, text: str, entities: list[str]) -> list[ScanFinding]:
+        return self._scan_sync(text, entities) if turn.wait() else []
 
     def _effective_entities(self, extra_entities: Sequence[str] | None) -> list[str]:
         """Return the base entities plus per-call additions without mutating the base."""

@@ -675,6 +675,25 @@ class TestPromptGuardSharing:
         assert (result.error or "").startswith(_TIMEOUT_ERROR_PREFIX)
         assert seen == []
 
+    def test_a_damaged_model_is_reported_before_anything_loads_it(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _fake_packages(monkeypatch)
+        scanner = pg.PromptGuardScanner(allow_model_download=False)
+        assert scanner.check_model() is None
+        _complete_snapshot(tmp_path)
+        assert scanner.check_model() is None
+
+        damaged = _snapshot_dir(tmp_path / "hf" / "hub") / _SNAPSHOT_NAMES[0]
+        # The same size, so only the contents tell.
+        damaged.write_bytes(b"y")
+        os.utime(damaged, ns=(1, 1))
+        assert scanner.availability()[0] is True
+        assert scanner.check_model() == pg._altered_message(allow_model_download=False)
+        # Asked again about the same files, it does not read them again.
+        monkeypatch.setattr(pg, "file_matches", lambda *_: pytest.fail("read again"))
+        assert scanner.check_model() == pg._altered_message(allow_model_download=False)
+
     @pytest.mark.parametrize("exc", [OSError("disk"), MemoryError("ram")])
     async def test_local_transient_failure_retries_after_the_cooldown(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, exc: Exception

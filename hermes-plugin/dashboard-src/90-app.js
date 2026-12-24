@@ -8,30 +8,95 @@ var VIEW_TABS = [
 
 function Unreachable(props) {
   var failure = props.failure;
-  var notMounted = failure.status === 404;
+  if (failure.status === 404) return h(NotServed, { onRetry: props.onRetry });
   return h(
     Panel,
-    { title: notMounted ? "Petasos's part of the dashboard is not loaded" : "Petasos is not answering" },
+    { title: "Petasos is not answering" },
     h(
       "p",
       null,
-      notMounted
-        ? "Hermes loads this tab's data only for a plugin it is running. Petasos is switched off in Hermes's plugin list, or was switched on after the dashboard started."
-        : "The dashboard could not get Petasos's status. " + (failure.message || "")
+      "The dashboard could not get Petasos's status. " + (failure.message || "")
     ),
     h(
       "p",
       { className: "petasos-help" },
-      notMounted
-        ? "Turn Petasos on in Plugins, then restart the dashboard. Until this page loads, it cannot confirm whether tool calls are being checked."
-        : "This page tries again every 20 seconds. If it keeps failing, the dashboard's log has the detail."
+      "This page tries again every 20 seconds. If it keeps failing, the dashboard's log has the detail."
     ),
+    h("div", { className: "petasos-row-actions" }, h(Btn, { onClick: props.onRetry }, "Try again"))
+  );
+}
+
+// Hermes answers 404 for the data of a plugin that is off, that was turned on after the
+// dashboard started, or that failed to load. Hermes's own plugin list says whether it is
+// on, which leaves fewer causes to name. Without that answer the page names all three.
+function NotServed(props) {
+  var listed = useState(undefined);
+  useEffect(function () {
+    var gone = false;
+    SDK.fetchJSON("/api/dashboard/plugins/hub")
+      .then(function (hub) {
+        var row = ((hub && hub.plugins) || []).filter(function (item) {
+          return item && item.name === "petasos";
+        })[0];
+        return (row && row.runtime_status) || null;
+      })
+      .catch(function () {
+        return null;
+      })
+      .then(function (state) {
+        if (!gone) listed[1](state);
+      });
+    return function () {
+      gone = true;
+    };
+  }, []);
+  var on = listed[0] === "enabled";
+  var off = listed[0] === "disabled" || listed[0] === "inactive";
+  var failed = h(
+    "li",
+    { key: "failed" },
+    h("strong", null, "It failed to load. "),
+    "Run this in a terminal on the computer where Hermes runs. The error it prints says why:",
+    h(Command, { value: "hermes plugins doctor petasos", label: "Copy the command that says why Petasos failed to load" })
+  );
+  var late = h("li", { key: "late" }, h("strong", null, "It was switched on after this dashboard started. "), "Restart the dashboard.");
+  var plugins = h("a", { className: "petasos-link", href: "/plugins" }, "Open Plugins");
+  var cause;
+  if (listed[0] === undefined) cause = h("p", { role: "status" }, "Asking Hermes whether Petasos is switched on…");
+  else if (off) {
+    cause = h("p", null, h("strong", null, "Hermes says Petasos is switched off. "), plugins, ", switch it on, then restart the dashboard.");
+  } else if (on) {
+    cause = h(
+      Fragment,
+      null,
+      h("p", null, "Hermes says Petasos is switched on, so the cause is one of these:"),
+      h("ol", { className: "petasos-causes" }, failed, late)
+    );
+  } else {
+    // The doctor comes last: it also reports an error for a plugin that is only switched off.
+    cause = h(
+      Fragment,
+      null,
+      h("p", null, "It cannot see the cause either. These are the usual ones. Check them in this order:"),
+      h(
+        "ol",
+        { className: "petasos-causes" },
+        h("li", { key: "off" }, h("strong", null, "Petasos is switched off. "), plugins, " and make sure it is on."),
+        late,
+        failed
+      )
+    );
+  }
+  return h(
+    Panel,
+    { title: "Petasos is not running in this dashboard" },
     h(
-      "div",
-      { className: "petasos-row-actions" },
-      h(Btn, { onClick: props.onRetry }, "Try again"),
-      notMounted ? h("a", { className: "petasos-link", href: "/plugins" }, "Open Plugins") : null
-    )
+      "p",
+      { className: "petasos-strong" },
+      "This page cannot say whether the agent's tool calls are being checked. Treat protection as off until it can."
+    ),
+    cause,
+    h("div", { className: "petasos-row-actions" }, h(Btn, { onClick: props.onRetry }, "Try again"))
   );
 }
 
@@ -588,7 +653,7 @@ function PetasosTab() {
       open: pauseState[0],
       title: "Pause protection?",
       description:
-        "Until you resume, the agent's actions run unchecked. Each one is still recorded in Activity. Applies from the agent's next action.",
+        "Until you resume, the agent's actions run unchecked. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
       confirmLabel: "Pause",
       cancelLabel: "Keep protecting",
       destructive: true,

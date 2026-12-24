@@ -5,7 +5,7 @@ name: CI
 # the tree these jobs passed on. A run on the merge commit would repeat it.
 on:
   pull_request:
-    branches: [master]
+    branches: [master, push/landing]
 
 permissions:
   contents: read

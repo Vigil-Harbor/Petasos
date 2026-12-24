@@ -25,6 +25,7 @@ _MAX_INGEST_KEYS = 512
 _INGEST_KEY_LEN = 64
 _MAX_DEGRADED = 10_000
 _MAX_EVAL_KEYS = 10_000
+_MAX_NOTICED = 10_000
 
 _RECONFIGURED = "PETASOS_RECONFIGURED: live config.yaml change applied to the running session"
 
@@ -92,13 +93,14 @@ class Book:
             collections.deque()
         )
         self._cold: dict[tuple[str, str], None] = {}
-        self._cold_anon_degraded = False
-        self._cold_anon_failed = False
+        self._cold_anon: set[str] = set()
         self._no_arm_guard = False
         self._no_arm_uncorrelated = False
         self._degraded_sessions: dict[str, None] = {}
-        self._degraded_pending: dict[tuple[str, str, str], str] = {}
+        # ``None`` marks a key that more than one session asked under.
+        self._degraded_pending: dict[tuple[str, str, str], str | None] = {}
         self._eval_logged: dict[str | None, None] = {}
+        self._noticed: dict[tuple[str, str], None] = {}
         self._ingest_seen: dict[tuple[str, str], None] = {}
         self._ingest_excluded: set[str] = set()
         self._fallback: threading.local = threading.local()
@@ -164,14 +166,9 @@ class Book:
         """Reserve one cold-start marker. True when this call won it."""
         with self._lock:
             if session_id is None:
-                if event_type == "init_failed":
-                    if self._cold_anon_failed:
-                        return False
-                    self._cold_anon_failed = True
-                else:
-                    if self._cold_anon_degraded:
-                        return False
-                    self._cold_anon_degraded = True
+                if event_type in self._cold_anon:
+                    return False
+                self._cold_anon.add(event_type)
                 return True
             key = (session_id, event_type)
             if key in self._cold:
@@ -185,10 +182,7 @@ class Book:
         """Give a marker back after the spool write failed."""
         with self._lock:
             if session_id is None:
-                if event_type == "init_failed":
-                    self._cold_anon_failed = False
-                else:
-                    self._cold_anon_degraded = False
+                self._cold_anon.discard(event_type)
                 return
             self._cold.pop((session_id, event_type), None)
 
@@ -232,6 +226,23 @@ class Book:
                     self._eval_logged.pop(next(iter(self._eval_logged)), None)
             return first
 
+    def set_noticed(self, key: tuple[str, str], noticed: bool) -> None:
+        """Remember, or forget, that the agent is owed a notice about its own call."""
+        with self._lock:
+            self._noticed.pop(key, None)
+            if noticed:
+                self._noticed[key] = None
+                if len(self._noticed) > _MAX_NOTICED:
+                    del self._noticed[next(iter(self._noticed))]
+
+    def take_noticed(self, key: tuple[str, str]) -> bool:
+        """True once for a call :meth:`set_noticed` remembered."""
+        with self._lock:
+            if key not in self._noticed:
+                return False
+            del self._noticed[key]
+            return True
+
     def degraded_recorded(self, session_id: str) -> bool:
         """True when a confirmed degraded approve already covers ``session_id``."""
         with self._lock:
@@ -242,11 +253,16 @@ class Book:
         session_id: str,
         key: tuple[str, str, str] | None,
     ) -> None:
-        """Remember a degraded approve until the host confirms it."""
+        """Remember a degraded approve until the host confirms it.
+
+        Two helpers in one turn can carry the same call id. An answer does not
+        say which of them it is for, so such a key covers neither.
+        """
         if key is None:
             return
         with self._lock:
-            self._degraded_pending[key] = session_id
+            owner = self._degraded_pending.get(key, session_id)
+            self._degraded_pending[key] = session_id if owner == session_id else None
             if len(self._degraded_pending) > _MAX_DEGRADED:
                 del self._degraded_pending[next(iter(self._degraded_pending))]
 
@@ -255,12 +271,15 @@ class Book:
         key: tuple[str, str, str] | None,
         confirmed: bool,
     ) -> None:
-        """Record the session when ``confirmed`` and a pending ask exists."""
+        """Record the session when ``confirmed`` and it alone asked under ``key``."""
         if key is None:
             return
         with self._lock:
-            session = self._degraded_pending.pop(key, None)
-            if confirmed and session is not None:
+            session = self._degraded_pending.get(key)
+            if session is None:
+                return  # A shared key stays shared: its other answer is still to come.
+            del self._degraded_pending[key]
+            if confirmed:
                 self._degraded_sessions[session] = None
                 if len(self._degraded_sessions) > _MAX_DEGRADED:
                     del self._degraded_sessions[next(iter(self._degraded_sessions))]

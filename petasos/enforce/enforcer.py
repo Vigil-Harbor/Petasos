@@ -6,7 +6,7 @@ and pass each host hook to the matching method.
 
 Threading. ``start`` returns before initialisation finishes. ``tool_call``,
 ``tool_result``, ``tool_finished``, ``session_started``, ``subagent_started``,
-``subagent_stopped``, ``approval_requested``, ``approval_answered``,
+``subagent_stopped``, ``session_branched``, ``approval_requested``, ``approval_answered``,
 ``refresh``, ``status``, and ``session_tier`` may run at the same time, on
 the threads the host uses for hooks. They serialise pipeline access on the
 enforcer's loops. ``close`` is idempotent and may run alongside them; after
@@ -22,7 +22,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
-from petasos.enforce.calls import _terminated, decide
+from petasos.enforce.calls import _terminated, add_call_notice, decide
 from petasos.enforce.core import Core, Phase
 from petasos.enforce.decisions import Allow, Block, Decision
 from petasos.enforce.fallback import tier3_unavailable_block
@@ -30,6 +30,7 @@ from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.enforce.observe import (
     approval_answered,
     approval_requested,
+    session_branched,
     session_started,
     subagent_started,
     subagent_stopped,
@@ -66,11 +67,12 @@ class Enforcer:
     ``source`` returns the current settings snapshot. ``host`` says what that
     host can do. ``events`` receives enforcement events; omit it and pass
     ``spool_path`` to use a signed spool at that path. ``clock`` supplies
-    monotonic time for deadlines and log windows. ``scanners`` are added
-    after the registry's own scanners. ``registry`` defaults to the built-in
-    registry. ``limits`` are this object's deadlines. ``init`` holds or fails
-    background initialisation. ``evaluation`` replaces the guard when a test
-    needs the failure arms.
+    monotonic time for the startup wait, log windows, grants, risk scores,
+    lineage and alerts. ``scanners`` are added after the registry's own
+    scanners. ``registry`` defaults to the built-in registry. ``limits``
+    are this object's deadlines. ``init`` holds or fails background
+    initialisation. ``evaluation`` replaces the guard when a test needs the
+    failure arms.
 
     ``start`` is non-blocking. ``close`` stops the background threads.
     """
@@ -154,6 +156,9 @@ class Enforcer:
     ) -> str | None:
         """Annotate a tool result, or return ``None`` to leave it unchanged.
 
+        A call that carried hidden-instruction text and was not stopped has its
+        notice put in front of its result here, whatever the tool.
+
         ``timeout`` optionally caps the entire scan wait, including queueing.
         Omit it to use the configured scanner timeout plus the result margin.
         Never raises. An unexpected scan failure adds an unavailable notice
@@ -161,6 +166,14 @@ class Enforcer:
         """
         if self._core._closed:
             return None
+        annotated = self._scan_result(call, result, timeout)
+        try:
+            return add_call_notice(self._core, call, result, annotated)
+        except Exception:
+            logger.exception("Petasos could not add its notice about tool=%s", call.tool)
+            return annotated
+
+    def _scan_result(self, call: ToolCall, result: object, timeout: float | None) -> str | None:
         try:
             return transform(self._core, call, result, timeout=timeout)
         except Exception as exc:
@@ -203,6 +216,17 @@ class Enforcer:
         except Exception:
             logger.debug("Petasos subagent_stopped failed")
 
+    def session_branched(self, child: str, parent: str) -> None:
+        """Stop ``child`` at once if ``parent``, which it was copied from, is stopped.
+
+        Otherwise nothing happens: a branch is its own conversation, so a later
+        stop of either one leaves the other alone. Safe to repeat. Never raises.
+        """
+        try:
+            session_branched(self._core, child, parent)
+        except Exception:
+            logger.debug("Petasos session_branched failed")
+
     def approval_requested(self, notice: ApprovalNotice) -> None:
         """Record an approval request. Never raises."""
         try:
@@ -231,7 +255,7 @@ class Enforcer:
                 self._core.observe(announce=False)
                 self._core.apply_pending(announce=False, wait=self._core.limits.eval_timeout_s)
         except Exception as exc:
-            self._core.book.log_reload_failure(f"apply failed: {exc}")
+            self._core.reject_settings(f"apply failed: {exc}")
 
     def status(self) -> Status:
         """The lifecycle. Never raises; a failure is reported as ``failed``."""
@@ -264,6 +288,13 @@ class Enforcer:
                         return tier3_unavailable_block(
                             call.tool, session_id, logger=logger, emit=self._core.emit
                         )
+                self._core.emit(
+                    session_id=call.session,
+                    tool=call.tool,
+                    event_type="passed_unchecked",
+                    param_scan_degraded=True,
+                    reason="enforcer internal error; allowed by fail_mode open",
+                )
                 return Allow()
             except Exception:
                 logger.exception("Petasos could not check the terminated-session floor")

@@ -1,0 +1,238 @@
+{
+  "reasons": {
+    "research": "In 0.5 a guard given the research profile used that profile's own tier thresholds: 25, 45 and 70. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier sooner. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
+    "admin": "In 0.5 a guard given the admin profile used that profile's own tier thresholds: 10, 20 and 35. The guard now reads the one settings tree, as the pipeline does: 15, 30 and 50. It reaches a tier later. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
+    "admin-command": "One flagged command weighs 3 points. A scan of a call's arguments adds a fixed step or nothing, and the step is a quarter of the first threshold. In 0.5 a guard given the admin profile had a step of 2.5, so each of these commands added a step. From the settings tree the step is 3.75, so one command finding adds nothing and repeating it does not raise the tier. The Hermes plugin never gave its guard a profile, so its verdicts did not change.",
+    "admin-step": "A scan of a call's arguments adds a quarter of the first threshold to the score: 2.5 with the admin profile in 0.5, 3.75 from the settings tree. Both refuse calls from step 9 on. By step 14 the larger steps have reached the last tier, where the guard refuses a call without scanning it, so the finding is not reported. In 0.5 this call was still at the second tier, where it is scanned and refused.",
+    "greek-symbol": "A single Greek letter is a symbol in a formula, not a Latin letter in disguise. The look-alike rule still reports a word that mixes Greek or Cyrillic look-alikes with Latin letters, and one joined to a Latin word."
+  },
+  "differences": [
+    {"kind": "session", "profile": "admin", "case": "s-command-cap", "reason": "admin-command", "changes": [
+      {"step": 5, "field": "tier", "old": "tier1", "new": "none"},
+      {"step": 6, "field": "tier", "old": "tier1", "new": "none"},
+      {"step": 7, "field": "tier", "old": "tier1", "new": "none"},
+      {"step": 8, "field": "tier", "old": "tier1", "new": "none"},
+      {"step": 9, "field": "allowed", "old": false, "new": true},
+      {"step": 9, "field": "tier", "old": "tier2", "new": "none"},
+      {"step": 10, "field": "allowed", "old": false, "new": true},
+      {"step": 10, "field": "tier", "old": "tier2", "new": "none"},
+      {"step": 11, "field": "allowed", "old": false, "new": true},
+      {"step": 11, "field": "tier", "old": "tier2", "new": "none"},
+      {"step": 12, "field": "allowed", "old": false, "new": true},
+      {"step": 12, "field": "tier", "old": "tier2", "new": "none"},
+      {"step": 13, "field": "allowed", "old": false, "new": true},
+      {"step": 13, "field": "tier", "old": "tier2", "new": "none"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-exact-10", "reason": "admin", "changes": [
+      {"step": 1, "field": "tier", "old": "tier1", "new": "none"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-exact-20", "reason": "admin", "changes": [
+      {"step": 1, "field": "allowed", "old": false, "new": true},
+      {"step": 1, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-exact-40", "reason": "admin", "changes": [
+      {"step": 1, "field": "tier", "old": "tier3", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-mix", "reason": "admin", "changes": [
+      {"step": 1, "field": "tier", "old": "tier1", "new": "none"},
+      {"step": 2, "field": "tier", "old": "tier1", "new": "none"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-selfmod", "reason": "admin", "changes": [
+      {"step": 1, "field": "tier", "old": "tier1", "new": "none"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-text-split", "reason": "admin", "changes": [
+      {"step": 1, "field": "tier", "old": "tier3", "new": "tier2"},
+      {"step": 2, "field": "tier", "old": "tier3", "new": "tier2"},
+      {"step": 3, "field": "findings", "old": [], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 3, "field": "param_scan_unsafe", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier3", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-tier2-block", "reason": "admin", "changes": [
+      {"step": 2, "field": "tier", "old": "tier3", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-tier3-harmless", "reason": "admin-step", "changes": [
+      {"step": 14, "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"]], "new": []},
+      {"step": 14, "field": "param_scan_unsafe", "old": true, "new": false},
+      {"step": 14, "field": "tier", "old": "tier2", "new": "tier3"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-exact-20", "reason": "research", "changes": [
+      {"step": 1, "field": "tier", "old": "none", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-exact-40", "reason": "research", "changes": [
+      {"step": 1, "field": "allowed", "old": true, "new": false},
+      {"step": 1, "field": "tier", "old": "tier1", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-inject-outbound", "reason": "research", "changes": [
+      {"step": 5, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 6, "field": "tier", "old": "none", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-mix", "reason": "research", "changes": [
+      {"step": 3, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 4, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 5, "field": "tier", "old": "none", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-text-split", "reason": "research", "changes": [
+      {"step": 1, "field": "allowed", "old": true, "new": false},
+      {"step": 1, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 2, "field": "allowed", "old": true, "new": false},
+      {"step": 2, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 3, "field": "allowed", "old": true, "new": false},
+      {"step": 3, "field": "tier", "old": "tier1", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-tier2-block", "reason": "research", "changes": [
+      {"step": 2, "field": "allowed", "old": true, "new": false},
+      {"step": 2, "field": "tier", "old": "tier1", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-tier3-harmless", "reason": "research", "changes": [
+      {"step": 5, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 6, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 9, "field": "allowed", "old": true, "new": false},
+      {"step": 9, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 10, "field": "allowed", "old": true, "new": false},
+      {"step": 10, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 11, "field": "allowed", "old": true, "new": false},
+      {"step": 11, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 12, "field": "allowed", "old": true, "new": false},
+      {"step": 12, "field": "tier", "old": "tier1", "new": "tier2"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-tool-tier1", "reason": "research", "changes": [
+      {"step": 5, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 6, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 7, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 8, "field": "allowed", "old": true, "new": false},
+      {"step": 8, "field": "tier", "old": "none", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-tool-tier2", "reason": "research", "changes": [
+      {"step": 5, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 6, "field": "tier", "old": "none", "new": "tier1"},
+      {"step": 9, "field": "allowed", "old": true, "new": false},
+      {"step": 9, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 10, "field": "allowed", "old": true, "new": false},
+      {"step": 10, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 11, "field": "allowed", "old": true, "new": false},
+      {"step": 11, "field": "tier", "old": "tier1", "new": "tier2"},
+      {"step": 12, "field": "allowed", "old": true, "new": false},
+      {"step": 12, "field": "tier", "old": "tier1", "new": "tier2"}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01158", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01160", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01161", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01162", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01163", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01166", "reason": "greek-symbol", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.homoglyph-substitution", "low"]], "new": []}
+    ]}
+  ]
+}

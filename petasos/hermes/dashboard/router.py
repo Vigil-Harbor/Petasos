@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.dashboard.activity import (
@@ -22,7 +23,7 @@ from petasos.hermes.dashboard.catalog import read_settings
 from petasos.hermes.dashboard.changes import clear_overrides, preview, save_settings
 from petasos.hermes.dashboard.errors import ApiError, envelope, error_body
 from petasos.hermes.dashboard.examples import DEFAULT_EXAMPLE, examples
-from petasos.hermes.dashboard.playground import try_input
+from petasos.hermes.dashboard.playground import TrialScanners, try_input
 from petasos.hermes.dashboard.scope import active_home, load_home, require_plugin_dir
 from petasos.hermes.dashboard.status import status
 from petasos.hermes.dashboard.words import CHECK_NOTE
@@ -71,7 +72,9 @@ def build_router() -> Any:
     router.add_route("/settings", _wrap(_save), methods=["PUT"])
     router.add_route("/overrides", _wrap(_clear_all), methods=["DELETE"])
     router.add_route("/overrides/{path:path}", _wrap(_clear_one), methods=["DELETE"])
-    router.add_route("/playground", _wrap(_playground), methods=["POST"])
+    router.add_route(
+        "/playground", _wrap(partial(_playground, trials=TrialScanners())), methods=["POST"]
+    )
     router.add_route("/playground/examples", _wrap(_examples), methods=["GET"])
     router.add_route("/activity", _wrap(_activity), methods=["GET"])
     router.add_route("/activity/{scan_id}", _wrap(_one_event), methods=["GET"])
@@ -192,7 +195,7 @@ async def _after_write(result: dict[str, Any], home: Path) -> dict[str, Any]:
     return result
 
 
-async def _playground(request: Any) -> dict[str, Any]:
+async def _playground(request: Any, *, trials: TrialScanners | None = None) -> dict[str, Any]:
     state = load_home(active_home())
     if not state.readable:
         raise ApiError("unreadable", "The settings file could not be read, so no check was run.")
@@ -218,6 +221,7 @@ async def _playground(request: Any) -> dict[str, Any]:
         redactor=_redactor(),
         protected_paths=lambda: _protected(state.home),
         guardrail_surface=lambda: _guardrail_surface(state.home),
+        trials=trials,
     )
 
 

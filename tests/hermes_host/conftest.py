@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.hermes_host import homes
 from tests.hermes_host.client import (
     PETASOS_HARNESS,
     Sandbox,
@@ -19,9 +20,66 @@ from tests.hermes_host.client import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
 _ROOT = Path(__file__).resolve().parents[2]
+
+
+def _module(item: pytest.Item) -> str:
+    module = item.getparent(pytest.Module)
+    return module.nodeid if module else ""
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(request: pytest.FixtureRequest) -> Generator[None, object, object]:
+    """A home a fixture makes belongs to the test or module the fixture lives for."""
+    previous, homes.owner = homes.owner, request.node.nodeid
+    try:
+        return (yield)
+    finally:
+        homes.owner = previous
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item,
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    report = yield
+    if report.failed:
+        homes.failed.update((item.nodeid, _module(item)))
+    return report
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Generator[None, object, object]:
+    """Remove a passing test's homes once its fixtures, and any module's, are torn down."""
+    homes.owner = item.nodeid
+    try:
+        result = yield
+    except BaseException:  # interrupted: no report says the test failed
+        homes.failed.update((item.nodeid, _module(item)))
+        raise
+    finally:
+        homes.owner = ""
+    homes.release(item.nodeid)
+    if nextitem is None or _module(nextitem) != _module(item):
+        homes.release(_module(item))
+    return result
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish() -> None:
+    """A run that stopped early (``-x``, an interrupt) still has homes to settle."""
+    homes.settle()
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    if homes.notes:
+        terminalreporter.section("Hermes homes")
+        for note in homes.notes:
+            terminalreporter.write_line(note)
 
 
 @pytest.fixture(scope="session")
@@ -31,6 +89,7 @@ def hermes_sandbox() -> Path:
         pytest.fail(f"PETASOS_HERMES_SANDBOX={path} has no bin/with-sandbox")
     if not (path / "venv" / "bin" / "python").is_file():
         pytest.fail(f"PETASOS_HERMES_SANDBOX={path} has no venv")
+    homes.prune(path)
     return path
 
 
@@ -41,7 +100,10 @@ def _stop_sandbox_processes() -> Iterator[None]:
     raw = os.environ.get("PETASOS_HERMES_SANDBOX", "")
     if not raw:
         return
+    gateways = homes.stop_gateways(Path(raw).resolve(), homes.made)
     still = reap(Path(raw))
+    if gateways:
+        pytest.fail(f"a test started a Hermes gateway; stopped {gateways}")
     if still:
         pytest.fail(f"Hermes processes still running: {still}")
 

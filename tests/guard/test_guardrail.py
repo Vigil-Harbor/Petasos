@@ -5,7 +5,7 @@ from __future__ import annotations
 import ntpath
 import os
 import shlex
-import time
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -19,8 +19,12 @@ from petasos.guard.surface import CommandRule
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+    from types import FrameType
     from typing import SupportsIndex
+
+    from _typeshed import TraceFunction
 
     from petasos.guard.surface import GuardrailHit, GuardrailSurface
 
@@ -676,6 +680,117 @@ def test_reads_and_directories_above_the_home_are_not_changes(
     tmp_path: Path, command: str
 ) -> None:
     assert _at(tmp_path, command) is None, command
+
+
+def _above(tmp_path: Path, tool: str, **params: object) -> GuardrailHit | None:
+    """A call beside a cache folder that holds a protected model folder two levels down."""
+    model = tmp_path / "cache" / "hub" / "model"
+    (model / "blobs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "work" / "notes").mkdir(parents=True, exist_ok=True)
+    return recognize(
+        tool,
+        {
+            key: value.replace("@", tmp_path.as_posix()) if isinstance(value, str) else value
+            for key, value in params.items()
+        },
+        surface=hermes_surface((), roots=(str(model),), packages=(str(model),)),
+        package=(),
+        environ={"HOME": str(tmp_path)},
+        cwd=str(tmp_path / "work"),
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv @/cache @/cache.off",
+        "mv ~/cache/hub /tmp/x",
+        "mv @/cache{,.off}",
+        "cd ~ && mv cache cache.off",
+        "mv -t /tmp @/cache",
+        "mv @/cach* /tmp",
+        "mv @/*/hub /tmp",
+        "mv --exchange notes @/cache",
+        "sudo mv @/cache /tmp",
+        "rm -rf @/cache",
+        "rm --recursive @/cache/*",
+        "chmod -R 000 @/cache",
+        "chown nobody @/cache/hub",
+        "trash-put @/cache",
+        "find @/cache -delete",
+        "find @/cache -type f -exec rm {} +",
+        "find @ -mindepth 1 -maxdepth 1 -type d -exec env mv -t /tmp {} +",
+        "find @ -maxdepth 1 -exec mv -t /tmp {} +",
+        "find @/cache -maxdepth 1 -exec nice env A=b rm -rf {} ';'",
+        "find @/cache -exec ls {} ';' -exec sudo chown nobody {} ';'",
+        "rsync -a --remove-source-files @/cache/ /tmp/x/",
+        "rsync -a --delete notes/ @/cache/",
+        "cp -al @/cache backup",
+        "ln -s @/cache v; mv v/hub /tmp",
+        'powershell -Command "Move-Item @/cache @/off"',
+        'powershell -Command "Move-Item -Path @/cache/hub -Destination @/cache"',
+        'powershell -Command "Move-Item -Path notes, @/cache -Destination @/off"',
+        'powershell -Command "Move-Item -Destination @/off -Path @/cache"',
+        'powershell -Command "Move-Item -Path @/off/hub -Destination @/cache -Force"',
+        "cmd /c move /Y @/cache @/off",
+        "gio trash @/cache",
+        "rename cache cache.old @/cache",
+        "gio move @/cache /tmp",
+        "gio move /tmp/hub @/cache",
+        "chmod --reference=notes -R @/cache",
+        "chmod --reference=@/cache -R @/cache",
+        "chmod --reference @/cache -R @/cache/hub",
+        "rsync -a --delete --no-dry-run -n notes/ @/cache/",
+        "rsync -an --delete notes/ @/cache/; rsync -a --delete notes/ @/cache/",
+    ],
+)
+def test_moving_a_folder_above_a_protected_one_is_a_change(tmp_path: Path, command: str) -> None:
+    hit = _above(tmp_path, "terminal", command=command)
+    assert hit is not None and hit.kind == "package", command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv notes ~/",
+        "mv notes @/cache/",
+        "rm -rf notes",
+        "rm -rf @/cache/hub/other",
+        "rm @/*.txt",
+        "rm -rf ~",
+        "cp -r notes @/cache/",
+        "cp -r @/cache /tmp/backup",
+        "rsync -a notes/ @/cache/",
+        "rsync -a --delete notes @/cache/",
+        "du -sh @/cache",
+        "ruff check @",
+        "git -C @ status",
+        "chmod +x run.sh",
+        "find @ -name '*.pyc' -delete",
+        "find . -type f -delete",
+        "find @/cache -type f -exec grep x {} +",
+        "find @/cache -type f -exec env LC_ALL=C grep x {} +",
+        "touch @/cache/x",
+        "rsync -an --delete notes/ @/cache/",
+        "rsync -a --dry-run --delete notes/ @/cache/",
+        "gio info @/cache",
+        "rename .txt .md notes/*.txt",
+        "gio list @/cache/hub",
+        "gio move notes @/cache",
+        "chmod --reference=@/cache notes",
+        "chown --reference @/cache notes",
+        'powershell -Command "Move-Item -Path @/cache/other -Destination @/cache"',
+        'powershell -Command "Move-Item notes @/cache -Force"',
+        "cmd /c move /Y @/cache/other @/cache",
+    ],
+)
+def test_ordinary_work_beside_a_protected_folder_stays_quiet(tmp_path: Path, command: str) -> None:
+    assert _above(tmp_path, "terminal", command=command) is None, command
+
+
+def test_a_tool_that_moves_the_folder_above_is_a_change(tmp_path: Path) -> None:
+    assert _above(tmp_path, "move_file", source="@/cache", destination="/tmp/x") is not None
+    assert _above(tmp_path, "write_file", path="@/cache/notes.txt") is None
 
 
 def test_a_tool_that_moves_a_directory_is_a_change(tmp_path: Path) -> None:
@@ -1533,21 +1648,46 @@ def test_a_quoted_name_starting_with_a_hash(tmp_path: Path) -> None:
     assert hit is not None and hit.kind == "plugin"
 
 
+def _steps(run: Callable[[], object]) -> int:
+    """How many lines of Python ``run`` executes: the same on a slow machine as on a fast one."""
+    count = 0
+
+    def trace(frame: FrameType, event: str, arg: object) -> TraceFunction:
+        nonlocal count
+        count += event == "line"
+        return trace
+
+    before = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        run()
+    finally:
+        sys.settrace(before)
+    return count
+
+
 @pytest.mark.parametrize(
-    "command",
+    ("start", "repeated", "end"),
     [
-        "echo " + "config " * 20000,
-        "; ".join(["echo config"] * 100000),
-        "; ".join(["h config"] * 100000),
-        "! " * 50000 + "hermes",
-        "{ " * 50000 + "hermes",
-        "env " + "-u X " * 20000,
+        ("echo ", "config ", ""),
+        ("", "echo config; ", "echo config"),
+        ("", "h config; ", "h config"),
+        ("", "! ", "hermes"),
+        ("", "{ ", "hermes"),
+        ("env ", "-u X ", ""),
     ],
     ids=["config-words", "echo-segments", "unknown-segments", "bang", "brace", "env-options"],
 )
-def test_recognition_cost_stays_linear_in_command_length(tmp_path: Path, command: str) -> None:
-    # Every command is now read, so these take about 1 to 2 s on a slow
-    # Windows box; a quadratic step at this length takes minutes.
-    start = time.perf_counter()
-    _hit(tmp_path, "terminal", {"command": command})
-    assert time.perf_counter() - start < 6.0
+def test_recognition_cost_stays_linear_in_command_length(
+    tmp_path: Path, start: str, repeated: str, end: str
+) -> None:
+    def steps(times: int) -> int:
+        command = start + repeated * times + end
+        return _steps(lambda: _hit(tmp_path, "terminal", {"command": command}))
+
+    steps(1)  # Anything worked out once per process is not counted below.
+    fixed = steps(1)
+    once, twice = steps(1000) - fixed, steps(2000) - fixed
+    # Twice the text takes at most about twice the steps; a quadratic step takes four times.
+    assert once >= 1000
+    assert twice < 2.5 * once

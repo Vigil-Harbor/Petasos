@@ -45,6 +45,12 @@ def _default_token_reader() -> Iterator[None]:
     install_token_reader(None)
 
 
+def drop_inherited_hermes_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every ``HERMES_*`` variable the test process inherited."""
+    for name in [key for key in os.environ if key.upper().startswith("HERMES_")]:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_account_home(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -58,7 +64,13 @@ def _isolate_account_home(
 
     Model caches are found through the home too, so the cache a real-backend
     test needs is named before the home changes.
+
+    A machine with Hermes installed can export ``HERMES_HOME`` and other
+    ``HERMES_*`` variables to every shell. Those name the real installation
+    directly, whatever the home directory is, so they are dropped first. A
+    test that needs one sets it itself.
     """
+    drop_inherited_hermes_variables(monkeypatch)
     if not os.environ.get("HF_HOME"):
         cache = os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
         monkeypatch.setenv("HF_HOME", cache)
