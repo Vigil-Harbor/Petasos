@@ -72,3 +72,6 @@ docs/console/*.zip
 
 # Reference screenshots for interface work. Third-party images; never committed.
 .ux-reference/
+
+# Credential-rotation incident records (/key-rotation skill), local only
+.key-rotation/
