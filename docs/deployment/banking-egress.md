@@ -8,7 +8,15 @@ Control where inference runs: Petasos does not intercept model requests. A remot
 
 Configure `egress.sink_tools` with the actual tool names that send data out. Use full Hermes MCP wire names when applicable; Petasos's deterministic canonicalization is not Hermes's fuzzy tool resolution. Review `egress.taint_namespaces` for source tools whose returned text should be remembered and blocked on a later relay. The [settings reference](../reference/settings.md) describes the fields and their limits.
 
-A key, token or password follows the same list. A call to a listed tool is blocked when a check finds what looks like one. In every other call it is recorded in Activity as `noticed_in_call` and the call runs. That includes a command in the terminal, and an address given to `browser_navigate`, `web_extract` or `web_search`. Add such a tool to the list to have its calls blocked too. A tool on the list that only reads is stopped for what a check finds, but it still runs while a check is unavailable.
+Personal details stop a call to a listed tool when the check rates them high or critical:
+
+- **Critical:** card, IBAN, US bank account and US social security numbers, and crypto wallet addresses.
+- **High:** email addresses, phone numbers, IP addresses, and US driver's licence and passport numbers.
+- **Not stopped:** names, places, dates, and nationality, religious or political groups. These are rated medium, so a listed tool sends them even when the check finds them.
+
+A severity you set for a rule in `rules.severity_overrides` counts here.
+
+A key, token or password follows the same list, at any severity. A call to a listed tool is blocked when a check finds what looks like one. In every other call it is recorded in Activity as `noticed_in_call` and the call runs. That includes a command in the terminal, and an address given to `browser_navigate`, `web_extract` or `web_search`. Add such a tool to the list to have its calls blocked too. A tool on the list that only reads is stopped for what a check finds, but it still runs while a check is unavailable. While the checks are still starting, the built-in check decides about keys in the same way.
 
 Matches weaker than `rules.confidence_floor` are dropped before this decision. The Coding job sets it to 0.6, so a key or personal details that a check reports with less confidence than that can leave.
 
