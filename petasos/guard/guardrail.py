@@ -39,11 +39,20 @@ from petasos.guard.bounds import (
     _QUESTIONS,
     _TOO_DEEP,
     _TOO_LONG,
+    _UNREAD,
     _UNREADABLE,
     UNREAD_KIND,
     _Work,
 )
-from petasos.guard.paths import _match_path, _Owned, _owned, _Unreadable, _written_paths
+from petasos.guard.paths import (
+    UNSEEN,
+    _match_path,
+    _Owned,
+    _owned,
+    _Unreadable,
+    _written_paths,
+    folders_near,
+)
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
     _command_change,
@@ -56,6 +65,7 @@ from petasos.guard.shell import (
 )
 from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
+from petasos.guard.typed import EDITS, typed_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -105,6 +115,7 @@ _WRITE_TOOLS = frozenset(
         "write_file",
     }
 )
+_CALL = re.compile(r"[A-Za-z_]\w*\(")
 # What can run a command after one written later.
 _OUT_OF_ORDER = re.compile(
     r"\b(?:for|while|until|select|function|trap)\b|\(\s*\)|(?<![&>])&(?![&>])"
@@ -184,6 +195,9 @@ def recognize(
     """
     if _program(tool) in _READ_TOOLS or tool in _READ_TOOLS:
         return None
+    typed = typed_text(tool, params)
+    if typed is not None:
+        tool, params, cwd = "terminal", {"command": typed}, UNSEEN
     host = surface if surface is not None else GuardrailSurface()
     env = os.environ if environ is None else environ
     try:
@@ -192,10 +206,37 @@ def recognize(
         return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())
     owned = replace(owned, straight=_runs_straight(params))
+    if work.startswith(UNSEEN):
+        owned = replace(owned, near=folders_near(owned))
     hit = _read(tool, params, owned, host, env, work)
+    if typed is not None and (hit is None or hit.target in _QUESTIONS):
+        hit = _typed_question(typed, hit, owned, host, env, work)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
         also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
     return hit and _labelled(hit)
+
+
+def _typed_question(
+    text: str,
+    hit: GuardrailHit | None,
+    owned: _Owned,
+    host: GuardrailSurface,
+    env: Mapping[str, str],
+    work: str,
+) -> GuardrailHit | None:
+    """The question about typed text with no change in it, or ``None``.
+
+    It may be an answer, a password or a line for a program that is no shell. So
+    what cannot be read is a question only when it names something protected.
+    """
+    if hit is None and (
+        EDITS.search(text)
+        or (_CALL.search(text) and _judge_code(text, owned, host, env, work) is not None)
+    ):
+        hit = GuardrailHit("settings", _UNREAD)
+    names = (*owned.near, *map(os.path.basename, owned.roots), "hermes", "petasos")
+    named = any(name.lower() in text.lower() for name in names)
+    return hit if named else None
 
 
 def _named_folder(params: Mapping[str, object], env: Mapping[str, str], cwd: str) -> str:

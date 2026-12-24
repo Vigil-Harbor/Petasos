@@ -8,10 +8,11 @@ import re
 import sys
 from dataclasses import replace
 from fnmatch import fnmatchcase
+from functools import partial
 from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.bounds import _UNREAD, _UNREADABLE
 from petasos.guard.credentials import _without_sent
 from petasos.guard.paths import (
     _GLOB,
@@ -284,6 +285,7 @@ def _acts_on(
                 note(owned, word, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
+    unsure = False
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
         if owned.straight and _removes_plainly(argv, word):
@@ -296,17 +298,22 @@ def _acts_on(
         # Removing a link this call made leaves what it leads to alone.
         made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
         unlinks = program in {"rm", "unlink"} and _plain_name(word)
-        hit = _match_path(
+        match = partial(
+            _match_path,
             word,
-            owned,
-            env,
-            cwd,
+            env=env,
+            cwd=cwd,
             above=True,
             links=links,
             made=made,
             tree=tree,
             unlinks=unlinks,
         )
+        hit = match(owned=owned)
+        if hit is not None and owned.near and not tree and not _written_as_path(word):
+            # In a folder that is not known, a plain word may be no path at all.
+            hit = match(owned=replace(owned, near={}, seen={}))
+            unsure = unsure or hit is None
         if hit is not None:
             return hit
     pair = _moved_into(program, argv)
@@ -317,7 +324,7 @@ def _acts_on(
             hit = _code_names_path(word, owned, env, cwd)
             if hit is not None:
                 return hit
-    return None
+    return GuardrailHit("settings", _UNREAD) if unsure else None
 
 
 def _plain_name(word: str) -> bool:

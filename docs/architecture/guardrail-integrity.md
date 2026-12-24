@@ -615,6 +615,16 @@ last name, however the path to it is spelled.
     where its paths count from. A relative name is also tried against
     `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
     wherever it is.
+  - A command typed into a running process in pieces, over several calls. What
+    one `process_manage` call types (`write` and `submit`) is read as a command,
+    line by line. The folder of that shell is not known, so a relative path that
+    starts with the name of a protected folder (`rm -rf plugins`) asks wherever
+    it is typed. What cannot be read asks only when it names Hermes, Petasos or
+    something protected: the same tool types answers, passwords and lines of
+    source code.
+  - A command typed to a program that was started inside that shell and takes
+    commands of its own: a Python prompt, `ssh`, a database client. Python that
+    changes a protected path asks as text the guard cannot read.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
