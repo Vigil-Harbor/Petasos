@@ -258,6 +258,9 @@ class Core:
         event does not, until usable settings have been read again.
         """
         self.book.log_reload_failure(detail)
+        self._record_rejection(detail)
+
+    def _record_rejection(self, detail: str) -> None:
         if detail != self._rejection and self.emit(
             event_type="settings_rejected",
             armed=self.armed,
@@ -335,6 +338,9 @@ class Core:
             self.init_error = str(exc) or type(exc).__name__
             self.phase = Phase.FAILED
             logger.error("Petasos initialization failed: %s", exc, exc_info=True)
+            if isinstance(exc, ValueError) and self.engine is None:
+                # Each value was read, but together they do not build a pipeline.
+                self._record_rejection(f"startup failed: {exc}")
         finally:
             if owns_build:
                 self._init_done.set()

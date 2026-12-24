@@ -13,7 +13,9 @@ from petasos.enforce import (
     Allow,
     Block,
     Enforcer,
+    EvaluationFault,
     HostInfo,
+    InitGate,
     ManualClock,
     SettingsSnapshot,
     ToolCall,
@@ -143,3 +145,79 @@ def test_an_internal_failure_is_recorded_whatever_the_answer(
     assert row["tool"] == "write_file"
     assert row["session_id"] == "s"
     assert row["param_scan_degraded"] is True
+
+
+_READ = ToolCall("read_file", {"path": "notes.txt"}, session="s")
+
+
+def _starting(settings: _Settings, events: _Events, **options: Any) -> Enforcer:
+    return Enforcer(
+        settings,
+        host=HostInfo(redactor=lambda text, **_options: text),
+        clock=ManualClock(monotonic=1_000.0),
+        events=events,
+        **options,
+    )
+
+
+@pytest.mark.parametrize("failure", [None, "backend missing"])
+def test_a_read_let_through_before_the_checks_run_is_recorded_as_unchecked(
+    events: _Events, settings: _Settings, failure: str | None
+) -> None:
+    gate = InitGate(hold=failure is None, error=failure, skip_wait=True)
+    built = _starting(settings, events, init=gate)
+    built.start()
+    if failure is not None:
+        built.settle(10)
+    basic = "cold_start_degraded" if failure is None else "init_failed"
+    try:
+        for _ in range(2):
+            assert isinstance(built.tool_call(_READ), Allow)
+        (row,) = events.of("passed_unchecked")
+        assert row["tool"] == "read_file"
+        assert (failure or "not up") in row["reason"]
+        # Basic checks are claimed only for a call that had them.
+        assert not events.of(basic)
+        built.tool_call(_CALL)
+        (checked,) = events.of(basic)
+        assert checked["tool"] == "write_file"
+    finally:
+        gate.release()
+        built.close()
+
+
+@pytest.mark.parametrize("mode", ["open", "degraded", "closed"])
+@pytest.mark.parametrize("fault", ["timeout", "error"])
+def test_a_read_let_through_when_its_check_failed_is_recorded_as_unchecked(
+    events: _Events, settings: _Settings, mode: str, fault: str
+) -> None:
+    settings.good(replace(PetasosConfig(), fail_mode=mode))  # type: ignore[arg-type]
+    evaluation = EvaluationFault()
+    built = _starting(settings, events, evaluation=evaluation)
+    built.start()
+    assert built.settle(10)
+    try:
+        evaluation.arm(fault, timeout_s=0.05)
+        assert isinstance(built.tool_call(_READ), Allow)
+        (row,) = events.of("passed_unchecked")
+        assert f"evaluation_{fault}" in row["reason"]
+        assert isinstance(built.tool_call(_CALL), Block)
+        assert len(events.of("passed_unchecked")) == 1
+    finally:
+        built.close()
+
+
+def test_settings_that_stop_petasos_starting_are_recorded(
+    events: _Events, settings: _Settings
+) -> None:
+    config = PetasosConfig()
+    hidden = replace(config.anonymization, enabled=True, mode="hash")
+    settings.good(replace(config, anonymization=hidden))
+    built = _starting(settings, events)
+    built.start()
+    built.settle(10)
+    try:
+        (row,) = events.of("settings_rejected")
+        assert "hash_key is required" in row["reason"]
+    finally:
+        built.close()
