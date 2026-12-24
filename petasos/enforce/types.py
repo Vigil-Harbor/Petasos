@@ -123,11 +123,15 @@ class ApprovalGrant:
     person: approvals are off, yolo is on, or this process is a single-query,
     cron, or unattended session whose matching mode grants the call. A rule
     that is permanently approved is a separate question.
+
+    ``nobody`` is not a grant. It says this turn is such a session, whatever
+    its mode does with a question, so nobody will see one.
     """
 
     mode_off: bool = False
     yolo: bool = False
     context: bool = False
+    nobody: bool = False
 
     @property
     def unattended(self) -> bool:

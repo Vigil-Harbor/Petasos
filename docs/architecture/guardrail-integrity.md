@@ -123,7 +123,16 @@ must be fresh and must come from a person:
   unattended run whose mode is set to approve), the call is blocked. A
   scheduled job cannot lower its own guardrails.
 - **Nobody there, no change.** If there is no one to ask, the call is
-  blocked.
+  blocked. A cron job, a webhook, a turn Hermes started itself or a turn of a
+  `/loop` in a messaging chat has no one, also when the same process serves a
+  chat, and the record says `unattended`.
+  A live "for this session" answer does not change that: it covers turns a
+  person is present in. The refusal says that a person approved this kind
+  earlier and nobody is present now. The answer still counts when the person is
+  back before it runs out. Hermes 0.23 marks neither a turn it started itself
+  nor a `/loop` turn. No version marks a `/loop` turn of the terminal, the desktop
+  app or the dashboard, or a `/goal` continuation. There an earlier answer still
+  covers such a turn.
 
 ### One fresh Hermes prompt for approval-policy commands
 

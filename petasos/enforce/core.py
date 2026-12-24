@@ -244,6 +244,8 @@ class Core:
                 event["score"] = kwargs.get("score")
             if kwargs.get("event_type") == "deferred" and "deferred_to" in kwargs:
                 event["deferred_to"] = kwargs["deferred_to"]
+            if "decision" in kwargs:
+                event["decision"] = kwargs["decision"]
             if kwargs.get("host_refuses") is True:
                 event["host_refuses"] = True
             # The host's ids for the call, when it supplied them, tie an attempt
@@ -298,11 +300,6 @@ class Core:
             return self.engine.config.rules
         snap = self._pending
         return None if snap is None or snap.config is None else snap.config.rules
-
-    def run(self, coro: Any, timeout: float | None = None) -> Any:
-        """Run ``coro`` on the evaluation loop."""
-        limit = self.limits.eval_timeout_s if timeout is None else timeout
-        return self.runtime.run(coro, limit)
 
     def _budget(self) -> float:
         value = self._init_wait_override

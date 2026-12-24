@@ -18,7 +18,7 @@ Defaults below belong to the tree before jobs, strictness and overrides are appl
 
 ### `fail_mode` — If a check breaks
 
-What happens when an optional check crashes or times out. The basic checks always run either way.
+What happens when an optional check crashes or times out. The basic checks always run either way. Whatever you choose, a call that sends data out is refused, and nobody is asked, when its check for keys did not finish.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

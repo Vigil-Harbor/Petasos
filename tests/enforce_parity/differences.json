@@ -1892,6 +1892,60 @@
       ]
     },
     {
+      "scenario": "guard-timeout-open",
+      "step": "after",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Petasos ran out of time checking this call. A shorter or simpler one may pass."
+      },
+      "reason": "A call that ran out of time is refused as before, and the message now says so. It is not read a second time.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "guard-timeout-degraded",
+      "step": "after",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Petasos ran out of time checking this call. A shorter or simpler one may pass."
+      },
+      "reason": "A call that ran out of time is refused as before, and the message now says so. It is not read a second time.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "guard-timeout-closed",
+      "step": "after",
+      "field": "decision",
+      "old": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Parameter scan unavailable (scanner degraded); blocked by fail-mode policy."
+      },
+      "new": {
+        "action": "block",
+        "message": "[BLOCKED by Petasos] Tool 'write_file' was NOT executed. Petasos ran out of time checking this call. A shorter or simpler one may pass."
+      },
+      "reason": "A call that ran out of time is refused as before, and the message now says so. It is not read a second time.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
       "scenario": "syntactic-families",
       "step": "base64",
       "field": "decision",

@@ -1,3 +1,4 @@
+# One file: finding a guarded change, asking about it and remembering the answer.
 """Decide a recognised guardrail change, and record it.
 
 The rule key is ``petasos.guardrail.<generation>.<session>``. Each ask uses a
@@ -25,7 +26,7 @@ from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
 from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
-from petasos.guard.bounds import UNREAD_KIND
+from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
 
     from petasos.config.sections import PetasosConfig
     from petasos.enforce.core import Core
+    from petasos.enforce.messages import TimedOut
     from petasos.enforce.types import ApprovalNotice, HostInfo, ToolCall
 
 logger = logging.getLogger("petasos.enforce")
@@ -249,6 +251,10 @@ def ruling_for(
     call makes. The call is covered only when every one of them is, and one question
     asks about all that are not. A covered change is emitted by the caller after
     combining both policies.
+
+    With nobody there the call is refused before any of that, an upload like a change,
+    and also when a person allowed that kind earlier: a session answer covers only
+    turns a person is present in.
     """
     shown, redaction = _shown(core, target)
     mode = _mode(core)
@@ -275,7 +281,13 @@ def ruling_for(
             target=shown,
             redaction=redaction,
         )
-    if _cannot_ask(core):
+    now = core.clock.monotonic()
+    changes = ((kind, target), *also)
+    nobody = _nobody_there(core)
+    if nobody or _cannot_ask(core):
+        earlier = nobody and all(
+            core.grants.live(session_id, name, now) is not None for name, _target in changes
+        )
         _emit(
             core,
             call,
@@ -292,7 +304,7 @@ def ruling_for(
             kind,
         )
         return Ruling(
-            Block(_unattended(call.tool, kind)),
+            Block(_unattended(call.tool, kind, earlier=earlier)),
             "unattended",
             kind=kind,
             target=shown,
@@ -300,10 +312,9 @@ def ruling_for(
         )
     if host_asks_person(core.host, call) or (sent and _person_judges(core.host, call)):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
-    now = core.clock.monotonic()
     lasting: list[float] = []
     asking: list[tuple[str, str]] = []
-    for change in ((kind, target), *also):
+    for change in changes:
         until = core.grants.live(session_id, change[0], now)
         if until is None:
             asking.append(change)
@@ -479,20 +490,37 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         )
 
 
+def how_late(began: threading.Event) -> TimedOut:
+    """Why a check ended without an answer. See ``AsyncBridge.run`` for ``began``."""
+    return "out_of_time" if began.is_set() else "busy"
+
+
 def hit_for(
-    core: Core, call: ToolCall, session_id: str, also: list[GuardrailHit]
-) -> GuardrailHit | CheckFailure | None:
+    core: Core,
+    call: ToolCall,
+    session_id: str,
+    also: list[GuardrailHit],
+    *,
+    until: float,
+) -> GuardrailHit | CheckFailure | TimedOut | None:
     """Recognise a change when the guard did not run. Never raises.
 
-    The first change of each other kind is added to ``also``.
+    The first change of each other kind is added to ``also``. The whole check ends at
+    ``until``, a time on ``time.monotonic``, the host's list of what it protects
+    included. It runs on a loop where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
-    try:
+    began = threading.Event()
+
+    async def read() -> GuardrailHit | None:
+        start_step()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
+        start_step()
         protected = core.host.protected_paths()
+        start_step()
         return recognize(
             call.tool if isinstance(call.tool, str) else "",
             call.args,
@@ -500,6 +528,11 @@ def hit_for(
             surface=surface,
             also=also,
         )
+
+    try:
+        return core.runtime.run_reading(read, until, began)
+    except TimeoutError:
+        return how_late(began)
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)
@@ -587,6 +620,13 @@ def _cannot_ask(core: Core) -> bool:
         return True
 
 
+def _nobody_there(core: Core) -> bool:
+    try:
+        return core.host.approval_grant().nobody is not False
+    except Exception:
+        return True
+
+
 def _always(core: Core, rule_key: str) -> bool:
     # A key is handed out only on an explicit False. Any other answer may be
     # a rule the host grants without asking.
@@ -622,12 +662,24 @@ def refused_message(tool: str, kind: str = "") -> str:
     )
 
 
-def _unattended(tool: str, kind: str) -> str:
+def _unattended(tool: str, kind: str, *, earlier: bool = False) -> str:
+    if kind == "upload":
+        return (
+            f"{_PREFIX} Tool '{tool}' was NOT executed. "
+            "Sending a file of Hermes or Petasos to another machine needs a person to "
+            "approve it, and nobody can be asked. The command was refused."
+        )
     if kind == UNREAD_KIND:
         return (
             f"{_PREFIX} Tool '{tool}' was NOT executed. "
             "Petasos could not read part of this command, so a person must approve it, "
             "and nobody can be asked. Write the command out in full."
+        )
+    if earlier:
+        return (
+            f"{_PREFIX} Tool '{tool}' was NOT executed. "
+            "A person approved this kind of change to Petasos or Hermes guardrails earlier, "
+            "but nobody is present now. The change was refused."
         )
     return (
         f"{_PREFIX} Tool '{tool}' was NOT executed. "
