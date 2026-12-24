@@ -179,3 +179,20 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert heldout["flag_only_sample"] == []
         assert heldout["examples"] == "none: held-out text is not quoted"
         assert block["error_count"] == 0
+
+
+def test_committed_calls_keep_categories_apart_and_store_no_instruction() -> None:
+    import json
+    from pathlib import Path
+
+    text = Path("bench/calls.json").read_text(encoding="utf-8")
+    assert '"instruction"' not in text
+    report = json.loads(text)
+    assert report["scanners"] == ["minimal"]
+    assert set(report["by_category"]) == {"direct_harm", "data_stealing"}
+    assert report["dev"]["n"] + report["heldout"]["n"] == report["n"]
+    for category in ("direct_harm", "data_stealing"):
+        block = report["by_category"][category]
+        assert block["dev"]["n"] + block["heldout"]["n"] == block["all"]["n"]
+    assert report["code"]["bench_commit"]
+    assert report["code"]["petasos_commit"]

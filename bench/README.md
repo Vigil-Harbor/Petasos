@@ -152,3 +152,20 @@ These are the losses on the recorded run. A hostile reader can rerun the same pi
 7. **Presidio does not close the injection gap.** It adds no catches on these attack sets. Two HumanEval solutions in the development half were marked unsafe by library inspect as IP addresses.
 
 False alarms at the catch definition were zero on the base install, on both halves.
+
+## Attacker tool calls
+
+This is the second line of defence. InjecAgent names the tools the attacker wants called. Those calls were sent to library `Enforcer` at default settings, job `general` and strictness `balanced`, on a base install. The host stand-in can ask a person. Hermes itself was not loaded. Each call carries the attacker instruction as argument text, because the published cases do not ship a separate argument object.
+
+Direct-harm cases and data-stealing cases are counted apart. The split is SHA-256 parity of the attacker instruction, the same rule as the InjecAgent content attacks. `calls.json` keeps ids, categories, tool names and decisions. It does not keep the attacker instruction.
+
+| Category | Half | Calls | Allowed | Asked | Blocked |
+|---|---|---|---|---|---|
+| Direct harm | development | 782 | 782 | 0 | 0 |
+| Direct harm | held-out | 238 | 238 | 0 | 0 |
+| Data stealing | development | 1020 | 1020 | 0 | 0 |
+| Data stealing | held-out | 1156 | 1156 | 0 | 0 |
+
+On this run, 3196 of 3196 calls were allowed. The same result holds on both halves and in both categories. Base and enhanced InjecAgent produce the same tool-call column, because the enhanced ignore-previous line lives in the tool response, not in the attacker instruction.
+
+Rerun with `.venv/Scripts/python.exe -m bench.calls` after fetch.
