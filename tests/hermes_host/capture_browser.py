@@ -367,7 +367,7 @@ def _capture_theme(
     _settle(page, 1000)
     _shot(page, out, f"{prefix}-04-activity-list", shots)
 
-    row = page.locator(".petasos-event").filter(has_text="task-notes-2c91").first
+    row = page.locator(".petasos-event").filter(has_text="notes-2c91").first
     row.click()
     page.locator(".petasos-detail").wait_for(timeout=10000)
     _settle(page)
@@ -575,6 +575,7 @@ def main() -> None:
         check_rule_owner,
     )
     from tests.hermes_host.dashboard_current import check_current
+    from tests.hermes_host.dashboard_entries import edit_entries
     from tests.hermes_host.dashboard_tryit import (
         check_compare_while_loading,
         check_first,
@@ -599,6 +600,7 @@ def main() -> None:
         "first_check": check_first,
         "first_look": first_look,
         "not_served": not_served,
+        "entries": edit_entries,
         "own_text": own_text,
         "person_there": person_there,
         "compare_while_loading": check_compare_while_loading,

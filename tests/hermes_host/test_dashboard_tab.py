@@ -455,6 +455,33 @@ def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: 
         assert cause in unlisted
 
 
+def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
+    """Regression for PET-309, through the tab, the API and Hermes's own settings writer."""
+    from tests.hermes_host.dashboard_entries import FIRST, RENAMED, SECOND
+
+    home = Path(prepare(petasos_wheel, "entries", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "entries", "url": board.url}, timeout=200)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["added"] == {FIRST: "low", SECOND: "medium"}
+    assert "Removes " + FIRST in " ".join(report["review"].split())
+    assert report["removed"] == {SECOND: "medium"}
+    assert report["names_after_remove"] == [SECOND]
+    assert report["renamed"] == {RENAMED: "medium"}
+    assert report["names_after_rename"] == [RENAMED]
+    assert report["emptied"] == {}
+    assert report["names_after_last"] == []
+    assert report["job_names"]
+    assert report["job_removes"] == 0
+    assert report["job_changed"] == {report["job_names"][0]: "critical"}
+    assert report["job_restored"] == {}
+    assert report["job_value_back"] is True
+
+
 def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> None:
     """Regression: a Coding agent's rule read "On", and a notice about reading opened Outbound."""
     home = Path(prepare(petasos_wheel, "notices", populate=False)["home"])

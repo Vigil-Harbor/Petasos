@@ -227,3 +227,26 @@ def test_read_says_which_of_job_and_strictness_the_document_holds() -> None:
     assert only_job["stored"]["level"] == "balanced"
     both = read_settings({"role": "research", "level": "relaxed"}, secrets=_SECRETS)
     assert both["chosen"] == ["role", "level"]
+
+
+def test_a_mapping_setting_names_the_entries_the_job_brings() -> None:
+    """Your entries are merged onto the job's, so the form must tell the two apart."""
+    from petasos.hermes.dashboard.catalog import preview_settings, read_settings
+
+    path = "rules.severity_overrides"
+    stored = {
+        "role": "coding",
+        "overrides": {"rules": {"severity_overrides": {"petasos.syntactic.command.*": "medium"}}},
+    }
+
+    def row(body: dict[str, Any]) -> dict[str, Any]:
+        rows: list[dict[str, Any]] = body["settings"]
+        return next(item for item in rows if item["path"] == path)
+
+    held = row(read_settings(stored, secrets={}))
+    assert held["inherited"] == {"petasos.promptguard.injection": "low"}
+    assert held["value"] == {**held["inherited"], "petasos.syntactic.command.*": "medium"}
+    assert row(preview_settings(stored, {"role": "general"}))["inherited"] == {}
+    gone = row(preview_settings(stored, {"remove": {path: ["petasos.syntactic.command.*"]}}))
+    assert gone["value"] == gone["inherited"] == held["inherited"]
+    assert gone["origin"] == "role"

@@ -75,90 +75,95 @@ function stateWords(row, value) {
 }
 
 // Hermes Config has no mapping-entry editor; schema labels name both fields.
+// Three kinds of row: the job's entry (its name is fixed, and it cannot be removed because yours are
+// merged onto it), your saved entry, and one just added.
 function MappingRows(props) {
   var row = props.row;
   var labels = row.entry_labels || ["Name", "Value"];
   var numeric = String(row.type).indexOf("float") >= 0;
-  function fromValue(value) {
-    var saved = props.savedValue || {};
-    return Object.keys(value || {}).map(function (key) {
-      return {
-        key: key,
-        value: value[key] === null || value[key] === undefined ? "" : String(value[key]),
-        // Whether this row is an entry already saved, whatever is typed into other rows later.
-        saved: Object.prototype.hasOwnProperty.call(saved, key),
-      };
+  var inherited = props.inherited || {};
+  var mine = props.mine || {};
+  var signature = JSON.stringify([inherited, mine, props.patch || {}, props.removed]);
+  function build() {
+    var now = mappingNow(inherited, mine, props.patch, props.removed);
+    return Object.keys(now).map(function (key) {
+      return { key: key, value: now[key] === null || now[key] === undefined ? "" : String(now[key]), fixed: own(inherited, key) };
     });
   }
-  var rowsState = useState(function () {
-    return fromValue(props.value);
-  });
+  var rowsState = useState(build);
+  var entries = rowsState[0];
+  // What these rows last staged. Anything else arriving came from outside, and the rows start over from it.
+  var emitted = useRef(signature);
+  useEffect(
+    function () {
+      if (signature !== emitted.current) {
+        emitted.current = signature;
+        rowsState[1](build());
+      }
+    },
+    [signature]
+  );
   // Uncommitted rows leave with this editor; their validation must leave too.
   useEffect(function () {
     return function () {
       if (props.onProblem) props.onProblem(null);
     };
   }, []);
-  var entries = rowsState[0];
-  var hasSaved = entries.some(function (entry) {
-    return entry.saved;
-  });
   var names = entries.map(function (entry) {
     return entry.key.trim();
   });
   var repeated = names.filter(function (name, index) {
     return name && names.indexOf(name) !== index;
   });
-  function toValue(list) {
-    var out = Object.create(null);
-    list.forEach(function (entry) {
-      var key = entry.key.trim();
-      if (!key) return;
-      var text = entry.value.trim();
-      var number = Number(text);
-      out[key] = numeric && text !== "" && isFinite(number) ? number : text;
-    });
-    return out;
+  function read(text) {
+    var number = Number(text);
+    return numeric && text !== "" && isFinite(number) ? number : text;
   }
-  // Outside changes reset rows; local edits retain their editing state.
-  var incoming = JSON.stringify(props.value || {});
-  useEffect(
-    function () {
-      if (JSON.stringify(toValue(entries)) !== incoming) rowsState[1](fromValue(props.value));
-    },
-    [incoming]
-  );
-  // Once a save lands, the rows it stored are saved entries.
-  var savedNow = JSON.stringify(Object.keys(props.savedValue || {}).sort());
-  useEffect(
-    function () {
-      var saved = props.savedValue || {};
-      rowsState[1](function (held) {
-        return held.map(function (entry) {
-          return Object.prototype.hasOwnProperty.call(saved, entry.key.trim()) && !entry.saved ? Object.assign({}, entry, { saved: true }) : entry;
-        });
-      });
-    },
-    [savedNow]
-  );
   function update(list) {
     rowsState[1](list);
     var seen = Object.create(null);
-    var clash = list.some(function (entry) {
-      var name = entry.key.trim();
-      if (!name) return false;
-      if (seen[name]) return true;
-      seen[name] = true;
-      return false;
+    var patch = Object.create(null);
+    var clash = false;
+    list.forEach(function (entry) {
+      var key = entry.key.trim();
+      if (!key) return;
+      if (seen[key]) clash = true;
+      seen[key] = true;
+      var value = read(entry.value.trim());
+      if (!sameValue(value, own(mine, key) && !entry.reverted ? mine[key] : inherited[key]) || !(own(mine, key) || entry.fixed)) patch[key] = value;
+      if (entry.reverted) seen[key] = "reverted";
     });
     // Two rows with one name would silently become one entry: nothing is staged until they differ.
     if (props.onProblem) props.onProblem(clash ? "Two entries have the same name. Give each its own name." : null);
     if (clash) return;
-    var value = toValue(list);
-    if (!Object.keys(value).length && row.nullable) props.onValue(null);
-    else props.onValue(value);
+    var removed = Object.keys(mine).filter(function (name) {
+      return !own(patch, name) && seen[name] !== true;
+    });
+    emitted.current = JSON.stringify([inherited, mine, patch, removed]);
+    props.onEntries(patch, removed);
+  }
+  function change(index, part) {
+    var next = entries.slice();
+    next[index] = Object.assign({}, entries[index], part);
+    update(next);
+  }
+  function drop(index) {
+    var entry = entries[index];
+    if (entry.fixed) change(index, { value: String(inherited[entry.key]), reverted: true });
+    else
+      update(
+        entries.filter(function (_item, at) {
+          return at !== index;
+        })
+      );
+    // The button just used is gone; the next thing to do here is Add.
+    var add = document.getElementById(id + "-add");
+    if (add) add.focus({ preventScroll: true });
   }
   var id = fieldId(row.path);
+  var fromJob = entries.some(function (entry) {
+    return entry.fixed;
+  });
   return h(
     "div",
     { className: "petasos-maprows", role: "group", "aria-labelledby": id + "-label", "aria-describedby": props.describedBy },
@@ -172,19 +177,19 @@ function MappingRows(props) {
         )
       : null,
     entries.map(function (entry, index) {
+      var same = entry.fixed && sameValue(read(entry.value.trim()), inherited[entry.key]);
       return h(
         "div",
         { key: index, className: "petasos-maprow" },
         h(C.Input, {
           id: index === 0 ? id : undefined,
           value: entry.key,
-          disabled: props.disabled || entry.saved,
+          title: entry.key || undefined,
+          disabled: props.disabled || entry.fixed,
           "aria-invalid": repeated.indexOf(entry.key.trim()) >= 0 ? "true" : undefined,
           "aria-label": labels[0] + " " + (index + 1),
           onChange: function (e) {
-            var next = entries.slice();
-            next[index] = { key: e.target.value, value: entry.value, saved: entry.saved };
-            update(next);
+            change(index, { key: e.target.value });
           },
         }),
         h(C.Input, {
@@ -193,27 +198,23 @@ function MappingRows(props) {
           inputMode: numeric ? "decimal" : undefined,
           "aria-label": labels[1] + " " + (index + 1),
           onChange: function (e) {
-            var next = entries.slice();
-            next[index] = { key: entry.key, value: e.target.value, saved: entry.saved };
-            update(next);
+            change(index, { value: e.target.value });
           },
         }),
-        entry.saved
-          ? h("span", { className: "petasos-tertiary" }, "Saved")
+        same
+          ? h("span", { className: "petasos-tertiary" }, "From the job")
           : h(
-          Btn,
-          {
-            ghost: true,
-            disabled: props.disabled,
-            "aria-label": "Remove " + (entry.key || labels[0].toLowerCase() + " " + (index + 1)),
-            onClick: function () {
-              update(entries.filter(function (_item, at) {
-                return at !== index;
-              }));
-            },
-          },
-          "Remove"
-        )
+              Btn,
+              {
+                ghost: true,
+                disabled: props.disabled,
+                "aria-label": (entry.fixed ? "Use the job's value for " : "Remove ") + (entry.key || labels[0].toLowerCase() + " " + (index + 1)),
+                onClick: function () {
+                  drop(index);
+                },
+              },
+              entry.fixed ? "Use the job's" : "Remove"
+            )
       );
     }),
     repeated.length
@@ -223,12 +224,8 @@ function MappingRows(props) {
           "Two entries are named “" + repeated[0] + "”. Give each entry its own name; until then this change is not staged."
         )
       : null,
-    hasSaved
-      ? h(
-          "p",
-          { className: "petasos-secondary" },
-          "A saved entry can be changed, but not removed or renamed by itself. Reset, below, removes every saved entry of this setting; add back the ones to keep."
-        )
+    fromJob
+      ? h("p", { className: "petasos-field-help" }, "Entries from the job can be given another value here, but not removed or renamed.")
       : null,
     h(
       "div",
@@ -236,10 +233,11 @@ function MappingRows(props) {
       h(
         Btn,
         {
+          id: id + "-add",
           outlined: true,
           disabled: props.disabled,
           onClick: function () {
-            rowsState[1](entries.concat([{ key: "", value: "", saved: false }]));
+            rowsState[1](entries.concat([{ key: "", value: "", fixed: false }]));
           },
         },
         "Add"
@@ -304,11 +302,13 @@ function FieldControl(props) {
   if (isMapping(row)) {
     return h(MappingRows, {
       row: row,
-      value: props.value,
-      savedValue: props.savedValue,
+      inherited: props.row.inherited,
+      mine: props.mine,
+      patch: props.patch,
+      removed: props.removed,
       disabled: props.disabled,
       describedBy: described,
-      onValue: props.onValue,
+      onEntries: props.onEntries,
       onProblem: props.onProblem,
     });
   }
@@ -391,7 +391,10 @@ function FieldRow(props) {
       className: cn(staged && "petasos-field-staged", props.error && "petasos-field-invalid"),
       control: h(FieldControl, {
         row: row,
-        savedValue: saved.origin === "override" ? saved.value : null,
+        mine: props.mine,
+        patch: props.patch,
+        removed: props.removed,
+        onEntries: props.onEntries,
         onProblem: props.onProblem,
         value: props.value,
         text: props.text,
@@ -454,6 +457,13 @@ function ruleState(rows, rule, stored, catalog) {
   };
 }
 
+// The staged severity entries, with this rule set to report without blocking.
+function loweredIn(draft, rule) {
+  var patch = Object.assign({}, getIn((draft && draft.overrides) || {}, "rules.severity_overrides"));
+  patch[rule] = "low";
+  return patch;
+}
+
 function RuleHelper(props) {
   var rule = props.rule;
   var saved = ruleState(props.savedRows, rule, props.stored, props.catalog);
@@ -463,8 +473,7 @@ function RuleHelper(props) {
   var askedState = useState({ rule: rule, quiet: "loading", lower: "loading" });
   var asked = askedState[0].rule === rule ? askedState[0] : { quiet: "loading", lower: "loading" };
   var retryState = useState(0);
-  var lowerValue = Object.assign({}, staged.severity);
-  lowerValue[rule] = "low";
+  var lowerValue = loweredIn(props.draft, rule);
   useEffect(
     function () {
       var live = true;
@@ -772,13 +781,20 @@ function Settings(props) {
   }
 
   var savedRows = catalog.settings || [];
+  // The entries of a mapping setting that the person saved, without the job's.
+  function mineOf(row) {
+    var held = getIn((catalog.stored && catalog.stored.overrides) || {}, row.path);
+    return isPlain(held) ? held : {};
+  }
   // Until a preview of this exact draft arrives, a staged value is shown as typed and nothing derived from it is.
   var rows =
     previewCurrent && preview.settings && preview.valid
       ? preview.settings
       : savedRows.map(function (row) {
           if (!hasIn(draft.overrides, row.path)) return row;
-          return Object.assign({}, row, { value: getIn(draft.overrides, row.path), origin: "override" });
+          var staged = getIn(draft.overrides, row.path);
+          if (isMapping(row)) staged = mappingNow(row.inherited, mineOf(row), staged, removedIn(draft, row.path));
+          return Object.assign({}, row, { value: staged, origin: "override" });
         });
   var savedBy = rowsByPath(savedRows);
   var changeBy = Object.create(null);
@@ -813,9 +829,24 @@ function Settings(props) {
     saveErrorState[1](null);
     savedState[1](null);
   }
+  function stageEntries(path, patch, removed) {
+    if (!Object.keys(patch).length && !removed.length) {
+      if (hasIn(draft.overrides, path)) unstage(path);
+      return;
+    }
+    discardedState[1](null);
+    var next = clone(draft);
+    next.overrides = next.overrides || {};
+    setIn(next.overrides, path, patch);
+    setRemoved(next, path, removed);
+    setDraft(next);
+    saveErrorState[1](null);
+    savedState[1](null);
+  }
   function unstage(path) {
     var next = clone(draft);
     removeIn(next.overrides || {}, path);
+    setRemoved(next, path, []);
     setDraft(next);
     var t = Object.assign({}, texts);
     delete t[path];
@@ -913,15 +944,7 @@ function Settings(props) {
     setTexts(t);
   }
   function lowerRule(rule) {
-    var current = hasIn(draft.overrides, "rules.severity_overrides")
-      ? draft.overrides.rules.severity_overrides
-      : (savedBy["rules.severity_overrides"] && savedBy["rules.severity_overrides"].value) || {};
-    var next = Object.assign({}, current);
-    next[rule] = "low";
-    stage("rules.severity_overrides", next);
-    var t = Object.assign({}, texts);
-    t["rules.severity_overrides"] = JSON.stringify(next, null, 2);
-    setTexts(t);
+    stageEntries("rules.severity_overrides", loweredIn(draft, rule), removedIn(draft, "rules.severity_overrides"));
   }
 
   function pickSection(key) {
@@ -1007,6 +1030,12 @@ function Settings(props) {
       error: problem ? fieldProblem(row, row.path in texts ? texts[row.path] : undefined, problem) : null,
       disabled: lockedAll || lockedHere,
       lockedHere: lockedHere,
+      mine: isMapping(row) ? mineOf(row) : null,
+      patch: isMapping(row) ? getIn(draft.overrides, row.path) : null,
+      removed: removedIn(draft, row.path),
+      onEntries: function (patch, removed) {
+        stageEntries(row.path, patch, removed);
+      },
       onValue: function (value) {
         stage(row.path, value);
       },

@@ -19,6 +19,7 @@ from petasos.hermes.dashboard.catalog import (
     combine,
     preview_settings,
     read_settings,
+    removals,
     setting_changes,
     stored_document,
 )
@@ -43,10 +44,11 @@ def save_settings(
 ) -> dict[str, Any]:
     """Validate ``candidate``, then write it.
 
-    ``overrides`` in the candidate is a patch. Keys it omits stay. Nothing is
-    written when the merged document does not resolve. A restart-required
-    change is reported and still saved: the running gateway keeps the previous
-    value of those fields until it restarts.
+    ``overrides`` in the candidate is a patch. Keys it omits stay; ``remove``
+    names stored entries of a mapping setting to drop. Nothing is written when
+    the merged document does not resolve. A restart-required change is reported
+    and still saved: the running gateway keeps the previous value of those
+    fields until it restarts.
     """
     _reject_secrets(candidate)
     proposed = combine(stored, candidate)
@@ -57,8 +59,21 @@ def save_settings(
     # Hermes merges mappings. Sending the patch also preserves concurrent edits
     # to settings this request did not name. Only the validated four can be written.
     payload = {key: copy_tree(candidate[key]) for key in proposed if key in candidate}
-    _refuse_managed(stored_document(stored), payload, managed)
-    _call(write, payload, plugin_dir)
+    document = stored_document(stored)
+    if removals(candidate) and isinstance(document["overrides"], Mapping):
+        # A merge cannot drop an entry, so every override that should remain is written.
+        payload["overrides"] = proposed["overrides"]
+        _refuse_managed(
+            {"overrides": document["overrides"]},
+            {"overrides": proposed["overrides"]},
+            managed,
+            replacing=True,
+        )
+        _refuse_managed(document, payload, managed)
+        _write_overrides(_overrides(document), payload, plugin_dir, write)
+    else:
+        _refuse_managed(document, payload, managed)
+        _call(write, payload, plugin_dir)
     restart, also_live = _effect(before, after)
     body = read_settings(proposed, secrets=secrets, managed=managed)
     body["saved"] = True
@@ -126,7 +141,7 @@ def clear_overrides(
         managed,
         replacing=True,
     )
-    _write_overrides(current, desired, plugin_dir, write)
+    _write_overrides(current, {"overrides": desired}, plugin_dir, write)
     restart, also_live = _effect(before, after)
     return envelope(
         cleared=True,
@@ -278,16 +293,18 @@ def _refuse_managed(
 
 def _write_overrides(
     current: Mapping[str, Any],
-    desired: Mapping[str, Any],
+    values: Mapping[str, Any],
     plugin_dir: Path,
     write: Writer,
 ) -> None:
+    """Write ``values``, whose ``overrides`` are everything that should remain."""
+    desired = values["overrides"]
     if hermes_merge(current, desired) == desired:
-        _call(write, {"overrides": desired}, plugin_dir)
+        _call(write, values, plugin_dir)
         return
     try:
         _call(write, {"overrides": []}, plugin_dir)
-        _call(write, {"overrides": desired}, plugin_dir)
+        _call(write, values, plugin_dir)
     except Exception:
         _restore(current, plugin_dir, write)
         raise

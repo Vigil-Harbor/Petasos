@@ -326,7 +326,11 @@ function trialNames(candidate, catalog) {
       if (path === "rules.suppress") return;
       var value = node[key];
       if (value && typeof value === "object" && !Array.isArray(value) && !byPath[path]) walk(value, path);
-      else names.push(rowLabel(byPath[path] || { path: path }) + ": " + showValue(value, byPath[path]));
+      else {
+        var gone = removedIn(candidate, path).length;
+        var says = [isPlain(value) && !Object.keys(value).length && gone ? "" : showValue(value, byPath[path]), gone ? plural(gone, "entry", "entries") + " removed" : ""];
+        names.push(rowLabel(byPath[path] || { path: path }) + ": " + says.filter(Boolean).join(", "));
+      }
     });
   })(overrides, "");
   return names;
@@ -742,6 +746,7 @@ function TryIt(props) {
     Object.keys(next).forEach(function (key) {
       if (next[key] === "" || next[key] === undefined) delete next[key];
     });
+    keepRemovedWithPatch(next);
     setCandidate(Object.keys(next).length ? next : null);
   }
 

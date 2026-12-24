@@ -203,3 +203,119 @@ def test_save_passes_only_validated_settings_to_the_writer(tmp_path: Path) -> No
         secrets={},
     )
     assert store.settings == {"enabled": True, "level": "strict"}
+
+
+_RULE = "petasos.syntactic.command.pipe-to-shell"
+_OTHER = "petasos.syntactic.command.recursive-delete"
+
+
+@pytest.mark.parametrize(
+    ("candidate", "left"),
+    [
+        ({"remove": {"rules.severity_overrides": [_RULE]}}, {_OTHER: "medium"}),
+        (
+            {
+                "overrides": {"tools": {"aliases": {"sh2": "terminal"}}},
+                "remove": {"tools.aliases": ["shell2"]},
+            },
+            {_RULE: "low", _OTHER: "medium"},
+        ),
+    ],
+    ids=["remove", "rename"],
+)
+def test_a_removed_entry_is_gone_and_everything_else_stays(
+    tmp_path: Path, candidate: dict[str, Any], left: dict[str, str]
+) -> None:
+    """Regression for PET-309: a rule id's dots are part of its name, not a path."""
+    store = Store(
+        level="strict",
+        overrides={
+            "rules": {"severity_overrides": {_RULE: "low", _OTHER: "medium"}},
+            "tools": {"aliases": {"shell2": "terminal"}},
+        },
+    )
+    body = save_settings(
+        store.settings, candidate, plugin_dir=tmp_path, write=store.write, secrets={}
+    )
+    aliases = {"sh2": "terminal"} if "overrides" in candidate else {"shell2": "terminal"}
+    expected = {"rules": {"severity_overrides": left}, "tools": {"aliases": aliases}}
+    assert store.settings["overrides"] == expected
+    assert body["stored"]["overrides"] == expected
+    assert store.settings["level"] == "strict"
+
+
+def test_removing_the_last_entry_unsets_the_setting(tmp_path: Path) -> None:
+    store = Store(overrides={"fail_mode": "open", "tools": {"aliases": {"shell2": "terminal"}}})
+    save_settings(
+        store.settings,
+        {"level": "strict", "remove": {"tools.aliases": ["shell2", "never-stored"]}},
+        plugin_dir=tmp_path,
+        write=store.write,
+        secrets={},
+    )
+    assert store.settings["overrides"] == {"fail_mode": "open"}
+    assert store.settings["level"] == "strict"
+
+
+def test_a_failed_removal_leaves_the_settings_as_they_were(tmp_path: Path) -> None:
+    store = Store(level="balanced", overrides={"tools": {"aliases": {"shell2": "terminal"}}})
+    before = deepcopy(store.settings)
+    writes = 0
+
+    def fails_second(values: Any, plugin_dir: Path) -> None:
+        nonlocal writes
+        writes += 1
+        if writes == 2:
+            raise OSError("disk full")
+        store.write(values, plugin_dir)
+
+    with pytest.raises(ApiError):
+        save_settings(
+            store.settings,
+            {"level": "strict", "remove": {"tools.aliases": ["shell2"]}},
+            plugin_dir=tmp_path,
+            write=fails_second,
+            secrets={},
+        )
+    assert store.settings == before
+
+
+@pytest.mark.parametrize(
+    ("remove", "code"),
+    [
+        ({"rules.suppress": ["x"]}, "invalid_path"),
+        ({"rules": ["severity_overrides"]}, "invalid_path"),
+        ({"tools.aliases": "shell2"}, "invalid_input"),
+        (["tools.aliases"], "invalid_input"),
+    ],
+)
+def test_only_entries_of_a_mapping_can_be_removed(tmp_path: Path, remove: Any, code: str) -> None:
+    store = Store(overrides={"tools": {"aliases": {"shell2": "terminal"}}})
+    before = deepcopy(store.settings)
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            store.settings, {"remove": remove}, plugin_dir=tmp_path, write=store.write, secrets={}
+        )
+    assert caught.value.code == code
+    assert store.settings == before
+
+
+def test_a_locked_entry_cannot_be_removed(tmp_path: Path) -> None:
+    store = Store(overrides={"tools": {"aliases": {"shell2": "terminal", "own": "terminal"}}})
+    lock = frozenset({"plugins.entries.petasos.settings.overrides.tools.aliases.shell2"})
+
+    def remove(name: str) -> None:
+        save_settings(
+            store.settings,
+            {"remove": {"tools.aliases": [name]}},
+            plugin_dir=tmp_path,
+            write=store.write,
+            secrets={},
+            managed=lock,
+        )
+
+    with pytest.raises(ApiError) as caught:
+        remove("shell2")
+    assert caught.value.code == "managed"
+    remove("own")
+    assert store.settings["overrides"] == {"tools": {"aliases": {"shell2": "terminal"}}}
