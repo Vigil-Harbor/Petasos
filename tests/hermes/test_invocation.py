@@ -12,7 +12,7 @@ import pytest
 from petasos.hermes.commands import _parser, install_registered_cli, main, run_registered
 from petasos.hermes.doctor import examine
 from petasos.hermes.home import hermes_root
-from petasos.hermes.invocation import RELEASED_COMMAND, command, invocation, quote_path
+from petasos.hermes.invocation import RELEASED_COMMAND, command, in_home, invocation, quote_path
 from petasos.scanners.registry import REGISTRY, BuildContext
 from tests.hermes.conftest import enabled_config, healthy_home, write_config
 
@@ -157,3 +157,25 @@ def test_a_home_is_named_only_when_a_plain_command_would_miss_it(
     # This shell points somewhere else, and so does the next command typed in it.
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "other"))
     assert "--home" in command("doctor", home=root)
+
+
+def test_a_profile_of_the_usual_root_is_named_the_way_every_shell_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = hermes_root()
+    coder = root / "profiles" / "coder"
+    coder.mkdir(parents=True)
+    line = "hermes plugins enable petasos"
+    # Hermes sets this in its own process. The person's next shell has none.
+    monkeypatch.setenv("HERMES_HOME", str(coder))
+    assert in_home(coder, line) == "hermes -p coder plugins enable petasos"
+    # Hermes refuses -p for a profile it does not have.
+    assert "HERMES_HOME" in in_home(root / "profiles" / "new", line)
+
+    (root / "active_profile").write_text("coder", encoding="utf-8")
+    assert in_home(coder, line) == line
+    assert in_home(root, line) == "hermes -p default plugins enable petasos"
+
+    # A shell that points at another home would look for the profile there.
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "other"))
+    assert "HERMES_HOME" in in_home(coder, line)

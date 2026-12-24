@@ -11,7 +11,13 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from petasos.hermes.home import read_active_profile, resolve_hermes_config_path
+from petasos.hermes.home import (
+    hermes_root,
+    profile_directories,
+    read_active_profile,
+    resolve_hermes_config_path,
+)
+from petasos.hermes.target import profile_home
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -130,18 +136,36 @@ def released_command(home: Path | None = None, *, replace: bool = False) -> str:
 def in_home(home: Path, line: str) -> str:
     """``line``, a Hermes command with no home flag, pasted as one line for ``home``.
 
-    The home is left out when a fresh shell reaches it anyway. The Windows
-    form is PowerShell's, and holds for the rest of that window.
+    The home is left out when a fresh shell reaches it anyway, and a profile of
+    the usual Hermes root is named with ``-p``, which every shell can run.
+    Otherwise the line sets ``HERMES_HOME``. The Windows form of that is
+    PowerShell's, and holds for the rest of that window.
     """
     if fresh_shell_home(home) is None:
         return line
-    if home.parent.name != "profiles" and read_active_profile(home) is not None:
-        # Given a Hermes root, Hermes goes on to the profile last chosen there.
-        line = line.replace("hermes ", "hermes -p default ", 1)
+    root = home.parent.parent if home.parent.name == "profiles" else home
+    profile = "default" if root == home else home.name
+    for_profile = line.replace("hermes ", f"hermes -p {profile} ", 1)
+    known = root == home or any(each.name == profile for each in profile_directories(root))
+    if known and _usual_root(root):
+        return for_profile
+    if root == home and read_active_profile(root) is not None:
+        # Given only a root, Hermes goes on to the profile last chosen there.
+        line = for_profile
     if os.name == "nt":
         quoted = str(home).replace("'", "''")
         return f"$env:HERMES_HOME = '{quoted}'; {line}"
     return f"HERMES_HOME={quote_path(home)} {line}"
+
+
+def _usual_root(root: Path) -> bool:
+    """Whether Hermes looks for profiles under ``root`` without being told to."""
+    inherited = os.environ.get("HERMES_HOME", "").strip()
+    asked = profile_home(Path(inherited), "default") if inherited else root
+    try:
+        return hermes_root().resolve() == root.resolve() == asked.resolve()
+    except (OSError, RuntimeError):
+        return False
 
 
 def quote_path(path: Path | str, *, shell: Literal["posix", "powershell"] | None = None) -> str:
