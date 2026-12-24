@@ -16,6 +16,7 @@ from petasos.scanners.minimal.agent_directive import (
     _rescan_agent_directive,
 )
 from petasos.scanners.minimal.command import _check_command
+from petasos.scanners.minimal.credentials import _check_credentials
 from petasos.scanners.minimal.decode import _check_encoded_payloads, _rescan_candidate
 from petasos.scanners.minimal.encoding import _apply_escalation, _check_encoding
 from petasos.scanners.minimal.injection import _check_injection
@@ -115,6 +116,9 @@ class MinimalScanner:
             findings, injection_matched or decoded_matched or agent_directive_matched
         )
 
+        # Last, so that no finding above keeps a piece of a credential.
+        self._check_credentials(normalized, findings)
+
         return findings
 
     _check_structural = _check_structural
@@ -124,6 +128,8 @@ class MinimalScanner:
     _check_injection = _check_injection
 
     _check_command = _check_command
+
+    _check_credentials = _check_credentials
 
     _check_role_switch = _check_role_switch
 
