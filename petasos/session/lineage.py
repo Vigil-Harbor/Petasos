@@ -16,9 +16,6 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
-# The time of a link that has been let go: older than any lifetime.
-_LET_GO = float("-inf")
-
 
 class LineageRegistry:
     """Thread-safe store of ``child -> (parent, registered_monotonic)`` edges.
@@ -40,7 +37,8 @@ class LineageRegistry:
         self._config = config
         self._apply_bounds(config)
         self._lock = threading.Lock()
-        self._edges: dict[str, tuple[str, float]] = {}
+        # Oldest registration first. The flag is false once a link is let go.
+        self._edges: dict[str, tuple[str, float, bool]] = {}
         self._children: dict[str, set[str]] = {}
 
     @property
@@ -58,8 +56,16 @@ class LineageRegistry:
         self._edge_ttl = lineage.edge_ttl_seconds
 
     def apply_config(self, new_config: PetasosConfig) -> None:
-        """Apply cached lineage bounds under the registry lock, preserving edges."""
+        """Apply cached lineage bounds under the registry lock, preserving edges.
+
+        An edge that has expired is let go first, so a longer lifetime does not
+        bring it back.
+        """
+        now = self._now()
         with self._lock:
+            for child in tuple(self._edges):
+                if not self._live(child, now):
+                    self._let_go(child)
             self._config = new_config
             self._apply_bounds(new_config)
 
@@ -72,7 +78,7 @@ class LineageRegistry:
         cannot mask an escalating one) — an in-place update is *not* a new
         insertion, so it never evicts an unrelated oldest edge. A genuinely new
         ``child`` key enforces ``lineage_max_edges`` by evicting the oldest edge
-        by timestamp.
+        that is no longer live, or the oldest edge when all are live.
         """
         if not child or not parent:
             _logger.warning(
@@ -86,9 +92,10 @@ class LineageRegistry:
         with self._lock:
             # Reparenting must not evict an unrelated edge.
             if child not in self._edges and len(self._edges) >= self._max_edges:
-                self._unlink(min(self._edges, key=lambda c: self._edges[c][1]))
+                spent = (c for c in self._edges if not self._live(c, now))
+                self._unlink(next(spent, next(iter(self._edges))))
             self._unlink(child)
-            self._edges[child] = (parent, now)
+            self._edges[child] = (parent, now, True)
             self._children.setdefault(parent, set()).add(child)
 
     def unregister(self, child: str) -> None:
@@ -119,10 +126,14 @@ class LineageRegistry:
                 found.extend(sorted(new))
             return found[1:]
 
+    def _live(self, child: str, now: float) -> bool:
+        _parent, registered, kept = self._edges[child]
+        return kept and now - registered <= self._edge_ttl
+
     def _let_go(self, child: str) -> None:
         edge = self._edges.get(child)
         if edge is not None:
-            self._edges[child] = (edge[0], _LET_GO)
+            self._edges[child] = (edge[0], edge[1], False)
 
     def _unlink(self, child: str) -> None:
         edge = self._edges.pop(child, None)
@@ -147,12 +158,9 @@ class LineageRegistry:
             visited: set[str] = {session_id}
             current = session_id
             while len(result) < self._max_depth:
-                edge = self._edges.get(current)
-                if edge is None:
+                if current not in self._edges or not self._live(current, now):
                     break
-                parent, registered = edge
-                if now - registered > self._edge_ttl:
-                    break
+                parent = self._edges[current][0]
                 if parent in visited:
                     break
                 result.append(parent)
@@ -174,7 +182,4 @@ class LineageRegistry:
         """
         now = self._now()
         with self._lock:
-            return any(
-                now - self._edges[child][1] <= self._edge_ttl
-                for child in self._children.get(session_id, ())
-            )
+            return any(self._live(child, now) for child in self._children.get(session_id, ()))

@@ -140,6 +140,10 @@ class FrequencyTracker:
         self._creation_timestamps: deque[float] = deque()
         self._terminated_ids: OrderedDict[str, None] = OrderedDict()
         self._max_terminated: int = sessions.max_tombstones
+        # Helpers stopped with their conversation. Kept apart, so that they never
+        # push out the tombstone of a conversation.
+        self._stopped_helpers: OrderedDict[str, None] = OrderedDict()
+        self._max_stopped_helpers: int = config.tools.lineage.max_edges
         self._ttl_deque: deque[tuple[float, str]] = deque()
 
     @property
@@ -188,6 +192,7 @@ class FrequencyTracker:
             self._session_ttl = sessions.ttl_seconds
             self._max_new_per_minute = sessions.max_new_per_minute
             self._max_terminated = sessions.max_tombstones
+            self._max_stopped_helpers = new_config.tools.lineage.max_edges
             self._exact_weights = new_exact_weights
             self._glob_weights = new_glob_entries
             self._config = new_config
@@ -270,7 +275,7 @@ class FrequencyTracker:
                 if self._is_pinned is not None and self._is_pinned(sid):
                     self._ttl_deque.append((state_ev.last_update + self._session_ttl, sid))
                     continue
-                if state_ev.terminated and sid not in self._terminated_ids:
+                if state_ev.terminated and not self._remembered(sid):
                     self._terminated_ids[sid] = None
                     self._enforce_tombstone_cap()
                 del self._sessions[sid]
@@ -280,7 +285,7 @@ class FrequencyTracker:
             if len(self._ttl_deque) > 2 * self._max_sessions:
                 self._compact_ttl_deque(now)
 
-            if session_id not in self._sessions and session_id in self._terminated_ids:
+            if session_id not in self._sessions and self._remembered(session_id):
                 sentinel = self._config.escalation.tier3
                 return FrequencyUpdateResult(
                     previous_score=sentinel,
@@ -398,7 +403,7 @@ class FrequencyTracker:
             state = self._sessions.get(session_id)
             if state is not None:
                 return state.terminated
-            return session_id in self._terminated_ids
+            return self._remembered(session_id)
 
     def terminate_session(self, session: str | SessionToken) -> None:
         """Mark the session terminated and retain its tombstone."""
@@ -409,22 +414,37 @@ class FrequencyTracker:
         """Terminate ``child`` at once when ``parent`` is already terminated."""
         with self._lock:
             if self.is_terminated(parent):
-                self._terminate(child)
+                self._stop_helpers(child, *self._below(child))
 
     def _terminate(self, session_id: str) -> None:
-        helpers: Iterable[str] = ()
-        if self._helpers_of is not None:
-            try:
-                helpers = self._helpers_of(session_id)
-            except Exception:
-                _logger.exception("helpers_of callback failed for session %s", session_id)
-        # The session itself comes last, so the cap forgets it after its helpers.
-        for stopped in (*helpers, session_id):
-            state = self._sessions.get(stopped)
+        self._stop_helpers(*self._below(session_id))
+        state = self._sessions.get(session_id)
+        if state is not None:
+            state.terminated = True
+        self._add_tombstone(session_id)
+        self._fire_on_terminate(session_id)
+
+    def _below(self, session_id: str) -> Iterable[str]:
+        if self._helpers_of is None:
+            return ()
+        try:
+            return self._helpers_of(session_id)
+        except Exception:
+            _logger.exception("helpers_of callback failed for session %s", session_id)
+            return ()
+
+    def _stop_helpers(self, *helpers: str) -> None:
+        # Their links stay as they are: while one is live it blocks the helper too.
+        for helper in helpers:
+            state = self._sessions.get(helper)
             if state is not None:
                 state.terminated = True
-            self._add_tombstone(stopped)
-        self._fire_on_terminate(session_id)
+            self._stopped_helpers[helper] = None
+            self._stopped_helpers.move_to_end(helper)
+        self._enforce_tombstone_cap()
+
+    def _remembered(self, session_id: str) -> bool:
+        return session_id in self._terminated_ids or session_id in self._stopped_helpers
 
     def reset(self, session: str | SessionToken) -> None:
         """Reset session state while preserving termination tombstones."""
@@ -438,6 +458,7 @@ class FrequencyTracker:
         with self._lock:
             removed = self._sessions.pop(session_id, None)
             self._terminated_ids.pop(session_id, None)
+            self._stopped_helpers.pop(session_id, None)
             if removed is not None:
                 self._fire_on_terminate(session_id)
 
@@ -448,6 +469,7 @@ class FrequencyTracker:
             self._sessions.clear()
             self._creation_timestamps.clear()
             self._terminated_ids.clear()
+            self._stopped_helpers.clear()
             self._ttl_deque.clear()
             for session_id in removed_ids:
                 self._fire_on_terminate(session_id)
@@ -460,7 +482,7 @@ class FrequencyTracker:
 
     @property
     def tombstone_count(self) -> int:
-        """Return the number of retained termination tombstones."""
+        """Return the number of retained termination tombstones, helpers not included."""
         with self._lock:
             return len(self._terminated_ids)
 
@@ -510,6 +532,8 @@ class FrequencyTracker:
     def _enforce_tombstone_cap(self) -> None:
         while len(self._terminated_ids) > self._max_terminated:
             self._terminated_ids.popitem(last=False)
+        while len(self._stopped_helpers) > self._max_stopped_helpers:
+            self._stopped_helpers.popitem(last=False)
 
     def _evict_one(self, protect_id: str) -> None:
         terminated_candidate: tuple[str, float] | None = None
@@ -531,7 +555,7 @@ class FrequencyTracker:
         if terminated_candidate is not None:
             sid = terminated_candidate[0]
             # Refreshing an existing tombstone would incorrectly extend its FIFO lifetime.
-            if sid not in self._terminated_ids:
+            if not self._remembered(sid):
                 self._terminated_ids[sid] = None
                 self._enforce_tombstone_cap()
             del self._sessions[sid]

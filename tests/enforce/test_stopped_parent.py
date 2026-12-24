@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from petasos.config import from_mapping
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
 from petasos.enforce import Block, Enforcer, HostInfo, ManualClock, SettingsSnapshot, ToolCall
@@ -162,3 +164,98 @@ def test_a_finished_helper_still_passes_its_risk_to_the_helpers_it_left(
     _raise_to(enforcer, "middle", "tier2")
     enforcer.subagent_stopped("middle")
     assert enforcer.session_tier("grandchild") == "tier2"
+
+
+class _Host:
+    def __init__(self, clock: ManualClock, limits: dict[str, Any]) -> None:
+        self.token = 0
+        self.set(limits)
+        self.enforcer = Enforcer(lambda: self.now, host=HostInfo(subagent_hooks=True), clock=clock)
+
+    def set(self, limits: dict[str, Any]) -> None:
+        self.token += 1
+        config = from_mapping(PetasosConfig, limits)
+        self.now = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=self.token)
+
+
+@contextmanager
+def _limited(clock: ManualClock, limits: dict[str, Any]) -> Iterator[_Host]:
+    host = _Host(clock, limits)
+    host.enforcer.start()
+    assert host.enforcer.settle(10)
+    try:
+        yield host
+    finally:
+        host.enforcer.close()
+
+
+def test_an_unrelated_stop_does_not_free_a_late_helper(clock: ManualClock) -> None:
+    with _limited(clock, {"sessions": {"max_tombstones": 1}}) as host:
+        _raise_to(host.enforcer, "parent", "tier3")
+        host.enforcer.subagent_started("late", "parent")
+        _raise_to(host.enforcer, "unrelated", "tier3")
+        assert _blocked(host.enforcer, "late")
+
+
+def test_the_fresh_link_still_blocks_a_helper_whose_own_record_was_pushed_out(
+    clock: ManualClock,
+) -> None:
+    with _limited(clock, {"tools": {"lineage": {"max_edges": 2}}}) as host:
+        host.enforcer.subagent_started("early", "parent")
+        _raise_to(host.enforcer, "parent", "tier3")
+        host.enforcer.subagent_started("late", "parent")
+        assert host.enforcer._core.engine is not None
+        host.enforcer._core.engine.tracker._stopped_helpers.clear()
+        assert _blocked(host.enforcer, "early")
+        assert _blocked(host.enforcer, "late")
+
+
+def test_stopping_a_helper_does_not_free_another_conversation(clock: ManualClock) -> None:
+    with _limited(clock, {"sessions": {"max_tombstones": 2}}) as host:
+        _raise_to(host.enforcer, "first", "tier3")
+        _pass_time(host.enforcer, clock)
+        host.enforcer.subagent_started("idle", "second")
+        host.enforcer.subagent_started("busy", "second")
+        assert not _blocked(host.enforcer, "busy")
+        _raise_to(host.enforcer, "second", "tier3")
+        # Losing the busy helper's session from memory takes no room either.
+        _pass_time(host.enforcer, clock)
+        names = ("first", "second", "idle", "busy")
+        assert [name for name in names if not _blocked(host.enforcer, name)] == []
+
+
+def test_a_longer_lifetime_does_not_bring_an_expired_link_back(clock: ManualClock) -> None:
+    def lifetime(seconds: float) -> dict[str, Any]:
+        return {"tools": {"lineage": {"edge_ttl_seconds": seconds}}}
+
+    with _limited(clock, lifetime(30.0)) as host:
+        host.enforcer.subagent_started("child", "parent")
+        clock.advance(31)
+        host.set(lifetime(60.0))
+        _raise_to(host.enforcer, "parent", "tier2")
+        assert not _blocked(host.enforcer, "child")
+        _raise_to(host.enforcer, "parent", "tier3")
+        assert _blocked(host.enforcer, "child")
+
+
+def test_the_oldest_spent_link_is_forgotten_first(clock: ManualClock) -> None:
+    with _limited(clock, {"tools": {"lineage": {"max_edges": 3}}}) as host:
+        host.enforcer.subagent_started("expired", "gone")
+        clock.advance(_LONG)
+        host.enforcer.subagent_started("middle", "parent")
+        host.enforcer.subagent_started("grandchild", "middle")
+        host.enforcer.subagent_stopped("middle")
+        host.enforcer.subagent_started("unrelated", "elsewhere")
+        _raise_to(host.enforcer, "parent", "tier3")
+        assert _blocked(host.enforcer, "grandchild")
+
+
+def test_a_live_link_is_kept_over_a_newer_spent_one(clock: ManualClock) -> None:
+    with _limited(clock, {"tools": {"lineage": {"max_edges": 3}}}) as host:
+        host.enforcer.subagent_started("child", "parent")
+        host.enforcer.subagent_started("middle", "other")
+        host.enforcer.subagent_started("grandchild", "middle")
+        host.enforcer.subagent_stopped("middle")
+        host.enforcer.subagent_started("unrelated", "elsewhere")
+        _raise_to(host.enforcer, "parent", "tier2")
+        assert _blocked(host.enforcer, "child")

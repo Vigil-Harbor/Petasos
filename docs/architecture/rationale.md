@@ -311,7 +311,9 @@ inheritance can be disabled, but ancestor termination tombstones always force
 tier three, including after state eviction. A live edge is not enough for that: it
 expires, and the helper's own session can be evicted. So a conversation that is
 stopped stops every helper below it at the same moment, and a helper registered
-under a stopped parent starts stopped. Each keeps its own tombstone. An absent registry uses own-tier only.
+under a stopped parent starts stopped. The stops of helpers are kept apart from
+the tombstones of conversations, so stopping a helper never makes Petasos forget
+another conversation's stop. An absent registry uses own-tier only.
 Any failure during token minting, state lookup or tier combination returns tier
 three so it cannot reach a host adapter failure path that would allow the call.
 
