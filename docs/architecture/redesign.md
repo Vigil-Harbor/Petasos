@@ -779,10 +779,16 @@ Hidden-instruction text that does not stop a call or a result is still told to
 the agent and recorded. `noticed_in_call` is the event for text the agent sent
 in a call that was not blocked: a hidden-instruction rule matched and the
 settings turn it off for text going out, as the coding role does, or it matched
-at low or info severity. The agent is told in front of that call's own result.
+at low or info severity. The agent is told in front of that call's own result,
+except where Petasos would otherwise leave the result of `write_file`, `patch` or
+`skill_manage` alone: there the record is the only notice. A read-only call is not
+noticed for its arguments, and a host without call ids can lose the notice of one
+of two overlapping calls to the same tool, though not its record.
 `noticed_in_result` is the event for a tool result whose only
 hidden-instruction findings are low or info; its notice goes where the one for
-`ingest_flagged` goes. Neither adds risk. Both go by the rule family,
+`ingest_flagged` goes. It is given beside the warning that a scanner was
+unavailable or that part of a long result was not scanned, never instead of it.
+Neither adds risk by itself. Both go by the rule family,
 `petasos.syntactic.injection.`, not by single rule ids.
 
 Settings that are read but not applied are a

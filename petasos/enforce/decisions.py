@@ -470,16 +470,40 @@ def annotate_ingestion(
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
     A hidden-instruction finding that is only a notice yields a softer banner
-    and its own event. A ``cause`` yields the unavailable banner and does not emit: the caller
-    owns the cadence of that event. That banner, and the one for findings,
+    and its own event. A ``cause`` yields the unavailable banner, followed by
+    the softer one when there is a notice too. The caller owns the event for the
+    cause and its cadence. That banner, and the one for findings,
     names each model fault and its repair command. PII findings produce no
-    banner. A clean scan that hit the length ceiling yields the ceiling banner.
+    banner. A scan that hit the length ceiling and found nothing serious
+    yields the ceiling banner.
     """
+
+    def possible_notice() -> str:
+        possible = [finding for finding in findings if is_notice(finding)]
+        if not possible:
+            return ""
+        emit(
+            session_id=session_id,
+            tool=tool_name,
+            event_type="noticed_in_result",
+            severity=possible[0].severity.name,
+            rule_id=possible[0].rule_id,
+            reason=f"{possible[0].message} (tool result len={len(result_text)})",
+        )
+        notice = format_result_notice(
+            "possible",
+            tool_name,
+            possible[0],
+            len(possible),
+            coverage="full" if regime == "full" else None,
+        )
+        return notice + "\n\n"
+
     if cause is not None:
         notice = format_result_notice(
             "scan_unavailable", tool_name, faults=faults, retry_command=retry_command
         )
-        return notice + "\n\n" + result_text
+        return notice + "\n\n" + possible_notice() + result_text
 
     blocking = [finding for finding in findings if blocks(finding.severity)]
     non_pii = [finding for finding in blocking if finding.finding_type != "pii"]
@@ -518,27 +542,7 @@ def annotate_ingestion(
         )
         return notice + "\n\n" + result_text
 
-    possible = [finding for finding in findings if is_notice(finding)]
-    if possible:
-        emit(
-            session_id=session_id,
-            tool=tool_name,
-            event_type="noticed_in_result",
-            severity=possible[0].severity.name,
-            rule_id=possible[0].rule_id,
-            reason=f"{possible[0].message} (tool result len={len(result_text)})",
-        )
-        notice = format_result_notice(
-            "possible",
-            tool_name,
-            possible[0],
-            len(possible),
-            scanned_chars,
-            total_chars,
-            coverage=regime,
-        )
-        return notice + "\n\n" + result_text
-
+    noticed = possible_notice()
     if regime == "ceiling":
         logger.info(
             "PETASOS_RESULT_CEILING tool=%s len=%d scanned=%d",
@@ -555,5 +559,5 @@ def annotate_ingestion(
             total_chars,
             coverage="ceiling",
         )
-        return notice + "\n\n" + result_text
-    return None
+        return notice + "\n\n" + noticed + result_text
+    return noticed + result_text if noticed else None

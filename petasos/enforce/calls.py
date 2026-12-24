@@ -201,7 +201,7 @@ def _note_own_text(
 ) -> None:
     """Record hidden-instruction text the agent sent and that did not stop the call.
 
-    The agent is told with the call's own result: see :func:`add_call_notice`.
+    The agent may be told with the call's own result: see :func:`add_call_notice`.
     Text a read-only tool was given is a query, not something the agent wrote.
     """
     rules: list[str] = []
@@ -226,19 +226,33 @@ def _note_own_text(
         )
 
 
+# A host reads these results itself to learn whether the change landed, and keeps
+# one plugin's version of a result. See docs/architecture/rationale.md,
+# "Findings that are only a notice".
+_SAVES_TEXT = frozenset(
+    canon
+    for canon in (canonicalize_tool_name(name) for name in ("write_file", "patch", "skill_manage"))
+    if canon
+)
+
+
 def add_call_notice(
     core: Core, call: ToolCall, result: object, annotated: str | None
 ) -> str | None:
     """Put the notice a call left behind in front of its result, once.
 
     ``annotated`` is the result as the result scan leaves it, or ``None`` for
-    unchanged. A result that is not text cannot carry the notice.
+    unchanged. A result that is not text cannot carry the notice. The result of
+    a tool that saves the agent's text gets it only when Petasos changes that
+    result anyway; the record is written either way.
     """
     session_id = core.book.session_id(call.session, call.agent)
     if not core.book.take_noticed(_notice_key(call, session_id)):
         return annotated
     if not core.armed or not isinstance(result, str):
         return annotated
+    if annotated is None and canonicalize_tool_name(call.tool) in _SAVES_TEXT:
+        return None
     text = result if annotated is None else annotated
     return f"{format_call_notice(call.tool)}\n\n{text}"
 

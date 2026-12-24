@@ -95,7 +95,7 @@ def is_notice(finding: ScanFinding) -> bool:
     )
 
 
-def _turned_off(
+def is_turned_off(
     rule_id: str, suppress: Collection[str], direction: Direction, scope: FloorScope
 ) -> bool:
     listed = rule_id in suppress or (
@@ -122,7 +122,7 @@ def _suppress_scanner_findings(
     out: list[ScanResult] = []
     for r in results:
         kept = tuple(
-            f for f in r.findings if not _turned_off(f.rule_id, suppress_rules, direction, scope)
+            f for f in r.findings if not is_turned_off(f.rule_id, suppress_rules, direction, scope)
         )
         if len(kept) != len(r.findings):
             dropped = sorted({f.rule_id for f in r.findings} - {f.rule_id for f in kept})
@@ -140,7 +140,7 @@ def suppressed_matches(
     found: dict[SuppressedMatch, None] = {}
     for finding in (f for r in results for f in r.findings):
         rule_id = finding.rule_id
-        if _turned_off(rule_id, rules.suppress, direction, rules.injection_floor_scope):
+        if is_turned_off(rule_id, rules.suppress, direction, rules.injection_floor_scope):
             found[SuppressedMatch(rule_id, "rules.suppress")] = None
         elif rules.confidence_floor > 0.0 and finding.confidence < rules.confidence_floor:
             found[SuppressedMatch(rule_id, "rules.confidence_floor")] = None
