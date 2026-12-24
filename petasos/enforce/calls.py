@@ -407,12 +407,14 @@ def _posture(core: Core) -> str:
     return raw if raw == "approve" else "block"
 
 
-def _grant_unattended(core: Core) -> bool:
+def _grant(core: Core) -> tuple[bool, bool]:
+    """Whether the host would grant an approval by itself, and whether nobody is there."""
     # Only an explicit False is a person attached. Any other answer is not.
     try:
-        return core.host.approval_grant().unattended is not False
+        grant = core.host.approval_grant()
+        return grant.unattended is not False, grant.nobody is not False
     except Exception:
-        return True
+        return True, True
 
 
 def _always(core: Core, rule_key: str) -> bool:
@@ -684,6 +686,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
                 tier = engine.guard.session_tier(session_id, include_rolling=True)
         except Exception:
             logger.exception("Could not read conversation risk for command judgment")
+    unattended, nobody = _grant(core)
     decision = dangerous_tool_decision(
         call.tool,
         dict(call.args),
@@ -692,7 +695,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         sink,
         _posture(core),
         core.host.approve_directive,
-        _grant_unattended(core),
+        unattended,
         namespaces=namespaces,
         taint_store=taint,
         always_approved=lambda rule: _always(core, rule),
@@ -711,6 +714,7 @@ def _dangerous_or_allow(core: Core, call: ToolCall, session_id: str, result: obj
         retry_command=core.host.retry_command,
         own_file=getattr(result, "guardrail_sent", False),
         dangerous=dangerous,
+        nobody=nobody,
     )
     if isinstance(decision, Approve) and decision.rule_key == "petasos.degraded":
         core.book.note_degraded_pending(

@@ -28,7 +28,7 @@ from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
-from petasos.session.safe_json import _MOST_DOCUMENTS, _is_document, _unescaped
+from petasos.session.safe_json import _MOST_DOCUMENTS, _json_parts, _unescaped
 
 if TYPE_CHECKING:
     from petasos.enforce.types import ToolCall
@@ -43,25 +43,26 @@ _DEFAULT_TIMEOUT = 10.0
 
 
 def _with_line_breaks(result: str) -> tuple[str, bool]:
-    r"""The text to scan for ``result``, with a JSON document's escapes made real.
+    r"""The text to scan for ``result``, with the escapes of its JSON made real.
 
-    A host may hand a result over as a JSON document. A line break inside one
-    of its strings is then the two characters backslash and ``n``, and a rule
-    that asks whether things share a line sees the whole result as one line.
+    A host may hand a result over as a JSON document, or as JSON Lines, where a line
+    that is not JSON can stand anywhere. Another plugin can add its own text after
+    that. A line break inside a JSON string is then the two characters backslash and
+    ``n``, and a rule that asks whether things share a line sees them all on one line.
     Each such escape becomes a space and the line break, and so does a tab. A
     ``\uXXXX`` becomes the one character it stands for, as do ``\b`` and ``\f``, so
     a hidden character is found as in the raw text. The text gets shorter by that:
     a position counts the characters of the text that is returned here. An escaped
-    quote or backslash stays escaped, so strings end where they did. Text that is
-    not a JSON document comes back unchanged, because there a backslash is only a
-    backslash. So does a result longer than the scan reads.
+    quote or backslash stays escaped, so strings end where they did. What is not JSON
+    comes back unchanged, because there a backslash is only a backslash. So does a
+    result longer than the scan reads.
 
     The second value is false when JSON was nested in strings of JSON too deep to
     read, so that something hidden there may have been missed.
     """
-    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result or not _is_document(result):
+    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
         return result, True
-    return _unescaped(result, _MOST_DOCUMENTS)
+    return _unescaped(result, _json_parts(result), _MOST_DOCUMENTS)
 
 
 def _ingestion(tool_name: str) -> bool:
