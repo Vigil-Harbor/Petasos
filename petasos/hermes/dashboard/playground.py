@@ -29,7 +29,14 @@ from petasos.guard.params import PARAM_SCAN_DIRECTION
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, rehearse
-from petasos.hermes.dashboard.words import CHECK_NOTE, RISK_NOTE, RISK_TIERS, looks_for, saves_text
+from petasos.hermes.dashboard.words import (
+    CHECK_NOTE,
+    RISK_NOTE,
+    RISK_TIERS,
+    looks_for,
+    rule_family,
+    saves_text,
+)
 from petasos.hermes.host import (
     GUARDIAN_NAME,
     approval_grant,
@@ -533,6 +540,7 @@ def _answer(
             "invalid_settings", f"Petasos cannot start with these settings: {exc}"
         ) from exc
     kinds = {str(event.get("event_type")): event for event in seen.events}
+    noticed = _noticed(seen.events)
     message = ""
     if output is not None:
         if seen.returned is None:
@@ -580,8 +588,10 @@ def _answer(
     )
     if decision == "allow" and output is None:
         _name_the_next_check(body, kinds)
-        if "noticed_in_call" in kinds:
-            _name_the_notice(body, call.tool)
+        if noticed:
+            _name_the_notice(body, call.tool, noticed)
+    elif decision == "noticed" and "credential" in noticed:
+        body["outcome"]["sentence"] = _READ_A_KEY + (_AND_WORDING if len(noticed) > 1 else "")
     if seen.timed_out and output is None:
         spent = Limits().eval_timeout_s if deadline is None else deadline
         body["outcome"]["sentence"] = (
@@ -621,10 +631,33 @@ def _name_the_next_check(body: dict[str, Any], kinds: Mapping[str, Mapping[str, 
         }
 
 
-def _name_the_notice(body: dict[str, Any], tool: str) -> None:
-    """Say what became of wording that reads like a hidden instruction and stopped nothing."""
-    told = "." if saves_text(tool) else " and tell the agent."
-    words = f"Petasos would not stop this. It would note the wording in Activity{told}"
+_READ_A_KEY = (
+    "The agent would get this text with a note above it: it contains what looks like a key, "
+    "token or password, not to be repeated or sent anywhere. This adds nothing to the "
+    "conversation's risk score."
+)
+_AND_WORDING = " A second note says that some of the wording may be a hidden instruction."
+
+
+def _noticed(events: Iterable[Mapping[str, object]]) -> set[str]:
+    """The families of the rules that were noted and stopped nothing."""
+    kinds = {"noticed_in_call", "noticed_in_result"}
+    return {
+        rule_family(str(event.get("rule_id"))) for event in events if event["event_type"] in kinds
+    }
+
+
+def _name_the_notice(body: dict[str, Any], tool: str, noticed: set[str]) -> None:
+    """Say what became of wording, or a key, that was noted in a call and stopped nothing."""
+    words = "Petasos would not stop this."
+    if "credential" in noticed:
+        words += (
+            " It would note in Activity that this holds what looks like a key, token or "
+            "password. It stops a call that sends one out."
+        )
+    if noticed - {"credential"}:
+        told = "." if saves_text(tool) else " and tell the agent."
+        words += f" It would note the wording in Activity{told}"
     if body["outcome"]["label"] == _OUTCOMES["allow"]["label"]:
         body["outcome"] = {"code": "noticed", "label": _OUTCOMES["noticed"]["label"]}
         body["outcome"]["sentence"] = words
