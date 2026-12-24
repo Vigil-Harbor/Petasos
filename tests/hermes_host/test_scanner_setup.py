@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import textwrap
+import time
 from typing import TYPE_CHECKING
 
 from tests.hermes_host.client import fresh_home
@@ -52,6 +53,25 @@ _SCAN = textwrap.dedent(
                       "child_processes": False}))
     """
 )
+
+
+def _wait_for_default_plugins(home: Path) -> None:
+    """Let Hermes finish turning on its own plugins in a new home.
+
+    On Hermes 1.x a rebuild that overlaps that pass is refused with a request
+    to retry. A pass that did all it wanted leaves the ``settled`` file. One
+    that did not says so in its log.
+    """
+    log = home / "logs" / "default-plugins.log"
+    settled = home / "cache" / "default-plugins.settled"
+    deadline = time.monotonic() + 180
+    while (
+        log.exists()
+        and not settled.exists()
+        and "default plugins pass:" not in log.read_text(encoding="utf-8")
+    ):
+        assert time.monotonic() < deadline, "Hermes never finished adding its default plugins"
+        time.sleep(1)
 
 
 def test_presidio_ready_offline_after_setup_and_second_generation(
@@ -104,6 +124,7 @@ def test_presidio_ready_offline_after_setup_and_second_generation(
         if generation == 1:
             # A declaration-tree change forces another generation without adding
             # another scanner or any model. Petasos remains enabled throughout.
+            _wait_for_default_plugins(home)
             project = home / "plugins" / "petasos" / "pyproject.toml"
             before = project.read_text(encoding="utf-8")
             project.write_text(before + "\n# environment rebuild observation\n", encoding="utf-8")

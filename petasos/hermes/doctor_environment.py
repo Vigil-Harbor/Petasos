@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from petasos.hermes.dependencies import petasos_requirement
 from petasos.hermes.doctor_model import Check
-from petasos.hermes.doctor_support import install_command, refresh_command
+from petasos.hermes.doctor_support import install_command, rebuild_command, refresh_command
 from petasos.hermes.environment import probe_petasos, runtime_python
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.wheel import wheel_source
@@ -23,13 +23,16 @@ if TYPE_CHECKING:
 _OPS = ("==", "!=", ">=", "<=", ">", "<")
 
 
-def environment_check(home: Path, *, plugin_enabled: bool | None) -> Check:
+def environment_check(
+    home: Path, *, plugin_enabled: bool | None, hermes_here: bool = True
+) -> Check:
     """Whether a new Hermes process for ``home`` can import a usable Petasos.
 
-    No committed environment is reported and does not change the verdict: Hermes
-    has not chosen an environment yet. A committed environment that cannot
-    import a compatible Petasos is a failure, and the next step is one install
-    command.
+    No committed environment means a new process uses Hermes's own Python. When
+    this Python has Hermes (``hermes_here``) that is reported and does not change
+    the verdict. Otherwise nothing here can tell whether Petasos runs. A
+    committed environment that cannot import a compatible Petasos is a failure,
+    and the next step is one install command.
     """
     if plugin_enabled is None:
         return Check(
@@ -48,6 +51,17 @@ def environment_check(home: Path, *, plugin_enabled: bool | None) -> Check:
             ),
         )
     runtime = runtime_python(home)
+    if runtime is None and not hermes_here:
+        return Check(
+            id="hermes_environment",
+            status="fail",
+            summary=(
+                "Hermes has built no environment with Petasos for this home, "
+                "so it may not be checking tool calls."
+            ),
+            meaning="This Python cannot see Hermes, so doctor cannot tell from here.",
+            next_step=rebuild_command(home),
+        )
     if runtime is None:
         return Check(
             id="hermes_environment",
