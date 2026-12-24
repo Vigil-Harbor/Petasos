@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Literal
 
-from petasos.hermes.home import resolve_hermes_config_path
+from petasos.hermes.home import read_active_profile, resolve_hermes_config_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -129,6 +129,9 @@ def in_home(home: Path, line: str) -> str:
     """
     if fresh_shell_home(home) is None:
         return line
+    if home.parent.name != "profiles" and read_active_profile(home) is not None:
+        # Given a Hermes root, Hermes goes on to the profile last chosen there.
+        line = line.replace("hermes ", "hermes -p default ", 1)
     if os.name == "nt":
         quoted = str(home).replace("'", "''")
         return f"$env:HERMES_HOME = '{quoted}'; {line}"

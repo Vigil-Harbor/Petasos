@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from petasos.hermes.doctor import examine, render_text
+from petasos.hermes.doctor_support import enable_command
 from petasos.hermes.install import render_project
 from petasos.hermes.invocation import RELEASED_COMMAND
 from petasos.hermes.manifest import render_plugin_project
@@ -43,6 +44,26 @@ def test_an_unguarded_profile_is_named_with_the_command_that_guards_it(
     # A home whose Petasos came from a checkout gets the checkout's command.
     project.write_text(render_project("wheels/x/petasos.whl"), encoding="utf-8")
     assert "hermes install --home" in _text(home)
+
+
+def test_commands_reach_the_profile_that_was_checked_when_hermes_starts_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = healthy_home(tmp_path, monkeypatch)
+    for name in ("alpha", "coder"):
+        (home / "profiles" / name).mkdir(parents=True)
+        (home / "profiles" / name / "SOUL.md").touch()
+    assert "Hermes starts" not in _text(home)
+    assert "-p default" not in enable_command(home)
+
+    (home / "active_profile").write_text("coder", encoding="utf-8")
+    text = _text(home)
+    # The profile Hermes starts is the one to guard first.
+    assert "Hermes starts coder unless you name another profile." in text
+    assert next(row for row in text.splitlines() if row.startswith("Next: ")).count("coder") == 1
+    # Given only the root, Hermes would run the command for coder.
+    assert "hermes -p default plugins enable petasos" in enable_command(home)
+    assert "-p default" not in enable_command(home / "profiles" / "coder")
 
 
 def test_a_guarded_profile_is_not_reported_and_a_paused_one_is(

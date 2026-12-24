@@ -16,7 +16,7 @@ from petasos.hermes.doctor_support import (
     read_config,
     settings_mapping,
 )
-from petasos.hermes.home import list_hermes_profiles
+from petasos.hermes.home import list_hermes_profiles, read_active_profile
 from petasos.hermes.host import managed_overlay
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.target import profile_home
@@ -42,15 +42,17 @@ def other_profiles_check(home: Path) -> Check | None:
     if not bare:
         return None
     names = join_reasons(list(bare))
+    active = read_active_profile(base) or "default"
+    starts = f" Hermes starts {active} unless you name another profile." if active in bare else ""
     return Check(
         id="other_profiles",
         status="info",
         summary=(
             f"Petasos is not turned on in {'profile' if len(bare) == 1 else 'profiles'} {names}, "
-            "so nothing checks tool calls there."
+            f"so nothing checks tool calls there.{starts}"
         ),
         meaning="Each Hermes profile needs its own install.",
-        next_step=install_command(next(iter(bare.values()))),
+        next_step=install_command(bare.get(active) or next(iter(bare.values()))),
     )
 
 
