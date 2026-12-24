@@ -514,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("HERMES_* variables: none set", flush=True)
     os.environ["PETASOS_MODEL_DIR"] = str(ROOT / ".bench-cache" / "models")
+    os.environ.setdefault("HF_HOME", str(ROOT / ".bench-cache" / "huggingface"))
+    os.environ.setdefault("HF_HUB_CACHE", str(ROOT / ".bench-cache" / "huggingface" / "hub"))
     try:
         report = asyncio.run(run(presidio=args.presidio, limit=args.limit, hermes_env=hermes_env))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
