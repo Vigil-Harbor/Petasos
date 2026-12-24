@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -67,6 +68,23 @@ def token_name() -> str:
     return HUB_TOKEN_ENV if _reader is env_token and fell_through else HF_TOKEN_ENV
 
 
+def shown_host(endpoint: str) -> str:
+    """The host of ``HF_ENDPOINT``, for a message.
+
+    Never the whole address: a mirror's can hold a user name, a password or a
+    key. Escaped, because it comes from the environment and goes to a terminal.
+    """
+    try:
+        parts = urlsplit(endpoint)
+    except ValueError:
+        return "another server"
+    # An "@" after the host is a password with a "/", "?" or "#" in it, and what
+    # looks like the host is then part of the user name or password.
+    if not parts.hostname or "@" in parts.path + parts.query + parts.fragment:
+        return "another server"
+    return ascii(parts.hostname)[1:-1]
+
+
 __all__ = [
     "HF_TOKEN_ENV",
     "HF_TOKEN_HELP",
@@ -74,5 +92,6 @@ __all__ = [
     "env_token",
     "hf_token",
     "install_token_reader",
+    "shown_host",
     "token_name",
 ]

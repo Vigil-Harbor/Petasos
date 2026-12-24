@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -473,6 +474,35 @@ def test_crash_before_publication_resumes_without_network(
         assert _prepare(server).state == "interrupted"
     assert not list(model_root.rglob(".petasos-verified"))
     assert _prepare(server).ready
+    assert server.ranges == [None]
+
+
+def test_unpacking_a_kept_archive_checks_the_disk_again(
+    server: Server, model_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(*args: Any, **kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(presidio_model, "unpack_model", stop)
+        assert _prepare(server).state == "interrupted"
+    assert list(model_root.rglob("*.whl"))
+    release = _release(server)
+    with zipfile.ZipFile(next(model_root.rglob("*.whl"))) as wheel:
+        size = sum(i.file_size for i in wheel.infolist() if i.filename.startswith(release.prefix))
+
+    def prepare_with(free: int) -> PrepareResult:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "petasos.scanners.model_store.shutil.disk_usage",
+                lambda path: SimpleNamespace(free=free),
+            )
+            return _prepare(server)
+
+    assert prepare_with(size - 1).state == "disk_full"
+    assert not list(model_root.rglob("config.cfg"))
+    # Room for exactly the files is enough: nothing that fits is refused.
+    assert prepare_with(size).ready
     assert server.ranges == [None]
 
 

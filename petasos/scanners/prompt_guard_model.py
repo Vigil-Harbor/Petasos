@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from petasos.scanners import prompt_guard as pg
-from petasos.scanners.credentials import HF_TOKEN_ENV, hf_token, token_name
+from petasos.scanners.credentials import HF_TOKEN_ENV, hf_token, shown_host, token_name
 from petasos.scanners.model_check import ModelFile, file_matches
 from petasos.scanners.model_store import HashMismatch, ModelBusyError, model_lock
 from petasos.scanners.prepare import PrepareContext, PrepareResult, terminal_attached
@@ -89,15 +89,20 @@ def _remove_extra_entries(path: Path, files: tuple[ModelFile, ...]) -> None:
             os.unlink(entry.path)
 
 
-def _prompt(endpoint: str | None) -> str:
+def ask_for_token(endpoint: str) -> str | None:
+    """Ask at the terminal, without echo, for a token to send to ``endpoint``."""
     # The Hub client sends the token wherever HF_ENDPOINT points. Say so when
-    # that is not Hugging Face, before anything is typed. Escaped, because the
-    # value comes from the environment and is printed to a terminal.
-    from huggingface_hub import constants
-
-    target = (endpoint or constants.ENDPOINT).rstrip("/")
-    where = "" if target == _HUB else f" to send to {ascii(target)[1:-1]}"
-    return f"Hugging Face token{where} (used once, never saved): "
+    # that is not Hugging Face, before anything is typed.
+    where = "" if endpoint.rstrip("/") in ("", _HUB) else f" to send to {shown_host(endpoint)}"
+    # getpass's fallback can echo. Refuse it before it reads any input.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            typed = getpass.getpass(f"Hugging Face token{where} (used once, never saved): ")
+        except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
+            # Ctrl-C here is the answer of someone who has no token.
+            return None
+    return typed.strip() or None
 
 
 def _credential(context: PrepareContext, endpoint: str | None = None) -> tuple[str | None, str]:
@@ -105,14 +110,9 @@ def _credential(context: PrepareContext, endpoint: str | None = None) -> tuple[s
     if value := hf_token():
         return value, f"the {token_name()} token"
     if context.interactive and terminal_attached():
-        # getpass's fallback can echo. Refuse it before it reads any input.
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            try:
-                return getpass.getpass(_prompt(endpoint)).strip() or None, "the entered token"
-            except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
-                # Ctrl-C here is the answer of someone who has no token.
-                pass
+        from huggingface_hub import constants
+
+        return ask_for_token(endpoint or constants.ENDPOINT), "the entered token"
     return None, ""
 
 
