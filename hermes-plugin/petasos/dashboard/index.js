@@ -4382,7 +4382,7 @@
         });
     }
 
-    // A check the person asked for brings its result into view when the result sits below the input.
+    // A check the person asked for brings its result into view when the start of the result does not show.
     function check() {
       showResult.current = true;
       run();
@@ -4392,7 +4392,9 @@
         if (!showResult.current || runningState[0]) return;
         showResult.current = false;
         var panel = document.getElementById("petasos-try-result");
-        if (panel && window.innerWidth <= 1100) revealInView(panel, "start");
+        if (!panel) return;
+        var top = panel.getBoundingClientRect().top;
+        if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
       },
       [resultState[0], failureState[0], runningState[0]]
     );
