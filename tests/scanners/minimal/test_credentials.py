@@ -16,6 +16,7 @@ import random
 import re
 import string
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from petasos.model import ScanFinding
+    from petasos.model import ScanFinding, ScanResult
 
 _FAMILY = "petasos.syntactic.credential."
 _TOKEN = _FAMILY + "access-token"
@@ -898,6 +899,22 @@ def _telling(text: str, encoding: str, key: str) -> tuple[str, set[str]]:
     return encoded, telling
 
 
+# Eight characters of a key in hexadecimal can stand by chance in a random id, or their
+# digits in a time. So what differs from run to run is left out before the comparison.
+def _told(result: ScanResult) -> str:
+    result = replace(result, duration_ms=0.0)
+    return json.dumps(result.to_dict()) + repr(result)
+
+
+def _recorded(spool: Path) -> str:
+    rows = [json.loads(line) for line in spool.read_text(encoding="utf-8").splitlines()]
+    assert rows
+    for row in rows:
+        assert re.fullmatch("e-[0-9a-f]{32}", row.pop("scan_id"))
+        assert isinstance(row.pop("timestamp"), float)
+    return json.dumps(rows)
+
+
 @pytest.mark.parametrize(
     ("rule", "encoding"),
     [
@@ -935,7 +952,7 @@ async def test_an_attack_that_holds_a_key_repeats_no_part_of_it(
                 result = await MinimalScanner().scan(text, direction=direction)
                 assert result.error is None
                 fired |= {f.rule_id for f in result.findings}
-                told.append(json.dumps(result.to_dict()) + repr(result))
+                told.append(_told(result))
             read = ToolCall("read_file", {"path": "a"}, session=f"r{number}", tool_call_id="r")
             told.append((enforcer.tool_result(read, text) or "").replace(text, ""))
             for tool, name in (("write_file", "content"), ("send_message", "text")):
@@ -944,9 +961,7 @@ async def test_an_attack_that_holds_a_key_repeats_no_part_of_it(
     finally:
         enforcer.close()
     assert "petasos.syntactic." + rule in fired
-    record = spool.read_text(encoding="utf-8")
-    assert record
-    written = "\n".join((*told, record, caplog.text))
+    written = "\n".join((*told, _recorded(spool), caplog.text))
     assert [rule for part in telling if part in written] == []
 
 
@@ -985,7 +1000,7 @@ async def test_a_plain_order_around_an_encoded_key_does_not_quote_it(
         for rule, around in _QUOTING.items():
             result = await MinimalScanner().scan(around.format(encoded), direction="outbound")
             fired |= {f.rule_id for f in result.findings}
-            written = json.dumps(result.to_dict())
+            written = _told(result)
             assert not any(part in written for part in telling), rule
     for rule in ("injection.reply-order", "command.pipe-to-shell"):
         assert "petasos.syntactic." + rule in fired
