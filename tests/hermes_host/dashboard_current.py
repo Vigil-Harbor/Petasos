@@ -341,7 +341,12 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
             )
         elif case == "nested_hide":
             _open(page, base, "activity", "?range=all")
-            group = page.locator(".petasos-event-group").first
+            # One blocked call can be a group of two records; this needs two rows under the first.
+            group = (
+                page.locator(".petasos-event-group")
+                .filter(has_text=re.compile(r"(?:Show all|Hide the) (?:[3-9]|[1-9]\d)"))
+                .first
+            )
             group.get_by_role("button", name=re.compile("^Show all")).click()
             nested = group.locator(".petasos-events-nested .petasos-event")
             first_id = nested.first.get_attribute("id").removeprefix("petasos-event-")
