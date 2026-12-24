@@ -8,7 +8,14 @@ Pick the job whose description fits the work, then read the strictness descripti
 
 General and coding ask before risky commands. When Hermes will ask about the
 same terminal command, Petasos records the finding and leaves that prompt to
-Hermes. If Tirith is loaded too, Petasos leaves pipes to a shell, decoded
+Hermes. Hermes's default approval setting is `smart`: a model judges the command
+first, and a person is asked when that model does not settle it. Once a
+conversation's warning signs reach the first limit, Petasos asks a person
+itself. Hermes still makes its own check afterwards, so one command can bring
+two prompts. For a prompt on every command Hermes flags, set Hermes's
+`approvals.mode` to `manual`.
+
+If Tirith is loaded too, Petasos leaves pipes to a shell, decoded
 execution and fetched scripts to Tirith. Activity names who checks the
 command. Try it shows Petasos's decision; it does not run Tirith.
 
