@@ -353,6 +353,11 @@ plus `telemetry_schema_version`.
 plus `telemetry_schema_version`. This hook is on the caller thread
 (`plugins_dispatch.py` line 62), so it is not under the callback timeout.
 
+A helper's tool calls reach `pre_tool_call` with `task_id` set to its
+`child_subagent_id`, not its `child_session_id`. Ran on v0.23.1, v1.0.7 and
+v1.1.0, for a helper and for a helper's own helper, with Hermes's agents and a
+scripted model server on 127.0.0.1 (`tests/hermes_host/test_helpers.py`).
+
 `pre_approval_request` kwargs: `command`, `description`, `pattern_key`,
 `pattern_keys`, `session_key`, `surface`, `turn_id`, `tool_call_id`,
 `telemetry_schema_version`. `post_approval_response` adds `choice`.
@@ -1677,12 +1682,24 @@ service left detached unmanaged gateways running after they stopped. With
 v1.0.7 and v1.1.0. The harness always sets it, so it covers neither default
 path. A home with an installed service was not run.
 
+### A single query runs in a gateway
+
+**Ran** on v0.23.1, by mistake: `hermes -q` and `-Q` run their turns in a
+gateway and start an unmanaged one if none is running. It outlives the query and
+exits after ten idle minutes. `HermesCLI._init_agent` builds a `GatewayAgent` in
+v0.23.1, v1.0.7 and v1.1.0. `dashboard.sessions` is about the dashboard. No
+setting that keeps a single query out of a gateway was looked for, so do not run
+one here.
+
+**Read, not confirmed:** the gateway passes its session id as the `task_id` of
+every turn (`gateway/run_turn_runner.py`). Confirming it needs a gateway.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.
 
-- No Hermes gateway was started on purpose. In the v1.0.7 pass, dashboards
-  started unmanaged ones by themselves (section 23).
+- No Hermes gateway was started on purpose. Dashboards on v1.0.7 and single
+  queries on v0.23.1 started unmanaged ones by themselves (section 23).
 - No messaging platform, no model provider, and no model API call.
 - No Desktop UI, so the settings form was exercised through
   `plugin_settings_fields` and `save_plugin_settings`, not through a

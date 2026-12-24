@@ -851,6 +851,18 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
     # not load again, so the next load is a new instance's.
     with (model / "meta.json").open("ab") as stream:
         stream.write(b" ")
+
+    def reported(*, check_models: bool) -> tuple[str, str | None]:
+        found = compose(
+            resolve({}).config,
+            BuildContext(check_models=check_models),
+            registry=host_registry(REGISTRY),
+        )
+        row = next(s for s in found.statuses if s.id == "presidio")
+        return row.state, row.reason
+
+    assert reported(check_models=False) == ("active", None)
+    assert reported(check_models=True) == ("unavailable", MODEL_ALTERED)
     scanner = PresidioScanner(allow_model_download=False)
     refused = _scan(scanner)
     assert refused.error == MODEL_ALTERED
@@ -863,6 +875,7 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
 
     repaired = prepare_presidio(PrepareContext(retry_command="petasos scanner prepare presidio"))
     assert repaired.ready, repaired.sentence
+    assert reported(check_models=True) == ("active", None)
     # The report clears with the repair, before any scan has loaded the model.
     assert scanner.availability() == (True, None, None)
     after = _scan(scanner)
