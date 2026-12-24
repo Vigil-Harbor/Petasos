@@ -2229,7 +2229,7 @@
       h(KeyValues, {
         rows: [
           // Paused, a tool call is let through before anything looks at what it changes.
-          ["The agent", props.status.paused ? "Can change any of these settings now without asking: while protection is paused, Petasos does not stop it. Once you resume: " + who.agent : who.agent],
+          ["The agent", props.status.paused ? "While protection is paused, Petasos does not stop the agent from changing these settings. Once you resume: " + who.agent : who.agent],
           ["You", who.you],
           ["Administrator", who.administrator || admin],
           ["Two switches", who.switches],

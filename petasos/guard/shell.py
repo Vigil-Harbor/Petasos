@@ -32,7 +32,7 @@ from petasos.guard.native_shell import (
     _passive_after,
     _ps_home,
 )
-from petasos.guard.options import _readings
+from petasos.guard.options import _readings, _received
 from petasos.guard.paths import _expand_path, _Owned, _Unreadable
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
@@ -76,6 +76,11 @@ _KNOWN_PROGRAMS = (
     | {"python", "eval", "git", "npm", "npx", "pnpm", "yarn", "dd", "mv", "rm", "chmod"}
 )
 _BLANKS = (" ", "\t", "\n")
+# These print or read what they are given, and start no program.
+_PASSIVE = _READERS | _TEXT_ONLY
+# ``xargs`` options that take the next word as their value.
+_XARGS_VALUES = frozenset({"-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s"})
+_FIND_LAUNCHES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -629,9 +634,72 @@ def _one_command(
         script = _native_script(shell, prepared)
         if script is not None:
             found = _native(script, shell, owned, surface, rules, env, cwd, depth + 1)
-    if found is not None or program in _TEXT_ONLY or program in _READERS:
+    if found is not None:
         return found
-    return _started(prepared, owned, surface, rules, env, cwd, depth)
+    for launch in _launches(prepared, program):
+        if launch is not prepared and not owned.work.spend_words(len(launch)):
+            return GuardrailHit("settings", _TOO_LONG)
+        found = _started(launch, owned, surface, rules, env, cwd, depth)
+        if found is not None:
+            return found
+    return None
+
+
+def _launches(argv: tuple[str, ...], program: str) -> list[tuple[str, ...]]:
+    """The parts of ``argv`` whose later words may start another command.
+
+    A program that only prints or reads starts none (see ``_only_reads``),
+    and neither does ``xargs`` in front of one. Each ``-exec`` of ``find``
+    begins one, unless the program it names only prints or reads too
+    (``-exec grep -e hermes``). The words after its end stay, since nothing
+    here drops a word; they cannot loosen a match (see ``_received``).
+    """
+    if program == "find":
+        return [
+            argv[index:]
+            for index, word in enumerate(argv[:-1])
+            if word in _FIND_LAUNCHES and not _only_reads(argv, index + 1)
+        ]
+    if program == "xargs":
+        start = _xargs_command(argv)
+        # ``-I grep grep`` puts what it reads in the program's place.
+        replaced = any(
+            word.removeprefix("-I").removeprefix("-J").removeprefix("--replace=") in argv[start]
+            for word in argv[1:start]
+            if word not in {"-I", "-J"} and start < len(argv)
+        )
+        return [] if _only_reads(argv, start) and not replaced else [argv]
+    return [] if _only_reads(argv, 0) else [argv]
+
+
+def _only_reads(argv: tuple[str, ...], start: int) -> bool:
+    """True when the program at ``start`` prints or searches, and starts nothing.
+
+    ``ack``, ``ag`` and ``git grep`` are searches too, unless one is given a
+    pager to run. Any option before ``grep`` but ``-C`` may set one.
+    """
+    if start >= len(argv):
+        return False
+    program = _program(argv[start])
+    if program in _PASSIVE:
+        return True
+    if program == "git":
+        start += 1
+        while argv[start : start + 1] == ("-C",):
+            start += 2
+        if argv[start : start + 1] != ("grep",):
+            return False
+    elif program not in {"ack", "ag"}:
+        return False
+    return not any(word.startswith(("-O", "--o", "--pager")) for word in argv[start + 1 :])
+
+
+def _xargs_command(argv: tuple[str, ...]) -> int:
+    """Where the command ``xargs`` starts begins in ``argv``."""
+    index = 1
+    while index < len(argv) and argv[index].startswith("-"):
+        index += 2 if argv[index] in _XARGS_VALUES else 1
+    return index
 
 
 def _git_directories(argv: tuple[str, ...]) -> list[str]:
@@ -696,16 +764,27 @@ def _at_limit(
     """
     if not checks_only and _carries_script(argv, program, module):
         return GuardrailHit("settings", _TOO_DEEP)
-    if program in _TEXT_ONLY or program in _READERS:
-        return None
-    if depth > _MAX_DEPTH:
-        if not checks_only and _start_indexes(argv, surface, rules) != (None, None):
-            return GuardrailHit("settings", _TOO_DEEP)
-        return None
-    # The started command is judged one level further, without its scripts.
-    return _started(
-        argv, owned, surface, rules, env, cwd, max(depth, _MAX_DEPTH), checks_only=checks_only
-    )
+    for launch in _launches(argv, program):
+        if launch is not argv and not owned.work.spend_words(len(launch)):
+            return GuardrailHit("settings", _TOO_LONG)
+        if depth > _MAX_DEPTH:
+            if not checks_only and _start_indexes(launch, surface, rules) != (None, None):
+                return GuardrailHit("settings", _TOO_DEEP)
+            continue
+        # The started command is judged one level further, without its scripts.
+        hit = _started(
+            launch,
+            owned,
+            surface,
+            rules,
+            env,
+            cwd,
+            max(depth, _MAX_DEPTH),
+            checks_only=checks_only,
+        )
+        if hit is not None:
+            return hit
+    return None
 
 
 def _carries_script(argv: tuple[str, ...], program: str, module: tuple[str, ...] | None) -> bool:
@@ -721,19 +800,8 @@ def _carries_script(argv: tuple[str, ...], program: str, module: tuple[str, ...]
 
 
 def _asks_help(argv: tuple[str, ...]) -> bool:
-    """True when a help flag comes before ``--`` and before a word that starts with ``#``.
-
-    After ``--`` the word is an operand. The parser does not model comments
-    and keeps every word, so a word starting with ``#`` may begin a comment
-    the program never receives. A help word after it does not count, which
-    can only keep a command from being cleared.
-    """
-    for word in argv[1:]:
-        if word == "--" or word.startswith("#"):
-            return False
-        if word in _HELP_FLAGS:
-            return True
-    return False
+    """True when the program certainly receives a help flag (see ``_received``)."""
+    return not _HELP_FLAGS.isdisjoint(_received(argv[1:], _HELP_FLAGS))
 
 
 def _invocation(argv: tuple[str, ...], surface: GuardrailSurface) -> tuple[str, ...]:

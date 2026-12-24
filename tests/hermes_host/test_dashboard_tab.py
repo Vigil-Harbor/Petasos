@@ -96,6 +96,11 @@ def test_a_paused_tab_shows_no_check_running(tab_report: dict[str, Any]) -> None
     assert "paused" in paused["tryit"], paused
     assert "always run" not in paused["overview_text"].lower()
     assert "These apply when protection resumes." in paused["overview_text"]
+    assert "including changes to Petasos's own settings" in paused["overview_text"]
+    # A pause lets every call through, so nothing promises an approval first.
+    assert (
+        "Petasos does not stop the agent from changing these settings" in paused["overview_text"]
+    )
     assert "Every rule is on" not in paused["overview_text"]
 
 
