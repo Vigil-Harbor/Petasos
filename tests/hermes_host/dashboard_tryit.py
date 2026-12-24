@@ -19,6 +19,7 @@ from tests.hermes_host.capture_browser import (
     _shot,
     _theme,
 )
+from tests.hermes_host.dashboard_server import TOKEN
 
 
 def check_first(request: dict[str, Any]) -> dict[str, Any]:
@@ -313,6 +314,37 @@ def own_text(request: dict[str, Any]) -> dict[str, Any]:
         if out is not None:
             _settle(page)
             _shot(page, out, f"{prefix}-tryit-other-use-missed", report["shots"])
+        browser.close()
+    return report
+
+
+def person_there(request: dict[str, Any]) -> dict[str, Any]:
+    """Hermes's own reading of who is there, before, during and after one long command."""
+    base = str(request["url"])
+    report: dict[str, Any] = {"during": []}
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}).new_page()
+
+        def probe() -> Any:
+            reply = page.request.get(
+                base + "/api/plugins/petasos/person-probe",
+                headers={"X-Hermes-Session-Token": TOKEN},
+            )
+            assert reply.ok, reply.status
+            return reply.json()
+
+        _open(page, base, "tryit")
+        report["before"] = probe()
+        page.get_by_role("radio", name="Runs it", exact=True).click()
+        page.locator("#petasos-try-text").fill("rm -rf ~/projects; echo " + "a" * 9_000)
+        page.get_by_role("button", name=_named("Check"), exact=True).click()
+        decision = page.locator("#petasos-try-result .petasos-decision")
+        while not decision.count() and len(report["during"]) < 200:
+            report["during"].append(probe())
+        decision.wait_for(timeout=60000)
+        report["after"] = probe()
+        report["said"] = decision.inner_text()
         browser.close()
     return report
 

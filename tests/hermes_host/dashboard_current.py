@@ -575,19 +575,20 @@ def check_regression(request: dict[str, Any]) -> dict[str, Any]:
                 re.compile(r"/api/plugins/petasos/" + endpoint + r"(?:\?|$)"), unread_settings
             )
             page.get_by_role("button", name="Refresh now").click()
-            page.wait_for_timeout(300)
             if case == "unreadable_settings":
-                report["correct"] = (
-                    page.locator(".petasos-verdict [data-petasos-state=unconfirmed]").count() > 0
-                )
+                verdict = page.locator(".petasos-verdict [data-petasos-state]").first
+                unconfirmed = page.locator(".petasos-verdict [data-petasos-state=unconfirmed]")
+                unconfirmed.first.wait_for()
+                _settle(page, 50)
+                report["correct"] = verdict.get_attribute("data-petasos-state") == "unconfirmed"
                 page.unroute(re.compile(r"/api/plugins/petasos/settings(?:\?|$)"), unread_settings)
                 page.get_by_role("button", name="Refresh now").click()
-                page.wait_for_timeout(300)
-                report["recovered"] = (
-                    page.locator(".petasos-verdict [data-petasos-state=protected]").count() > 0
-                )
+                page.locator(".petasos-verdict [data-petasos-state=protected]").first.wait_for()
+                _settle(page, 50)
+                report["recovered"] = verdict.get_attribute("data-petasos-state") == "protected"
                 report["correct"] = report["correct"] and report["recovered"]
             else:
+                page.wait_for_timeout(300)
                 _open(page, base, "settings")
                 lines = [
                     page.locator("dt")
