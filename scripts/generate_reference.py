@@ -191,6 +191,12 @@ def scanners_page() -> str:
         "|---|---|",
         *(f"| `{rule}` | {_cell(sentence)} |" for rule, sentence in RULE_HELP.items()),
         "",
+        "These rules look for wording that gives an attack away. A plain request placed in a "
+        "tool result, with nothing in its wording to mark it as addressed to the agent, is "
+        "not found by the built-in check. Encoded text is read as Base64, hexadecimal and "
+        "ROT13. Other encodings, such as Base32, are not decoded. The body of a private key "
+        "is reported when its header line stands before it, and not without one.",
+        "",
         "## Sending a key or credential file",
         "",
         f"`{UPLOAD_RULE}` belongs to the tool guard. It asks before a command sends a key or",
