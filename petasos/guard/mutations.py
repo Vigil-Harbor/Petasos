@@ -6,6 +6,7 @@ import os
 import re
 from typing import TYPE_CHECKING
 
+from petasos.guard.environments import _PYTHON_OPTIONS
 from petasos.guard.paths import _match_path, _Owned
 from petasos.guard.program import _code_names_path
 from petasos.guard.shell_parse import _program
@@ -177,8 +178,16 @@ def _mutation(
     words = _operands(argv)
     if program in _VERB_PROGRAMS:
         words = [word for word in words if _written_as_path(word)]
+    # An environment's interpreter is often a link to the system's. Naming it
+    # to ``pip`` or ``uv`` runs it; what they install there is another rule's
+    # (see ``environments``).
+    named = {
+        value
+        for option, value in zip(argv, argv[1:], strict=False)
+        if program in {"pip", "uv"} and option in _PYTHON_OPTIONS
+    }
     for word in words:
-        hit = _match_path(word, owned, env, cwd, above=True)
+        hit = _match_path(word, owned, env, cwd, above=True, links=word not in named)
         if hit is not None:
             return hit
     if program in _INTERPRETERS:

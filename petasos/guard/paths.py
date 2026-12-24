@@ -36,8 +36,8 @@ _ADMIN_SHARE = re.compile(
 _VAR_NAME = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 
 # The word as written, the values of the variables it names, the working
-# directory, HERMES_HOME, HOME, ``above`` and ``hedge``.
-_SeenKey = tuple[str, tuple[tuple[str, str | None], ...], str, str, str, bool, bool]
+# directory, HERMES_HOME, HOME, ``above``, ``hedge`` and ``links``.
+_SeenKey = tuple[str, tuple[tuple[str, str | None], ...], str, str, str, bool, bool, bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +236,7 @@ def _match_path(
     *,
     above: bool = False,
     hedge: bool = True,
+    links: bool = True,
 ) -> GuardrailHit | None:
     """``raw`` as a protected path, or as something inside one.
 
@@ -244,7 +245,8 @@ def _match_path(
     runs in is not known. ``hedge=False`` keeps only the working directory.
     ``above`` also matches a directory inside a root that holds a protected
     path, and a wildcard there that covers one, against the working
-    directory only.
+    directory only. ``links=False`` compares only where the path leads, for
+    a word that names a program to run and is never written to.
 
     Working out a new answer spends the recognition's path budget. Once it
     is gone the answer is that the command is too long to inspect. After an
@@ -268,6 +270,7 @@ def _match_path(
         env.get("HOME", ""),
         above,
         hedge,
+        links,
     )
     if not owned.work.uncached and key in owned.seen:
         return owned.seen[key]
@@ -278,7 +281,7 @@ def _match_path(
         return GuardrailHit("settings", _TOO_LONG)
     try:
         found: GuardrailHit | None = _find_path(
-            variants, owned, env, cwd, above=above, hedge=hedge
+            variants, owned, env, cwd, above=above, hedge=hedge, links=links
         )
     except _Unreadable:
         owned.work.unreadable = True
@@ -310,6 +313,7 @@ def _find_path(
     *,
     above: bool,
     hedge: bool,
+    links: bool,
 ) -> GuardrailHit | None:
     for written in variants:
         stripped = written.strip()
@@ -319,7 +323,7 @@ def _find_path(
         # word, so `` /../x`` steps out of a folder named by a space. A host
         # tool may strip a path argument, so the stripped path counts too.
         for variant in dict.fromkeys((written, stripped)):
-            found = _find_variant(variant, owned, env, cwd, above=above, hedge=hedge)
+            found = _find_variant(variant, owned, env, cwd, above=above, hedge=hedge, links=links)
             if found is not None:
                 return found
     return None
@@ -333,6 +337,7 @@ def _find_variant(
     *,
     above: bool,
     hedge: bool,
+    links: bool,
 ) -> GuardrailHit | None:
     for written in _written_paths(variant, env, cwd, hedge=hedge):
         candidate = _resolved(written)
@@ -340,7 +345,7 @@ def _find_variant(
         if located is not None:
             return GuardrailHit(*located)
         # A link inside a protected folder is part of it, wherever it leads.
-        for place, last in _links_crossed(written, candidate):
+        for place, last in _links_crossed(written, candidate) if links else ():
             if not owned.work.spend_path(len(place)):
                 return GuardrailHit("settings", _TOO_LONG)
             located = _kind_of(place, owned)
