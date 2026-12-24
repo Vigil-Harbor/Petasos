@@ -11,9 +11,8 @@ from typing import TYPE_CHECKING
 
 from petasos.hermes import semgrep_host
 from petasos.hermes.dependencies import set_extra
-from petasos.hermes.doctor_support import use_home
+from petasos.hermes.doctor_support import install_command, use_home
 from petasos.hermes.environment import republish
-from petasos.hermes.invocation import command
 from petasos.hermes.scanner_setup import prepare_in_runtime
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.scanners.registry import REGISTRY, spec_for
@@ -56,11 +55,11 @@ def change_scanner(home: Path, name: str, *, present: bool) -> tuple[str, int]:
         return (
             "The Petasos plugin is not installed for this profile, so there is no "
             "dependency list to change.\n"
-            f"Next: {command('hermes install', home=home)}\n",
+            f"Next: {install_command(home)}\n",
             2,
         )
     try:
-        edit = set_extra(project, spec.extra, label=spec.label, present=present, home=home)
+        edit = set_extra(project, spec.extra, label=spec.label, present=present)
     except ValueError as exc:
         return str(exc) + "\n", 2
     lines = [edit.summary]

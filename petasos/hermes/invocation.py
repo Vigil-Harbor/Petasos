@@ -8,13 +8,13 @@ import shlex
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from petasos.hermes.home import read_active_profile, resolve_hermes_config_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 RELEASED_SPEC = "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos"
 RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
@@ -53,9 +53,13 @@ def fresh_shell_home(target: Path) -> Path | None:
 
     A plain command is right only when a new shell, with no ``HERMES_HOME``
     or override, resolves the same home. A default that cannot be resolved
-    cleanly proves nothing, so the home is returned to be named.
+    cleanly proves nothing, so the home is returned to be named. So is a home
+    other than the ``HERMES_HOME`` of this process, which a plain command follows.
     """
     try:
+        inherited = os.environ.get("HERMES_HOME", "").strip()
+        if inherited and Path(inherited).resolve() != target.resolve():
+            return target
         default = resolve_hermes_config_path(use_override=False, use_environment=False)
         if default.warning is None and default.path.is_absolute():
             current = os.path.normcase(str(target.resolve()))
@@ -87,6 +91,8 @@ def command(
     elif home is False:
         # The caller names the home another way, such as an environment variable.
         home = None
+    if home is not None:
+        home = fresh_shell_home(home)
     if home is not None:
         tail += f" --home {quote_path(home)}"
     if _REGISTERED.get() if registered is None else registered:

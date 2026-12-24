@@ -11,14 +11,15 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.layers import LEVEL_NAMES, ROLE_NAMES, Resolved, resolve
+from petasos.config.moves import MOVES, PROFILE_TO_ROLE, old_setting_advice
 from petasos.config.schema import ConfigError, FieldInfo, leaves
 from petasos.config.sections import PetasosConfig
 from petasos.hermes import semgrep_host
 from petasos.hermes.dashboard.catalog import combine, stored_document
 from petasos.hermes.dashboard.changes import saved_message
 from petasos.hermes.dashboard.values import copy_tree
-from petasos.hermes.doctor_support import use_home
-from petasos.hermes.invocation import command
+from petasos.hermes.doctor_support import install_command, use_home
+from petasos.hermes.invocation import command, quote_path
 from petasos.hermes.settings import (
     PLUGIN_ID,
     pinned_refusal,
@@ -40,7 +41,7 @@ def set_one(home: Path, path: str, raw: str) -> tuple[str, int]:
         return (
             "The Petasos plugin is not installed for this profile, so there is no "
             "settings file to change.\n"
-            f"Next: {command('hermes install', home=home)}\n",
+            f"Next: {install_command(home)}\n",
             2,
         )
     if pinned_settings() is not None:
@@ -106,7 +107,7 @@ def _coerce(path: str, raw: str) -> object:
         return _choice(text, LEVEL_NAMES, path)
     field = _field(path)
     if field is None:
-        raise ValueError(f"There is no setting named {path}.")
+        raise ValueError(_unknown(path, text))
     if field.type_name == "bool":
         return _bool(text, path)
     if field.type_name == "int":
@@ -121,6 +122,23 @@ def _coerce(path: str, raw: str) -> object:
             raise ValueError(f"{field.label} needs a value.")
         return text
     raise ValueError(f"Set {field.label} in Settings. This command changes one simple value.")
+
+
+def _unknown(path: str, text: str) -> str:
+    """Say there is no such setting, and where a 0.5 name went."""
+    missing = f"There is no setting named {path}."
+    move = next((move for move in MOVES if move.old == path), None)
+    if move is None or move.path is None or move.kind not in {"leaf", "role"}:
+        advice = old_setting_advice(path, document=True)
+        return missing if advice is None else f"{missing} {advice}"
+    if move.kind == "role":
+        text = PROFILE_TO_ROLE.get(text, text)
+    missing += f" Since 0.6 it is {move.path}."
+    try:
+        _coerce(move.path, text)
+    except ValueError as exc:
+        return f"{missing} {exc}"
+    return f"{missing}\nNext: {command(f'config set {move.path} {quote_path(text)}')}"
 
 
 def _field(path: str) -> FieldInfo | None:
