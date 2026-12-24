@@ -185,16 +185,30 @@ def _advice(name: str) -> str:
     return str(caught.value)
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "LlamaFirewallScanner",
-        "LlmGuardScanner",
-        "ScannerBuildStatus",
-        "ScannerOutcome",
-        "build_scanners",
-    ],
+_REMOVED = (
+    "LlamaFirewallScanner",
+    "LlmGuardScanner",
+    "ScannerBuildStatus",
+    "ScannerOutcome",
+    "build_scanners",
 )
+
+
+@pytest.mark.parametrize("name", _REMOVED)
+def test_looking_for_a_removed_name_finds_nothing_and_does_not_fail(name: str) -> None:
+    """Code asks this way whether a scanner is there."""
+    import petasos.scanners as scanners
+
+    fallback = object()
+    assert not hasattr(scanners, name)
+    assert getattr(scanners, name, fallback) is fallback
+    with pytest.raises(AttributeError, match="was removed"):
+        getattr(scanners, name)
+    with pytest.raises(AttributeError, match="was removed"):
+        exec(f"scanners.{name}", {"scanners": scanners})
+
+
+@pytest.mark.parametrize("name", _REMOVED)
 def test_the_advice_for_a_name_removed_since_0_5_names_things_that_import(name: str) -> None:
     named = re.search(r"Use (\w+)(?: and (\w+))? from (petasos[\w.]*\w)", _advice(name))
     assert named is not None
@@ -214,6 +228,25 @@ async def test_the_advice_for_build_scanners_works_as_written() -> None:
     built = eval(call[0], {**vars(registry), "config": config})
     assert (await Pipeline(scanners=built.scanners, config=config).inspect("hello")).safe
     assert {status.id for status in built.statuses} == {"presidio", "prompt_guard", "semgrep"}
+
+
+@pytest.mark.parametrize("name", ["LlamaFirewallScanner", "LlmGuardScanner"])
+def test_the_advice_for_a_removed_scanner_leads_to_one_that_can_scan(
+    name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from petasos.cli import main
+    from petasos.scanners.registry import spec_for
+
+    text = _advice(name)
+    spec = spec_for("prompt_guard")
+    assert spec is not None
+    assert f"petasos[{spec.extra}]" in text
+    command = re.search(r"petasos (scanner prepare \w+)", text)
+    assert command is not None
+    code = main(command[1].split())
+    out = capsys.readouterr()
+    # Without the packages or a token, the command says which is missing.
+    assert code == 0 or "petasos[prompt-guard]" in out.out + out.err or "token" in out.out
 
 
 def test_the_advice_for_the_status_types_matches_them() -> None:
