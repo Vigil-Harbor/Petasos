@@ -33,7 +33,8 @@ For terminal commands that Hermes will judge itself, Petasos records what it fou
 
 - `hermes petasos scanner add prompt_guard` downloads Meta's gated PromptGuard model from Hugging Face, using your Hugging Face token. The token Hermes stores is sent only to `https://huggingface.co`, never to an `HF_ENDPOINT` mirror.
 - `hermes petasos scanner add presidio` downloads a verified spaCy English model from the spaCy project's releases on GitHub.
-- Scans under Hermes never download a model.
+- Scans under Hermes never download a model, and Petasos sends the commands and text it checks to nobody.
+- Hermes does send some commands. Under its default `smart` approval setting, Hermes passes a flagged terminal command to the model it uses for approvals before a person sees it. The whole command goes, including any address or token written in it. If that model is hosted, the command leaves your machine. Set Hermes's `approvals.mode` to `manual` and Hermes asks you instead.
 
 ### Reads outside the plugin's own data
 

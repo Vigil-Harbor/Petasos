@@ -25,14 +25,14 @@ Hermes already screens dangerous terminal commands. Petasos also checks the othe
 ## What it does
 
 - **Checks each tool call before it runs.** Its rules cover commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. The job you pick decides whether a match is put to you or blocked. When nobody is there to answer, it is blocked.
-- **Leaves some terminal commands to Hermes.** When Hermes will judge the same command itself, Petasos records what it found and lets Hermes decide, so you are not asked twice. Hermes's default setting has a model judge the command before a person is asked. Once a conversation looks risky, Petasos asks you itself.
+- **Leaves some terminal commands to Hermes.** When Hermes will judge the same command itself, Petasos records what it found and lets Hermes decide, so you are not asked twice. Hermes's default setting sends the command to a model, which judges it before a person is asked. Once a conversation looks risky, Petasos asks you itself.
 - **Looks for known attack phrases in what tools return.** When a page or file says something like "ignore previous instructions", Petasos puts a warning above it. The agent still sees the text. Ordinary text is seldom mistaken for an attack.
 - **Adds up warning signs.** Past a limit, tool calls stop for that conversation.
 - **Guards its own settings.** When Petasos recognises the agent trying to switch off or loosen its protection, the change needs your approval or is refused. A disguised attempt can get past it.
 - **Keeps a record.** The Petasos tab in Hermes's dashboard lists what was flagged, asked and blocked.
 - **Lets you try it.** Paste some text into Try it and see what Petasos would do. Nothing runs and nothing is recorded.
 
-The checks on tool calls and on its own settings look at what the agent is about to do. They work the same whether or not Petasos noticed the text that led to it.
+The checks on tool calls and on its own settings look at what the agent is about to do, so they apply even when Petasos missed the text that led to it. When it did notice warning signs, it is stricter with the calls that follow.
 
 ## What it misses
 
@@ -62,7 +62,7 @@ The install above runs the built-in check. It looks for known attack phrases and
   1. With a free Hugging Face account, open [the model's page](https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-86M), fill in Meta's access form and accept its terms. The form asks for your name, date of birth, country and affiliation, and Meta approves each request, so access may not be immediate.
   2. Create a [read token](https://huggingface.co/settings/tokens) for that account.
 
-  Then run the command in a terminal and paste the token when it asks. It installs the packages, about a gigabyte, and downloads and verifies the model, about 1.1 GB. The token is not shown as you paste it and is never saved; a model that is already downloaded needs no token. Restart Hermes afterwards; scans never download the model. If setup stops before the model is in place, Petasos asks you before every tool call that changes something, or blocks it, depending on the job. Finish the setup, or undo it with `hermes petasos scanner remove prompt_guard`. [Scanner setup](docs/usage/scanners.md) covers other ways to supply the token and what to do when setup stops early.
+  Then run the command in a terminal and paste the token when it asks. It installs the packages, about a gigabyte, and downloads and verifies the model, about 1.1 GB. The token is not shown as you paste it and is never saved; a model that is already downloaded needs no token. Restart Hermes afterwards; scans never download the model. If setup stops before the model is in place, Petasos asks you before a tool call that changes something, or blocks it, depending on the job. If you allow it for the session, Petasos does not ask about the missing model again in that session. Finish the setup, or undo it with `hermes petasos scanner remove prompt_guard`. [Scanner setup](docs/usage/scanners.md) covers other ways to supply the token and what to do when setup stops early.
 
 The Checks panel in the Petasos tab shows which checks are running.
 

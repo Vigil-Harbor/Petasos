@@ -18,7 +18,7 @@ Hermes may say that `petasos` is not a command, or the Petasos tab may say it is
 hermes plugins doctor petasos
 ```
 
-An `ERROR` line gives the reason Hermes could not load the plugin, for example a missing Python module. The agent is not protected while that error stands, even though `hermes plugins list` shows the plugin as enabled. Run the README's install command again with `--force` added, which replaces the plugin with the current release. Then restart Hermes and run `hermes petasos doctor`. If there is no error, the dashboard probably started before the plugin was turned on: restart it.
+An `ERROR` line gives the reason Hermes could not load the plugin, for example a missing Python module. The agent is not protected while that error stands, even though `hermes plugins list` shows the plugin as enabled. Run the README's install command again with `--force` added, which replaces the plugin with the current release. It also removes any optional check you had added, so add each one back with `hermes petasos scanner add presidio` or `hermes petasos scanner add prompt_guard`. Then restart Hermes and run `hermes petasos doctor`. If there is no error, the dashboard probably started before the plugin was turned on: restart it.
 
 ## Make the two choices
 

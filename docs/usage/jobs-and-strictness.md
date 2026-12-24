@@ -11,7 +11,8 @@ same terminal command, Petasos records the finding and leaves that prompt to
 Hermes. Hermes's default approval setting is `smart`: a model judges the command
 first, and a person is asked when that model does not settle it. Once a
 conversation's warning signs reach the first limit, Petasos asks a person
-itself. For a prompt on every command Hermes flags, set Hermes's
+itself. Hermes still makes its own check afterwards, so one command can bring
+two prompts. For a prompt on every command Hermes flags, set Hermes's
 `approvals.mode` to `manual`.
 
 If Tirith is loaded too, Petasos leaves pipes to a shell, decoded
