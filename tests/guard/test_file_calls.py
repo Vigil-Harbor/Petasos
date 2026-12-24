@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import shlex
+import sys
 import time
 from typing import TYPE_CHECKING
 
 import pytest
 
-from petasos.guard import file_calls
+from petasos.guard import file_calls, shell
 from petasos.guard.file_calls import _file_script
 from petasos.guard.guardrail import recognize
 from petasos.guard.process_calls import _CommandLiterals
@@ -104,6 +105,16 @@ def judge(tmp_path: Path) -> Callable[[str, str], GuardrailHit | None]:
         "f = shutil.rmtree\nf('@/apps')",
         "list(map(shutil.rmtree, ['@/apps']))",
         "getattr(shutil, 'rmtree')('@/apps')",
+        "getattr(shutil, 'rm' + 'tree')('@/apps')",
+        # A template is filled with what it is given, and never with a word of the guard's own.
+        "home = os.environ['HOME']\nshutil.rmtree(f'{home}/apps')",
+        "shutil.rmtree('%s/apps' % os.environ['HOME'])",
+        "shutil.rmtree('{}/apps'.format(Path.home()))",
+        "shutil.rmtree('/'.join([os.environ['HOME'], 'apps']))",
+        # In many pieces, or beneath many wrappers.
+        "shutil.rmtree(" + " + ".join(repr(c) for c in "~/apps" + "/." * 60) + ")",
+        "shutil.rmtree(" + "Path(" * 40 + "Path.home() / 'apps'" + ")" * 40 + ")",
+        "shutil.rmtree(" + "Path(" * 90 + "'~/ap' + 'ps'" + ")" * 90 + ")",
         # However the call is named.
         "import shutil as s\ns.move('@/apps', 'x')",
         "from shutil import move as m\nm('@/apps', 'x')",
@@ -162,12 +173,32 @@ def test_a_change_made_by_file_calls_is_a_change(
         "frame.rename(columns={'@/apps': 'b'})",
         "open('log', 'a').write('moved @/apps')\nos.rename('a', 'b')",
         "os.rename('a', 'b'",
+        # The beginning comes from outside the program.
+        "shutil.rmtree(f'{sys.argv[1]}/apps')",
+        "shutil.rmtree('%s/apps' % sys.argv[1])",
+        "shutil.rmtree('value/apps')\nshutil.rmtree(sys.argv[1] + '/apps')",
+        "text = ''\n" + "text = text + 'more words'\n" * 90 + "os.remove(tmp)",
+        "for p in p.iterdir():\n    p.unlink()",
     ],
 )
 def test_ordinary_file_calls_stay_quiet(
     judge: Callable[..., GuardrailHit | None], code: str, tool: str
 ) -> None:
     assert judge(code, tool) is None
+
+
+def _calls_by_table() -> list[str]:
+    path = "os.path.expanduser('~/apps/' + 'x')"
+    found = [f"{name}({path}, {path})" for name in file_calls._CALLS if name != "open"]
+    for name, (_command, count) in file_calls._METHODS.items():
+        found.append(f"Path({path}).{name}({path if count else ''})")
+    return [*found, f"open({path}, 'w')"]
+
+
+@pytest.mark.parametrize("call", [call for call in _calls_by_table() if ".open(" not in call])
+def test_each_call_that_is_read_is_enough_to_read_the_program(call: str) -> None:
+    # The program names nothing else that would have it read.
+    assert _file_script(call, {}), call
 
 
 def test_a_long_ordinary_program_stays_quiet(judge: Callable[..., GuardrailHit | None]) -> None:
@@ -210,25 +241,35 @@ def test_a_long_ordinary_program_stays_quiet(judge: Callable[..., GuardrailHit |
     ],
 )
 def test_the_work_grows_with_the_text(
-    monkeypatch: pytest.MonkeyPatch, make: Callable[[int], str]
+    judge: Callable[..., GuardrailHit | None],
+    monkeypatch: pytest.MonkeyPatch,
+    make: Callable[[int], str],
 ) -> None:
-    """Counted, not timed: the reads made and the characters kept."""
-    made: list[_CommandLiterals] = []
+    """Counted, not timed: the calls this reading adds to those made without it."""
 
-    class Counted(_CommandLiterals):
-        def __init__(self, *args: object) -> None:
-            super().__init__(*args)  # type: ignore[arg-type]
-            made.append(self)
+    def calls(code: str) -> int:
+        made = 0
 
-    monkeypatch.setattr(file_calls, "_CommandLiterals", Counted)
-    costs = []
-    for count in (50, 200, 800):
-        script = _file_script(_IMPORTS + make(count), {})
-        fresh = _CommandLiterals({})
-        costs.append(
-            fresh.work - made[-1].work + fresh.remaining - made[-1].remaining + len(script or "")
-        )
-    assert costs[1] <= 5 * costs[0] and costs[2] <= 5 * costs[1], costs
+        def count(_frame: object, event: str, _arg: object) -> None:
+            nonlocal made
+            made += event in {"call", "c_call"}
+
+        before = sys.getprofile()
+        sys.setprofile(count)
+        try:
+            judge(code)
+        finally:
+            sys.setprofile(before)
+        return made
+
+    codes = make(25), make(100)
+    judge(codes[0])
+    read = [calls(code) for code in codes]
+    monkeypatch.setattr(shell, "_file_script", lambda *_args: "")
+    added = [with_it - calls(code) for with_it, code in zip(read, codes, strict=True)]
+    assert added[0] > 1_000, "the program was not read"
+    # Four times the text. Work that grows with its square would take sixteen times as much.
+    assert added[1] < 6 * added[0]
 
 
 def test_text_that_doubles_itself_is_reported(judge: Callable[..., GuardrailHit | None]) -> None:

@@ -288,6 +288,15 @@ class _CommandLiterals:
             self.values[node] = self.keep(value) if value is not None else None
         return self.values.get(self.resolve(expression))
 
+    def filled(self, node: ast.expr, parts: dict[ast.expr, str]) -> str | None:
+        """The text of ``node`` with its ``parts`` as given. Nothing of it is kept."""
+        before = self.values
+        self.values = {self.resolve(part): text for part, text in parts.items()}
+        try:
+            return self.text(node)
+        finally:
+            self.values = before
+
     def parts(self, node: ast.expr) -> list[ast.expr]:
         """The expressions whose text ``node`` is built from."""
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):

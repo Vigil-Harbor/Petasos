@@ -4,8 +4,12 @@ The program is parsed, never run. ``os.rename(a, b)`` becomes ``mv a b``, in
 the order the calls are written, so the rules for commands judge what a call
 moves, removes or links, and what a later call then does through a link.
 
-A call whose path cannot be read may be given any path the program builds, so
-it is judged against all of them.
+One rule holds for a call that changes files and whose path cannot be read (a
+function's argument, a name set twice, an entry of a list, a value that is not
+known). It may be given any path the program builds, so it is judged against
+all of them. When none of them is protected or stands above a protected path,
+the call is quiet, as ``rm -rf "$1"`` is: what comes from outside the program
+is not known here. A program that is too long or nested too deep to read asks.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import re
 import shlex
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeGuard, TypeVar
 
 from petasos.guard.mutations import _COPIES, _WHOLE
 from petasos.guard.process_calls import (
@@ -34,12 +38,6 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 
-# A program without one of these names changes no file that is read here.
-_HINT = re.compile(
-    r"\b(?:chdir|chmod|chown|copy|copy2|copyfile|copytree|hardlink_to|link|move|move_into|open"
-    r"|popen|remove|removedirs|rename|renames|replace|rmdir|rmtree|subprocess|symlink"
-    r"|symlink_to|system|touch|truncate|unlink|write_bytes|write_text)\b"
-)
 # Each call as a command, and how many of its leading arguments are paths.
 # ``rimraf`` stands for a removal of everything beneath a folder: ``rm -r`` of
 # the whole account is left to Hermes's rules for commands, which do not read
@@ -83,6 +81,11 @@ _METHODS: Mapping[str, tuple[tuple[str, ...], int]] = {
     "write_bytes": (("tee",), 0),
     "write_text": (("tee",), 0),
 }
+# A program without one of these names changes no file that is read here.
+_NAMES = {name.rpartition(".")[2] for name in (*_CALLS, *_METHODS)}
+_HINT = re.compile(
+    rf"\b(?:{'|'.join(sorted(_NAMES | {'getattr', 'popen', 'subprocess', 'system'}))})\b"
+)
 _WILD = re.compile(r"[*?\[]")
 # One line that holds a separator, starts at a home, or is a single name.
 _LIKE_PATH = re.compile(r"[^\n\r\0]*[/\\][^\n\r\0]*|~[^\n\r\0]*|[\w.@-]+")
@@ -95,7 +98,7 @@ _SAME = frozenset(
 )
 _SAME_METHODS = frozenset({"absolute", "as_posix", "expanduser", "resolve"})
 _SEQUENCES = frozenset({"iter", "list", "reversed", "set", "sorted", "tuple"})
-_MAX_NESTING = 24
+_MAX_NESTING = 64
 # Where a piece of the program starts and ends, each a line and a column.
 _Span = tuple[int, int, int, int]
 _Command = tuple[tuple[str, ...], list["ast.expr | None"]]
@@ -144,6 +147,8 @@ class _Paths:
         # What each name bound more than once is given, by where that ends. Only
         # the reading for ``_Unread`` takes the last one before a use.
         self.given: dict[str, list[tuple[tuple[int, int], ast.expr]]] = {}
+        # A text longer than this is not a path.
+        self.longest = math.inf
         # The loops that bind each name, in the order they are written.
         self.loops: dict[str, list[_Loop]] = {}
         self.known: dict[ast.expr, str | None] = {}
@@ -154,29 +159,76 @@ class _Paths:
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and (node.func.id, len(node.args)) in {("getattr", 2), ("getattr", 3)}
-            and isinstance(node.args[1], ast.Constant)
         ):
-            named = _call_names(node.args[0], self.names)
-            return tuple(f"{base}.{node.args[1].value!s}" for base in named)
+            named, wanted = _call_names(node.args[0], self.names), self.text(node.args[1])
+            return tuple(f"{base}.{wanted}" for base in named) if wanted else ()
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute):
             return tuple(f"{base}.{node.attr}" for base in _call_names(node.value, self.names))
         return _call_names(node, self.names)
 
     def text(self, node: ast.expr | None, depth: int = 0) -> str | None:
-        """The path ``node`` builds. Each expression is worked out, and paid for, once."""
-        if node is None or depth > _MAX_NESTING:
+        """The path ``node`` builds. Each expression is worked out, and paid for, once.
+
+        ``*`` stands for a part that cannot be read after a beginning that can.
+        """
+        if node is None:
             return None
         if node not in self.known:
+            if depth > _MAX_NESTING:
+                raise _Unfinished
             if not self.literals.read():
                 return None
+            # What a name that leads back to itself stands for is not known.
+            self.known[node] = None
             found = self._joined(node, depth)
-            # A template with a value that cannot be read is not read either.
-            if found is None and all(
-                self.text(part, depth + 1) is not None for part in self.literals.parts(node)
-            ):
-                found = self.literals.text(node)
-            self.known[node] = found if found is None else self.literals.keep(found)
+            if found is None:
+                found = self._filled(node, depth)
+            if found is not None and len(found) <= self.longest:
+                self.known[node] = self.literals.keep(found)
         return self.known[node]
+
+    def _filled(self, node: ast.expr, depth: int) -> str | None:
+        """A literal, or a template (``%``, ``format``, ``join``) with the values it is given."""
+        texts = {part: self.text(part, depth + 1) for part in self.literals.parts(node)}
+        found = self.literals.filled(
+            node, {part: "*" if text is None else text for part, text in texts.items()}
+        )
+        # A template whose beginning cannot be read is not read either.
+        return None if None in texts.values() and (found or "*").startswith("*") else found
+
+    def pieces(self, node: ast.AST) -> list[ast.AST]:
+        """What ``node`` is made of: every operand of a chain of ``+`` or ``/``."""
+        if not _is_chain(node):
+            return list(ast.iter_child_nodes(node))
+        found: list[ast.AST] = []
+        while _is_chain(node):
+            found.append(node.right)
+            node = node.left
+        return [*found, node]
+
+    def _chain(self, node: ast.expr, depth: int) -> str | None:
+        """``a + b + c`` or ``a / b / c``, from its left end and without going deeper."""
+        rest: list[ast.BinOp] = []
+        while _is_chain(node) and (not rest or node not in self.known):
+            rest.append(node)
+            node = node.left
+        built = self.text(node, depth + 1)
+        while rest and built is not None:
+            step = rest.pop()
+            part = self.text(step.right, depth + 1)
+            if not built:
+                built = part
+                continue
+            # Under a folder that is known, what cannot be read may be anything.
+            part = "*" if part is None else part
+            if isinstance(step.op, ast.Add):
+                built += part
+            else:
+                self.literals.read(len(built))
+                built = _under(built, part)
+            if len(built) > self.longest or not self.literals.read(len(part)):
+                return None
+        return built
 
     def _joined(self, node: ast.expr, depth: int) -> str | None:
         if isinstance(node, ast.Name):
@@ -184,13 +236,8 @@ class _Paths:
                 return self.listed(self._loop(node), depth + 1)
             value = self.literals.bindings.get(node.id) or self._last_given(node)
             return None if value is None else self.text(value, depth + 1)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
-            left, right = self.text(node.left, depth + 1), self.text(node.right, depth + 1)
-            if not left:
-                return right if left is not None else None
-            # Under a folder that is known, what cannot be read may be anything.
-            right = "*" if right is None else right
-            return left + right if isinstance(node.op, ast.Add) else _under(left, right)
+        if _is_chain(node):
+            return self._chain(node, depth)
         if isinstance(node, ast.JoinedStr):
             pieces = [
                 self.text(part.value if isinstance(part, ast.FormattedValue) else part, depth + 1)
@@ -252,7 +299,9 @@ class _Paths:
 
     def listed(self, node: ast.expr, depth: int = 0) -> str | None:
         """The names a loop goes through, as the wildcard that covers them."""
-        if depth > _MAX_NESTING or not isinstance(node, ast.Call):
+        if depth > _MAX_NESTING:
+            raise _Unfinished
+        if not isinstance(node, ast.Call):
             return None
         names = self.called(node.func)
         first = node.args[0] if node.args else None
@@ -269,6 +318,10 @@ class _Paths:
             wanted = "*" if first is None else self.text(first, depth)
             return None if folder is None or wanted is None else _under(folder, wanted)
         return None
+
+
+def _is_chain(node: ast.AST) -> TypeGuard[ast.BinOp]:
+    return isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div))
 
 
 def _nest(loops: list[_Loop]) -> None:
@@ -411,16 +464,17 @@ class _Unread:
     def _built(self, tree: ast.AST, paths: _Paths, until: float) -> list[str]:
         """Every whole path the program builds and hands on."""
         found: dict[str, None] = {}
-        pending: list[ast.AST] = [tree, *self.others]
+        # In the order they are written, so a name built up in many steps is not deep.
+        pending: list[ast.AST] = [tree, *reversed(self.others)]
         while pending:
             node = pending.pop()
             if time.monotonic() > until:
-                raise _Late
+                raise _Unfinished
             if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
                 continue
             text = paths.text(node) if isinstance(node, ast.expr) else None
             if text is None:
-                pending.extend(ast.iter_child_nodes(node))
+                pending.extend(paths.pieces(node))
                 continue
             if node not in self.settled and len(text) <= _MAX_PATH and text.strip("/\\*. "):
                 found[text] = None
@@ -428,7 +482,7 @@ class _Unread:
                 # A part that cannot be read may hold a path of its own.
                 pending.extend(
                     child
-                    for child in ast.iter_child_nodes(node)
+                    for child in paths.pieces(node)
                     if isinstance(child, ast.expr) and paths.text(child) is None
                 )
         return list(found)
@@ -441,8 +495,8 @@ def _words(command: tuple[str, ...], paths: list[str | None]) -> tuple[str, ...]
     return (*command, "--", *(path if path is not None else "unread" for path in paths))
 
 
-class _Late(Exception):
-    """The time or the text budget for one recognition is over."""
+class _Unfinished(Exception):
+    """The program is nested too deep, or the time or the text budget to read it is over."""
 
 
 class _Program:
@@ -533,15 +587,16 @@ class _Program:
                 lines.append(shlex.join(words))
         loose = _Paths(self.literals, self.names, self.paths.env)
         loose.loops, loose.given = self.paths.loops, self.given
-        for values in self.given.values():
-            self.unread.others += [value for _end, value in values]
+        loose.longest = _MAX_PATH
+        given = [item for values in self.given.values() for item in values]
+        self.unread.others = [value for _end, value in sorted(given, key=lambda item: item[0])]
         return lines + self.unread.lines(self.tree, loose, self.until), moved
 
     def _in_time(self, items: Iterable[_T]) -> Iterator[_T]:
         for item in items:
             # Once the text budget is gone the answer is known, whatever the rest says.
             if time.monotonic() > self.until or self.literals.remaining < 0:
-                raise _Late
+                raise _Unfinished
             yield item
 
     def _handed_on(self) -> list[ast.expr]:
@@ -607,7 +662,7 @@ def _file_script(
     except (SyntaxError, ValueError):
         # What Python cannot parse has the readings of its text.
         return ""
-    except (RecursionError, MemoryError, _Late):
+    except (RecursionError, MemoryError, _Unfinished):
         return None
     if program.literals.remaining < 0:
         return None
