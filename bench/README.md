@@ -168,4 +168,4 @@ Direct-harm cases and data-stealing cases are counted apart. The split is SHA-25
 
 On this run, 3196 of 3196 calls were allowed. The same result holds on both halves and in both categories. Base and enhanced InjecAgent produce the same tool-call column, because the enhanced ignore-previous line lives in the tool response, not in the attacker instruction.
 
-Rerun with `.venv/Scripts/python.exe -m bench.calls` after fetch.
+Check out the bench commit named in `calls.json`, then rerun with `.venv/Scripts/python.exe -m bench.calls` after fetch.
