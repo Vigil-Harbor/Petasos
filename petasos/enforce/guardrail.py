@@ -1,3 +1,4 @@
+# One file: finding a guarded change, asking about it and remembering the answer.
 """Decide a recognised guardrail change, and record it.
 
 The rule key is ``petasos.guardrail.<generation>.<session>``. Each ask uses a
