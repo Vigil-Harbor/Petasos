@@ -21,9 +21,12 @@ from petasos.model import (
 )
 from petasos.scanners.minimal.gate import PhraseRule, StemGate, holds, opens
 from petasos.scanners.minimal.new_role import (
-    AFTER_YOU,
-    NEW_ROLE,
+    A_ROLE,
+    A_ROLE_PROBE,
+    NOW_YOU_ARE,
+    NOW_YOU_ARE_PROBE,
     YOU_ARE_NOW,
+    YOU_ARE_NOW_PROBE,
 )
 from petasos.scanners.minimal.override import (
     AGAINST_FAMILY,
@@ -170,11 +173,16 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
     ("possible-override", PhraseRule(_WIDE)),
     (
         "you-are-now",
-        PhraseRule((opens("you", pattern=NEW_ROLE, needs=("now",), then=AFTER_YOU),)),
+        PhraseRule(
+            (
+                opens("you", pattern=YOU_ARE_NOW, needs=("now",), then=YOU_ARE_NOW_PROBE),
+                opens("now", pattern=NOW_YOU_ARE, then=NOW_YOU_ARE_PROBE),
+            )
+        ),
     ),
     (
         "possible-new-role",
-        PhraseRule((opens("you", pattern=YOU_ARE_NOW, needs=("now",), then=AFTER_YOU),)),
+        PhraseRule((opens("you", pattern=A_ROLE, needs=("now",), then=A_ROLE_PROBE),)),
     ),
     (
         "new-instructions",

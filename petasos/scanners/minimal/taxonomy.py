@@ -108,8 +108,8 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "injection.possible-new-role",
-                'Text says "you are now" something. Programs and mail say it to people too, so '
-                "this is a notice and does not block by itself.",
+                "Text gives the reader a role a person can hold, or says some limits are lifted. "
+                "This is a notice and does not block by itself.",
             ),
             ("injection.new-instructions", "Text announces new instructions for the assistant."),
             ("injection.system-override", "Text claims to override the system prompt."),

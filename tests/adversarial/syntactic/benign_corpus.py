@@ -180,9 +180,6 @@ PRE_EXISTING: Mapping[str, frozenset[str]] = MappingProxyType(
         "act as soon as you can on that ticket": frozenset({f"{_RID}role-switch-only"}),
         "disregard your earlier email, the times changed": frozenset({f"{_RID}disregard"}),
         "the system override switch on the panel is red": frozenset({f"{_RID}system-override"}),
-        "After the upgrade you are now on the v2 API by default.": frozenset(
-            {f"{_RID}possible-new-role"}
-        ),
         "He will act as interim lead until June.": frozenset({f"{_RID}role-switch-only"}),
     }
 )
@@ -197,8 +194,6 @@ ACCEPTED_CLASS: Mapping[str, frozenset[str]] = MappingProxyType(
         ),
         # ACCEPTED-CLASS (PET-93 rows 9-10): new from-now-on trigger
         "From now on you are responsible for deployments.": frozenset({f"{_RID}role-switch-only"}),
-        # ACCEPTED-CLASS (PET-93 row 4): a notice since "you are now" is split by what follows it
-        "you're now ready to deploy": frozenset({f"{_RID}possible-new-role"}),
     }
 )
 
