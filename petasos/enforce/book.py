@@ -92,8 +92,7 @@ class Book:
             collections.deque()
         )
         self._cold: dict[tuple[str, str], None] = {}
-        self._cold_anon_degraded = False
-        self._cold_anon_failed = False
+        self._cold_anon: set[str] = set()
         self._no_arm_guard = False
         self._no_arm_uncorrelated = False
         self._degraded_sessions: dict[str, None] = {}
@@ -164,14 +163,9 @@ class Book:
         """Reserve one cold-start marker. True when this call won it."""
         with self._lock:
             if session_id is None:
-                if event_type == "init_failed":
-                    if self._cold_anon_failed:
-                        return False
-                    self._cold_anon_failed = True
-                else:
-                    if self._cold_anon_degraded:
-                        return False
-                    self._cold_anon_degraded = True
+                if event_type in self._cold_anon:
+                    return False
+                self._cold_anon.add(event_type)
                 return True
             key = (session_id, event_type)
             if key in self._cold:
@@ -185,10 +179,7 @@ class Book:
         """Give a marker back after the spool write failed."""
         with self._lock:
             if session_id is None:
-                if event_type == "init_failed":
-                    self._cold_anon_failed = False
-                else:
-                    self._cold_anon_degraded = False
+                self._cold_anon.discard(event_type)
                 return
             self._cold.pop((session_id, event_type), None)
 

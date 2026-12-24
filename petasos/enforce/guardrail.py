@@ -41,6 +41,7 @@ _ONCE_CHOICES = frozenset({"once"})
 _DENIED_CHOICES = frozenset({"deny", "denied", "timeout", "cancelled", "canceled", "refused"})
 _MAX_BUMP = 8
 _MAX_ASKED = 16
+_MAX_ASKING_SESSIONS = 10_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,33 +62,41 @@ class Ruling:
 
 
 class Grants:
-    """Session grants for guardrail changes. One enforcer, its own clock."""
+    """Session grants for guardrail changes. One enforcer, its own clock.
+
+    A generation number is never handed out twice, in any session, so nothing
+    has to be remembered about a session that has no open ask and no live grant.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._until: dict[str, tuple[float, float]] = {}
-        self._next: dict[str, int] = {}
+        self._next = 1
         self._asked: dict[str, set[int]] = {}
 
     def issue(self, session_id: str, blocked: Callable[[str], bool]) -> str | None:
         """A key Hermes will not auto-approve, or ``None`` when every try would."""
         with self._lock:
-            generation = self._next.get(session_id, 1)
             for _ in range(_MAX_BUMP):
+                generation = self._next
+                self._next += 1
                 key = _rule_key(generation, session_id)
                 try:
                     auto = blocked(key)
                 except Exception:
                     auto = True
                 if not auto:
-                    self._next[session_id] = generation + 1
-                    asked = self._asked.setdefault(session_id, set())
+                    # The session that asked last is the last to be dropped.
+                    asked = self._asked.pop(session_id, set())
+                    self._asked[session_id] = asked
+                    if len(self._asked) > _MAX_ASKING_SESSIONS:
+                        # An answer to a dropped ask starts no grant, so the
+                        # next change asks again.
+                        del self._asked[next(iter(self._asked))]
                     if len(asked) >= _MAX_ASKED:
                         asked.discard(min(asked))
                     asked.add(generation)
                     return key
-                generation += 1
-            self._next[session_id] = generation
             return None
 
     def claim(self, session_id: str, generation: int) -> bool:
@@ -105,10 +114,14 @@ class Grants:
                 del self._asked[session_id]
             return True
 
-    def accept(self, session_id: str, until_mono: float, until_wall: float) -> None:
-        """Remember a session grant until ``until_mono`` on the enforcer clock."""
+    def accept(self, session_id: str, now: float, seconds: float, until_wall: float) -> None:
+        """Remember a session grant for ``seconds`` from ``now`` on the enforcer clock.
+
+        Grants that have run out are dropped here.
+        """
         with self._lock:
-            self._until[session_id] = (until_mono, until_wall)
+            self._until = {name: row for name, row in self._until.items() if now < row[0]}
+            self._until[session_id] = (now + seconds, until_wall)
 
     def live(self, session_id: str, now: float) -> float | None:
         """The wall time a live grant lasts until, or ``None``."""
@@ -352,7 +365,7 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         now = core.clock.monotonic()
         wall = core.clock.time()
         until = wall + minutes * 60
-        core.grants.accept(session_id, now + minutes * 60, until)
+        core.grants.accept(session_id, now, minutes * 60, until)
         _emit(
             core,
             None,
