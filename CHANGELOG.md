@@ -43,10 +43,15 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   A download announces itself before it starts. Preparation load-tests a
   model that is already present and fetches a new copy when it no longer loads.
 
-- The event record says when new settings were refused (`settings_rejected`,
-  with the reason, once for each distinct failure) and when `fail_mode: open`
-  let a call through after an internal failure (`passed_unchecked`). Both used
-  to be a log line only.
+- The event record says when settings were refused, at start-up or later
+  (`settings_rejected`, with the reason, once for each distinct failure), and
+  when a call ran without being checked (`passed_unchecked`): a read-only call
+  that had no scan, or one that `fail_mode: open` let through after an internal
+  failure.
+
+- The README says what the built-in check finds, what it misses, who decides
+  about a flagged terminal command under Hermes's default approval setting, and
+  what to run when Hermes has not loaded Petasos.
 
 - For library users: an `Enforcer` times risk scores, sub-agent lineage, alert
   windows and scanner cooldowns by the clock you pass it, so a test can move
