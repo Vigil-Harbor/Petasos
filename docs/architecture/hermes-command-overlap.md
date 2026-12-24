@@ -775,6 +775,9 @@ would ask first and a guardian that passes the command on would ask again.
 Hermes's own `.env` is a protected file, and a guardian never judges one
 alone. Hermes does not know what a plugin asked, so a guardian that passes
 that command on still adds Hermes's own prompt, as it did before this rule.
+An answer to Petasos's question covers that one call, whichever choice the
+person takes: each question has a key of its own, so Hermes remembers nothing
+for the next command, which may send another file or this one somewhere else.
 Under posture `block` Petasos blocks. The prompt, the refusal and the Activity
 page name the file and never show what is in it.
 

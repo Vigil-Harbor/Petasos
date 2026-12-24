@@ -7,6 +7,7 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -44,6 +45,8 @@ _Recorded = Callable[[str], bool]
 _Excerpt = Callable[[], str]
 _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
+
+ONE_CALL = "An answer here covers this one call, also when it is given for the session."
 
 
 def _no_judge(_command: str) -> CommandJudge:
@@ -130,11 +133,6 @@ def is_ingestion(tool_name: str, non_ingesting: frozenset[str]) -> bool:
     """True unless a known canonical name is excluded from result scanning."""
     canon = canonicalize_tool_name(tool_name)
     return not canon or canon not in non_ingesting
-
-
-def is_egress_sink(tool_name: str, sinks: frozenset[str]) -> bool:
-    """True when the canonical tool name is a member of ``sinks``."""
-    return canonicalize_tool_name(tool_name) in sinks
 
 
 def match_source_namespace(tool_name: str, namespaces: frozenset[str]) -> str | None:
@@ -444,10 +442,12 @@ def dangerous_tool_decision(
             return approve_decision(
                 tool_name,
                 session_id,
-                top.rule_id,
+                # A key of its own: the host remembers a session answer by it, and
+                # the next command may send another file, or this one elsewhere.
+                f"{UPLOAD_RULE}.{secrets.token_hex(4)}" if uploads else top.rule_id,
                 excerpt_for(),
                 logger=logger,
-                detail=uploads[0].message if uploads else "",
+                detail=f"{uploads[0].message} {ONE_CALL}" if uploads else "",
             )
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",

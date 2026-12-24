@@ -143,7 +143,18 @@ def _lines(commands: Sequence[_Simple]) -> list[list[_Part]]:
         if ending != "|":
             outer.close()
 
+    closing = False
+    ending = ""
     for command in commands:
+        before, ending = ending, command.ending
+        if closing:
+            # The end of a group waits for its redirects: ``(cat a) 2>&1 | cat``.
+            # The number before one is read as a word.
+            closing = False
+            if command.redirects and all(word.isdigit() for word in command.argv):
+                leave(ending, command)
+                continue
+            leave("")
         frame = stack[-1]
         if command.scope == "(":
             enter(frame.line[-1] if frame.opened and frame.line else None)
@@ -153,7 +164,15 @@ def _lines(commands: Sequence[_Simple]) -> list[list[_Part]]:
             while stack[-1].keyword:
                 leave("")
             if len(stack) > 1:
-                leave(command.ending)
+                closing = not ending and stack[-1].owner is None
+                if not closing:
+                    leave(ending)
+            continue
+        if command == _Simple((), (), (), "|"):
+            # The pipe after a closing parenthesis, which has it as its ending.
+            continue
+        if before == "|" and command == _Simple((), (), (), "&"):
+            # ``a |& b`` is a pipe as well.
             continue
         argv = list(command.argv)
         while argv and argv[0] in {"do", "then", "else", "!", "time"}:

@@ -6,6 +6,10 @@ new generation, so a Hermes "always" entry, which is stored as
 A "session" or "always" answer is remembered here, on the enforcer's clock,
 for ``tools.self_change_minutes``. While that grant is live the enforcer does
 not ask again. When it expires, the next ask uses a new generation.
+
+A grant covers later changes of the same kind only: a person who agreed to a
+settings change has not agreed to one of the plugin. A command the guard could
+not read is asked about too, and every answer to that covers the one call.
 """
 
 from __future__ import annotations
@@ -14,13 +18,15 @@ import logging
 import shlex
 import threading
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.decisions import Approve, Block, Decision
+from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
 from petasos.enforce.types import CommandJudge
 from petasos.guard.guardrail import CheckFailure, recognize
+from petasos.guard.selfmod import UNREAD_KIND
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 from petasos.normalize import canonicalize_tool_name
@@ -39,6 +45,25 @@ _RULE_PREFIX = "petasos.guardrail."
 _SESSION_CHOICES = frozenset({"session", "always"})
 _ONCE_CHOICES = frozenset({"once"})
 _DENIED_CHOICES = frozenset({"deny", "denied", "timeout", "cancelled", "canceled", "refused"})
+# An answer about one of these covers one call. Another command may send another
+# file, or the same one somewhere else.
+_ONE_CALL_KINDS = frozenset({UNREAD_KIND, "upload"})
+# What a session approval of each kind covers, as a person reads it.
+_KIND_WORDS = MappingProxyType(
+    {
+        "settings": "single Petasos settings, including ones that loosen a check",
+        "switch": "single settings that can switch off Petasos or one of its protections",
+        "files": "whole settings files, which can switch Petasos off",
+        "approvals": "which commands Hermes runs without asking",
+        "plugin": "whether Petasos is on, how it is loaded, and its files",
+        "profile": "which Hermes profile or home is used",
+        "restart": "restarting or updating Hermes",
+        "package": "what is installed for Petasos and its scanners",
+        "record": "the Petasos event record",
+        "whole": "a whole Hermes home, with its settings, its plugins and its event record",
+        "upload": "nothing: a file that is sent to another machine is asked about each time",
+    }
+)
 _MAX_BUMP = 8
 _MAX_ASKED = 16
 _MAX_ASKING_SESSIONS = 10_000
@@ -70,11 +95,12 @@ class Grants:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._until: dict[str, tuple[float, float]] = {}
+        # By session and kind of change.
+        self._until: dict[tuple[str, str], tuple[float, float]] = {}
         self._next = 1
-        self._asked: dict[str, set[int]] = {}
+        self._asked: dict[str, dict[int, str]] = {}
 
-    def issue(self, session_id: str, blocked: Callable[[str], bool]) -> str | None:
+    def issue(self, session_id: str, kind: str, blocked: Callable[[str], bool]) -> str | None:
         """A key Hermes will not auto-approve, or ``None`` when every try would."""
         with self._lock:
             for _ in range(_MAX_BUMP):
@@ -87,46 +113,48 @@ class Grants:
                     auto = True
                 if not auto:
                     # The session that asked last is the last to be dropped.
-                    asked = self._asked.pop(session_id, set())
+                    asked = self._asked.pop(session_id, {})
                     self._asked[session_id] = asked
                     if len(self._asked) > _MAX_ASKING_SESSIONS:
                         # An answer to a dropped ask starts no grant, so the
                         # next change asks again.
                         del self._asked[next(iter(self._asked))]
                     if len(asked) >= _MAX_ASKED:
-                        asked.discard(min(asked))
-                    asked.add(generation)
+                        del asked[min(asked)]
+                    asked[generation] = kind
                     return key
             return None
 
-    def claim(self, session_id: str, generation: int) -> bool:
-        """True once for a key this enforcer issued and has not seen answered.
+    def claim(self, session_id: str, generation: int) -> str | None:
+        """The kind of change that was asked about, once for each key issued here.
 
         An answer for a key that was never issued here, or was already
-        answered, starts nothing.
+        answered, gives ``None`` and starts nothing.
         """
         with self._lock:
             asked = self._asked.get(session_id)
             if asked is None or generation not in asked:
-                return False
-            asked.discard(generation)
+                return None
+            kind = asked.pop(generation)
             if not asked:
                 del self._asked[session_id]
-            return True
+            return kind
 
-    def accept(self, session_id: str, now: float, seconds: float, until_wall: float) -> None:
+    def accept(
+        self, session_id: str, kind: str, now: float, seconds: float, until_wall: float
+    ) -> None:
         """Remember a session grant for ``seconds`` from ``now`` on the enforcer clock.
 
         Grants that have run out are dropped here.
         """
         with self._lock:
             self._until = {name: row for name, row in self._until.items() if now < row[0]}
-            self._until[session_id] = (now + seconds, until_wall)
+            self._until[session_id, kind] = (now + seconds, until_wall)
 
-    def live(self, session_id: str, now: float) -> float | None:
+    def live(self, session_id: str, kind: str, now: float) -> float | None:
         """The wall time a live grant lasts until, or ``None``."""
         with self._lock:
-            row = self._until.get(session_id)
+            row = self._until.get((session_id, kind))
             if row is None or now >= row[0]:
                 return None
             return row[1]
@@ -235,7 +263,7 @@ def ruling_for(
             kind,
         )
         return Ruling(
-            Block(refused_message(call.tool)),
+            Block(refused_message(call.tool, kind)),
             "refused",
             kind=kind,
             target=shown,
@@ -258,7 +286,7 @@ def ruling_for(
             kind,
         )
         return Ruling(
-            Block(_unattended(call.tool)),
+            Block(_unattended(call.tool, kind)),
             "unattended",
             kind=kind,
             target=shown,
@@ -266,10 +294,10 @@ def ruling_for(
         )
     if host_asks_person(core.host, call) or (sent and _person_judges(core.host, call)):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
-    until = core.grants.live(session_id, core.clock.monotonic())
+    until = core.grants.live(session_id, kind, core.clock.monotonic())
     if until is not None:
         return Ruling(None, "covered", until=until, kind=kind, target=shown, redaction=redaction)
-    key = core.grants.issue(session_id, lambda rule: _always(core, rule))
+    key = core.grants.issue(session_id, kind, lambda rule: _always(core, rule))
     if key is None:
         _emit(
             core,
@@ -287,7 +315,7 @@ def ruling_for(
             kind,
         )
         return Ruling(
-            Block(_unattended(call.tool)),
+            Block(_unattended(call.tool, kind)),
             "unattended",
             kind=kind,
             target=shown,
@@ -310,7 +338,11 @@ def ruling_for(
         key,
     )
     return Ruling(
-        Approve(_ask(call.tool, shown), key), "held", kind=kind, target=shown, redaction=redaction
+        Approve(_ask(call.tool, shown, kind), key),
+        "held",
+        kind=kind,
+        target=shown,
+        redaction=redaction,
     )
 
 
@@ -365,7 +397,8 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
     if parsed is None:
         return
     generation, session_id = parsed
-    if not core.grants.claim(session_id, generation):
+    kind = core.grants.claim(session_id, generation)
+    if kind is None:
         logger.info(
             "PETASOS_GUARDRAIL answer ignored session=%s generation=%s (not an open ask)",
             session_id,
@@ -375,18 +408,18 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
     choice = notice.choice.strip().lower() if isinstance(notice.choice, str) else ""
     # The ask this answers, so a reader can tie the two records together.
     asked = notice.pattern_key.removeprefix("plugin_rule:")
-    if choice in _SESSION_CHOICES:
+    if choice in _SESSION_CHOICES and kind not in _ONE_CALL_KINDS:
         minutes = _minutes(core)
         now = core.clock.monotonic()
         wall = core.clock.time()
         until = wall + minutes * 60
-        core.grants.accept(session_id, now, minutes * 60, until)
+        core.grants.accept(session_id, kind, now, minutes * 60, until)
         _emit(
             core,
             None,
             session_id,
             name="session",
-            kind="",
+            kind=kind,
             target="",
             until=until,
             scope="always" if choice == "always" else "session",
@@ -394,15 +427,16 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
             tool="",
         )
         return
-    if choice in _ONCE_CHOICES:
+    if choice in _ONCE_CHOICES or choice in _SESSION_CHOICES:
         _emit(
             core,
             None,
             session_id,
             name="once",
-            kind="",
+            kind=kind,
             target="",
-            scope="once",
+            # Kept when the person chose more than this kind can be given.
+            scope=choice,
             rule_id=asked,
             tool="",
         )
@@ -413,7 +447,7 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
             None,
             session_id,
             name="denied",
-            kind="",
+            kind=kind,
             target="",
             scope=choice,
             rule_id=asked,
@@ -543,8 +577,14 @@ def _shown(core: Core, target: str) -> tuple[str, str]:
     return redact_display_text(text, 160, redact=core.host.redactor)
 
 
-def refused_message(tool: str) -> str:
-    """The refusal for a guardrail change the agent may not make."""
+def refused_message(tool: str, kind: str = "") -> str:
+    """The refusal for a guardrail change, or an unread command, the agent may not run."""
+    if kind == UNREAD_KIND:
+        return (
+            f"{_PREFIX} Tool '{tool}' was NOT executed. "
+            "Petasos could not read part of this command, and these settings do not let "
+            "the agent run one like that. Write the command out in full."
+        )
     return (
         f"{_PREFIX} Tool '{tool}' was NOT executed. "
         "Changing Petasos or Hermes guardrails from the agent was refused. "
@@ -552,7 +592,13 @@ def refused_message(tool: str) -> str:
     )
 
 
-def _unattended(tool: str) -> str:
+def _unattended(tool: str, kind: str) -> str:
+    if kind == UNREAD_KIND:
+        return (
+            f"{_PREFIX} Tool '{tool}' was NOT executed. "
+            "Petasos could not read part of this command, so a person must approve it, "
+            "and nobody can be asked. Write the command out in full."
+        )
     return (
         f"{_PREFIX} Tool '{tool}' was NOT executed. "
         "Changing Petasos or Hermes guardrails needs a person to approve it, "
@@ -560,12 +606,24 @@ def _unattended(tool: str) -> str:
     )
 
 
-def _ask(tool: str, target: str) -> str:
+def _ask(tool: str, target: str, kind: str) -> str:
+    if kind == UNREAD_KIND:
+        return (
+            "Petasos could not read part of this command, so it is asking before it runs. "
+            f"Tool: '{tool}'. Reason: {target}. {ONE_CALL}"
+        )
+    if kind == "upload":
+        return (
+            f"Petasos asks for approval before '{tool}' sends a file of Hermes or Petasos to "
+            f"another machine. Target: {target}. {ONE_CALL}"
+        )
+    what = _KIND_WORDS.get(kind)
+    covers = f": {what}" if what else ""
     return (
         f"Petasos asks for approval before changing guardrails with '{tool}'. "
         f"Target: {target}. "
-        "A session approval covers later guardrail changes in this conversation "
-        "only until it expires."
+        "A session approval covers later changes of this kind in this conversation, "
+        f"until it expires{covers}."
     )
 
 
@@ -626,7 +684,8 @@ def _severity(name: str) -> str | None:
 
 def _reason(name: str, kind: str, target: str, until: float | None, scope: str | None) -> str:
     if name == "blocked":
-        return f"guardrail change stopped by content or session policy ({kind}): {target}".strip()
+        what = "unread command" if kind == UNREAD_KIND else "guardrail change"
+        return f"{what} stopped by content or session policy ({kind}): {target}".strip()
     if name == "refused":
         return f"guardrail refused ({kind}): {target}".strip()
     if name == "unattended":
