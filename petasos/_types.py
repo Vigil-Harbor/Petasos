@@ -6,14 +6,19 @@ one. Hermes then logs the failed import, still lists the plugin as enabled,
 and runs the agent unchecked. The import still fails here, with the way out.
 """
 
+import os
 import sys
+from pathlib import Path
 
 import petasos
 
+# Hermes sets this to the profile it is running, so the command names that one.
+_HOME = Path(os.environ.get("HERMES_HOME", ""))
+_PROFILE = _HOME.name if _HOME.parent.name == "profiles" else "default"
 _MESSAGE = (
     f"petasos {petasos.__version__} cannot run code written for Petasos 0.5. "
     "If this is the Petasos plugin in Hermes, nothing is checking tool calls. "
-    "Run hermes plugins install "
+    f"Run hermes -p {_PROFILE} plugins install "
     "https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos "
     "--enable --yes-deps --force and restart Hermes."
 )

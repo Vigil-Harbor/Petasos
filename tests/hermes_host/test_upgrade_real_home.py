@@ -134,7 +134,7 @@ def test_an_old_plugin_given_the_new_package_says_so_and_names_the_fix(
 
     started = _hermes(petasos_wheel, old_home, ["plugins", "doctor", "petasos"])
     said = " ".join((started.stdout + started.stderr).split())
-    fix = re.search(r"Run (hermes plugins install .+?) and restart", said)
+    fix = re.search(r"Run (hermes -p default plugins install .+?) and restart", said)
     assert fix is not None, said
     fixed = release.run(petasos_wheel, old_home, shlex.split(fix.group(1)))
     assert fixed.returncode == 0, _said(fixed)

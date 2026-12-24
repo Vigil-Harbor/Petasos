@@ -246,11 +246,14 @@ def test_a_package_with_the_adapter_is_bound(
 
 
 def test_the_plugin_from_0_5_is_told_how_to_replace_itself(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Its first import still fails, now with a sentence Hermes logs and a person sees."""
     monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profiles" / "coder"))
     with pytest.raises(ModuleNotFoundError, match="nothing is checking tool calls") as caught:
         importlib.import_module("petasos._types")
-    assert f"Run {RELEASED_COMMAND} --force and restart Hermes" in str(caught.value)
+    # The command is for the profile whose plugin failed.
+    fix = RELEASED_COMMAND.replace("hermes ", "hermes -p coder ", 1)
+    assert f"Run {fix} --force and restart Hermes" in str(caught.value)
     assert str(caught.value) in capsys.readouterr().err
