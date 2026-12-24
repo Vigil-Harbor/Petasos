@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
+import inspect
 import json
 import re
 import warnings
+from typing import Any
 
 import pytest
 
@@ -93,6 +96,107 @@ def test_the_guard_warning_covers_its_changed_call() -> None:
     tracker = FrequencyTracker(config)
     pipeline = petasos.Pipeline(config=config, frequency_tracker=tracker)
     ToolCallGuard(pipeline, tracker, config)
+
+
+def test_a_look_for_a_removed_name_finds_nothing() -> None:
+    for package, names in (("petasos", _GONE), ("petasos.session", _GONE)):
+        module = importlib.import_module(package)
+        for name in names:
+            assert not hasattr(module, name)
+            assert getattr(module, name, "none") == "none"
+            with pytest.raises(AttributeError, match="was removed"):
+                getattr(module, name)
+
+
+def test_merge_findings_still_comes_from_the_pipeline_package() -> None:
+    from petasos.pipeline.findings import merge_findings
+
+    found: dict[str, object] = {}
+    with pytest.warns(DeprecationWarning, match=r"from petasos\.pipeline\.findings"):
+        exec("from petasos.pipeline import merge_findings", found)
+    assert found["merge_findings"] is merge_findings
+
+
+async def test_a_profile_argument_says_what_replaced_it() -> None:
+    config = PetasosConfig()
+    tracker = FrequencyTracker(config)
+    pipeline: Any = petasos.Pipeline(config=config, frequency_tracker=tracker)
+    old: Any = {"profile": "code_generation"}
+    with pytest.raises(TypeError, match=r"Settings\(role=") as caught:
+        petasos.Pipeline(**old)
+    assert "Pipeline" in str(caught.value)
+    with pytest.raises(TypeError, match="inspect.*roles are general, coding"):
+        await pipeline.inspect("hello", **old)
+    with pytest.raises(TypeError, match="ToolCallGuard.*no longer takes profile"):
+        ToolCallGuard(pipeline, tracker, config, **old)
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        await pipeline.inspect("hello", colour="blue")
+    assert (await pipeline.inspect("hello")).safe
+    assert inspect.iscoroutinefunction(pipeline.inspect)
+    assert "profile" not in inspect.signature(petasos.Pipeline).parameters
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "advice"),
+    [
+        ("pipeline", "activate", "Licensing was removed"),
+        ("pipeline", "deactivate", "Licensing was removed"),
+        ("pipeline", "default_profile", "replaced by roles"),
+        ("pipeline", "list_profiles", "replaced by roles"),
+        ("config", "copy", "cannot change"),
+        ("config", "from_dict", "from_mapping"),
+        ("config", "to_dict", "to_mapping"),
+    ],
+)
+def test_a_removed_method_says_what_replaced_it(kind: str, name: str, advice: str) -> None:
+    made: object = PetasosConfig() if kind == "config" else petasos.Pipeline()
+    for owner in (made, type(made)):
+        assert not hasattr(owner, name)
+        with pytest.raises(AttributeError, match=f"{name} was removed.*{advice}"):
+            getattr(owner, name)
+
+
+def test_the_advice_for_the_config_methods_works_as_printed() -> None:
+    import petasos.config
+
+    config = resolve({"role": "coding", "overrides": {"escalation": {"tier1": 12.0}}}).config
+    data = petasos.config.to_mapping(config)
+    assert petasos.config.from_mapping(petasos.PetasosConfig, data) == config
+    stored = {"tier1_threshold": 12.0}
+    assert petasos.resolve(migrate(stored).settings).config.escalation.tier1 == 12.0
+
+
+@pytest.mark.parametrize("move", MOVES, ids=[move.old for move in MOVES])
+def test_reading_an_old_setting_says_where_it_is_now(move: FieldMove) -> None:
+    config = PetasosConfig()
+    if move.old in _CURRENT:
+        getattr(config, move.old)
+        return
+    assert not hasattr(config, move.old)
+    with pytest.raises(AttributeError) as caught:
+        getattr(config, move.old)
+    advice = str(caught.value).split(". ", 1)[1]
+    if move.path in _CURRENT:
+        assert advice == f"Since 0.6 read config.{move.path}."
+    elif move.path in {"enabled", "role"}:
+        assert advice.endswith(f"settings.{move.path}.")
+        assert hasattr(resolve({}).settings, move.path)
+    else:
+        assert advice
+
+
+def test_a_misspelt_setting_is_an_ordinary_missing_attribute() -> None:
+    config = PetasosConfig()
+    with pytest.raises(AttributeError, match="no setting 'tier_one'$"):
+        config.tier_one  # type: ignore[attr-defined]  # noqa: B018
+    assert dataclasses.replace(config, fail_mode="open").fail_mode == "open"
+
+
+def test_migration_says_where_a_secret_goes_in_the_library_too() -> None:
+    notes = " ".join(migrate({"hash_key": "k", "session_secret": "s"}).notes)
+    for name in ("hash_key", "session_secret"):
+        assert f"PETASOS_{name.upper()} in Hermes" in notes
+        assert f"petasos.Secrets({name}=...)" in notes
 
 
 def test_an_unknown_name_is_an_ordinary_missing_name() -> None:
