@@ -27,6 +27,8 @@ class _SelfmodMatch(NamedTuple):
     rule_id: str
     target: str
     kind: str | None = None
+    # The kind and the target of each other change the call makes.
+    also: tuple[tuple[str, str], ...] = ()
 
 
 # A call that runs text the guard cannot read. It asks, and has no weight in a
@@ -160,17 +162,20 @@ def _classify_selfmod(
     try:
         if canon_pre_alias in _READ_ONLY_CANON:
             return None
+        others: list[GuardrailHit] = []
         hit = recognize(
             canon_pre_alias,
             tool_params,
             protected=self.selfmod_target_paths(),
             surface=self._surface(),
+            also=others,
         )
         if hit is not None:
             return _SelfmodMatch(
                 rule_id=rule_of(hit),
                 target=hit.target,
                 kind=kind_of(hit),
+                also=tuple((kind_of(other), other.target) for other in others),
             )
         owned = self.selfmod_target_paths()
         if not owned:

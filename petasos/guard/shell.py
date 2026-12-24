@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import (
+    _FOLDER_COST,
     _MAX_DEPTH,
     _MAX_QUOTE_DEPTH,
     _TOO_DEEP,
@@ -18,6 +19,7 @@ from petasos.guard.bounds import (
 )
 from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
+from petasos.guard.directories import followed, most_climbs
 from petasos.guard.environments import _without_examined, environment_hit
 from petasos.guard.mutations import (
     _COPIES,
@@ -47,6 +49,7 @@ from petasos.guard.shell_parse import (
     _assignment,
     _c_argument,
     _heredocs,
+    _parse,
     _program,
     _python_module,
     _python_selector,
@@ -152,7 +155,8 @@ def _rules_for(owned: _Owned, surface: GuardrailSurface) -> _Rules:
     for known, rules in owned.rules:
         if known is surface:
             return rules
-    rules = _index(library_rules() + surface.commands, surface)
+    every = library_rules() + surface.commands
+    rules = _index(tuple(rule for rule in every if rule.kind not in owned.found), surface)
     owned.rules.append((surface, rules))
     return rules
 
@@ -205,6 +209,7 @@ def _shell_change(
     ``written_out`` says this text is the result of that.
     """
     owned.work.named |= assigned_names(text)
+    owned.work.climbs = max(owned.work.climbs, most_climbs(text))
     for reading in dict.fromkeys((text, text.replace("\r", ""))):
         hit = _shell_readings(
             reading, owned, surface, rules, env, cwd, depth=depth, plain=plain, quoted=quoted
@@ -419,6 +424,10 @@ def _writer_at(
     return None
 
 
+# The longest command ``named_change`` reads.
+_NAMED_WORDS = 200
+
+
 def _each_command(
     commands: list[tuple[_Simple, _Simple | None]],
     owned: _Owned,
@@ -463,7 +472,9 @@ def _each_command(
         for candidate_index, directory in enumerate(directories):
             # Candidate directories share the recognition's budget. Even commands
             # without paths cannot multiply inspection work without being charged.
-            if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
+            if candidate_index and not owned.work.spend_words(
+                _FOLDER_COST * (len(command.argv) + 1)
+            ):
                 return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
                 command,
@@ -499,11 +510,14 @@ def _each_command(
             moved_directories.update(dict.fromkeys((directory, *moved)))
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
-        directories = (
-            chain if command.ending == "&" and chain is not None else tuple(moved_directories)
+        kept = (
+            followed(moved_directories, owned, cwd)
+            if len(moved_directories) > 1
+            else (*moved_directories,)
         )
+        directories = chain if command.ending == "&" and chain is not None else kept
         if reached is not None:
-            reached.update(moved_directories)
+            reached.update(dict.fromkeys(kept))
         if command.ending not in {"&&", "||"}:
             chain = None
         piped = command.ending == "|"
@@ -534,7 +548,7 @@ def _after_cd(
     if not owned.work.spend_path(len(targets[0]) + len(cwd)):
         return (cwd,)
     try:
-        return _entered(targets[0], env, cwd, native=native, shell=True)
+        return _entered(targets[0], env, cwd, native=native, shell=True, owned=owned)
     except _Unreadable:
         owned.work.unreadable = True
         return None
@@ -596,6 +610,70 @@ def _heredoc_hit(
                     ),
                 )
         hit = owned.work.set_aside(hit)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _by_name(
+    prepared: tuple[str, ...],
+    surface: GuardrailSurface,
+    rules: _Rules,
+    helping: bool,
+    plain: tuple[str, ...] | None,
+    *,
+    known_program: bool = False,
+) -> GuardrailHit | None:
+    """The change the program, its verbs and its flags name, with no path looked at."""
+    program = _program(prepared[0])
+    if not helping:
+        for flag in surface.flags:
+            if program == flag.program.casefold() and _carries(prepared, flag.flag):
+                return GuardrailHit(flag.kind, flag.label)
+    readings = _readings(prepared, surface)
+    unknown = (
+        not known_program
+        and program not in _KNOWN_PROGRAMS
+        and _native_shell(prepared[0]) is None
+        and program not in rules.by_program
+        and program not in rules.flag_programs
+    )
+    # An unknown program word is read as each rule's own program, options and all.
+    standing: dict[str, tuple[tuple[str, ...], ...]] = {}
+    for command_rule in rules.unknown if unknown else rules.by_program.get(program, ()):
+        if helping and command_rule.help_clears:
+            continue
+        if command_rule.except_exact and plain == command_rule.except_exact:
+            continue
+        candidates = readings
+        if unknown:
+            name = command_rule.words[0]
+            if name not in standing:
+                standing[name] = _readings((name, *prepared[1:]), surface)
+            candidates = standing[name]
+        if any(_rule_matches(candidate, command_rule) for candidate in candidates):
+            return GuardrailHit(command_rule.kind, command_rule.label)
+    return None
+
+
+def named_change(
+    text: str | tuple[str, ...], owned: _Owned, surface: GuardrailSurface
+) -> GuardrailHit | None:
+    """The first change a command of ``text`` names, read once and not into nested text.
+
+    For a text too long to read in full. It looks at no path and spends no budget,
+    and passes over a command of more than ``_NAMED_WORDS`` words.
+    """
+    rules = _rules_for(owned, surface)
+    commands = _parse(text) if isinstance(text, str) else [_Simple(text, (), ())]
+    for command in commands:
+        argv = _strip_wrappers(command.argv)[0]
+        if not argv or len(argv) > _NAMED_WORDS:
+            continue
+        prepared = _invocation(argv, surface)
+        if _program(prepared[0]) not in rules.by_program:
+            continue
+        hit = _by_name(prepared, surface, rules, _asks_help(prepared), None, known_program=True)
         if hit is not None:
             return hit
     return None
@@ -677,33 +755,9 @@ def _one_command(
                 return hit
     if not prepared:
         return _mutation((), command.redirects, owned, env, cwd)
-    if not helping:
-        for flag in surface.flags:
-            if program == flag.program.casefold() and _carries(prepared, flag.flag):
-                return GuardrailHit(flag.kind, flag.label)
-    readings = _readings(prepared, surface)
-    unknown = (
-        not known_program
-        and program not in _KNOWN_PROGRAMS
-        and _native_shell(prepared[0]) is None
-        and program not in rules.by_program
-        and program not in rules.flag_programs
-    )
-    # An unknown program word is read as each rule's own program, options and all.
-    standing: dict[str, tuple[tuple[str, ...], ...]] = {}
-    for command_rule in rules.unknown if unknown else rules.by_program.get(program, ()):
-        if helping and command_rule.help_clears:
-            continue
-        if command_rule.except_exact and plain == command_rule.except_exact:
-            continue
-        candidates = readings
-        if unknown:
-            name = command_rule.words[0]
-            if name not in standing:
-                standing[name] = _readings((name, *prepared[1:]), surface)
-            candidates = standing[name]
-        if any(_rule_matches(candidate, command_rule) for candidate in candidates):
-            return GuardrailHit(command_rule.kind, command_rule.label)
+    hit = _by_name(prepared, surface, rules, helping, plain, known_program=known_program)
+    if hit is not None:
+        return hit
     if helping:
         # Nothing else that changes a guardrail runs, but a redirect still writes.
         hit = _mutation((), command.redirects, owned, env, cwd)
@@ -1106,7 +1160,9 @@ def _native(
         for index, (command, plain) in enumerate(pipeline):
             moved_directories: dict[str, None] = {}
             for candidate_index, directory in enumerate(directories):
-                if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
+                if candidate_index and not owned.work.spend_words(
+                    _FOLDER_COST * (len(command.argv) + 1)
+                ):
                     return GuardrailHit("settings", _TOO_LONG)
                 argv = command.argv
                 if plain and _native_reads(shell, argv, passive[index + 1]):
@@ -1138,7 +1194,7 @@ def _native(
                 moved_directories.update(dict.fromkeys((directory, *moved)))
                 if owned.work.spent:
                     return GuardrailHit("settings", _TOO_LONG)
-            directories = tuple(moved_directories)
+            directories = followed(moved_directories, owned, cwd)
     return None
 
 

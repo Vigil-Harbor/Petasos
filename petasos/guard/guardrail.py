@@ -32,10 +32,10 @@ import os
 import re
 import shlex
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from petasos.guard.bounds import _TOO_DEEP, _TOO_LONG, _UNREADABLE
+from petasos.guard.bounds import _QUESTIONS, _TOO_DEEP, _TOO_LONG, _UNREADABLE, _Work
 from petasos.guard.paths import _match_path, _Owned, _owned
 from petasos.guard.program import _is_code_tool
 from petasos.guard.shell import (
@@ -45,6 +45,7 @@ from petasos.guard.shell import (
     _quoted_hit,
     _rules_for,
     _unread_change,
+    named_change,
 )
 from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
@@ -157,6 +158,7 @@ def recognize(
     package: Iterable[str] | None = None,
     environ: Mapping[str, str] | None = None,
     cwd: str | None = None,
+    also: list[GuardrailHit] | None = None,
 ) -> GuardrailHit | None:
     """The first guardrail change in ``params``, or ``None``.
 
@@ -167,6 +169,9 @@ def recognize(
     its work budget on the way is reported as too long to inspect, and one
     that met a path the system could not work out is reported as such,
     whatever the tool.
+
+    When ``also`` is given, the first change of each other kind is added to it, so
+    that a person who allowed one kind is still asked about another in the same call.
     """
     if _program(tool) in _READ_TOOLS or tool in _READ_TOOLS:
         return None
@@ -174,8 +179,29 @@ def recognize(
     env = os.environ if environ is None else environ
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
+    hit = _read(tool, params, owned, host, env, work)
+    if also is not None and hit is not None and hit.target not in _QUESTIONS:
+        also += _other_changes(hit, tool, params, owned, host, env, work)
+    return hit
+
+
+def _read(
+    tool: str,
+    params: Mapping[str, object],
+    owned: _Owned,
+    host: GuardrailSurface,
+    env: Mapping[str, str],
+    work: str,
+) -> GuardrailHit | None:
+    """One reading of the call: its first change, else a question, else ``None``."""
     try:
         hit = _first_change(tool, params, owned, host, env, work)
+        if hit is None and owned.made and owned.work.unfollowed:
+            # A link may stand in a folder that was left out. Follow each one.
+            owned.work.follow_all = True
+            for known in (owned.made, owned.makers, owned.seen):
+                known.clear()
+            hit = _first_change(tool, params, owned, host, env, work)
         if hit is None and owned.made and _runs_out_of_order(params):
             # A command written before a link was made may run after it.
             hit = _first_change(tool, params, owned, host, env, work)
@@ -183,8 +209,14 @@ def recognize(
         # Each step into nested text has its own bound. Should one be missing,
         # this is a question too, whatever the policy for a failed check is.
         return GuardrailHit("settings", _TOO_DEEP)
-    if hit is None and owned.work.spent:
-        # Whatever ran out of budget left text unread; that is never an allow.
+    if owned.work.spent and (hit is None or hit.target in _QUESTIONS):
+        # Whatever ran out of budget left text unread; that is never an allow. A
+        # change the rest names outright is still told apart from it.
+        if _program(tool) in host.command_tools or tool in host.command_tools:
+            for text, _written in _command_texts(params):
+                named = named_change(text, owned, host)
+                if named is not None:
+                    return named
         return GuardrailHit("settings", _TOO_LONG)
     hit = hit or owned.work.question
     if hit is None and owned.work.unreadable:
@@ -192,6 +224,50 @@ def recognize(
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
     return hit
+
+
+def _other_changes(
+    hit: GuardrailHit,
+    tool: str,
+    params: Mapping[str, object],
+    owned: _Owned,
+    host: GuardrailSurface,
+    env: Mapping[str, str],
+    cwd: str,
+) -> list[GuardrailHit]:
+    """What the call changes besides ``hit``: the first change of each other kind.
+
+    The call is read again without the kinds already found, so two kinds in one
+    command are told apart too. Every reading spends what the first one left. The
+    last one may end in a question, which is reported as well.
+    """
+    others: list[GuardrailHit] = []
+    last: GuardrailHit | None = hit
+    while last is not None and last.target not in _QUESTIONS:
+        found = owned.found | {last.kind}
+        host = replace(
+            host,
+            commands=tuple(rule for rule in host.commands if rule.kind not in found),
+            flags=tuple(rule for rule in host.flags if rule.kind not in found),
+            env=tuple(rule for rule in host.env if rule.kind not in found),
+            environments=frozenset() if "package" in found else host.environments,
+        )
+        owned = replace(
+            owned,
+            paths={path: kind for path, kind in owned.paths.items() if kind not in found},
+            links={path: kind for path, kind in owned.links.items() if kind not in found},
+            spelled={path: kind for path, kind in owned.spelled.items() if kind not in found},
+            work=_Work(owned.work.words, owned.work.path_chars, owned.work.until),
+            found=found,
+            made={},
+            makers=set(),
+            seen={},
+            rules=[],
+        )
+        last = _read(tool, params, owned, host, env, cwd)
+        if last is not None:
+            others.append(last)
+    return others
 
 
 def _runs_out_of_order(params: Mapping[str, object]) -> bool:

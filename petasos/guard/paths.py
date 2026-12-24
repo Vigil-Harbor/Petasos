@@ -82,6 +82,8 @@ class _Owned:
     rules: list[tuple[GuardrailSurface, _Rules]] = field(
         default_factory=list, compare=False, repr=False
     )
+    # Kinds of change already found, which this reading leaves out.
+    found: frozenset[str] = frozenset()
     # Where each path already looked up leads, or ``None`` where nothing stands
     # (see ``_leads``).
     places: dict[str, str | None] = field(default_factory=dict, compare=False, repr=False)
@@ -225,7 +227,13 @@ def _links_crossed(
 
 
 def _entered(
-    raw: str, env: Mapping[str, str], cwd: str, *, native: bool, shell: bool = False
+    raw: str,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    native: bool,
+    shell: bool = False,
+    owned: _Owned | None = None,
 ) -> tuple[str, ...]:
     """The directory a command is in after it enters ``raw``.
 
@@ -233,16 +241,21 @@ def _entered(
     later relative path still shows that it crosses the link. A shell's
     ``cd`` (``shell``) also takes ``..`` back out of the link as written,
     where the system goes above the link's target: both are returned when
-    they differ. Raises ``_Unreadable`` as ``_expand_path`` does.
+    they differ. Raises ``_Unreadable`` as ``_expand_path`` does. What a look
+    at the disk found is kept in ``owned``.
     """
+    places: dict[str, str | None] = {} if owned is None else owned.places
+    targets = None if owned is None else owned.targets
     written = _written_paths(raw, env, cwd, hedge=False)[0 if native else -1]
-    resolved = _resolved(written)
+    resolved = _leads(written, places)
     plain = os.path.normpath(written)
-    if not os.path.isabs(written) or (plain == resolved and not _links_crossed(written, resolved)):
+    if not os.path.isabs(written) or (
+        plain == resolved and not _links_crossed(written, resolved, targets)
+    ):
         return (resolved,)
     if not shell:
         return (written,)
-    return (plain,) if _resolved(plain) == resolved else (written, plain)
+    return (plain,) if _leads(plain, places) == resolved else (written, plain)
 
 
 def _note_link(

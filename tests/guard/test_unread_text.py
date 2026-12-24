@@ -3,6 +3,7 @@
 import base64
 import gzip
 import shlex
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -554,6 +555,31 @@ def test_deeply_nested_substitutions_are_reported_not_raised(tmp_path: Path) -> 
     hit = _hit(tmp_path, "echo " + "$(" * 3000 + "x")
     assert hit is not None and hit.target == "command nested too deeply to inspect"
     assert _hit(tmp_path, "echo " + "$(echo " * 5 + "x" + ")" * 5) is None
+
+
+def _in_backquotes(text: str) -> str:
+    return "echo `" + text.replace("\\", "\\\\").replace("`", "\\`") + "`"
+
+
+def _in_quotes(text: str) -> str:
+    return 'sh -c "' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+@pytest.mark.parametrize(("wrap", "read"), [(_in_backquotes, 12), (_in_quotes, 3)])
+def test_backquotes_and_quotes_have_the_same_kind_of_bound(
+    tmp_path: Path, wrap: Callable[[str], str], read: int
+) -> None:
+    """Each level doubles the backslashes of the one inside it, as a shell needs."""
+    change, harmless = _CHANGE, "echo x"
+    for level in range(1, 15):
+        change, harmless = wrap(change), wrap(harmless)
+        found, quiet = _hit(tmp_path, change), _hit(tmp_path, harmless)
+        assert found is not None
+        if level <= read:
+            assert found.target.startswith("hermes plugins disable"), level
+            assert quiet is None, level
+        else:
+            assert quiet is not None and quiet.target == _TOO_DEEP, level
 
 
 def test_an_argument_list_is_read_by_the_same_rule(tmp_path: Path) -> None:
