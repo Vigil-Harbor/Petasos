@@ -1,8 +1,14 @@
 # Petasos for Hermes
 
-Petasos checks what a Hermes agent reads and does. It looks at the text tools hand back to the agent, at the tool calls the agent makes, and at personal details and secrets leaving the conversation. Depending on the settings, it lets a tool call through, asks a person first, or blocks it, and it marks risky tool output before the agent sees it. Warning signs add up over a conversation, so a run of small signs can lead to a block.
+Petasos is a safety check for a Hermes agent. The install below does three things:
 
-Petasos detects known kinds of attack, described here only in general terms: instructions hidden in web pages or files, attempts to switch off the agent's own protection, destructive commands, and private data on its way out. It does not make an agent safe to hand anything to, so give the agent only the access its work needs.
+- Before a tool call runs, it looks for commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. A match needs approval first or is blocked.
+- It looks for the agent changing its own protection. A change it recognises needs approval or is refused.
+- It looks for well-known attack phrases in the web pages and files that tools return, and puts a warning above the text before the agent reads it.
+
+Warning signs add up, and past a limit the conversation's tool calls stop.
+
+It misses attacks worded as ordinary requests, and a harmful call that matches no rule runs. Give the agent only the access its work needs.
 
 ## Install
 
@@ -12,7 +18,14 @@ Install the plugin from this repository's `hermes-plugin/petasos` folder, then r
 hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin/petasos --enable --yes-deps
 ```
 
-Open the Petasos tab in Hermes's dashboard and choose the agent's job and the strictness. `hermes petasos doctor` reports anything missing and the next step. Two optional checks, a personal-information check and a model-based check from Meta, are added with `hermes petasos scanner add presidio` and `hermes petasos scanner add prompt_guard`. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
+Then:
+
+1. Run `hermes petasos doctor`. The first line should say "Protected." If it does not, the report gives the next step. If Hermes does not know the command, run `hermes plugins doctor petasos`; it says why Hermes could not load Petasos.
+2. Open the Petasos tab in Hermes's dashboard and choose the agent's job and the strictness. Until you do, Petasos runs with the general job at balanced strictness.
+
+Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` looks for reworded attacks with a model from Meta, which will miss some, and needs a Hugging Face account. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
+
+For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice.
 
 ## What Petasos does on your machine
 
@@ -20,7 +33,8 @@ Open the Petasos tab in Hermes's dashboard and choose the agent's job and the st
 
 - `hermes petasos scanner add prompt_guard` downloads Meta's gated PromptGuard model from Hugging Face, using your Hugging Face token. The token Hermes stores is sent only to `https://huggingface.co`, never to an `HF_ENDPOINT` mirror.
 - `hermes petasos scanner add presidio` downloads a verified spaCy English model from the spaCy project's releases on GitHub.
-- Scans under Hermes never download a model.
+- Scans under Hermes never download a model, and Petasos sends the commands and text it checks to nobody.
+- Hermes does send some commands. Under its default `smart` approval setting, Hermes passes a flagged terminal command to the model it uses for approvals before a person sees it. The whole command goes, including any address or token written in it. If that model is hosted, the command leaves your machine. Set Hermes's `approvals.mode` to `manual` and Hermes asks you instead.
 
 ### Reads outside the plugin's own data
 

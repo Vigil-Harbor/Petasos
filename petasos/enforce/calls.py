@@ -117,6 +117,37 @@ def _marker(
         )
 
 
+def _read_only(tool_name: str) -> bool:
+    try:
+        return not _dangerous(tool_name)
+    except Exception:
+        return False
+
+
+def _unchecked_reason(why: str) -> str:
+    return f"read-only tool; arguments not scanned: {why}"
+
+
+def _noting_unchecked(
+    core: Core, call: ToolCall, decision: Decision, *, session_id: str, why: str
+) -> Decision:
+    """Return ``decision``, recording once a session that a read ran with no check.
+
+    The syntactic gate skips read-only tools and no fail mode blocks one, so
+    such a call has not had the basic checks the other markers speak of.
+    """
+    if isinstance(decision, Allow) and _read_only(call.tool):
+        _marker(
+            core,
+            latch=_latch_key(call, session_id),
+            session_id=session_id,
+            tool=call.tool,
+            event_type="passed_unchecked",
+            reason=_unchecked_reason(why),
+        )
+    return decision
+
+
 def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None]:
     def run(coro: Any) -> Any:
         return core.run(coro)
@@ -283,16 +314,17 @@ def decide(core: Core, call: ToolCall) -> Decision:
         if core.phase is Phase.FAILED or core.init_error is not None:
             logger.debug("Petasos init failed — running syntactic fallback")
             detail = (core.init_error or "")[:_MAX_INIT_ERROR]
-            _marker(
-                core,
-                latch=latch,
-                session_id=session_id,
-                tool=call.tool,
-                event_type="init_failed",
-                reason=_FAILED_PREFIX + detail,
-            )
+            if not _read_only(call.tool):
+                _marker(
+                    core,
+                    latch=latch,
+                    session_id=session_id,
+                    tool=call.tool,
+                    event_type="init_failed",
+                    reason=_FAILED_PREFIX + detail,
+                )
             block, outcome = _scan(core, call)
-            return _guardrail_or_fallback(
+            decision = _guardrail_or_fallback(
                 core,
                 call,
                 session_id,
@@ -306,7 +338,10 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     block_reason=_FAILED_BLOCK,
                 ),
             )
-        if core.phase is not Phase.READY:
+            return _noting_unchecked(
+                core, call, decision, session_id=session_id, why=f"scanner init failed: {detail}"
+            )
+        if core.phase is not Phase.READY and not _read_only(call.tool):
             reason = _COLD_REASON if core._started else _COLD_REASON_NO_INIT
             _marker(
                 core,
@@ -318,7 +353,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
             )
         block, outcome = _scan(core, call)
         if block is not None or outcome != "clean" or core.phase is not Phase.READY:
-            return _guardrail_or_fallback(
+            decision = _guardrail_or_fallback(
                 core,
                 call,
                 session_id,
@@ -331,6 +366,9 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="cold window",
                     block_reason=_COLD_BLOCK,
                 ),
+            )
+            return _noting_unchecked(
+                core, call, decision, session_id=session_id, why="scanners not up"
             )
 
     core.observe(announce=True)
@@ -349,7 +387,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
         _note_eval(core, call, session_id, exc, cause)
         if _terminated(core, session_id):
             return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
-        return _guardrail_or_fallback(
+        decision = _guardrail_or_fallback(
             core,
             call,
             session_id,
@@ -362,6 +400,15 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 block_reason=reason,
             ),
         )
+        if isinstance(decision, Allow):
+            core.emit(
+                session_id=session_id,
+                tool=call.tool,
+                event_type="passed_unchecked",
+                param_scan_degraded=True,
+                reason=_unchecked_reason(reason),
+            )
+        return decision
 
     try:
         return _decide_evaluated(core, call, session_id, result)
