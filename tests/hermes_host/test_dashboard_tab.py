@@ -225,6 +225,43 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+    """The page waits past any number of starting replies and never drops a finished answer."""
+    home = prepare_trial(petasos_wheel)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(
+            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+        )
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["starting"] == 40
+    half = report["half"].casefold()
+    assert "with trial settings" in half
+    assert "your live settings is still starting" in half
+    assert "nothing was checked" not in half
+    assert "with your live settings" in report["result"].casefold()
+    assert "still starting" not in report["result"].casefold()
+
+
+def test_the_first_check_waits_for_a_slow_load_and_then_answers(petasos_wheel: Path) -> None:
+    """One press of Check outlasts the load, and no verdict is shown before it."""
+    home = prepare_trial(petasos_wheel, load_seconds=20)
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "first_check", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert "starting" in report["answers"]
+    assert "none" not in report["answers"]
+    assert "allowed" not in report["while_starting"].casefold()
+    assert report["hidden"] == "Please contact <EMAIL_ADDRESS_1> about the meeting."
+
+
 def test_readme_loop_records_real_results_without_adding_activity(
     petasos_wheel: Path, tmp_path: Path
 ) -> None:

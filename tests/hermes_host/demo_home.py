@@ -67,13 +67,17 @@ def prepare(sandbox: Path, label: str, *, populate: bool = True) -> dict[str, An
     return report
 
 
-def prepare_trial(sandbox: Path) -> Path:
-    """Install a real tab with deterministic detection for the Try it evidence."""
+def prepare_trial(sandbox: Path, *, load_seconds: float = 0) -> Path:
+    """Install a real tab with deterministic detection for the Try it evidence.
+
+    ``load_seconds`` is how long the detector takes to load, once per dashboard.
+    """
     import shutil
 
     home = Path(prepare(sandbox, "trial", populate=False)["home"])
     dashboard = home / "plugins" / "petasos" / "dashboard"
     shutil.copyfile(Path(__file__).with_name("trial_fixture.py"), dashboard / "trial_fixture.py")
+    (dashboard / "load-seconds").write_text(str(load_seconds), encoding="utf-8")
     api = dashboard / "plugin_api.py"
     api.write_text(
         "import runpy\nfrom pathlib import Path\n"

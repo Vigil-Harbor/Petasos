@@ -3871,6 +3871,37 @@
     return names;
   }
 
+  // The first check after Hermes starts loads the extra checks, which can take a minute.
+  // Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
+  // It says so only while the load is running, so there is no point at which to give up.
+  var LONG_START_S = 180;
+
+  function isStarting(answer) {
+    return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
+  }
+
+  function askTrial(request, wanted, onStarting) {
+    var began = Date.now();
+    function ask() {
+      return call("/playground", { method: "POST", body: request }).then(function (answer) {
+        if (!isStarting(answer) || !wanted()) return answer;
+        onStarting(Math.round((Date.now() - began) / 1000));
+        return new Promise(function (resolve) {
+          window.setTimeout(resolve, 500);
+        }).then(function () {
+          return wanted() ? ask() : answer;
+        });
+      });
+    }
+    return ask();
+  }
+
+  function spanWords(seconds) {
+    if (seconds < 60) return plural(seconds, "second");
+    var rest = seconds % 60;
+    return plural(Math.floor(seconds / 60), "minute") + (rest ? " " + plural(rest, "second") : "");
+  }
+
   function OutcomeHead(props) {
     var outcome = props.outcome || {};
     return h(
@@ -3878,6 +3909,17 @@
       { className: "petasos-decision" },
       h(Status, { tone: outcomeTone(outcome.code), large: true, state: outcome.code }, (props.prefix || "") + (outcome.label || "")),
       h("p", { className: "petasos-decision-text" }, outcome.sentence)
+    );
+  }
+
+  // A live check loads inside its time limit; this page loads first. Say where that changes the answer.
+  function ColdStart(props) {
+    var cold = props.answer && props.answer.cold_start;
+    if (!cold) return null;
+    return h(
+      "p",
+      { className: cold.expected ? "petasos-strong" : "petasos-secondary", "data-petasos-cold": cold.expected ? "expected" : "possible" },
+      (props.prefix || "") + cold.sentence
     );
   }
 
@@ -3926,6 +3968,8 @@
     var resultState = useState(null);
     var baselineState = useState(null);
     var runningState = useState(false);
+    // While the checks load: how long so far, and in a comparison the side that has finished.
+    var startingState = useState(null);
     var failureState = useState(null);
     var inputErrorState = useState("");
     var ranState = useState(null); // what was checked, for marking and staleness
@@ -3940,6 +3984,13 @@
     var showResult = useRef(false);
     var interacted = useRef(false);
     var rememberCopyOpener = useReturnFocus(Boolean(copyState[0]), "petasos-try-copy");
+
+    // Leaving the view ends a run that is still waiting for the checks to start.
+    useEffect(function () {
+      return function () {
+        beginRun();
+      };
+    }, []);
 
     function current() {
       return { mode: mode, text: textState[0], direction: directionState[0], tool: toolState[0], args: argsState[0] };
@@ -4032,6 +4083,7 @@
       if ((using && (trialKeyProblem(using) || trialProblem(using.overrides || {}, knownPaths(catalog && catalog.settings)))) || (trialOpenState[0] && advancedError && nextCandidate === undefined)) {
         beginRun();
         runningState[1](false);
+        startingState[1](null);
         resultState[1](null);
         baselineState[1](null);
         failureState[1](null);
@@ -4048,15 +4100,38 @@
       inputErrorState[1]("");
       failureState[1](null);
       runningState[1](true);
+      // Another input can take the place of a waiting one. What the old one had finished goes with it.
+      startingState[1](running && startingState[0] ? { seconds: startingState[0].seconds, half: null } : null);
       var checked = input.mode === "text" ? request.text : argumentText(request.arguments);
       var withSettings = using ? Object.assign({}, request, { settings: using }) : request;
-      var jobs = [call("/playground", { method: "POST", body: withSettings })];
-      if (using) jobs.push(call("/playground", { method: "POST", body: request }));
       var stamp = signature(input, using);
       var latest = beginRun();
+      var asked = using ? [withSettings, request] : [request];
+      var done = []; // the answers so far, by place in ``asked``
+      var seconds = null;
+      // One side of a comparison can finish long before the other. It is shown, never dropped.
+      function progress() {
+        if (!latest()) return;
+        var side = done[0] ? 0 : 1;
+        var half = asked.length > 1 && done[side] ? { trial: side === 0, answer: done[side] } : null;
+        startingState[1]({ seconds: seconds, half: half });
+      }
+      var jobs = asked.map(function (one, place) {
+        return askTrial(one, latest, function (soFar) {
+          if (!latest()) return;
+          seconds = soFar;
+          progress();
+          announceState[1]("The checks are still starting. This page keeps waiting for them.");
+        }).then(function (answer) {
+          done[place] = answer;
+          if (seconds !== null) progress();
+          return answer;
+        });
+      });
       Promise.all(jobs)
         .then(function (answers) {
           if (!latest()) return;
+          startingState[1](null);
           resultState[1](answers[0]);
           baselineState[1](answers[1] || null);
           ranState[1]({ text: checked, mode: input.mode, signature: stamp, trial: Boolean(using) });
@@ -4066,6 +4141,8 @@
         })
         .catch(function (failure) {
           if (!latest()) return;
+          if (done[0] || done[1]) progress();
+          else startingState[1](null);
           failureState[1](failure);
           resultState[1](null);
           baselineState[1](null);
@@ -4154,7 +4231,9 @@
     var trial = trialNames(active, catalog);
     var chosen = exampleIn(examples, exampleState[0]);
     var running = runningState[0];
-    var checkLabel = running ? "Checking…" : active ? "Check with trial settings" : "Check";
+    // While the checks load, another input can take the place of the one that is waiting.
+    var busy = running && !startingState[0];
+    var checkLabel = busy ? "Checking…" : active ? "Check with trial settings" : "Check";
     var preview = (function () {
       var now = current();
       var text = "";
@@ -4176,7 +4255,7 @@
       h(
         "div",
         { className: "petasos-row-actions" },
-        h(Btn, { onClick: check, disabled: running || trialInvalid }, checkLabel),
+        h(Btn, { onClick: check, disabled: busy || trialInvalid }, checkLabel),
         checkNote ? h("p", { className: "petasos-secondary petasos-check-note" }, checkNote) : null
       ),
       trialInvalid ? h("p", { className: "petasos-secondary" }, "Fix the trial settings above to check with them.") : null,
@@ -4355,6 +4434,7 @@
             if (!candidate) return;
             beginRun();
             runningState[1](false);
+            startingState[1](null);
             // The live result for the same input was already computed beside the trial.
             var live = baselineState[0];
             var same = ran && !trialInvalid && ran.signature === signature(current(), candidate);
@@ -4373,6 +4453,17 @@
     );
 
     var output;
+    var half = startingState[0] && startingState[0].half;
+    var halfDone = half
+      ? h(
+          Fragment,
+          null,
+          h("p", { className: "petasos-label" }, half.trial ? "With trial settings (not saved)" : "With your live settings"),
+          h(OutcomeHead, { outcome: half.answer.outcome }),
+          h("p", { className: "petasos-secondary" }, sentenceCase(matchWords(half.answer)) + "."),
+          h(ColdStart, { answer: half.answer })
+        )
+      : null;
     var live = h("p", { className: "sr-only", role: "status", "aria-live": "polite" }, announceState[0]);
     if (failureState[0]) {
       var failure = failureState[0];
@@ -4390,7 +4481,30 @@
           },
           h("p", null, failure.message),
           failedPath ? h("p", null, "Setting: ", rowLabel(byPath[failedPath] || { path: failedPath }), " ", h(Mono, { className: "petasos-faint" }, failedPath)) : null
-        )
+        ),
+        halfDone
+      );
+    } else if (startingState[0] && running) {
+      output = h(
+        Panel,
+        { title: "Result", id: "petasos-try-result" },
+        live,
+        h(
+          Notice,
+          {
+            tone: "info",
+            title: half ? "The run with " + (half.trial ? "your live" : "trial") + " settings is still starting" : "The checks are starting",
+          },
+          h(
+            "p",
+            null,
+            startingState[0].seconds < LONG_START_S
+              ? "The first check after Hermes starts loads the extra checks, which can take a minute or two. The result appears here when it is ready."
+              : "Petasos is still loading the extra checks, which is taking longer than it usually does. The result appears here when they are ready. This is about Try it only: Overview shows whether protection is on."
+          ),
+          startingState[0].seconds >= 5 ? h("p", { className: "petasos-secondary" }, "Loading for " + spanWords(startingState[0].seconds) + " so far.") : null
+        ),
+        halfDone
       );
     } else if (!result) {
       output = h(
@@ -4472,6 +4586,8 @@
               )
             )
           : h(OutcomeHead, { outcome: result.outcome }),
+        h(ColdStart, { answer: result, prefix: baseline ? "With trial settings: " : "" }),
+        baseline ? h(ColdStart, { answer: baseline, prefix: "With your live settings: " }) : null,
         baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
         incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
           ? h(
@@ -4564,6 +4680,7 @@
                     onClick: function () {
                       beginRun();
                       runningState[1](false);
+                      startingState[1](null);
                       setCandidate(null);
                       advancedState[1]("");
                       advancedErrorState[1]("");
