@@ -358,6 +358,61 @@ def test_register_twice_on_one_manager_binds_hooks_once(
     assert blocked["message"].strip()
 
 
+def test_petasos_names_the_plugin_whose_question_could_be_shown_instead(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hermes shows one question for a call: the first. Petasos reads the order, no more."""
+    from petasos.hermes.plugin import question_hidden_by
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    plugin = types.ModuleType("hermes_plugins.a_asks")
+    plugin.__file__ = str(tmp_path / "plugins" / "a-asks" / "__init__.py")
+    monkeypatch.setitem(sys.modules, plugin.__name__, plugin)
+
+    def other(**_kwargs: Any) -> None: ...
+
+    def named(**_kwargs: Any) -> None: ...
+
+    def shell(**_kwargs: Any) -> None: ...
+
+    class Unsteady(list[Any]):
+        """Gives Petasos's check first when it is read through, and another one by index."""
+
+        def __iter__(self) -> Any:
+            return reversed(list(super().__iter__()))
+
+    named.__module__ = "hermes_plugins.a_asks.checks"
+    shell.__module__ = "agent.shell_hooks"
+    assert question_hidden_by() == "another plugin"
+    manager = _Manager(tmp_path)
+    ctx = _Ctx(manager=manager)
+    try:
+        register(ctx)
+        assert question_hidden_by() == ""
+        ctx.register_hook("pre_tool_call", other)
+        assert question_hidden_by() == ""
+        hooks: dict[str, Any] = manager._hooks
+        (ours, _other) = hooks["pre_tool_call"]
+        # Others that load first, a wrapped check, and lists of another shape.
+        for found, who in (
+            ([named, ours], "the plugin 'a-asks'"),
+            ([shell, ours], "a shell hook in Hermes's settings"),
+            ([other, ours], "another plugin"),
+            ([lambda **_k: ours()], "another plugin"),
+            ([], "another plugin"),
+            ((ours,), "another plugin"),
+            (Unsteady([named, ours]), "another plugin"),
+            (None, "another plugin"),
+        ):
+            hooks["pre_tool_call"] = found
+            assert question_hidden_by() == who, found
+            assert hooks["pre_tool_call"] is found
+        monkeypatch.setattr(manager, "_hooks", None)
+        assert question_hidden_by() == "another plugin"
+    finally:
+        close()
+
+
 def test_reload_rebinds_hooks_and_keeps_the_enforcer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
