@@ -1234,6 +1234,11 @@ function Settings(props) {
                   "aria-controls": "petasos-change-sheet",
                   onClick: function () {
                     reviewState[1](!reviewing);
+                    // The list opens at the top of the view, which can be scrolled away.
+                    if (!reviewing)
+                      window.setTimeout(function () {
+                        revealInView(document.getElementById("petasos-change-sheet"), "start");
+                      }, 0);
                   },
                 },
                 plural(staged, "unsaved change"),

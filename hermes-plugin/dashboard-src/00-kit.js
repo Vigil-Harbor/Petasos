@@ -833,8 +833,11 @@ function revealInView(element, where) {
   if (!node || node === document.body) return;
   var box = element.getBoundingClientRect();
   var frame = node.getBoundingClientRect();
-  var offset = box.top - frame.top;
-  if (where === "center") offset -= (frame.height - box.height) / 2;
+  // A toolbar held at the top of the view covers what is scrolled to just under it.
+  var bar = node.querySelector(".petasos-toolbar-staged");
+  var covered = bar && !bar.contains(element) ? bar.getBoundingClientRect().height : 0;
+  var offset = box.top - frame.top - covered;
+  if (where === "center") offset -= (frame.height - covered - box.height) / 2;
   // Only as far as it takes to show the last line, and never when it already shows.
   else if (where === "end") offset = Math.max(0, Math.min(offset - 16, box.bottom - frame.bottom + 16));
   else offset -= 16;

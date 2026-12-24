@@ -1159,6 +1159,7 @@ function Activity(props) {
             { className: "petasos-listbar-count", role: "status" },
             count && (!neverRecorded || skipped) ? h("span", { className: "petasos-count" }, count) : null,
             events.length ? h("span", { className: "petasos-secondary" }, " · Newest first · Times in " + timeZoneName()) : null,
+            events.length && filters.q ? h("span", { className: "petasos-secondary" }, " · The search also reads technical details a row does not show") : null,
             skipped
               ? h(
                   "span",
@@ -1167,7 +1168,7 @@ function Activity(props) {
                 )
               : null
           ),
-          h(IntegrityStatus, {
+          barren ? null : h(IntegrityStatus, {
             integrity: listIntegrity,
             open: limitState[0],
             onToggle: function () {

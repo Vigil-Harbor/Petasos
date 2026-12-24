@@ -114,7 +114,7 @@ def test_the_tab_says_what_the_record_can_show(tab_report: dict[str, Any]) -> No
     assert "show changed settings" not in folded
     assert "setting changes not stopped" not in folded
     assert "Nobody could be asked" in activity
-    assert "not allowed to change its own guardrails" in activity
+    assert "did not let the agent change its own guardrails" in activity
     assert "Changed " in activity
     assert "The record does not say who made this change" in activity
     assert "signatures verified" in activity

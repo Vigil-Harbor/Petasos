@@ -184,7 +184,7 @@ def outcome(
         label = f"Left for {owner}" if owner else "Hermes will ask"
         return {"code": "deferred", "label": label}
     if kind == "bypassed_disarmed":
-        return {"code": "allowed", "label": "Let through"}
+        return {"code": "allowed", "label": "Let through while paused"}
     if kind == "ingest_flagged":
         return {"code": "flagged", "label": "Flagged to the agent"}
     if kind in {"ingest_unscanned", "passed_unchecked"}:
@@ -392,8 +392,7 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
     if name == "refused":
         return (
             "Blocked an attempt to change Petasos or Hermes settings. "
-            "The agent is not allowed to change its own guardrails from the conversation. "
-            "The operator makes those changes from outside the agent."
+            "The settings at the time did not let the agent change its own guardrails."
         )
     if name == "unattended":
         return (
@@ -453,7 +452,7 @@ def _settings_sentence(event: Mapping[str, object]) -> str:
         what = f"Changed {listed}{f' and {more} more' if more else ''}{to}."
     if event.get("approval_live") is True:
         return f"{what} {_UNNAMED} The agent had approval for guardrail changes at the time."
-    return f"{what} {_UNNAMED} The agent had not been given approval to."
+    return f"{what} {_UNNAMED} The agent did not have approval for it."
 
 
 def _stop_reason(follower: Mapping[str, object] | None) -> str:
@@ -515,7 +514,8 @@ CHECKS_NOTE = "Basic checks are built in. Extra checks add a model or a code che
 
 # See docs/architecture/rationale.md, "Hermes protection coverage".
 PROTECTION_SCOPE = (
-    "Every agent Hermes starts from this profile, unless it was started with --safe-mode."
+    "Every agent Hermes starts from this profile, unless it was started with --safe-mode, "
+    "which turns plugins off."
 )
 
 
@@ -666,7 +666,8 @@ def choices_note(*, usable: bool, running: bool, paused: bool) -> str | None:
 SIGNATURE_MEANING = MappingProxyType(
     {
         "verified": (
-            "The signature matches: this entry has not changed since Petasos wrote it. "
+            "The signature matches what this entry says now, so it was not edited after it "
+            "was signed. "
             "A signature cannot show whether other entries were deleted."
         ),
         "failed": (

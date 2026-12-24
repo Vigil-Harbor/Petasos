@@ -730,9 +730,8 @@
 }
 
 .petasos-empty-title {
-  font-size: 0.9375rem;
-  font-weight: 400;
-  color: var(--petasos-secondary);
+  font-size: 1.0625rem;
+  font-weight: 600;
 }
 
 .petasos-empty-body {
@@ -1681,6 +1680,10 @@
   align-content: start;
   row-gap: 0.45rem;
   min-width: 0;
+}
+
+.petasos-compare-cell > .petasos-label {
+  font-size: 0.875rem;
 }
 
 .petasos .petasos-compare-cell > .petasos-status {

@@ -76,7 +76,7 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Activity notes this from time to time with a count, not once per action.",
+      reason: "Actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {
@@ -103,10 +103,11 @@ function verdictOf(status) {
       code: "held",
       tone: "destructive",
       word: "Check failed",
-      title: consequence.title || (check && check.summary) || (first.name || first.label) + " cannot run",
-      reason: (check && check.summary ? check.summary + " " : "") + (consequence.sentence || ""),
-      // A check is set up when an agent starts, so a running one is not waiting for it yet.
-      timing: "This is true for an agent started since the setting was saved. One that was already running works as before until it restarts.",
+      // The title is what holds for every agent. What follows from it depends on when one started:
+      // a check is set up at the start, so a running agent is not waiting for it yet.
+      title: (check && check.summary) || (first.name || first.label) + " cannot run",
+      timing: "An agent that was already running when this was saved works as before until it restarts. For one started since:",
+      reason: ((consequence.title ? consequence.title + ". " : "") + (consequence.sentence || "")).trim(),
       held: first,
     };
   }
@@ -286,9 +287,9 @@ function VerdictPanel(props) {
           )
         )
       : null,
+    verdict.timing ? h("p", { className: "petasos-verdict-reason" }, verdict.timing) : null,
     verdict.reason ? h("p", { className: "petasos-verdict-reason" }, verdict.reason) : null,
     verdict.stepText ? h("p", { className: "petasos-verdict-reason" }, h("strong", null, "Next step: "), verdict.stepText) : null,
-    verdict.timing ? h("p", { className: "petasos-secondary" }, verdict.timing) : null,
     verdict.held ? h(HeldFix, { row: verdict.held, status: status }) : null,
     showCoverage ? h(CoverageRows, { status: status, paused: paused, onShowChecks: props.onShowChecks }) : null,
     props.waiting
@@ -808,7 +809,8 @@ function WhoPanel(props) {
     { title: "Who can change these settings", description: "An agent should not be able to switch off its own guardrails." },
     h(KeyValues, {
       rows: [
-        ["The agent", who.agent],
+        // Paused, a tool call is let through before anything looks at what it changes.
+        ["The agent", props.status.paused ? "Can change any of these settings now without asking: while protection is paused, Petasos does not stop it. Once you resume: " + who.agent : who.agent],
         ["You", who.you],
         ["Administrator", who.administrator || admin],
         ["Two switches", who.switches],

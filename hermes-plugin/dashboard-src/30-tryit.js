@@ -1089,6 +1089,10 @@ function TryIt(props) {
       result.anonymized && result.anonymized.trim() ? h("pre", { className: "petasos-message", "aria-label": "Text with personal information hidden" }, result.anonymized) : null,
       h("h4", { className: "petasos-subhead" }, "Conversation risk"),
       h("p", null, result.risk.sentence),
+      // A block next to "normal" reads as two verdicts.
+      ["block", "approve", "flag"].indexOf(result.outcome.code) >= 0 && result.risk.tier === "Normal"
+        ? h("p", { className: "petasos-secondary" }, "The result above does not come from this score. One match is enough for it; the score is for warning signs that add up over a conversation.")
+        : null,
       h(
         Disclosure,
         { label: "How conversation risk works", openLabel: "Hide how conversation risk works" },

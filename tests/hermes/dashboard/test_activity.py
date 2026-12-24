@@ -586,7 +586,7 @@ def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
     refused = attempt("refused")
     asked = attempt("asked")
     assert refused["outcome"]["code"] == "attempt_blocked"
-    assert "not allowed to change its own guardrails" in refused["summary"]
+    assert "did not let the agent change its own guardrails" in refused["summary"]
     assert "impossible" not in refused["summary"].casefold()
     assert asked["outcome"]["label"] == "Asked a person"
     changed = next(event for event in events if event["event_type"] == "settings_changed")
