@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 from petasos.guard.bounds import OutOfTime, start_step
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.scanners.model_check import fault_of
-from petasos.session.safe_json import safe_json_dumps
+from petasos.session.safe_json import safe_json_dumps, sent_json
 
 _logger = logging.getLogger("petasos.session.guard")
 
@@ -44,17 +44,22 @@ def render_param_text(tool_params: Mapping[str, Any]) -> RenderedParams:
     """Render a bounded parameter prefix shared by normal and fallback scans.
 
     Falsy input is empty; None values are omitted and strings stay unescaped.
-    Other values use safe JSON. Non-mappings raise into the caller guard."""
+    Other values are written as JSON whose escapes are turned back, so a character
+    hidden inside a structure is scanned as one in plain text is. Past the cap only
+    the length counts. Non-mappings raise into the caller guard."""
     if not tool_params:
         return RenderedParams("", 0, ())
     parts: list[str] = []
+    length = 0
     for value in tool_params.values():
         if value is None:
             continue
         if isinstance(value, str):
             parts.append(value)
         else:
-            parts.append(safe_json_dumps(value))
+            write = sent_json if length <= _MAX_PARAM_TEXT_LEN else safe_json_dumps
+            parts.append(write(value))
+        length += len(parts[-1])
     text = "\n".join(parts)
     original_len = len(text)
     if original_len > _MAX_PARAM_TEXT_LEN:

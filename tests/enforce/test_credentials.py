@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -467,6 +468,39 @@ def test_a_key_does_not_take_away_the_risk_of_what_it_overlaps(
         assert ("looks like a private key" in (told or "")) is (header in text)
         scores.append(_score(enforcer))
     assert scores[0] == scores[1] > 0
+
+
+def _made_up_key(comment: bytes) -> str:
+    """The layout of an OpenSSH key, with nothing usable in it."""
+
+    def field(value: bytes) -> bytes:
+        return len(value).to_bytes(4, "big") + value
+
+    public, private = (hashlib.shake_256(name).digest(n) for name, n in ((b"a", 32), (b"b", 64)))
+    pair = field(b"ssh-ed25519") + field(public)
+    inner = b"madeupno" + pair + field(private) + field(comment)
+    blob = b"openssh-key-v1\0" + field(b"none") * 2 + field(b"") + b"\0\0\0\1"
+    body = base64.b64encode(blob + field(pair) + field(inner)).decode()
+    lines = [body[at : at + 70] for at in range(0, len(body), 70)]
+    kind = "OPENSSH " + "PRIVATE KEY"
+    return "\n".join((f"-----BEGIN {kind}-----", *lines, f"-----END {kind}-----", ""))
+
+
+def test_a_long_comment_in_a_key_file_is_not_a_second_finding(
+    make: Callable[..., Enforcer],
+) -> None:
+    key = _made_up_key(b"deploy key for the build machine in the north office, made in March")
+    enforcer = make(level="strict", scanners=())
+    for _ in range(12):
+        told = enforcer.tool_result(_call("read_file"), key)
+        assert "a private key" in (told or "")
+    assert _score(enforcer) == 0.0
+    assert isinstance(enforcer.tool_call(_call("terminal", {"command": "ls"})), Allow)
+
+    # Encoded text beside the key still counts.
+    parcel = base64.b64encode(b"The parcel left on Monday. " * 15).decode()
+    enforcer.tool_result(_call("read_file"), f"{key}\n{parcel}\n")
+    assert _score(enforcer) > 0
 
 
 def test_keys_do_not_add_up_to_a_hidden_instruction_warning(
