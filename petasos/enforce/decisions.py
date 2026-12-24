@@ -288,7 +288,7 @@ def dangerous_tool_decision(
         if tainted_ns is not None:
             reason = f"source-taint egress: {tainted_ns} -> {tool_name}" + _name_note(tool_name)
             logger.warning(
-                "PETASOS_QUARANTINE tool=%s session=%s — %s", tool_name, session_id, reason
+                "PETASOS_QUARANTINE tool=%s session=%s - %s", tool_name, session_id, reason
             )
             emit(
                 session_id=session_id,
@@ -301,7 +301,7 @@ def dangerous_tool_decision(
     if other and dangerous:
         top = worst(other)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s - %s finding: %s",
             tool_name,
             session_id,
             top.severity.name,
@@ -320,7 +320,7 @@ def dangerous_tool_decision(
     if credentials and egress:
         top = worst(credentials)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — credential to egress sink: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s - credential to egress sink: %s",
             tool_name,
             session_id,
             top.rule_id,
@@ -338,7 +338,7 @@ def dangerous_tool_decision(
     if pii and egress:
         top = worst(pii)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — PII to egress sink: %s (%s)",
+            "PETASOS_QUARANTINE tool=%s session=%s - PII to egress sink: %s (%s)",
             tool_name,
             session_id,
             top.rule_id,
@@ -362,7 +362,7 @@ def dangerous_tool_decision(
             pass
         elif not approve_effective:
             logger.warning(
-                "PETASOS_QUARANTINE tool=%s session=%s — param scan degraded",
+                "PETASOS_QUARANTINE tool=%s session=%s - param scan degraded",
                 tool_name,
                 session_id,
             )
@@ -472,7 +472,7 @@ def dangerous_tool_decision(
                 detail=f"{uploads[0].message} {ONE_CALL}" if uploads else "",
             )
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s - %s finding: %s",
             tool_name,
             session_id,
             top.severity.name,
@@ -507,7 +507,7 @@ def guard_denial(
     """
     if result.tier == "tier3":
         logger.critical(
-            "PETASOS_TIER3 tool=%s session=%s — all tool calls blocked", tool_name, session_id
+            "PETASOS_TIER3 tool=%s session=%s - all tool calls blocked", tool_name, session_id
         )
         emit(session_id=session_id, tool=tool_name, event_type="tier3", tier="tier3")
         return Block(format_block_message(result, tool_name))

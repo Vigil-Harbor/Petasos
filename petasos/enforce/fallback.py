@@ -145,7 +145,7 @@ def scan_fallback(
         if found:
             top = worst(found)
             logger.warning(
-                "PETASOS_FALLBACK_BLOCK tool=%s — syntactic fallback, scan found: %s",
+                "PETASOS_FALLBACK_BLOCK tool=%s - syntactic fallback, scan found: %s",
                 tool_name,
                 top.rule_id,
             )
@@ -213,7 +213,7 @@ def fallback_decision(
     if outcome == "clean" and fail_mode == "open":
         return None
     logger.warning(
-        "PETASOS_QUARANTINE tool=%s session=%s — %s, scan outcome=%s",
+        "PETASOS_QUARANTINE tool=%s session=%s - %s, scan outcome=%s",
         tool_name,
         session_id,
         log_cause,
@@ -240,7 +240,7 @@ def tier3_unavailable_block(
 ) -> Block:
     """Block every tool when a failed evaluation finds a terminated session."""
     logger.critical(
-        "PETASOS_TIER3 tool=%s session=%s — all tool calls blocked", tool_name, session_id
+        "PETASOS_TIER3 tool=%s session=%s - all tool calls blocked", tool_name, session_id
     )
     emit(session_id=session_id, tool=tool_name, event_type="tier3", tier="tier3")
     message = format_block_message(

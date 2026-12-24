@@ -165,7 +165,7 @@ class ToolCallGuard:
         if config.tools.fanout.enabled and not self._delegate_tool_names:
             _logger.warning(
                 "delegate_fanout_enabled but delegate_tool_names is empty (or all normalized "
-                "away) — the delegation fan-out gate is inert"
+                "away). The delegation fan-out gate is inert"
             )
         self._spawn_budget = SpawnBudget(config.tools.fanout.window_seconds)
 
@@ -270,7 +270,7 @@ class ToolCallGuard:
             if not self._cap_threshold_warned:
                 self._cap_threshold_warned = True
                 _logger.warning(
-                    "non-positive tier1 threshold (%r) — per-scan clamp set to 0.0; "
+                    "non-positive tier1 threshold (%r), per-scan clamp set to 0.0; "
                     "large-input scans will not accumulate",
                     tier1,
                 )
@@ -623,7 +623,7 @@ class ToolCallGuard:
             return max_tier(own, *anc_tiers)
         except Exception:
             _logger.exception(
-                "lineage tier derivation failed for session=%s — returning tier3 fail-secure",
+                "lineage tier derivation failed for session=%s - returning tier3 fail-secure",
                 session_id,
             )
             return "tier3"

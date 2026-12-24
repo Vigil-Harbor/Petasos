@@ -1,4 +1,66 @@
 {
+  "wording": [
+    {
+      "old": ") — \"",
+      "new": "): \""
+    },
+    {
+      "old": " — HIGH finding: ",
+      "new": " - HIGH finding: "
+    },
+    {
+      "old": " — PII to egress sink: ",
+      "new": " - PII to egress sink: "
+    },
+    {
+      "old": " — source-taint egress: ",
+      "new": " - source-taint egress: "
+    },
+    {
+      "old": " — param scan degraded",
+      "new": " - param scan degraded"
+    },
+    {
+      "old": " — all tool calls blocked",
+      "new": " - all tool calls blocked"
+    },
+    {
+      "old": " — enforcement bypassed by operator",
+      "new": " - enforcement bypassed by operator"
+    },
+    {
+      "old": " — syntactic fallback, scan found",
+      "new": " - syntactic fallback, scan found"
+    },
+    {
+      "old": " — CRITICAL finding: ",
+      "new": " - CRITICAL finding: "
+    },
+    {
+      "old": " — guard evaluation unavailable: ",
+      "new": " - guard evaluation unavailable: "
+    },
+    {
+      "old": " — cold window, scan outcome",
+      "new": " - cold window, scan outcome"
+    },
+    {
+      "old": " — init failed, scan outcome",
+      "new": " - init failed, scan outcome"
+    },
+    {
+      "old": "(tier3) — escalation",
+      "new": "(tier3): escalation"
+    },
+    {
+      "old": "PETASOS_SESSION_START — ",
+      "new": "PETASOS_SESSION_START - "
+    },
+    {
+      "old": "PETASOS_SESSION_SECRET not set — ",
+      "new": "PETASOS_SESSION_SECRET not set - "
+    }
+  ],
   "differences": [
     {
       "scenario": "syntactic-families",
