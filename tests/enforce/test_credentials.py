@@ -199,9 +199,12 @@ def test_a_serious_key_does_not_make_a_low_finding_count(make: Callable[..., Enf
     assert _score(enforcer) == 0.0
 
 
-def test_a_broad_weight_pattern_does_not_make_a_key_a_risk(make: Callable[..., Enforcer]) -> None:
+@pytest.mark.parametrize("severity", [Severity.LOW, Severity.HIGH])
+def test_a_broad_weight_pattern_does_not_make_a_key_a_risk(
+    make: Callable[..., Enforcer], severity: Severity
+) -> None:
     weights = {"petasos.syntactic.*": 3}
-    enforcer = make(level="strict", overrides={"frequency": {"weights": weights}})
+    enforcer = make(severity, level="strict", overrides={"frequency": {"weights": weights}})
     for _ in range(9):
         enforcer.tool_result(_call("read_file", {"path": ".env"}), f"GITHUB_TOKEN={_VALUE}")
     assert _score(enforcer) == 0.0
