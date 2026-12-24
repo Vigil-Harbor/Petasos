@@ -962,6 +962,38 @@ def test_a_pair_split_between_pages_keeps_its_outcome(tmp_path: Path) -> None:
     assert first["summary"]["blocked"] == 1
 
 
+@pytest.mark.parametrize("rotated", [False, True])
+def test_an_answer_on_a_newer_page_belongs_to_its_question(tmp_path: Path, rotated: bool) -> None:
+    """The question is on the older page, or in the older file, and still has its answer."""
+    live = tmp_path / "events.jsonl"
+    question = {
+        "event_type": "unread_text",
+        "session_id": "s1",
+        "tool": "terminal",
+        "tool_call_id": "c1",
+        "rule_id": "petasos.selfmod.unread",
+        "reason": "command that runs text the guard cannot read",
+    }
+    answer = {
+        "event_type": "guardrail",
+        "decision": "blocked",
+        "kind": "unread",
+        "session_id": "s1",
+        "tool": "terminal",
+        "tool_call_id": "c1",
+    }
+    _emit(live, [question])
+    if rotated:
+        live.rename(_rot(live))
+    _emit(live, [answer])
+    both = _page(live)["events"]
+    first = _page(live, query=ActivityQuery(limit=1))
+    second = _page(live, query=ActivityQuery(limit=1), cursor=first["next_cursor"])
+    assert [row["event_type"] for row in second["events"]] == ["unread_text"]
+    assert second["events"][0]["outcome"] == both[1]["outcome"]
+    assert second["events"][0]["summary"] == both[1]["summary"]
+
+
 def test_an_append_during_presentation_cannot_change_the_same_responses_figures(
     tmp_path: Path,
 ) -> None:

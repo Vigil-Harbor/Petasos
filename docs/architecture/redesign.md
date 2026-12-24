@@ -1611,6 +1611,9 @@ directly after it for the same conversation and tool. Nearness in time pairs
 nothing. The outcome is the decision's own (`attempt_blocked`,
 `attempt_asked`, `approved`, `declined`), or `outcome_unknown` when no
 decision can be tied to the attempt, with `outcome_note` and the `target`.
+A command that runs text the guard could not read is a question and not an attempt,
+so it is recorded as `unread_text`, with the rule `petasos.selfmod.unread`, and takes
+its outcome the same way. Its guardrail decision has the kind `unread`.
 Recording an attempt does not stop the call. (Changed 2026-12-02: pairing
 was by time, and an unpaired attempt read `not_stopped`.) `risk_block` is true when the call was stopped by the
 conversation's risk score (a `block` or `tier3` event, or an attempt the
