@@ -10,9 +10,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import hashlib
-import json
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
 from petasos.enforce.core import Core, Phase
@@ -30,6 +28,7 @@ from petasos.pipeline.findings import is_credential
 from petasos.pipeline.ingest import scan_ingestion_result
 from petasos.scanners.model_check import fault_of
 from petasos.session.escalation import evaluate_tier
+from petasos.session.safe_json import _MOST_DOCUMENTS, _is_document, _unescaped
 
 if TYPE_CHECKING:
     from petasos.enforce.types import ToolCall
@@ -41,61 +40,6 @@ _NON_INGESTING = frozenset(
     canon for canon in (canonicalize_tool_name(name) for name in NON_INGESTING_TOOLS) if canon
 )
 _DEFAULT_TIMEOUT = 10.0
-_JSON_START = re.compile(r'\s*[{\["]')
-# One escape, or a run of the ``\uXXXX`` kind, whose surrogates belong in pairs. An
-# escaped backslash is taken first, so the ``u0001`` after it stays plain text.
-_ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
-_WRITTEN_SHORT = {"n": " \n", "r": " \r", "t": " \t", "b": "\b", "f": "\f", "/": "/"}
-_STRING = re.compile(r'"(?:[^"\\]++|\\.)*+"', re.DOTALL)
-# A result that is JSON, a string in it that is JSON again, and one more inside that.
-_MOST_DOCUMENTS = 3
-
-
-def _unescape(escape: re.Match[str]) -> str:
-    code = escape.group(1)
-    if len(code) == 1:
-        return _WRITTEN_SHORT.get(code, escape.group(0))
-    text = str(json.loads(f'"{escape.group(0)}"')).encode("utf-8", "replace").decode()
-    return _quoted(text)
-
-
-def _quoted(text: str) -> str:
-    """``text`` with the two characters escaped that would end a string."""
-    return text.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _is_document(text: str) -> bool:
-    if _JSON_START.match(text) is None:
-        return False
-    try:
-        json.loads(text)
-    except (ValueError, RecursionError):
-        return False
-    return True
-
-
-def _unescaped(document: str, most: int) -> tuple[str, bool]:
-    """``document`` with its escapes made real, and whether that reached every one.
-
-    A string that is a JSON document itself is read the same way, ``most`` deep.
-    """
-    whole = True
-
-    def read(string: re.Match[str]) -> str:
-        nonlocal whole
-        written = string.group()
-        if "\\" not in written:
-            return written
-        held = str(json.loads(written)).encode("utf-8", "replace").decode()
-        if "\\" in held and _is_document(held):
-            if most > 1:
-                inner, reached = _unescaped(held, most - 1)
-                whole = whole and reached
-                return f'"{_quoted(inner)}"'
-            whole = False
-        return _ESCAPE.sub(_unescape, written)
-
-    return _STRING.sub(read, document), whole
 
 
 def _with_line_breaks(result: str) -> tuple[str, bool]:
