@@ -154,7 +154,9 @@ Two Pythons can import plugin code:
 it into the sandbox virtualenv. `install_home` copies
 `hermes-plugin/petasos` into the home and enables it by writing that
 home's `config.yaml` (it does not call `hermes plugins enable`, which
-would commit a new environment). `ensure_wheel` installs the same wheel
+would commit a new environment). Set `PETASOS_HERMES_PLUGIN=petasos-sdk` to
+have the `installed` fixture copy the directory for Hermes's plugin SDK
+instead, on Hermes 1.1 or later. `ensure_wheel` installs the same wheel
 into the home's committed environment when one exists. Tests that install
 through `petasos hermes install` do not call it: that command declares the
 wheel in the plugin's `pyproject.toml` and Hermes installs it.

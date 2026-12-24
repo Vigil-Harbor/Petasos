@@ -1694,6 +1694,27 @@ one here.
 **Read, not confirmed:** the gateway passes its session id as the `task_id` of
 every turn (`gateway/run_turn_runner.py`). Confirming it needs a gateway.
 
+## 24. The plugin SDK on v1.1.0
+
+**Read** in `hermes_cli/plugin_sdk/` and `hermes_sdk/`, and **ran** through
+`tests/hermes_host/test_sdk_plugin.py`.
+
+- `hermes plugins validate --require-sdk` wants `plugin = hermes_sdk.Plugin()`
+  in `__init__.py`, no module-level `register`, and no Hermes import outside the
+  public `hermes_sdk` names. `dashboard/plugin_api.py` is exempt. The petasos
+  package is not looked at. Hermes before v1.1.0 has no `hermes_sdk`, so one
+  directory cannot serve both: `hermes-plugin/petasos-sdk` is the second one.
+- Setup runs before Hermes binds the hooks, so the enforcer is built before the
+  first hook exists. If setup raises, the plugin does not load and nothing is
+  checked. The entry catches everything and blocks instead.
+- An event is a typed copy of the hook's arguments. If Hermes cannot make that
+  copy, it blocks the call or withholds the result. It does not go on without
+  the plugin.
+- `provides_hooks` must be in sorted order.
+- An SDK plugin is not given `ctx.has_plugin`, so the wording that names Tirith
+  is not used. `hermes petasos` keeps every command: the entry declares them from
+  the same argument parser.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.
