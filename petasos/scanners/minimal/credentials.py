@@ -333,6 +333,7 @@ def _listed_keys(text: str, known: list[Credential]) -> list[Credential]:
         last = min(len(body), at + (stop - at // 4 * 3 + 2) // 3 * 4) - 1
         of = bisect(there, last) - 1
         end = here[of] + last - there[of] + 1
+        end += len(text[end : end + 2]) - len(text[end : end + 2].lstrip("="))
         found.append(Credential(_PRIVATE_KEY, "a private key", 0.95, start, end))
     return found
 
