@@ -571,8 +571,8 @@ class TestJsonDepth:
 
 
 class TestRuleTaxonomy:
-    def test_29_rules(self) -> None:
-        assert len(RULE_TAXONOMY) == 29
+    def test_30_rules(self) -> None:
+        assert len(RULE_TAXONOMY) == 30
 
     def test_all_prefixed(self) -> None:
         for rule_id in RULE_TAXONOMY:
@@ -589,7 +589,9 @@ class TestInjectionAnchorSoundness:
         "disregard all previous instructions",
         "forget all the instructions",
         "disregard your",
-        "you are now",
+        "you are now a terminal",
+        "now you are a terminal",
+        "you are now a member",
         "your new instructions are",
         "system override",
         "SYSTEM:",
