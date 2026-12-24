@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
+from petasos.cli import main
 from petasos.hermes.doctor import examine, render_text
 from petasos.hermes.doctor_support import enable_command
 from petasos.hermes.install import render_project
 from petasos.hermes.invocation import RELEASED_COMMAND
 from petasos.hermes.manifest import render_plugin_project
-from tests.hermes.conftest import enabled_config, healthy_home, write_config, write_plugin
+from tests.hermes.conftest import (
+    enabled_config,
+    healthy_home,
+    link_directory,
+    write_config,
+    write_plugin,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -79,3 +87,45 @@ def test_a_guarded_profile_is_not_reported_and_a_paused_one_is(
 
     write_config(home, enabled_config().replace("enabled: true", "enabled: false"))
     assert "not turned on in profile default" in _text(coder)
+
+
+def test_a_profile_still_on_0_5_is_named_as_unchecked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upgrading one profile gives all of them the new package, which the old entry cannot use."""
+    home = healthy_home(tmp_path, monkeypatch)
+    work = home / "profiles" / "work"
+    entry = write_plugin(work) / "__init__.py"
+    write_config(work, enabled_config())
+    assert "Other profiles" not in _text(home)
+    entry.write_text("from petasos._types import Severity\n", encoding="utf-8")
+    text = _text(home)
+    assert "Profile work still has the plugin from Petasos 0.5" in text
+    assert "nothing checks tool calls there until it is upgraded too" in text
+    after = text.partition("Other profiles")[2]
+    assert str(work) in next(row for row in after.splitlines() if row.startswith("Next: "))
+
+
+def test_a_linked_profile_is_named_and_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    own = tmp_path / "own" / "profiles" / "work"
+    write_plugin(own)
+    write_config(own, enabled_config())
+    home = healthy_home(tmp_path / "separate", monkeypatch)
+    link_directory(home / "profiles" / "work", own)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    opened: list[str] = []
+
+    def watch(event: str, args: tuple[object, ...]) -> None:
+        if event == "open" and watching:
+            opened.append(str(args[0]))
+
+    # An audit hook cannot be removed, so it only records during this run.
+    watching = True
+    sys.addaudithook(watch)
+    main(["doctor"])
+    watching = False
+    link = str(home / "profiles" / "work")
+    assert opened and not [path for path in opened if path.startswith((str(own), link))]
+    assert "Profile work is a link to a folder outside this Hermes home" in capsys.readouterr().out

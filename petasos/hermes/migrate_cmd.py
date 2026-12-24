@@ -6,24 +6,25 @@ written: the library migration drops them and names the environment variable.
 
 from __future__ import annotations
 
-import copy
 import json
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.layers import resolve
 from petasos.config.migrate import Migration, migrate
-from petasos.config.schema import ConfigError
+from petasos.config.schema import ConfigError, merge
 from petasos.hermes import semgrep_host
-from petasos.hermes.doctor_support import install_command, use_home
+from petasos.hermes.doctor_support import install_command, join_reasons, use_home
+from petasos.hermes.host import managed_keys
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import (
     HASH_ENV,
+    PLUGIN_ID,
     SESSION_ENV,
     pinned_refusal,
     pinned_settings,
+    profile_binding,
     write_settings,
 )
 
@@ -37,6 +38,7 @@ _INTENTIONAL = (
     "were not applied",
     "disabled wins",
     "does not start asking",
+    "which is already set",
 )
 
 
@@ -75,9 +77,10 @@ def migrate_profile(
             exit_code=2,
             wrote=False,
         )
-    settings, refused = _storable(result.settings)
-    result = replace(result, settings=settings)
-    problems = (*migration_problems(result), *refused)
+    stored = _stored(home)
+    merged = carry_over(result.settings, stored)
+    result = replace(result, settings=merged, notes=(*result.notes, *_kept(result, merged)))
+    problems = migration_problems(result)
     body = _render(home, home_reason, result, problems)
     if not write:
         body += (
@@ -85,6 +88,13 @@ def migrate_profile(
             "The old petasos: section is left as it is either way.\n"
         )
         return MigrateResult(text=body, exit_code=0, wrote=False)
+    if not _accepted(merged):
+        body += (
+            "\nNothing was written. Petasos does not accept the settings as they are, and the "
+            "reason is listed above. Correct or remove that value in the old petasos: section "
+            f"of {home / 'config.yaml'}, then run this command again.\n"
+        )
+        return MigrateResult(text=body, exit_code=2, wrote=False)
     if problems and not proceed:
         body += (
             "\nNothing was written. The conversion left some of the old section out, "
@@ -92,15 +102,15 @@ def migrate_profile(
             "with --write --proceed to store everything else.\n"
         )
         return MigrateResult(text=body, exit_code=2, wrote=False)
-    stored, store_message = _store(home, result)
+    done, store_message = _store(home, result, stored)
     body += "\n" + store_message + "\n"
-    if stored:
+    if done:
         body += (
             f"\nThe old petasos: section is still in {home / 'config.yaml'}. "
             "Petasos does not remove it. Open that file and delete the petasos: block, "
             "leaving the plugins: block in place.\n"
         )
-    return MigrateResult(text=body, exit_code=0 if stored else 2, wrote=stored)
+    return MigrateResult(text=body, exit_code=0 if done else 2, wrote=done)
 
 
 def migration_problems(result: Migration) -> tuple[str, ...]:
@@ -117,49 +127,69 @@ def migration_problems(result: Migration) -> tuple[str, ...]:
     return tuple(problems)
 
 
-def _storable(settings: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """``settings`` without the values the new schema refuses, and a line for each.
+def carry_over(old: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The converted settings, under those already stored for the plugin.
 
-    One refused value must not cost a person the rest, such as the failure
-    mode they chose. Of a list, only the refused entries are left out.
+    What is stored was chosen since the upgrade, or is fixed by an
+    administrator, so it stays.
     """
-    kept = copy.deepcopy(dict(settings))
-    refused: list[str] = []
-    while True:
-        try:
-            resolve(kept)
-        except ConfigError as exc:
-            # Last first, so removing one list entry does not move the next.
-            removed = [row for row in reversed(exc.errors) if _remove(kept, row[0])]
-            if not removed:
-                return kept, tuple(refused)
-            for path, message in reversed(removed):
-                refused.append(f"{path.removeprefix('overrides.')} was left out: {message}")
-        else:
-            return kept, tuple(refused)
+    chosen = stored.get("overrides")
+    return {
+        **old,
+        **{key: stored[key] for key in ("enabled", "role", "level") if key in stored},
+        "overrides": merge(
+            old.get("overrides") or {}, chosen if isinstance(chosen, Mapping) else {}
+        ),
+    }
 
 
-def _remove(settings: dict[str, Any], path: str) -> bool:
-    """Take the value at a dotted ``path``, or one entry of a list, out of ``settings``."""
-    entry = re.fullmatch(r"(.+)\[(\d+)\]", path)
-    *parents, last = (entry.group(1) if entry else path).split(".")
-    node: Any = settings
-    for name in parents:
-        node = node.get(name) if isinstance(node, dict) else None
-    if not isinstance(node, dict) or last not in node:
+def not_carried(section: Mapping[str, Any], stored: Mapping[str, Any]) -> tuple[str, ...]:
+    """The settings of an old section that the stored ones have nothing in place of."""
+    try:
+        old = migrate(section).settings
+    except Exception:
+        # The command says what is wrong with the section.
+        return tuple(section)
+    usual = {"enabled": True, "role": "general", "level": "balanced"}
+    top = [key for key in usual if key not in stored and old.get(key) != usual[key]]
+    chosen = stored.get("overrides")
+    return (*top, *_missing(old.get("overrides") or {}, chosen, ""))
+
+
+def _missing(old: Mapping[str, Any], stored: object, path: str) -> list[str]:
+    found: list[str] = []
+    for key, value in old.items():
+        here = stored[key] if isinstance(stored, Mapping) and key in stored else None
+        if isinstance(value, Mapping):
+            found.extend(_missing(value, here, f"{path}{key}."))
+        elif not (isinstance(stored, Mapping) and key in stored):
+            found.append(f"{path}{key}")
+    return found
+
+
+def _accepted(settings: Mapping[str, Any]) -> bool:
+    try:
+        resolve(settings)
+    except ConfigError:
         return False
-    if entry is None:
-        del node[last]
-        return True
-    values = node[last]
-    index = int(entry.group(2))
-    if not isinstance(values, list) or index >= len(values):
-        return False
-    del values[index]
-    if not values:
-        # An empty list would mean "none", which nobody asked for.
-        del node[last]
     return True
+
+
+def _stored(home: Path) -> dict[str, object]:
+    """The plugin's settings as Hermes reads them for ``home``, with what a machine fixes."""
+    with use_home(home):
+        _kind, settings = profile_binding(home / "config.yaml")
+    return settings or {}
+
+
+def _kept(result: Migration, merged: Mapping[str, Any]) -> tuple[str, ...]:
+    """A note for each of the job, strictness and switch that is already set otherwise."""
+    return tuple(
+        f"{key} stays {json.dumps(merged[key])}, which is already set. "
+        f"The old section would make it {json.dumps(result.settings.get(key))}."
+        for key in ("enabled", "role", "level")
+        if merged.get(key) != result.settings.get(key)
+    )
 
 
 def _intentional(note: str) -> bool:
@@ -323,7 +353,7 @@ def _mentions_secret(result: Migration) -> bool:
     )
 
 
-def _store(home: Path, result: Migration) -> tuple[bool, str]:
+def _store(home: Path, result: Migration, stored: Mapping[str, object]) -> tuple[bool, str]:
     plugin = home / "plugins" / "petasos"
     manifest = plugin / "plugin.yaml"
     if not manifest.is_file():
@@ -344,13 +374,39 @@ def _store(home: Path, result: Migration) -> tuple[bool, str]:
         return False, pinned_refusal()
     if semgrep_host.save_refusal(None, semgrep_host.semgrep_enabled(resolved.config)):
         return False, semgrep_host.SEMGREP_MIGRATE_REFUSED
-    try:
-        with use_home(home):
-            write_settings(dict(result.settings), plugin_dir=plugin)
-    except Exception as exc:
-        return False, (
-            "Hermes did not store the settings. "
-            f"{exc} "
-            "This command does not edit the config file itself."
-        )
+    # Hermes saves these one by one. The switch goes last, so a save that stops
+    # half way has not turned protection off.
+    payload = {
+        key: result.settings[key]
+        for key in ("overrides", "level", "role", "enabled")
+        if key in result.settings and stored.get(key) != result.settings[key]
+    }
+    with use_home(home):
+        managed = managed_keys() or frozenset()
+        fixed = [
+            key for key in payload if f"plugins.entries.{PLUGIN_ID}.settings.{key}" in managed
+        ]
+        if fixed:
+            return False, (
+                f"The new settings were not stored. An administrator fixed {join_reasons(fixed)} "
+                "for this machine, so Hermes would refuse part of them. "
+                "Ask the administrator to change that."
+            )
+        try:
+            write_settings(payload, plugin_dir=plugin)
+        except Exception as exc:
+            now = _stored(home)
+            saved = [key for key in payload if now.get(key) == payload[key]]
+            if saved:
+                rest = [key for key in payload if key not in saved]
+                return False, (
+                    f"Hermes stored {join_reasons(saved)}, then stopped. "
+                    f"Not stored: {join_reasons(rest)}. {exc} "
+                    "Run this command again once that is put right."
+                )
+            return False, (
+                "Hermes did not store the settings. "
+                f"{exc} "
+                "This command does not edit the config file itself."
+            )
     return True, "Hermes stored the new settings. Secret values were not written."

@@ -15,8 +15,15 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.hermes.config_set import set_one
 from petasos.hermes.doctor import examine, render_json, render_text
+from petasos.hermes.home import resolve_hermes_config_path
 from petasos.hermes.install import install_plugin, refresh_plugin
-from petasos.hermes.invocation import advice_home, fresh_shell_home, invocation
+from petasos.hermes.invocation import (
+    advice_home,
+    fresh_shell_home,
+    invocation,
+    started_in,
+    under_hermes,
+)
 from petasos.hermes.invocation import command as advice_command
 from petasos.hermes.migrate_cmd import migrate_profile
 from petasos.hermes.pin_cmd import change_pin
@@ -422,10 +429,14 @@ def _target_flags(parser: argparse.ArgumentParser) -> None:
         "--home",
         help="Hermes home to use. The default is the one the plugin would use.",
     )
-    parser.add_argument(
-        "--profile",
-        help="Profile name under that home. 'default' is the home with no profile.",
-    )
+    text = "Profile name under that home. 'default' is the home with no profile."
+    if under_hermes():
+        text += (
+            " Hermes reads this too, and stops when the home it starts in has no such "
+            "profile. For a profile that only the home you name has, leave this out and "
+            "name the profile's folder: --home HOME/profiles/NAME."
+        )
+    parser.add_argument("--profile", help=text)
 
 
 @invocation(registered=True)
@@ -507,17 +518,23 @@ def run_registered(args: argparse.Namespace) -> int:
     """Run the subcommand Hermes parsed for ``hermes petasos``. Return the exit status."""
     if getattr(args, "home", None) is not None and getattr(args, "profile", None) is None:
         args.profile = _profile_hermes_took()
-    with _advice_for(args):
+    with started_in(resolve_hermes_config_path().path.parent), _advice_for(args):
         return _dispatch_registered(args)
 
 
 def _profile_hermes_took() -> str | None:
-    """The ``--profile`` the person typed, which Hermes reads and removes before Petasos.
+    """The ``--profile`` typed after ``petasos``, which Hermes reads and removes first.
 
     Without ``--home`` it already chose the home. With one, that choice is
-    replaced, and the profile is under the home that was named. The module is
+    replaced, and the profile is under the home that was named. Typed before
+    ``petasos`` it only says where Hermes starts, as in the commands Petasos
+    prints, and the words after it are still as they were typed. The module is
     not imported here: importing it applies the flag again.
     """
+    if "petasos" in sys.argv:
+        words = sys.argv[sys.argv.index("petasos") :]
+        if sys.orig_argv[-len(words) :] == words:
+            return None
     asked = getattr(sys.modules.get("hermes_cli.main"), "explicit_cli_profile", None)
     name = asked() if callable(asked) else None
     return name if isinstance(name, str) else None

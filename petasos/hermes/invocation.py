@@ -27,6 +27,7 @@ RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
 
 _REGISTERED: ContextVar[bool] = ContextVar("petasos_registered_invocation", default=False)
 _ADVICE_HOME: ContextVar[Path | None] = ContextVar("petasos_advice_home", default=None)
+_STARTED_IN: ContextVar[tuple[Path, str] | None] = ContextVar("petasos_started_in", default=None)
 _PLAIN_WINDOWS_PATH = re.compile(r"[A-Za-z0-9_@%+=:,./\\-]+")
 
 
@@ -38,6 +39,11 @@ def invocation(*, registered: bool) -> Iterator[None]:
         yield
     finally:
         _REGISTERED.reset(token)
+
+
+def under_hermes() -> bool:
+    """Whether this call came in as ``hermes petasos`` or from Hermes's dashboard."""
+    return _REGISTERED.get()
 
 
 @contextmanager
@@ -52,6 +58,16 @@ def advice_home(home: Path | None) -> Iterator[None]:
         yield
     finally:
         _ADVICE_HOME.reset(token)
+
+
+@contextmanager
+def started_in(home: Path) -> Iterator[None]:
+    """The home Hermes started in and found ``hermes petasos`` in, for one CLI call."""
+    token = _STARTED_IN.set((home, in_home(home, "hermes petasos")))
+    try:
+        yield
+    finally:
+        _STARTED_IN.reset(token)
 
 
 def fresh_shell_home(target: Path) -> Path | None:
@@ -94,21 +110,24 @@ def command(
     needs Hermes's Python can request the registered form explicitly. If a
     change removes that command, doctor can use the Python running Petasos now.
     Install repairs instead name the published and checkout routes explicitly.
+
+    Hermes knows ``hermes petasos`` only in a profile that has the plugin, and
+    looks before it reads ``--home``. So the registered form starts Hermes in
+    ``home`` itself, or in the profile that answered this call.
     """
     if home is None:
         home = _ADVICE_HOME.get()
     elif home is False:
         # The caller names the home another way, such as an environment variable.
         home = None
-    if home is not None:
-        home = fresh_shell_home(home)
-    if home is not None:
-        tail += f" --home {quote_path(home)}"
-    if _REGISTERED.get() if registered is None else registered:
+    named = None if home is None else fresh_shell_home(home)
+    with_home = tail if named is None else f"{tail} --home {quote_path(named)}"
+    if under_hermes() if registered is None else registered:
         if not registered_available:
+            tail = with_home
             if tail == "hermes install" or tail.startswith("hermes install "):
                 return (
-                    f"{released_command(home)} (published install) or "
+                    f"{released_command(named)} (published install) or "
                     f"petasos {tail} (from the checkout's Python environment)"
                 )
             python = quote_path(sys.executable)
@@ -122,8 +141,16 @@ def command(
             ["hermes", "unpin"],
         ):
             tail = tail.removeprefix("hermes ")
-        return f"hermes petasos {tail}"
-    return f"petasos {tail}"
+        if home is None:
+            return f"hermes petasos {tail}"
+        started = _STARTED_IN.get()
+        if started is None:
+            return in_home(home, f"hermes petasos {tail}")
+        there, start = started
+        if there.resolve() != home.resolve():
+            tail += f" --home {quote_path(home)}"
+        return f"{start} {tail}"
+    return f"petasos {with_home}"
 
 
 def released_command(home: Path | None = None, *, replace: bool = False) -> str:
