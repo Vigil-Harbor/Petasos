@@ -402,6 +402,50 @@ def test_monitor_snapshots_source_reference_once() -> None:
     assert monitor.data["source_characters_sampled_peak"] == 3
 
 
+def test_monitor_counts_an_engine_that_exits_while_its_children_are_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    psutil = pytest.importorskip("psutil")
+    from scripts.semgrep_benchmark_resources import Resources
+
+    class Engine:
+        pid = 4242
+        gone = False
+
+        def _read(self, value: Any) -> Any:
+            if self.gone:
+                raise psutil.NoSuchProcess(self.pid)
+            return value
+
+        def create_time(self) -> float:
+            return 1.0
+
+        def is_running(self) -> bool:
+            return not self.gone
+
+        def memory_info(self) -> Any:
+            return self._read(SimpleNamespace(rss=90))
+
+        def children(self, recursive: bool = False) -> list[Any]:
+            self.gone = True
+            return []
+
+    runtime = SimpleNamespace(
+        lock=threading.Lock(),
+        active=[SimpleNamespace(child=SimpleNamespace(pid=4242), selection=None, source=None)],
+        pending={},
+        thread=SimpleNamespace(is_alive=lambda: False),
+    )
+    monitor = Resources(runtime)
+    engine = Engine()
+    monkeypatch.setattr(psutil, "Process", lambda pid=None: engine)
+    monitor._sample()
+    assert engine.gone
+    assert monitor.data["owned_rss_sampled_peak_bytes"] == 90
+    assert not monitor.data["missing"]
+    assert not monitor.processes
+
+
 @pytest.mark.parametrize("closed", [True, False])
 def test_monitor_closing_loop_is_not_missing_telemetry(closed: bool) -> None:
     pytest.importorskip("psutil")
