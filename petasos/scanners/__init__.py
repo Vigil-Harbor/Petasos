@@ -41,24 +41,32 @@ except ImportError as _exc:
     _logger.debug("PromptGuardScanner not available: %s", _exc)
     del _exc
 
-_COMPOSE = (
-    "Use petasos.scanners.registry.compose(config, BuildContext()): it returns the scanners "
-    "and a status for each."
+_PROMPT_GUARD = (
+    "Use PromptGuardScanner from petasos.scanners for injected instructions. It needs "
+    "petasos[prompt-guard] and a model that petasos scanner prepare prompt_guard downloads."
 )
 # What replaced the names this package exported in 0.5 and does not now.
 _GONE = {
     "LlamaFirewallScanner": (
-        "Use petasos.scanners.PromptGuardScanner for injected instructions. Its alignment "
-        "check and CodeShield have no replacement."
+        f"{_PROMPT_GUARD} LlamaFirewall's alignment check and CodeShield have no replacement."
     ),
     "LlmGuardScanner": (
-        "Use petasos.scanners.PromptGuardScanner for injected instructions; the built-in "
-        "scanner reports invisible characters. Its toxicity, topic and secret checks have no "
-        "replacement."
+        f"{_PROMPT_GUARD} The built-in scanner reports invisible characters. LLM Guard's "
+        "toxicity, topic and secret checks have no replacement."
     ),
-    "ScannerBuildStatus": _COMPOSE,
-    "ScannerOutcome": _COMPOSE,
-    "build_scanners": _COMPOSE,
+    "ScannerBuildStatus": (
+        "Use ScannerStatus from petasos.scanners.registry. Its scanner_id is now id, "
+        "display_name is label and outcome is state."
+    ),
+    "ScannerOutcome": (
+        "Use ScannerState from petasos.scanners.registry. Its values are active, "
+        "not_installed, off and unavailable."
+    ),
+    "build_scanners": (
+        "Use compose and BuildContext from petasos.scanners.registry: "
+        "compose(config, BuildContext()). It returns one object, not a pair: read its "
+        "scanners and its statuses. The Semgrep arguments now go to BuildContext."
+    ),
 }
 
 

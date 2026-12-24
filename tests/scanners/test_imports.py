@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import importlib
 import logging
+import re
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 from unittest.mock import patch
 
 import pytest
@@ -178,20 +179,51 @@ def test_prompt_guard_scanner_is_exported_on_a_base_install() -> None:
     assert scanners_pkg.PromptGuardScanner().name == "prompt_guard"
 
 
-@pytest.mark.parametrize(
-    ("name", "instead"),
-    [
-        ("LlmGuardScanner", "PromptGuardScanner"),
-        ("LlamaFirewallScanner", "PromptGuardScanner"),
-        ("build_scanners", "registry.compose"),
-        ("ScannerBuildStatus", "registry.compose"),
-        ("ScannerOutcome", "registry.compose"),
-    ],
-)
-def test_a_name_removed_since_0_5_says_what_to_use(name: str, instead: str) -> None:
+def _advice(name: str) -> str:
     with pytest.raises(ImportError, match="was removed") as caught:
         exec(f"from petasos.scanners import {name}", {})
-    assert instead in str(caught.value)
+    return str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "LlamaFirewallScanner",
+        "LlmGuardScanner",
+        "ScannerBuildStatus",
+        "ScannerOutcome",
+        "build_scanners",
+    ],
+)
+def test_the_advice_for_a_name_removed_since_0_5_names_things_that_import(name: str) -> None:
+    named = re.search(r"Use (\w+)(?: and (\w+))? from (petasos[\w.]*\w)", _advice(name))
+    assert named is not None
+    module = importlib.import_module(named[3])
+    for replacement in filter(None, (named[1], named[2])):
+        assert hasattr(module, replacement)
+
+
+async def test_the_advice_for_build_scanners_works_as_written() -> None:
+    from petasos import Pipeline
+    from petasos.config import PetasosConfig
+    from petasos.scanners import registry
+
+    call = re.search(r"compose\(.*?\)\)", _advice("build_scanners"))
+    assert call is not None
+    config = PetasosConfig()
+    built = eval(call[0], {**vars(registry), "config": config})
+    assert (await Pipeline(scanners=built.scanners, config=config).inspect("hello")).safe
+    assert {status.id for status in built.statuses} == {"presidio", "prompt_guard", "semgrep"}
+
+
+def test_the_advice_for_the_status_types_matches_them() -> None:
+    from petasos.scanners.registry import ScannerState, ScannerStatus
+
+    fields = set(ScannerStatus.__dataclass_fields__)
+    assert {"id", "label", "state"} <= fields
+    assert not {"scanner_id", "display_name", "outcome"} & fields
+    text = _advice("ScannerOutcome")
+    assert all(state in text for state in get_args(ScannerState))
 
 
 def test_any_other_missing_name_is_an_ordinary_missing_attribute() -> None:
