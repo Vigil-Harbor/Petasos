@@ -46,17 +46,16 @@ def release_version() -> str:
 
 
 def plugin_requirement() -> str:
-    """The wheel range for this minor line, derived from :func:`release_version`.
+    """The package the published plugin asks for: this version or a later one.
 
-    ``0.4.0`` is ``petasos>=0.4,<0.5``. A release that bumps the version and
-    forgets the range fails the manifest test, because both strings come from
-    here.
+    The full version, because Hermes keeps an installed package that still
+    fits, and reinstalling the plugin must bring its own release with it. No
+    upper limit, because every profile shares one environment: with one, two
+    profiles would each hold the other to its release and neither could move.
+    A later package that cannot run this plugin is reported by the plugin's
+    own ``__init__.py``.
     """
-    version = release_version()
-    major_text, minor_text, *_rest = version.split(".")
-    major = int(major_text)
-    minor = int(minor_text)
-    return f"petasos>={major}.{minor},<{major}.{minor + 1}"
+    return f"petasos>={release_version()}"
 
 
 def _quote(value: str) -> str:

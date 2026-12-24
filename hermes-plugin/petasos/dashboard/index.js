@@ -5511,7 +5511,7 @@
       quiet: quiet,
       words: quiet
         ? isInjection(rule)
-          ? "Turned off for text the agent writes (" + originText(suppress.origin, props.stored, props.catalog) + "): a match there is recorded in Activity, does not block and adds no risk. It stays on for text the agent reads."
+          ? "Turned off for text the agent writes. A match there is recorded in Activity, does not block and adds no risk. It stays on for text the agent reads. " + originText(suppress.origin, props.stored, props.catalog) + "."
           : "Turned off (" + originText(suppress.origin, props.stored, props.catalog).toLowerCase() + "). It does not block, is not recorded, and adds no risk."
         : lowered
           ? "Counts as " + lowered + " (" + originText(severity.origin, props.stored, props.catalog).toLowerCase() + ")."

@@ -6,7 +6,7 @@ and pass each host hook to the matching method.
 
 Threading. ``start`` returns before initialisation finishes. ``tool_call``,
 ``tool_result``, ``tool_finished``, ``session_started``, ``subagent_started``,
-``subagent_stopped``, ``approval_requested``, ``approval_answered``,
+``subagent_stopped``, ``session_branched``, ``approval_requested``, ``approval_answered``,
 ``refresh``, ``status``, and ``session_tier`` may run at the same time, on
 the threads the host uses for hooks. They serialise pipeline access on the
 enforcer's loops. ``close`` is idempotent and may run alongside them; after
@@ -30,6 +30,7 @@ from petasos.enforce.messages import format_content_block, format_result_notice
 from petasos.enforce.observe import (
     approval_answered,
     approval_requested,
+    session_branched,
     session_started,
     subagent_started,
     subagent_stopped,
@@ -214,6 +215,17 @@ class Enforcer:
             subagent_stopped(self._core, child)
         except Exception:
             logger.debug("Petasos subagent_stopped failed")
+
+    def session_branched(self, child: str, parent: str) -> None:
+        """Stop ``child`` at once if ``parent``, which it was copied from, is stopped.
+
+        Otherwise nothing happens: a branch is its own conversation, so a later
+        stop of either one leaves the other alone. Safe to repeat. Never raises.
+        """
+        try:
+            session_branched(self._core, child, parent)
+        except Exception:
+            logger.debug("Petasos session_branched failed")
 
     def approval_requested(self, notice: ApprovalNotice) -> None:
         """Record an approval request. Never raises."""
