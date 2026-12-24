@@ -96,6 +96,10 @@ _WRITE_TOOLS = frozenset(
         "write_file",
     }
 )
+# What can run a command after one written later.
+_OUT_OF_ORDER = re.compile(
+    r"\b(?:for|while|until|select|function|trap)\b|\(\s*\)|(?<![&>])&(?![&>])"
+)
 # Tools that remove or move a whole directory, so a directory that holds a
 # protected path counts.
 _TREE_TOOLS = frozenset({"chmod", "delete_file", "move_file"})
@@ -169,6 +173,9 @@ def recognize(
     work = os.getcwd() if cwd is None else cwd
     owned = _owned(protected, host, package if package is not None else package_roots())
     hit = _first_change(tool, params, owned, host, env, work)
+    if hit is None and owned.made and _runs_out_of_order(params):
+        # A command written before a link was made may run after it.
+        hit = _first_change(tool, params, owned, host, env, work)
     if hit is None and owned.work.spent:
         # Whatever ran out of budget left text unread; that is never an allow.
         return GuardrailHit("settings", _TOO_LONG)
@@ -177,6 +184,14 @@ def recognize(
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
     return hit
+
+
+def _runs_out_of_order(params: Mapping[str, object]) -> bool:
+    """Whether a loop, a function or a background job is in the call's command text."""
+    return any(
+        _OUT_OF_ORDER.search(text if isinstance(text, str) else " ".join(text)) is not None
+        for text, _written in _command_texts(params)
+    )
 
 
 def _first_change(
@@ -234,7 +249,7 @@ def _path_change(
     for key, value in params.items():
         if key not in _PATH_KEYS or not isinstance(value, str):
             continue
-        hit = _match_path(value, owned, env, cwd, above=above)
+        hit = _match_path(value, owned, env, cwd, above=above, wild=True)
         if hit is not None:
             return hit
     return None
