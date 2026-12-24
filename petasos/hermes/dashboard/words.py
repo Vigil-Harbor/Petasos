@@ -490,6 +490,7 @@ OPERATING_WORDS = MappingProxyType(
         "stopped": "Not running",
         "failed": "Failed",
         "not_installed": "Not installed",
+        "restart": "Restart needed",
         "off": "Off",
     }
 )
