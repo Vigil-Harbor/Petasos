@@ -10,6 +10,16 @@ Use `petasos hermes install --dry-run` to preview the development install. Add `
 
 Restart Hermes after installation so it uses the new environment. Run `hermes petasos doctor`; its first line says whether this profile is protected. `hermes dashboard` opens the dashboard that holds the Petasos tab. Read the report's next steps if a check is missing, settings are rejected, or Hermes is not loading Petasos. The report checks the install; it does not prove that every running agent has adopted a change.
 
+### When Petasos is not loaded
+
+Hermes may say that `petasos` is not a command, or the Petasos tab may say it is not loaded. Run:
+
+```bash
+hermes plugins doctor petasos
+```
+
+An `ERROR` line gives the reason Hermes could not load the plugin, for example a missing Python module. The agent is not protected while that error stands, even though `hermes plugins list` shows the plugin as enabled. Run the README's install command again with `--force` added, which replaces the plugin with the current release. Then restart Hermes and run `hermes petasos doctor`. If there is no error, the dashboard probably started before the plugin was turned on: restart it.
+
 ## Make the two choices
 
 Choose a job and strictness in Overview or Settings. [Jobs and strictness](jobs-and-strictness.md) explains how the choices combine. Settings shows individual changes and says which need a restart. Hermes Desktop also exposes the basic plugin settings.

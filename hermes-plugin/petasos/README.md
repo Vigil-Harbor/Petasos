@@ -1,8 +1,14 @@
 # Petasos for Hermes
 
-Petasos is a safety check for a Hermes agent. It checks each tool call before it runs and reads what tools bring back, looking for known kinds of attack. A risky call needs approval first or is blocked, and risky tool output gets a warning above it before the agent reads it. Warning signs add up, and past a limit the conversation's tool calls stop.
+Petasos is a safety check for a Hermes agent. The install below does three things:
 
-The install below looks for instructions hidden in web pages and files, for a set of destructive or disguised shell commands, and for attempts to switch off the agent's own protection. Looking for personal information is an optional extra check. Petasos cannot recognise every attack, so give the agent only the access its work needs.
+- Before a tool call runs, it looks for commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. A match needs approval first or is blocked.
+- It looks for the agent changing its own protection. A change it recognises needs approval or is refused.
+- It looks for well-known attack phrases in the web pages and files that tools return, and puts a warning above the text before the agent reads it.
+
+Warning signs add up, and past a limit the conversation's tool calls stop.
+
+It misses attacks worded as ordinary requests, and a harmful call that matches no rule runs. Give the agent only the access its work needs.
 
 ## Install
 
@@ -14,10 +20,10 @@ hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin
 
 Then:
 
-1. Run `hermes petasos doctor`. The first line should say "Protected." If it does not, the report gives the next step.
+1. Run `hermes petasos doctor`. The first line should say "Protected." If it does not, the report gives the next step. If Hermes does not know the command, run `hermes plugins doctor petasos`; it says why Hermes could not load Petasos.
 2. Open the Petasos tab in Hermes's dashboard and choose the agent's job and the strictness. Until you do, Petasos runs with the general job at balanced strictness.
 
-Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` catches reworded attacks with a model from Meta and needs a Hugging Face account. [Scanner setup](https://github.com/Vigil-Harbor/Petasos/blob/master/docs/usage/scanners.md) covers both.
+Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` looks for reworded attacks with a model from Meta, which will miss some, and needs a Hugging Face account. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
 
 For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice.
 
