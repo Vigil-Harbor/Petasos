@@ -930,6 +930,56 @@
         "enforcer",
         "hermes"
       ]
+    },
+    {
+      "scenario": "settings-while-running",
+      "step": "still-blocked",
+      "field": "events",
+      "op": "prepend",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "settings_rejected",
+        "param_scan_degraded": false,
+        "reason": "settings not applied: build failed: overrides.egress.sink_tools: must be a list of text values, not a single text value, got \"send_email\"",
+        "rule_id": null,
+        "session_id": "",
+        "severity": null,
+        "tier": null,
+        "tool": ""
+      },
+      "reason": "Settings that are not applied are now an enforcement event as well as a log line, once per distinct failure, so the dashboard can show them. The decision is unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
+    },
+    {
+      "scenario": "settings-while-running",
+      "step": "kept",
+      "field": "events",
+      "op": "append",
+      "new": {
+        "armed": true,
+        "bypassed_count": null,
+        "credential_redaction": "unchanged",
+        "direction": "tool_call",
+        "event_type": "settings_rejected",
+        "param_scan_degraded": false,
+        "reason": "settings not applied: build failed: malformed settings",
+        "rule_id": null,
+        "session_id": "",
+        "severity": null,
+        "tier": null,
+        "tool": ""
+      },
+      "reason": "The second, different failure is recorded too. Its log line falls inside the rate limit, so the record shows nothing for it. The decision is unchanged.",
+      "adapters": [
+        "enforcer",
+        "hermes"
+      ]
     }
   ]
 }
