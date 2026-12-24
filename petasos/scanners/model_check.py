@@ -115,6 +115,21 @@ def _walk(directory: Path) -> list[tuple[str, Path, bool]]:
     return found
 
 
+def readable(directory: Path) -> bool:
+    """Whether every file ``tree_digest`` would hash can be opened now.
+
+    A signature needs no read access, so losing it does not change one.
+    """
+    try:
+        for relative, path, plain in _walk(directory):
+            if plain and not _skipped(relative):
+                with path.open("rb"):
+                    pass
+    except OSError:
+        return False
+    return True
+
+
 def _digest_lines(lines: list[tuple[str, str]]) -> str:
     total = hashlib.sha256()
     for relative, digest in sorted(lines, key=lambda line: line[0]):
@@ -228,6 +243,7 @@ __all__ = [
     "archive_tree_digest",
     "fault_of",
     "file_matches",
+    "readable",
     "signature",
     "tree_digest",
 ]

@@ -1465,7 +1465,7 @@
         tone: "warning",
         word: "Paused",
         title: "Protection is paused",
-        reason: "Actions run unchecked. Each one is recorded in Activity.",
+        reason: "Actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action.",
       };
     }
     var failed = checks.filter(function (check) {
@@ -2181,7 +2181,8 @@
       { title: "Who can change these settings", description: "An agent should not be able to switch off its own guardrails." },
       h(KeyValues, {
         rows: [
-          ["The agent", who.agent],
+          // Paused, a tool call is let through before anything looks at what it changes.
+          ["The agent", props.status.paused ? "While protection is paused, Petasos does not stop the agent from changing these settings. Once you resume: " + who.agent : who.agent],
           ["You", who.you],
           ["Administrator", who.administrator || admin],
           ["Two switches", who.switches],
@@ -4277,7 +4278,7 @@
         });
     }
 
-    // A check the person asked for brings its result into view when the result sits below the input.
+    // A check the person asked for brings its result into view when the start of the result does not show.
     function check() {
       showResult.current = true;
       run();
@@ -4287,7 +4288,9 @@
         if (!showResult.current || runningState[0]) return;
         showResult.current = false;
         var panel = document.getElementById("petasos-try-result");
-        if (panel && window.innerWidth <= 1100) revealInView(panel, "start");
+        if (!panel) return;
+        var top = panel.getBoundingClientRect().top;
+        if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
       },
       [resultState[0], failureState[0], runningState[0]]
     );
@@ -7181,7 +7184,7 @@
         open: pauseState[0],
         title: "Pause protection?",
         description:
-          "Until you resume, the agent's actions run unchecked. Each one is still recorded in Activity. Applies from the agent's next action.",
+          "Until you resume, the agent's actions run unchecked, including changes to Petasos's own settings. Activity notes this from time to time with a count, not once per action. Applies from the agent's next action.",
         confirmLabel: "Pause",
         cancelLabel: "Keep protecting",
         destructive: true,
