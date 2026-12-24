@@ -401,7 +401,12 @@ def _each_command(
     chain: tuple[str, ...] | None = None
     scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
+    carried = False
     for command, spelled in commands:
+        # The rest of a Windows line continued with a backslash. A shell that keeps
+        # carriage returns takes it for a command, and an option runs nothing.
+        continued = carried and bool(command.argv) and command.argv[0].startswith("-")
+        carried = bool(command.argv) and command.argv[-1].endswith("\r")
         if command.scope == "(":
             scopes.append((directories, chain))
             chain = None
@@ -421,7 +426,15 @@ def _each_command(
             if candidate_index and not owned.work.spend_words(len(command.argv) + 1):
                 return GuardrailHit("settings", _TOO_LONG)
             hit = _one_command(
-                command, owned, surface, rules, env, directory, depth=depth, plain=plain
+                command,
+                owned,
+                surface,
+                rules,
+                env,
+                directory,
+                depth=depth,
+                plain=plain,
+                continued=continued,
             )
             if hit is None and spelled is not None:
                 hit = _one_command(
@@ -548,12 +561,15 @@ def _one_command(
     known_program: bool = False,
     plain: tuple[str, ...] | None = None,
     checks_only: bool = False,
+    continued: bool = False,
 ) -> GuardrailHit | None:
     """The first guardrail change ``command`` makes.
 
     ``checks_only`` judges what the command names (its program, rules, flags,
     paths and redirects, and a command it starts) without entering a script
     or program text it carries.
+    ``continued`` says it is an option left over from the line before it, which
+    starts nothing.
 
     ``depth`` counts the steps into nested text that led here, one for each
     (see ``_MAX_DEPTH``). A command at the limit is still judged by what it
@@ -673,8 +689,7 @@ def _one_command(
             found = _native(script, shell, owned, surface, rules, env, cwd, depth + 1)
     if found is not None:
         return found
-    if command.argv and command.argv[0].startswith("-"):
-        # An option on a line of its own runs nothing.
+    if continued:
         return None
     for launch in _launches(prepared, program):
         if launch is not prepared and not owned.work.spend_words(len(launch)):

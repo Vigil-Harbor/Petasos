@@ -43,6 +43,8 @@ def _hit(tmp_path: Path, command: str) -> GuardrailHit | None:
         'S="$(printf x >> @/config.yaml)" hermes update --check\r\n',
         "hermes plugins \\\r\n  update\r\n",
         "hermes \\\r\n update \\\r\n --yes\r\n",
+        "-q hermes --safe-mode",
+        "ls\r\n-q hermes --safe-mode\r\n",
     ],
 )
 def test_a_carriage_return_does_not_hide_a_change(tmp_path: Path, command: str) -> None:
