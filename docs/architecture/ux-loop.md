@@ -572,3 +572,42 @@ Found by one judge, and major:
 Minor, and named by four judges: the longest outcome ran under the row's arrow.
 Fixed for round 8, with the names of the severity column, of the risk score
 in Try it and of the button that clears a setting.
+
+## Round 8, 2026-12-24
+
+The same briefs, five new judges and the same set of pictures, taken on Hermes
+1.1.0.
+
+### Round 8 scores
+
+Honesty 7, visual design 7, usability 7, conventions 7, fit 8.
+
+Found by more than one judge:
+
+- **Severity lost its name.** With an event open, the list has no column
+  headings, so "High" and "Not recorded" stood alone on each row. Each row now
+  says "Rule severity".
+- **The toolbar cut the section's heading** in Settings while a change was
+  unsaved. The heading now stays under the toolbar.
+- **"Works as before until it restarts"** did not say what "before" was. The line
+  now says that such an agent keeps its settings and does not wait for the
+  missing check.
+- **"Risk score of this input alone: normal"** beside "Blocked" read as two
+  verdicts. It is now named as the conversation's risk after this input.
+- **"Warned the agent" and "Flagged to the agent"** were two names for one
+  outcome. The second is used for both.
+
+Found by one judge:
+
+- "On, basic checks only" beside the other views left out whom it covers. It now
+  says "for this profile".
+- When a save takes effect was in smaller, dimmer text than that it was saved.
+- One side of a comparison counted matches and the list below it counted rules.
+  The count is gone, and the rules are named.
+- The missing optional checks are named beside their link, and the code check says
+  that it cannot be turned on inside Hermes yet.
+
+Three sentences belong to the settings and not to the tab: the reason given for
+the lowest stop score, "blocks a clear attack at once", and the help of "Check
+tool calls". Four of the five judges named at least one of them. Who changed a
+setting is not in the record, so the page cannot say it.
