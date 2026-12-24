@@ -602,6 +602,8 @@ last name, however the path to it is spelled.
     not strings in the same text, or with that language's own interpolation
     (`"#{x} plugins disable petasos"`).
   - A command run on another machine with `ssh`.
+  - A link that is already on this computer and leads to another machine is
+    still followed when a call names the link.
   - A directory above a protected path, named to a program not known to take
     the whole directory. A directory at or inside the Hermes home that holds a
     protected path is a change for any program that is not a plain reader
@@ -822,6 +824,13 @@ last name, however the path to it is spelled.
 
 A path is compared by where it leads and by the links it crosses:
 
+- On Windows, a path that names another machine is judged as it is written and
+  not looked up on the disk, unless that machine holds the home folder, the
+  working folder or the Hermes home. A device path (`\\?\...`, `\\.\...`) is
+  looked up when it names a drive or a volume of this machine. For any other
+  the guard cannot tell where it leads, so a command that changes one is
+  treated as a command the guard cannot read: it asks under `approve`, and is
+  refused under `never`.
 - A link that stands inside a protected folder is part of that folder,
   wherever it leads. Writing through it, removing it and replacing it are
   changes.

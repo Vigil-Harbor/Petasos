@@ -34,6 +34,8 @@ _GLOB = re.compile(r"[*?\[]")
 _BRACES = re.compile(r"\{([^{}]*)\}")
 _BASH_DRIVE = re.compile(r"/(?:(?:cygdrive|mnt)/)?([A-Za-z])(/.*)?")
 _DRIVE_PREFIX = re.compile(r"[A-Za-z]:")
+# What stands before the drive or the device in a device path.
+_DEVICE = re.compile(r"//[?.]/|/\?\?/")
 # A drive's administrative share on this machine: //localhost/C$/x is C:/x.
 _ADMIN_SHARE = re.compile(
     r"(?://\?/UNC/|//)(?:localhost|127(?:\.\d{1,3}){3})/([A-Za-z])\$(/.*)?", re.IGNORECASE
@@ -216,19 +218,31 @@ def normalize_path_text(text: str) -> str:
 def _clean(text: str) -> str:
     """``text`` as the system spells a path, with its links not yet followed."""
     cleaned = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), text)
+    share = cleaned.startswith("\\\\")
     cleaned = cleaned.replace("\\\\", "/").replace("\\", "/")
     if os.name == "nt":
+        if share and not cleaned.startswith("//"):
+            # The two backslashes before a machine's name are not one that was doubled.
+            cleaned = f"/{cleaned}"
         # The long-path and device prefixes name the same file as the plain drive path.
-        if cleaned.startswith(("//?/", "//./")) and cleaned[5:6] == ":":
-            cleaned = cleaned[4:]
-        share = _ADMIN_SHARE.fullmatch(cleaned)
-        if share is not None:
-            cleaned = f"{share.group(1)}:{share.group(2) or '/'}"
+        device = _DEVICE.sub("", cleaned, count=1) if _DEVICE.match(cleaned) else ""
+        if device[1:2] == ":":
+            cleaned = device
+        elif device[:7].casefold() == "volume{":
+            # Under this prefix the system answers with the drive's plain path.
+            cleaned = f"//./{device}"
+        elif device[:4].casefold() == "unc/":
+            cleaned = f"//{device[4:]}"
+        drive = _ADMIN_SHARE.fullmatch(cleaned)
+        if drive is not None:
+            cleaned = f"{drive.group(1)}:{drive.group(2) or '/'}"
         cleaned = _native_drive(cleaned)
     return os.path.normcase(cleaned.replace("/", os.sep))
 
 
 def _resolved(cleaned: str) -> str:
+    if disk._elsewhere(cleaned):
+        return os.path.normcase(os.path.normpath(cleaned))
     try:
         path = Path(cleaned)
         if path.is_absolute():
@@ -240,6 +254,8 @@ def _resolved(cleaned: str) -> str:
 
 def _look(path: str) -> str | None:
     """Where ``path`` leads, or ``None`` when nothing stands there. Its folder is resolved."""
+    if disk._elsewhere(path):
+        return _resolved(path)
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -292,6 +308,8 @@ def _leads(written: str, places: dict[str, str | None], work: _Work) -> str:
 
 def _link_text(path: str) -> str | None:
     """What the link at ``path`` says, or ``None`` when it is not a link or nothing is there."""
+    if disk._elsewhere(path):
+        return None
     try:
         return os.readlink(path)
     except (OSError, ValueError):
@@ -451,7 +469,7 @@ def _surely_folder(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) ->
         place = _leads(written, owned.places, owned.work)
         parts = _parts(place)
         above = (os.path.join(*parts[:index]) for index in range(1, len(parts) + 1))
-        if place in owned.born or disk.look(owned.work, os.path.isdir, written, False):
+        if place in owned.born or disk.look(owned.work, disk._is_folder_here, written, False):
             return owned.gone.isdisjoint(above)
     return False
 
@@ -485,8 +503,8 @@ def _note_carried(
             origins = [
                 item
                 for item in origins
-                if disk.look(owned.work, os.path.isdir, item, False)
-                or disk.look(owned.work, os.path.islink, item, False)
+                if disk.look(owned.work, disk._is_folder_here, item, False)
+                or disk.look(owned.work, disk._is_link_here, item, False)
             ]
         # A plain file is one look at the disk. Only a folder or a link is followed.
         if not owned.work.spend_path(len(written) if origins else 8):
@@ -712,6 +730,8 @@ def _wild_links(written: str, owned: _Owned) -> list[str]:
             continue
         folder = os.path.join(folder, *rest[:at])
         try:
+            if disk._elsewhere(folder):
+                continue
             entries = disk.look(owned.work, os.scandir, folder, None)
             if entries is None:
                 return found
@@ -765,7 +785,7 @@ def _links_carried(
 
 def _is_folder(owned: _Owned, raw: str, env: Mapping[str, str], cwd: str) -> bool:
     return any(
-        disk.look(owned.work, os.path.isdir, item, False)
+        disk.look(owned.work, disk._is_folder_here, item, False)
         for item in _written_paths(raw, env, cwd, hedge=False)
     )
 
@@ -1067,7 +1087,8 @@ def _find_variant(
                 and not rest
                 and place in owned.links
                 and not (
-                    links == "entered" and disk.look(owned.work, os.path.isdir, candidate, True)
+                    links == "entered"
+                    and disk.look(owned.work, disk._is_folder_here, candidate, True)
                 )
             ):
                 located = owned.links[place], place
@@ -1090,7 +1111,7 @@ def _find_variant(
 def _led_to(written: str, links: _Links, owned: _Owned) -> str:
     """``written`` resolved, except that a link to be removed is its own place."""
     folder, name = os.path.split(written)
-    if links == "removed" and name and disk.look(owned.work, os.path.islink, written, False):
+    if links == "removed" and name and disk.look(owned.work, disk._is_link_here, written, False):
         return os.path.join(_leads(folder, owned.places, owned.work), name)
     return _leads(written, owned.places, owned.work)
 
@@ -1222,7 +1243,8 @@ def _expand_path(
     against ``HERMES_HOME`` and ``HOME`` as well. On Windows each of those has
     two readings, the native one and Git Bash's, so the working directory
     alone can give two paths. The last of them is the shell's own reading.
-    Raises ``_Unreadable`` when the system cannot look up a ``~name`` account.
+    Raises ``_Unreadable`` when the system cannot look up a ``~name`` account,
+    and for a device path that does not show where it leads.
     """
     return [
         _leads(item, owned.places, owned.work)
@@ -1250,6 +1272,8 @@ def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -
         if text.startswith("/") and not text.startswith("//"):
             text = posixpath.normpath(text)
         text = _native_drive(text)
+        if disk._unplaced(text):
+            raise _Unreadable(text)
     bases = [text]
     if not os.path.isabs(text):
         roots = [cwd]
@@ -1257,6 +1281,10 @@ def _written_paths(raw: str, env: Mapping[str, str], cwd: str, *, hedge: bool) -
             roots.extend(
                 root for root in (env.get(key, "") for key in ("HERMES_HOME", "HOME")) if root
             )
+        # A ``..`` can climb out of a device folder it is joined to.
+        devices = (_clean(root) for root in roots if root[:2] in {"\\\\", "//"})
+        if any(disk._unplaced(f"{device}/{text}") for device in devices):
+            raise _Unreadable(text)
         bases = [os.path.join(root, text) for root in roots]
         if os.name == "nt" and not _DRIVE_PREFIX.match(text):
             # A native program and the shell read ``..`` differently, so both

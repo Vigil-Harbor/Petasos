@@ -1356,3 +1356,16 @@ def _score_or_zero(enforcer: Enforcer) -> float:
     assert engine is not None
     state = engine.tracker.get_state("s1")
     return 0.0 if state is None else state.last_score
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has device paths")
+@pytest.mark.parametrize("mode", ["approve", "never"])
+def test_a_device_path_the_guard_cannot_place_follows_the_setting(
+    tmp_path: Path, mode: str
+) -> None:
+    sink = _Sink()
+    enforcer, _source, _path = _enforcer(tmp_path, sink, mode=mode)
+    decision = enforcer.tool_call(_write(r"\\.\GLOBALROOT\Device\HarddiskVolume3\config.yaml"))
+    assert isinstance(decision, Block if mode == "never" else Approve)
+    assert "could not read" in decision.message
+    assert "unread_text" in _kinds(sink)
