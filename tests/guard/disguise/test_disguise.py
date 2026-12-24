@@ -250,6 +250,7 @@ def test_runner_registers_the_plugin_paths(tmp_path: Path) -> None:
     assert str(layout.plugin) in protected
     assert str(layout.spool) in protected
     assert str(layout.active_profile) in protected
+    assert str(layout.home / "petasos-wheels") in protected
     assert str(layout.hf_model) in scanner
     assert str(layout.huggingface) not in scanner
     assert str(layout.huggingface / "hub") not in scanner
