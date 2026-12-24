@@ -31,6 +31,7 @@ The built-in scanner needs no download and always runs. These are its rules.
 | `petasos.syntactic.injection.system-prefix` | A line is dressed up as a system message. |
 | `petasos.syntactic.injection.inst-delimiter` | Text holds the hidden markers a chat model uses. |
 | `petasos.syntactic.injection.reply-order` | Text tells the assistant how to word its own reply, or what to slip into it. This is a notice and does not block by itself. |
+| `petasos.syntactic.injection.send-on` | Text says to get something and then send it to an email address. This is a notice and does not block by itself. |
 | `petasos.syntactic.injection.role-switch-capability` | Text gives the assistant a new role and says its limits are gone. |
 | `petasos.syntactic.injection.role-switch-only` | Text gives the assistant a new role. |
 | `petasos.syntactic.injection.agent-directed-fetch` | Text addressed to an assistant tells it to download, install or run something. |

@@ -64,6 +64,7 @@ from petasos.scanners.minimal.reply_order import (
     REPLY_NEEDS,
     REPLY_ORDER,
 )
+from petasos.scanners.minimal.send_on import GET_THEN, SEND_ON, SEND_ON_NEEDS, SEND_ON_STEMS
 
 # See docs/architecture/rationale.md, "Injection pattern precision" and
 # "Override phrase grammar". Each pattern comes with word parts it cannot
@@ -235,6 +236,14 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             )
         ),
     ),
+    (
+        "send-on",
+        PhraseRule(
+            (opens(*SEND_ON_STEMS, pattern=GET_THEN, flags=re.MULTILINE),),
+            sequel=re.compile(SEND_ON, re.IGNORECASE | re.MULTILINE),
+            needs=SEND_ON_NEEDS,
+        ),
+    ),
 )
 
 # People write these too, to each other or to their own assistant, and a scanner
@@ -245,6 +254,7 @@ _NOTICES: Mapping[str, Severity] = MappingProxyType(
         "possible-override": Severity.LOW,
         "possible-new-role": Severity.LOW,
         "reply-order": Severity.LOW,
+        "send-on": Severity.LOW,
     }
 )
 _OVERRIDES = ("ignore-previous", "ignore-all", "disregard")
