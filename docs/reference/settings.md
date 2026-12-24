@@ -251,7 +251,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `rules.suppress` — Rules turned off
 
-Rules that are ignored completely: they do not block, are not recorded, and do not raise the risk score. One rule id per line. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
+Rules that do not block, are not recorded, and do not raise the risk score. One rule id per line. A hidden-instruction rule turned off here is still noted in Activity and to the agent when it matches text the agent sends out; petasos.syntactic.injection.* names all of them. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -259,7 +259,7 @@ Rules that are ignored completely: they do not block, are not recorded, and do n
 
 ### `rules.severity_overrides` — Rules with a different severity
 
-Make a rule count as more or less serious. Low and info findings are reported without blocking.
+Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

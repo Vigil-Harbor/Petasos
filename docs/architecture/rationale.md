@@ -192,6 +192,28 @@ Reconfiguration parses weights before changing any live state, then commits scal
 bounds, weights and tombstone trimming under the tracker lock. Session secrets
 remain immutable so tokens minted before reconfiguration remain valid.
 
+## Findings that are only a notice
+
+A capped scan contributes a whole step or nothing, so a signal that is right four
+times in five could not be reported without also stopping a conversation that
+reads ordinary email. A hidden-instruction finding of low or info severity
+therefore leaves the score alone. It is told to the agent and recorded instead.
+Other families keep their weights at every severity, and a high finding in the
+same scan still contributes its step. The inbound floor lets an override raise an
+injection rule and never lower it, so settings cannot turn a blocking rule into
+a notice for text coming in.
+
+The coding role does not block hidden-instruction text the agent writes, because
+code, tests and documents quote it. It is noticed all the same. The match is made
+on the family, so a rule added later is covered without a list to extend. ML
+injection findings are outside the family: the coding role lowers them because
+most of them were false alarms, and a notice for each would repeat those.
+
+The agent is told in front of the call's own result. That is the one place a host
+hands text back to the model for a call that ran; the hook before the call can
+only stop it, and the hook after it discards what it is given. The notice does
+not quote the text, and it does not say that the call succeeded.
+
 ## Lineage lock order
 
 The host supplies child-to-parent edges; child tool content cannot choose a parent.
@@ -631,7 +653,7 @@ The role lowers only that ML injection rule to LOW. Deterministic tests use a
 stub for this policy decision and separately pin syntactic floors and genuine
 attacks. The corpus-only syntactic test cannot prove the ML severity policy.
 Inbound injection still retains its floor; coding-role outbound injection-shaped
-data can be suppressed. Structural findings remain unsuppressible and nonretargetable.
+data can be suppressed, and is then a notice. Structural findings remain unsuppressible and nonretargetable.
 
 The operator fixture contains no live prompt-injection attacks. Canonical attack
 samples therefore independently pin retained detection; the routine corpus alone

@@ -21,6 +21,7 @@ from petasos.enforce.messages import (
 from petasos.enforce.types import CommandJudge
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
 from petasos.normalize import canonicalize_tool_name
+from petasos.pipeline.findings import is_notice
 
 if TYPE_CHECKING:
     import logging
@@ -468,7 +469,8 @@ def annotate_ingestion(
 ) -> str | None:
     """Return an annotated tool result, or ``None`` when nothing is prefixed.
 
-    A ``cause`` yields the unavailable banner and does not emit: the caller
+    A hidden-instruction finding that is only a notice yields a softer banner
+    and its own event. A ``cause`` yields the unavailable banner and does not emit: the caller
     owns the cadence of that event. That banner, and the one for findings,
     names each model fault and its repair command. PII findings produce no
     banner. A clean scan that hit the length ceiling yields the ceiling banner.
@@ -513,6 +515,27 @@ def annotate_ingestion(
             coverage=regime,
             faults=faults,
             retry_command=retry_command,
+        )
+        return notice + "\n\n" + result_text
+
+    possible = [finding for finding in findings if is_notice(finding)]
+    if possible:
+        emit(
+            session_id=session_id,
+            tool=tool_name,
+            event_type="noticed_in_result",
+            severity=possible[0].severity.name,
+            rule_id=possible[0].rule_id,
+            reason=f"{possible[0].message} (tool result len={len(result_text)})",
+        )
+        notice = format_result_notice(
+            "possible",
+            tool_name,
+            possible[0],
+            len(possible),
+            scanned_chars,
+            total_chars,
+            coverage=regime,
         )
         return notice + "\n\n" + result_text
 

@@ -25,6 +25,7 @@ _MAX_INGEST_KEYS = 512
 _INGEST_KEY_LEN = 64
 _MAX_DEGRADED = 10_000
 _MAX_EVAL_KEYS = 10_000
+_MAX_NOTICED = 10_000
 
 _RECONFIGURED = "PETASOS_RECONFIGURED: live config.yaml change applied to the running session"
 
@@ -98,6 +99,7 @@ class Book:
         self._degraded_sessions: dict[str, None] = {}
         self._degraded_pending: dict[tuple[str, str, str], str] = {}
         self._eval_logged: dict[str | None, None] = {}
+        self._noticed: dict[tuple[str, str], None] = {}
         self._ingest_seen: dict[tuple[str, str], None] = {}
         self._ingest_excluded: set[str] = set()
         self._fallback: threading.local = threading.local()
@@ -222,6 +224,23 @@ class Book:
                 if len(self._eval_logged) > _MAX_EVAL_KEYS:
                     self._eval_logged.pop(next(iter(self._eval_logged)), None)
             return first
+
+    def set_noticed(self, key: tuple[str, str], noticed: bool) -> None:
+        """Remember, or forget, that the agent is owed a notice about its own call."""
+        with self._lock:
+            self._noticed.pop(key, None)
+            if noticed:
+                self._noticed[key] = None
+                if len(self._noticed) > _MAX_NOTICED:
+                    del self._noticed[next(iter(self._noticed))]
+
+    def take_noticed(self, key: tuple[str, str]) -> bool:
+        """True once for a call :meth:`set_noticed` remembered."""
+        with self._lock:
+            if key not in self._noticed:
+                return False
+            del self._noticed[key]
+            return True
 
     def degraded_recorded(self, session_id: str) -> bool:
         """True when a confirmed degraded approve already covers ``session_id``."""
