@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import importlib.util
 import json
 import shutil
@@ -242,3 +243,14 @@ def test_a_package_with_the_adapter_is_bound(
     entry.register(ctx)
     assert bound == [ctx]
     assert ctx.hooks == {}
+
+
+def test_the_plugin_from_0_5_is_told_how_to_replace_itself(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its first import still fails, now with a sentence Hermes logs and a person sees."""
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    with pytest.raises(ModuleNotFoundError, match="nothing is checking tool calls") as caught:
+        importlib.import_module("petasos._types")
+    assert f"Run {RELEASED_COMMAND} --force and restart Hermes" in str(caught.value)
+    assert str(caught.value) in capsys.readouterr().err

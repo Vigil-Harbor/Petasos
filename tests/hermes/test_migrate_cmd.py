@@ -98,6 +98,33 @@ def test_proceed_stores_through_the_writer_and_leaves_the_section(
     assert "not_a_field" in (tmp_path / "config.yaml").read_text(encoding="utf-8")
 
 
+def test_proceed_stores_the_rest_when_one_old_value_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """0.5 accepted any entity name. The strict failure mode beside it must survive."""
+    write_plugin(tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        "petasos:\n  fail_mode: closed\n  presidio_entities: [CREDIT_CARD, UK_NHS]\n",
+        encoding="utf-8",
+    )
+    written: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "petasos.hermes.migrate_cmd.write_settings",
+        lambda values, **_kwargs: written.append(values),
+    )
+    command = ["config", "migrate", "--home", str(tmp_path), "--write"]
+    refused, shown, _err = _run(command, capsys)
+    assert refused == 2 and written == []
+    assert "scanners.presidio.entities[1] was left out" in shown and "UK_NHS" in shown
+
+    code, out, _err = _run([*command, "--proceed"], capsys)
+    assert code == 0
+    assert "scanners.presidio.entities[1] was left out" in out
+    (stored,) = written
+    assert stored["overrides"]["fail_mode"] == "closed"
+    assert stored["overrides"]["scanners"]["presidio"]["entities"] == ["CREDIT_CARD"]
+
+
 def test_write_refuses_to_store_required_semgrep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

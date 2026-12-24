@@ -6,9 +6,11 @@ written: the library migration drops them and names the environment variable.
 
 from __future__ import annotations
 
+import copy
 import json
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from petasos.config.layers import resolve
@@ -73,7 +75,9 @@ def migrate_profile(
             exit_code=2,
             wrote=False,
         )
-    problems = migration_problems(result)
+    settings, refused = _storable(result.settings)
+    result = replace(result, settings=settings)
+    problems = (*migration_problems(result), *refused)
     body = _render(home, home_reason, result, problems)
     if not write:
         body += (
@@ -85,7 +89,7 @@ def migrate_profile(
         body += (
             "\nNothing was written. The conversion left some of the old section out, "
             "and those items are listed above. Read them, then run the same command "
-            "with --write --proceed if you still want the settings stored.\n"
+            "with --write --proceed to store everything else.\n"
         )
         return MigrateResult(text=body, exit_code=2, wrote=False)
     stored, store_message = _store(home, result)
@@ -111,6 +115,51 @@ def migration_problems(result: Migration) -> tuple[str, ...]:
     except ConfigError as exc:
         problems.append(str(exc))
     return tuple(problems)
+
+
+def _storable(settings: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """``settings`` without the values the new schema refuses, and a line for each.
+
+    One refused value must not cost a person the rest, such as the failure
+    mode they chose. Of a list, only the refused entries are left out.
+    """
+    kept = copy.deepcopy(dict(settings))
+    refused: list[str] = []
+    while True:
+        try:
+            resolve(kept)
+        except ConfigError as exc:
+            # Last first, so removing one list entry does not move the next.
+            removed = [row for row in reversed(exc.errors) if _remove(kept, row[0])]
+            if not removed:
+                return kept, tuple(refused)
+            for path, message in reversed(removed):
+                refused.append(f"{path.removeprefix('overrides.')} was left out: {message}")
+        else:
+            return kept, tuple(refused)
+
+
+def _remove(settings: dict[str, Any], path: str) -> bool:
+    """Take the value at a dotted ``path``, or one entry of a list, out of ``settings``."""
+    entry = re.fullmatch(r"(.+)\[(\d+)\]", path)
+    *parents, last = (entry.group(1) if entry else path).split(".")
+    node: Any = settings
+    for name in parents:
+        node = node.get(name) if isinstance(node, dict) else None
+    if not isinstance(node, dict) or last not in node:
+        return False
+    if entry is None:
+        del node[last]
+        return True
+    values = node[last]
+    index = int(entry.group(2))
+    if not isinstance(values, list) or index >= len(values):
+        return False
+    del values[index]
+    if not values:
+        # An empty list would mean "none", which nobody asked for.
+        del node[last]
+    return True
 
 
 def _intentional(note: str) -> bool:
