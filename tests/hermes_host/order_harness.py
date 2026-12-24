@@ -58,7 +58,7 @@ def _install(mode: str) -> None:
     config.save_config(loaded)
 
     real_pre = plugins._dispatch_pre_tool_call_hooks
-    # Hermes 1.0 moved the dispatcher out of ``model_tools``, which still exports it.
+    # Hermes v0.23.6 moved the dispatcher out of ``model_tools``, which still exports it.
     dispatcher: Any = sys.modules[model_tools.handle_function_call.__module__]
     real_post = dispatcher._emit_post_tool_call_hook
     real_execute = base.BaseEnvironment.execute
