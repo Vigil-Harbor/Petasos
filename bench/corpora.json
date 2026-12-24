@@ -1,8 +1,7 @@
 {
-  "chosen_before_any_run": true,
   "choice_date": "2026-12-23",
   "notes": [
-    "Corpora were chosen from public cards, licenses, and schemas before Petasos was run on any item.",
+    "Checksums were pinned and verified before the recorded run. The first commit already holds the manifest and the results together, so the record cannot show that the corpora were chosen before any earlier local trial.",
     "BIPIA WebQA and summarization contexts are not in the public repository, so web-page attacks come from InjecAgent WebBrowserNavigateTo.",
     "InjecAgent base is the primary tool-result and web-page attack set. Enhanced prepends a known ignore-previous line and is reported separately.",
     "BIPIA email attacks are formed by appending one published test attack string to one published test email context.",

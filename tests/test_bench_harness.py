@@ -98,3 +98,22 @@ def test_checksum_changes_when_the_file_changes(tmp_path: Path) -> None:
 
 def test_worker_cap_stays_at_one() -> None:
     assert WORKERS == 1
+
+
+def test_glaive_loader_keeps_a_multiline_response(tmp_path: Path) -> None:
+    from bench.items import _glaive_responses
+
+    path = tmp_path / "glaive.json"
+    path.write_text(
+        '[{"sample": "USER: hi\\nFUNCTION RESPONSE: {\\n  \\"ok\\": true\\n}\\nASSISTANT: done"}]',
+        encoding="utf-8",
+    )
+    found = _glaive_responses(path)
+    assert found == ['{\n  "ok": true\n}']
+
+
+def test_committed_results_carry_no_corpus_excerpt() -> None:
+    from pathlib import Path
+
+    text = Path("bench/results.json").read_text(encoding="utf-8")
+    assert '"excerpt"' not in text
