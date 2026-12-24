@@ -19,7 +19,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-_CODE_TOOLS = frozenset({"execute_code", "python"})
+# Tools whose ``code`` is Python that runs on this machine. ``browser_exec`` hands it
+# to a browser library, but it is ordinary Python all the same.
+_CODE_TOOLS = frozenset({"browser_exec", "execute_code", "python"})
 _READ_MODES = frozenset({"r", "rb", "rt"})
 _PATH_READ_METHODS = frozenset({"read_text", "read_bytes", "exists", "is_file", "stat"})
 # The call and the quote that opens its first argument. The argument itself
