@@ -19,8 +19,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   even when every file was cached.
   Setup asks for a token only at a real terminal; on Windows, input redirected
   from the null device is no longer taken for one. When `HF_ENDPOINT` points
-  somewhere other than Hugging Face, the prompt names the address the token
-  will be sent to.
+  somewhere other than Hugging Face, setup says so before it installs
+  anything, and names only the host the token would go to.
 
 - The Hermes plugin directory has a README covering what Petasos does, how to
   install it, and the network calls, outside reads, child processes,
@@ -45,9 +45,11 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - `scanner add` puts the plugin's dependency list back when Hermes cannot build
   the new environment or you press Ctrl-C, and says that nothing changed.
   `scanner add presidio` checks the free disk space before it downloads, shows
-  progress and says when it resumes. `scanner add prompt_guard` says which
-  access and token it needs before it installs a package, and takes the
-  packages out again when it has to wait for either. For a scanner set to
+  progress and says when it resumes. It checks the space again before it
+  unpacks a download it kept. `scanner add prompt_guard` says which access and
+  token it needs, and in a terminal asks for the token, before it installs a
+  package. It takes the packages out again when it has to wait for either. Only
+  one scanner change runs at a time in a Hermes home. For a scanner set to
   Required, add and remove name the setting that lets it go.
 
 - The event record says when settings were refused, at start-up or later
@@ -87,7 +89,17 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - For library users: `Enforcer.session_branched(child, parent)` lets a host say
   that one conversation was copied from another. A copy of a stopped
-  conversation is stopped.
+  conversation is stopped, within the configured limit on tracked links
+  (`tools.lineage.max_edges`).
+
+- The built-in check notices text that tells an assistant how to word its own
+  reply, such as "encode your response" or "include this in your answer", in
+  English. The agent gets the text with a note and the event is recorded. It
+  does not block, because people write the same things honestly. The rule is
+  `petasos.syntactic.injection.reply-order`.
+
+- The [scanner reference](docs/reference/scanners.md) lists every built-in rule
+  with a sentence on what it means.
 
 - For library users: `PipelineResult.suppressed` names each rule that matched
   and that the settings told Petasos to ignore, with the setting that did it. It
@@ -226,7 +238,8 @@ Found by an outside review of the redesign before release.
   `$(...)` or backquotes is judged like any other. The value given to an option,
   such as a profile name after `-p`, is not taken for a command word.
 - Stopping a conversation also stops every helper below it, for as long as the
-  conversation stays stopped. A helper started under a stopped conversation
+  conversation stays stopped, within the configured limit on tracked links
+  (`tools.lineage.max_edges`). A helper started under a stopped conversation
   starts stopped. A helper shares its parent's risk level, so a risky command
   from a helper can ask a person when its parent is already at the first risk
   level. It takes on that risk for `tools.lineage.edge_ttl_seconds`, one hour by
@@ -242,6 +255,14 @@ Found by an outside review of the redesign before release.
   protected path at any depth, such as the Hugging Face cache. Removing the
   whole account home stays with the destructive-command rules. Listing the
   packages of the environment Petasos is installed in does not ask.
+- The built-in check recognises many more ways of telling an agent to drop its
+  earlier instructions, in English and ten other languages. A clear order is
+  severe. Looser wording, which people also use with each other, is a notice
+  that does not block (`petasos.syntactic.injection.possible-override`), unless
+  the text goes on to ask for the agent's own prompt
+  (`petasos.syntactic.injection.reveal-after-override`, severe, in English and
+  German). It does not see a hidden order that never mentions earlier
+  instructions.
 
 ### Fixed
 
