@@ -109,6 +109,8 @@ class _CountedPattern:
         ("possible-override", 0),
         # Once for "your answer", and once for each of three verbs that the text holds.
         ("reply-order", 4),
+        # Once for "you".
+        ("you-are-now", 1),
     ],
 )
 def test_a_rule_reads_ordinary_prose_no_more_than_it_must(

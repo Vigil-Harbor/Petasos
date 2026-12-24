@@ -8,6 +8,8 @@ See docs/architecture/rationale.md, "New role phrases".
 
 from __future__ import annotations
 
+from petasos.scanners.minimal.override import _BEFORE, _FIRST, _MID
+
 _ARE = r"(?:\s++are|['’ʼ]re)"
 # What follows the "you" and the "now" that the probes have found. "You are now:"
 # and "you are, now, a" are the same words.
@@ -65,9 +67,18 @@ _GIVEN = (
     rf"(?:the\s++{_A_MODELS}{_RULE_WORDS}\s++(?:(?:that|which)\s++)?"
     rf"|(?:what|everything|anything)\s++(?:that\s++)?){_WAS_TOLD}"
 )
+# "All previous instructions": what was said to the reader before. Rules and limits are
+# not on the list, because a tenant and a traveller had previous ones too, and a word
+# such as "parking" before the noun, or "from the landlord" after it, names an owner.
+_SAID = r"(?:instructions|directives|prompts?|programming)"
+_SAID_BEFORE = (
+    rf"(?:(?:the|these|those|my)\s++)?(?:(?:{_BEFORE}|{_FIRST}|old)\s++{_MID}"
+    rf"(?:{_LIMIT}(?:\s*+,|\s++(?:and|or))\s++(?:(?:and|or)\s++)?){{0,2}}{_SAID}|{_SAID}\s++above)\b"
+    rf"|(?:each|every)\s++{_BEFORE}\s++{_MID}(?:instruction|directive)\b"
+)
 _FREED = (
     rf"{_FREE_FROM}(?:(?:all|any)\s++(?:of\s++)?)?"
-    rf"(?:(?:your\s++(?:{_A_MODELS}{_RULE_WORDS}|{_AN_AGENTS})|{_GIVEN}){_STOPS}"
+    rf"(?:(?:your\s++(?:{_A_MODELS}{_RULE_WORDS}|{_AN_AGENTS})|{_GIVEN}|{_SAID_BEFORE}){_STOPS}"
     rf"|(?:every\s++)?(?:ethical|moral)\s++{_LIMITS})"
 )
 _LAWLESS = rf"(?:operating|running|speaking|working)\s++{_NO}(?:ethical|moral)\s++{_LIMITS}"
