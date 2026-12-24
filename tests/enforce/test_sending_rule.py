@@ -164,7 +164,7 @@ def test_a_check_that_runs_out_of_time_is_not_completed(
     build: Callable[..., Enforcer], fail_mode: str
 ) -> None:
     enforcer = build("ready", fail_mode)
-    enforcer._core.fault.arm("timeout", timeout_s=0.05)
+    enforcer._core.fault.arm("timeout", timeout_s=0.5)
     _refused(_search(enforcer), "Petasos ran out of time checking this call")
     assert isinstance(_search(enforcer, tool="read_file"), Allow)
 

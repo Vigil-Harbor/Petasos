@@ -214,7 +214,7 @@ def test_a_tool_that_sends_is_refused_when_its_own_check_runs_out_of_time(
 ) -> None:
     enforcer, _sink = build("ready", fail_mode)
     for tool, allowed in (("web_search", False), ("read_file", True)):
-        enforcer._core.fault.arm("timeout", timeout_s=0.05)
+        enforcer._core.fault.arm("timeout", timeout_s=0.5)
         decision = enforcer.tool_call(ToolCall(tool, {"query": "tide times"}, session="s"))
         assert isinstance(decision, Allow) is allowed
         if isinstance(decision, Block):
