@@ -809,6 +809,11 @@ A path is compared by where it leads and by the links it crosses:
   its commands are read a second time, because one written before the link may
   run after it. A link made inside program text is not followed until the next
   call.
+- A link that leads through itself (`ln -s l/x l`, or two that lead through each
+  other) opens nothing. Its text is kept as written and does not grow when the
+  command is read again, so such a command stays quiet. One that would lead
+  further than 4,096 characters, the longest text of a link on Linux, is not
+  followed, and the call asks.
 - A link already inside a folder goes along when `cp`, `mv` or `rsync` takes the
   folder somewhere, or `Move-Item` with one source and one destination, so a
   write through its new place is followed too
