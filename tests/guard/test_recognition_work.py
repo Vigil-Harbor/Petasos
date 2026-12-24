@@ -204,3 +204,27 @@ def test_find_pays_for_each_command_before_copying_it(tmp_path: Path, part: str)
     held(1)
     # Copying every suffix first takes sixteen times the memory for four times the text.
     assert held(1600) < 6 * held(400)
+
+
+@pytest.mark.parametrize("part", ["-exec x ", "-execdir x "])
+def test_the_flags_of_a_command_are_read_once_for_all_its_words(tmp_path: Path, part: str) -> None:
+    """Each of these is read to the end of the line, so twice the text is four times the work."""
+
+    def calls(times: int) -> int:
+        made = 0
+
+        def count(_frame: object, event: str, _arg: object) -> None:
+            nonlocal made
+            made += event in {"call", "c_call"}
+
+        before = sys.getprofile()
+        sys.setprofile(count)
+        try:
+            _hit(tmp_path, "find . " + part * times)
+        finally:
+            sys.setprofile(before)
+        return made
+
+    calls(1)
+    # Reading every flag again for each word takes more than five times the calls.
+    assert calls(100) < 4.5 * calls(50)
