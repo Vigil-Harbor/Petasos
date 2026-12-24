@@ -130,6 +130,9 @@ class _Owned:
     rules: list[tuple[GuardrailSurface, _Rules]] = field(
         default_factory=list, compare=False, repr=False
     )
+    # Where a name may stand when the folder a command runs in is not known (see
+    # ``folders_near``).
+    near: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # Kinds of change already found, which this reading passes over (see ``new``).
     found: frozenset[str] = frozenset()
     # Where each path already looked up leads, or ``None`` where nothing stands
@@ -164,6 +167,41 @@ class _Owned:
             self.makers.add(maker)
         self.seen.clear()
         self.work.retained = 0
+
+
+# Stands for a folder that is not known. It is on no disk, and deep enough that a
+# few ``..`` stay beneath it.
+UNSEEN = os.path.join(os.path.abspath(os.sep), "petasos-unseen", *["-"] * 16)
+
+
+def folders_near(owned: _Owned) -> dict[str, tuple[str, ...]]:
+    """Each protected path, and each folder above it in the host's home, by its last name."""
+    found: dict[str, dict[str, None]] = {}
+    places = (*owned.paths.items(), *owned.links.items())
+    # The plugin first: the package has the same name, and the plugin is the one a
+    # command is more likely to mean.
+    for path, kind in sorted(places, key=lambda place: place[1] == "package"):
+        found.setdefault(os.path.basename(path), {})[path] = None
+        root = next((root for root in owned.roots if _within(path, (root,))), None)
+        while kind != "package" and root is not None and path != root:
+            path = os.path.dirname(path)
+            found.setdefault(os.path.basename(path), {})[path] = None
+    return {name: tuple(places) for name, places in found.items()}
+
+
+def _from_unseen(written: str, owned: _Owned, *, removed: bool) -> list[str]:
+    """Where ``written`` may stand, when it starts from a folder that is not known.
+
+    ``hermes`` alone is the program, unless the command removes or moves it.
+    """
+    start = os.path.normcase(os.path.join(os.path.abspath(os.sep), "petasos-unseen"))
+    parts = _parts(os.path.normpath(written))
+    if not owned.near or parts[: len(_parts(start))] != _parts(start):
+        return []
+    rest = [part for part in parts[len(_parts(start)) :] if part != "-"]
+    if not rest or (rest == ["hermes"] and not removed):
+        return []
+    return [os.path.join(place, *rest[1:]) for place in owned.near.get(rest[0], ())]
 
 
 def normalize_path_text(text: str) -> str:
@@ -996,6 +1034,9 @@ def _find_variant(
 ) -> GuardrailHit | None:
     glob = (above or wild or tree) and _GLOB.search(variant) is not None
     here = _written_paths(variant, env, cwd, hedge=False)
+    here += [
+        found for item in tuple(here) for found in _from_unseen(item, owned, removed=above or tree)
+    ]
     if made:
         here += [
             found
