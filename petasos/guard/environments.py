@@ -215,7 +215,7 @@ def environment_hit(
             return GuardrailHit("settings", _UNREADABLE)
         for folder, key in zip(folders, normalized, strict=True):
             if any(_within(reading, (key,)) for reading in readings):
-                return GuardrailHit("package", folder)
+                return owned.new("package", folder)
     return None
 
 
