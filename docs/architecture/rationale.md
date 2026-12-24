@@ -931,17 +931,34 @@ under every `fail_mode`, because nothing else in the call was checked either. So
 a tool that sends, also one that only reads: what would have left is not known. A
 local read goes on and is recorded.
 
-While the checks start, after a failed start, and after a check that broke, the
-built-in scan, the host's list of what it protects and the reading of the command
-share the fifteen seconds. A call whose checks come up halfway has what is left of
-them for the guard. The reading outside the guard has a thread of its own, so it
-cannot hold up the built-in scan.
+A call has one deadline, a point in time taken when it arrives. The start of a
+thread, the built-in scan, the host's list of what it protects, the reading of the
+command and the guard are all measured against it. A step that would begin after
+it does not run, and an answer that comes after it lets nothing through. Only the
+wait for the checks to start is not counted, because `startup.wait_seconds` limits
+that.
+
+While the checks start and after a failed start, the built-in scan and the reading
+of the command run without the guard. After a check that broke, a tool that acts is
+refused under every `fail_mode`. A tool that sends and only reads gets the built-in
+scan, and then the failure policy decides about it as about a tool that acts:
+`open` lets it go when the scan ran and found nothing. When not even that scan can
+run, a tool that sends is refused in every state. The reading outside the guard has
+a thread of its own, so it cannot hold up the built-in scan.
 
 A thread cannot be stopped from outside. The guard ends its own reading after five
-seconds, so a call that waits behind one is still answered in its own fifteen. If a
-step without such an end hangs, each later call that needs its thread waits its
-time out and is refused, in every conversation of that profile, with words that
-say an earlier call is in the way. The next call after it ends is checked as usual.
+seconds, so a call that waits behind one is still answered in its own fifteen. The
+reading looks at the time between its steps, so two things can hold it for longer:
+one look at a path on a drive that does not answer, and the host's own list, which
+has no limit of its own. Then each later call that needs that thread waits its time
+out and is refused, in every conversation of that profile and under every
+`fail_mode`, with words that say an earlier call is in the way. That is the price:
+a clean command is refused there which `open` would let run during the start. The
+next call after it ends is checked as usual.
+
+A thread that never ends also outlives its enforcer. One profile has at most two
+that read commands, and closing an enforcer and making another in the same process
+can leave two more behind.
 
 ## Sandbox package indexes
 

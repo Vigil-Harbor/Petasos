@@ -12,11 +12,11 @@ of time, which is not read a second time.
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import contextlib
 import logging
 import math
 import threading
+import time
 from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
@@ -35,6 +35,7 @@ from petasos.enforce.decisions import (
 from petasos.enforce.fallback import fallback_decision, scan_fallback, tier3_unavailable_block
 from petasos.enforce.guardrail import (
     hit_for,
+    how_late,
     note_blocked,
     note_covered,
     refused_message,
@@ -289,9 +290,13 @@ def add_call_notice(
     return f"{format_call_notice(call.tool)}\n\n{text}"
 
 
-def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[str, ...]]:
+def _scan(
+    core: Core, call: ToolCall, until: float
+) -> tuple[Block | None, str | None, tuple[str, ...]]:
+    began = threading.Event()
+
     def run(coro: Any) -> Any:
-        return core.run(coro)
+        return core.runtime.run(coro, until, began)
 
     try:
         scanned = scan_fallback(
@@ -308,7 +313,15 @@ def _scan(core: Core, call: ToolCall) -> tuple[Block | None, str | None, tuple[s
     except Exception as exc:
         logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
         return None, None, ()
-    return scanned.block, scanned.outcome, scanned.credentials
+    outcome = how_late(began) if scanned.outcome == "late" else scanned.outcome
+    return scanned.block, outcome, scanned.credentials
+
+
+def _sends(core: Core, call: ToolCall) -> bool:
+    try:
+        return core.is_sending(call.tool, call.args)
+    except Exception:
+        return True
 
 
 def _fallback(
@@ -319,13 +332,9 @@ def _fallback(
     session_id: str,
     log_cause: str,
     block_reason: str,
+    acts: bool = False,
 ) -> Block | None:
-    def sending() -> bool:
-        try:
-            return core.is_sending(call.tool, call.args)
-        except Exception:
-            return True
-
+    """The failure policy's answer. ``acts`` judges a tool that only reads as one that acts."""
     return fallback_decision(
         call.tool,
         outcome,
@@ -333,28 +342,25 @@ def _fallback(
         log_cause=log_cause,
         block_reason=block_reason,
         fail_mode=core.fail_mode,
-        is_dangerous=_dangerous,
+        is_dangerous=(lambda _tool: True) if acts else _dangerous,
         logger=logger,
         emit=core.emit,
-        sending=sending,
+        sending=lambda: _sends(core, call),
     )
 
 
 async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threading.Event) -> Any:
-    """Run the guard on one call. ``began`` is set once no other call is in the way."""
+    """Run the guard on one call. ``began`` is clear while another scan is in the way."""
     kind, _timeout = core.fault.current()
     if kind == "error":
         raise RuntimeError("guard evaluation failed")
-    # A call that was given up on while another held the loop is cancelled here,
-    # and not checked for nobody.
-    await asyncio.sleep(0)
     if kind == "timeout":
-        began.set()
         await asyncio.Event().wait()
     acquired = False
     try:
         # Wait for a scan that is running; the caller's deadline bounds the wait.
         # Only applying new settings is skipped when the pipeline is busy.
+        began.clear()
         await _acquire_inspect_lock(core.runtime.inspect)
         acquired = True
         began.set()
@@ -444,6 +450,7 @@ def _always(core: Core, rule_key: str) -> bool:
 
 def decide(core: Core, call: ToolCall) -> Decision:
     """Decide one tool call. Raises only on a programming error the caller wraps."""
+    entered = time.monotonic()
     core.observe(announce=False)
     if not core.armed:
         session_id = core.book.session_id(call.session, call.agent)
@@ -462,8 +469,11 @@ def decide(core: Core, call: ToolCall) -> Decision:
             )
         return Allow()
 
+    waiting = time.monotonic()
     ready = core.ensure()
-    until = core.clock.monotonic() + core.limits.eval_timeout_s
+    # One deadline for everything below. Only the wait for the checks to start is
+    # not counted: it has a limit of its own, ``startup.wait_seconds``.
+    until = entered + (time.monotonic() - waiting) + core.limits.eval_timeout_s
     session_id = core.book.session_id(call.session, call.agent)
     if not ready:
         latch = _latch_key(call, session_id)
@@ -479,7 +489,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     event_type="init_failed",
                     reason=_FAILED_PREFIX + detail,
                 )
-            block, outcome, keys = _scan(core, call)
+            block, outcome, keys = _scan(core, call, until)
             decision = _guardrail_or_fallback(
                 core,
                 call,
@@ -493,6 +503,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="init failed",
                     block_reason=_FAILED_BLOCK,
                 ),
+                found=block is not None,
                 until=until,
             )
             _note_keys(core, call, session_id, keys, decision)
@@ -509,7 +520,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                 event_type="cold_start_degraded",
                 reason=reason,
             )
-        block, outcome, keys = _scan(core, call)
+        block, outcome, keys = _scan(core, call, until)
         if block is not None or outcome != "clean" or core.phase is not Phase.READY:
             decision = _guardrail_or_fallback(
                 core,
@@ -524,6 +535,7 @@ def decide(core: Core, call: ToolCall) -> Decision:
                     log_cause="cold window",
                     block_reason=_COLD_BLOCK,
                 ),
+                found=block is not None,
                 until=until,
             )
             _note_keys(core, call, session_id, keys, decision)
@@ -534,37 +546,45 @@ def decide(core: Core, call: ToolCall) -> Decision:
     core.observe(announce=True)
     session_id = core.book.session_id(call.session, call.agent)
     kind, fault_timeout = core.fault.current()
-    timeout = until - core.clock.monotonic()
     if kind == "timeout" and fault_timeout is not None:
-        timeout = fault_timeout
+        until = time.monotonic() + fault_timeout
     began = threading.Event()
     try:
-        result = core.run(_evaluate(core, call, session_id, began), timeout)
+        result = core.runtime.run(_evaluate(core, call, session_id, began), until, began)
     except Exception as exc:
-        outcome = "errored"
-        if isinstance(exc, concurrent.futures.TimeoutError):
+        found, outcome = None, "errored"
+        broke = not isinstance(exc, TimeoutError)
+        if not broke:
             cause = _EVAL_TIMEOUT
             reason = _EVAL_TIMEOUT_REASON
-            outcome = "out_of_time" if began.is_set() else "busy"
+            outcome = how_late(began)
         else:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
         _note_eval(core, call, session_id, exc, cause)
         if _terminated(core, session_id):
             return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
-        fallback = _fallback(
+        # A tool that only reads but sends gets the built-in scan after a check that
+        # broke, and then the failure policy decides about it as about one that acts.
+        sends = broke and _read_only(call.tool) and _sends(core, call)
+        if sends:
+            found, outcome, _keys = _scan(core, call, until)
+        fallback = found or _fallback(
             core,
             call,
             outcome,
             session_id=session_id,
             log_cause=reason,
             block_reason=reason,
+            acts=sends,
         )
         # A call that ran out of time is not read again: it could run out once more.
         # ``fallback`` refuses every tool that acts or sends, whatever the failure policy.
         decision = (
-            _guardrail_or_fallback(core, call, session_id, fallback, until=until)
-            if outcome == "errored"
+            _guardrail_or_fallback(
+                core, call, session_id, fallback, found=found is not None, until=until
+            )
+            if broke
             else fallback or Allow()
         )
         if isinstance(decision, Allow):
@@ -775,15 +795,17 @@ def _guardrail_or_fallback(
     session_id: str,
     fallback: Block | None,
     *,
+    found: bool,
     until: float,
 ) -> Decision:
     """A fallback block wins. A recognised change is still not allowed through.
 
-    ``until`` is the end of the time for this call on the enforcer's clock. A call
-    not read by then is refused, under every failure policy.
+    ``found`` says that the block is about something the scan found. ``until`` is the
+    end of the time for this call, on ``time.monotonic``. A call not read by then is
+    refused, under every failure policy, and one an earlier call held up is told so.
     """
     others: list[GuardrailHit] = []
-    hit = hit_for(core, call, session_id, others, within=until - core.clock.monotonic())
+    hit = hit_for(core, call, session_id, others, until=until)
     if isinstance(hit, CheckFailure):
         if core.fail_mode != "open":
             return Block(unavailable_message(call.tool))
@@ -792,7 +814,8 @@ def _guardrail_or_fallback(
         return fallback or Allow()
     if isinstance(hit, str):
         rule, kind, target = UNREAD_RULE, UNREAD_KIND, _LATE[hit]
-        fallback = fallback or Block(format_content_block(hit, call.tool, ()))
+        if fallback is None or (hit == "busy" and not found):
+            fallback = Block(format_content_block(hit, call.tool, ()))
     else:
         rule, kind, target = rule_of(hit), hit.kind, hit.target
     _note_recognised(

@@ -14,10 +14,10 @@ not read is asked about too, and every answer to that covers the one call.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import shlex
 import threading
+import time
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -463,44 +463,48 @@ def note_answer(core: Core, notice: ApprovalNotice) -> None:
         )
 
 
+def how_late(began: threading.Event) -> TimedOut:
+    """Why a check ended without an answer. See ``AsyncBridge.run`` for ``began``."""
+    return "out_of_time" if began.is_set() else "busy"
+
+
 def hit_for(
     core: Core,
     call: ToolCall,
     session_id: str,
     also: list[GuardrailHit],
     *,
-    within: float,
+    until: float,
 ) -> GuardrailHit | CheckFailure | TimedOut | None:
     """Recognise a change when the guard did not run. Never raises.
 
-    The first change of each other kind is added to ``also``. The whole check has
-    ``within`` seconds, the host's list of what it protects included, on a loop
-    where a caller does not wait for one that does not end.
+    The first change of each other kind is added to ``also``. The whole check ends at
+    ``until``, a time on ``time.monotonic``, the host's list of what it protects
+    included. It runs on a loop where a caller does not wait for one that does not end.
     """
     if canonicalize_tool_name(call.tool) in _READ_ONLY_CANON:
         return None
-    if within <= 0:
-        return "out_of_time"
     began = threading.Event()
 
     async def read() -> GuardrailHit | None:
-        await asyncio.sleep(0)  # As in ``calls._evaluate``.
-        began.set()
         surface = core.host.guardrail_surface()
         if not isinstance(surface, GuardrailSurface):
             raise TypeError("guardrail surface is not a GuardrailSurface")
+        protected = core.host.protected_paths()
+        if time.monotonic() >= until:
+            raise TimeoutError
         return recognize(
             call.tool if isinstance(call.tool, str) else "",
             call.args,
-            protected=core.host.protected_paths(),
+            protected=protected,
             surface=surface,
             also=also,
         )
 
     try:
-        return core.runtime.run_reading(read(), within)
+        return core.runtime.run_reading(read(), until, began)
     except TimeoutError:
-        return "out_of_time" if began.is_set() else "busy"
+        return how_late(began)
     except Exception as exc:
         failure = CheckFailure(f"{type(exc).__name__}: {exc}")
         core.check_failures.note(session_id, failure)
