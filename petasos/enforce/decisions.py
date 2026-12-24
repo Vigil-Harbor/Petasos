@@ -7,6 +7,7 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -21,6 +22,7 @@ from petasos.enforce.messages import (
 )
 from petasos.enforce.sending import name_was_shortened
 from petasos.enforce.types import CommandJudge
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import is_credential, is_notice
@@ -43,6 +45,8 @@ _Recorded = Callable[[str], bool]
 _Excerpt = Callable[[], str]
 _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
+
+ONE_CALL = "An answer here covers this one call, also when it is given for the session."
 
 
 def _no_judge(_command: str) -> CommandJudge:
@@ -158,11 +162,13 @@ def approve_message(
     faults: Sequence[ModelFault] = (),
     failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
+    detail: str = "",
 ) -> str:
     """The model-facing text for one approval ask.
 
-    For a degraded scan, each model fault is named with its repair command,
-    and each other scanner in ``failed`` by its name.
+    ``detail`` is a sentence that says what the command does. For a degraded
+    scan, each model fault is named with its repair command, and each other
+    scanner in ``failed`` by its name.
     """
     label = f"Command (from tool arguments): {excerpt}"
     if rule_key == "petasos.degraded":
@@ -172,7 +178,10 @@ def approve_message(
             f"Petasos asks for approval before running '{tool_name}'. "
             f"Parameter scan is unreliable (petasos.degraded). {detail}{label}"
         )
-    return f"Petasos asks for approval before running '{tool_name}'. Rule: {rule_key}. {label}"
+    said = f"{detail} " if detail else ""
+    return (
+        f"Petasos asks for approval before running '{tool_name}'. {said}Rule: {rule_key}. {label}"
+    )
 
 
 def approve_decision(
@@ -185,6 +194,7 @@ def approve_decision(
     faults: Sequence[ModelFault] = (),
     failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
+    detail: str = "",
 ) -> Approve:
     """Ask the host to approve one call. Logs the ask on ``logger``."""
     logger.info("PETASOS_APPROVE tool=%s session=%s rule_key=%s", tool_name, session_id, rule_key)
@@ -195,6 +205,7 @@ def approve_decision(
         faults=faults,
         failed=failed,
         retry_command=retry_command,
+        detail=detail,
     )
     return Approve(message, rule_key)
 
@@ -227,6 +238,7 @@ def dangerous_tool_decision(
     score: float | None = None,
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
+    own_file: bool = False,
     dangerous: bool = True,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
@@ -247,6 +259,11 @@ def dangerous_tool_decision(
     A loaded ``command_checker`` owns the three execution
     rules in ``CHECKER_COMMAND_RULES``. Every remaining command finding must
     have an owner before standing aside. Anything else is decided as before.
+
+    An upload has one judge. Hermes's guardian judges it at every readable tier,
+    since asking here as well would be a second question when the guardian passes
+    it on. ``own_file`` marks an upload of Hermes's own file, which a guardian
+    never judges alone.
     """
     approve_effective = posture == "approve" and approve_available and not yolo
     # Severity does not decide for a credential: only the exit does.
@@ -374,6 +391,7 @@ def dangerous_tool_decision(
     remaining = [f for f in command if not always_approved(f.rule_id)]
     if remaining:
         top = worst(remaining)
+        uploads = [f for f in remaining if f.rule_id == UPLOAD_RULE]
         command_text = _command_text(args)
         owners: list[str] = []
         host_refuses = False
@@ -396,7 +414,12 @@ def dangerous_tool_decision(
             elif unowned:
                 if judge is CommandJudge.PERSON and not yolo:
                     owners.append(command_prompt_name)
-                elif judge is CommandJudge.GUARDIAN and tier == "none" and not yolo:
+                elif (
+                    judge is CommandJudge.GUARDIAN
+                    and not yolo
+                    and not own_file
+                    and (tier == "none" or (tier is not None and uploads == unowned))
+                ):
                     owners.append(command_guardian_name)
                 else:
                     owners.clear()
@@ -430,9 +453,12 @@ def dangerous_tool_decision(
             return approve_decision(
                 tool_name,
                 session_id,
-                top.rule_id,
+                # A key of its own: the host remembers a session answer by it, and
+                # the next command may send another file, or this one elsewhere.
+                f"{UPLOAD_RULE}.{secrets.token_hex(4)}" if uploads else top.rule_id,
                 excerpt_for(),
                 logger=logger,
+                detail=f"{uploads[0].message} {ONE_CALL}" if uploads else "",
             )
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
