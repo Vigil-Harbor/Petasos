@@ -45,7 +45,7 @@ def test_close_while_deciding_cannot_return_an_open_policy_allow(
     assert enforcer.settle(10)
     entered, release = threading.Event(), threading.Event()
 
-    def pending(core: object, call: ToolCall) -> Allow:
+    def pending(core: object, call: ToolCall, checked: object) -> Allow:
         entered.set()
         assert release.wait(2.0)
         if raised:
