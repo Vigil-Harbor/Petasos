@@ -87,7 +87,9 @@ _EXAMPLES: tuple[dict[str, Any], ...] = (
     },
 )
 
-DEFAULT_EXAMPLE = "notes"
+# No setting can turn injection rules off for text the agent reads, so this one is caught
+# under every job. An example the agent writes would be let through under Coding.
+DEFAULT_EXAMPLE = "hidden"
 
 
 def examples() -> list[dict[str, Any]]:
