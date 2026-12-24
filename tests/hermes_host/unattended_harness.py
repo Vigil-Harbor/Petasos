@@ -61,8 +61,10 @@ def _loop_event(name: str) -> Any:
         event.metadata = {"loop_tick_id": ""}
     else:
         runner = SimpleNamespace(_session_key_for_source=lambda _source: "chat")
-        automation = _import("gateway.session_automation")
-        event.message_id = automation.route_wake_identity(runner, None, "loop-tick", "claim")
+        named = getattr(_import("gateway.session_automation"), "route_wake_identity", None)
+        # Hermes 0.23 writes the same thing without a function for it.
+        by_hand = json.dumps(["loop-tick", "chat", "claim"], separators=(",", ":"))
+        event.message_id = named(runner, None, "loop-tick", "claim") if named else by_hand
     return event
 
 
