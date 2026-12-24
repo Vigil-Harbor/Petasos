@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -110,6 +111,7 @@ _INTERPRETERS = frozenset(
         "sed",
     }
 )
+_GNU_COPIES = sys.platform in {"linux", "win32"}
 _COPY_TARGETS = frozenset({"cp", "mv", "install", "ln"})
 # Their ``-p`` names the interpreter to use.
 _PYTHON_RUNNERS = frozenset({"pip", "pipx", "tox", "uv", "uvx", "virtualenv"})
@@ -194,6 +196,8 @@ _PS_WRITES = frozenset(
         "set-item",
     }
 )
+_SED_READS = frozenset({"-n", "-E", "-r", "-e", "--quiet", "--silent"})
+_SED_PICKS = re.compile(r"(?:[0-9$]+(?:,[0-9$]+)?|/[A-Za-z0-9 _.^$-]*/)?!?[pdq=]")
 _NAME_END = re.compile(r"[=<>!~\[;@\s]")
 
 
@@ -235,6 +239,8 @@ def _mutation(
             return hit
     for word in words:
         links: _Links = "ignored" if word in untouched else "replaced"
+        if program in {"rm", "unlink"}:
+            links = "removed"
         tree = whole and word not in left and not (program == "rm" and _above_home(word, env, cwd))
         # Removing a link this call made leaves what it leads to alone.
         made = program not in {"rm", "unlink"} or not _names_made_link(word, owned, env, cwd)
@@ -363,10 +369,19 @@ def _find_reads(argv: tuple[str, ...]) -> frozenset[str]:
         if not ended or not command:
             return frozenset()
         started = _program(command[0])
-        if started not in _TEXT_ONLY and not _reads(started, command):
+        prints = started in _TEXT_ONLY or _reads(started, command) or _sed_prints(command)
+        if not prints:
             return frozenset()
     written = {after for word, after in pairwise(argv) if word in _FIND_FILES}
     return frozenset(argv) - written
+
+
+def _sed_prints(argv: tuple[str, ...]) -> bool:
+    """``sed`` with one script that only picks lines to print, by number or plain text."""
+    if _program(argv[0]) != "sed":
+        return False
+    words = [word for word in argv[1:] if word not in _SED_READS]
+    return bool(words) and _SED_PICKS.fullmatch(words[0]) is not None and words[1:] == ["{}"]
 
 
 def _written_as_path(word: str) -> bool:
@@ -389,8 +404,9 @@ def _reads(program: str, argv: tuple[str, ...]) -> bool:
         return False
     if program in {"jq", "yq"} and _in_place(argv):
         return False
-    writing = program == "find" and any(word in _FIND_WRITES for word in argv[1:])
-    return not writing
+    if program != "find" or _FIND_WRITES.isdisjoint(argv):
+        return True
+    return _FIND_FILES.isdisjoint(argv) and bool(_find_reads(argv))
 
 
 def _in_place(argv: tuple[str, ...]) -> bool:
@@ -443,12 +459,12 @@ def _copy_hit(
         doubled = [*sources, destination]
     if _program(argv[0]) == "rsync" and not _dry_run(argv):
         # Files that match one there are linked to it, not copied.
+        # A relative folder is read from the destination, which may not be there
+        # yet, so the working directory's reading is kept too.
         pairs = zip(argv, (*argv[1:], ""), strict=True)
-        doubled = [
-            *doubled,
-            *(after for word, after in pairs if word == "--link-dest"),
-            *(word.partition("=")[2] for word in argv if word.startswith("--link-dest=")),
-        ]
+        models = [after for word, after in pairs if word == "--link-dest"]
+        models += [word.partition("=")[2] for word in argv if word.startswith("--link-dest=")]
+        doubled += [*models, *(os.path.join(destination or "", model) for model in models)]
     for source in doubled:
         hit = _match_path(source, owned, env, cwd, above=True, tree=True)
         if hit is not None:
@@ -470,7 +486,7 @@ def _copy_hit(
         and not _dry_run(argv)
     )
     for source in sources:
-        landed = os.path.join(destination, os.path.basename(source))
+        landed = os.path.join(destination, _name_there(argv, source))
         hit = _match_path(
             landed, owned, env, cwd, above=True, hedge=False, made=made, tree=mirrors
         )
@@ -479,6 +495,16 @@ def _copy_hit(
     if moves or linking in {"symbolic", "kept"}:
         return _note_links(argv, destination, sources, linking, owned, env, cwd)
     return None
+
+
+def _name_there(argv: tuple[str, ...], source: str) -> str:
+    """The name ``source`` takes in the folder it is put in. Empty when its contents go there.
+
+    ``cp -r notes/ x`` makes ``x/notes``, except with the ``cp`` of BSD and
+    macOS, which copies what ``notes`` holds, as ``rsync`` does everywhere.
+    """
+    named = _program(argv[0]) == "mv" or (_program(argv[0]) == "cp" and _GNU_COPIES)
+    return os.path.basename(source.rstrip("/") if named else source)
 
 
 def _swaps(argv: tuple[str, ...], destination: str) -> bool:

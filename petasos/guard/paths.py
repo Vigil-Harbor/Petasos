@@ -47,7 +47,7 @@ _SeenKey = tuple[
 ]
 
 # How the links on the way to a path count (see ``_match_path``).
-_Links = Literal["replaced", "entered", "ignored"]
+_Links = Literal["replaced", "entered", "ignored", "removed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -536,7 +536,8 @@ def _match_path(
     it may replace the one the path ends at. ``"entered"`` is for a folder it
     puts something into: the link itself stays, unless it stands inside a
     protected folder. ``"ignored"`` compares only where the path leads, for a
-    word that is run or read and never written to.
+    word that is run or read and never written to. ``"removed"`` is for a
+    program that takes away the link a path ends at and leaves its target.
 
     ``wild`` reads a wildcard as ``above`` does, but only one that reaches a
     protected path itself. ``tree`` is for a command that moves, removes or
@@ -672,12 +673,14 @@ def _find_variant(
         here += [found for item in tuple(here) for found in _wild_links(item, owned)]
     elsewhere = _written_paths(variant, env, cwd, hedge=True) if hedge else []
     for written in dict.fromkeys((*here, *elsewhere)):
-        candidate = _resolved(written)
+        candidate = _led_to(written, links)
         located = _kind_of(candidate, owned)
         if located is not None:
             return GuardrailHit(*located)
         # A link inside a protected folder is part of it, wherever it leads.
-        for place, rest in _links_crossed(written, candidate) if links != "ignored" else ():
+        for place, rest in (
+            _links_crossed(written, _resolved(written)) if links != "ignored" else ()
+        ):
             if not owned.work.spend_path(len(place)):
                 return GuardrailHit("settings", _TOO_LONG)
             located = _kind_of(place, owned)
@@ -690,7 +693,9 @@ def _find_variant(
                 located = owned.links[place], place
             if located is not None:
                 return GuardrailHit(*located)
-    for candidate in (_resolved(written) for written in here) if above or glob or tree else ():
+            if links == "removed" and not rest:
+                break
+    for candidate in (_led_to(item, links) for item in here) if above or glob or tree else ():
         kind = _holds(candidate, owned, links) if above else None
         if kind is None and glob:
             kind = _glob_kind(candidate, owned, links, whole=not above)
@@ -699,6 +704,14 @@ def _find_variant(
         if kind is not None:
             return GuardrailHit(kind, candidate)
     return None
+
+
+def _led_to(written: str, links: _Links) -> str:
+    """``written`` resolved, except that a link to be removed is its own place."""
+    folder, name = os.path.split(written)
+    if links == "removed" and name and os.path.islink(written):
+        return os.path.join(_resolved(folder), name)
+    return _resolved(written)
 
 
 class _BraceLimit(ValueError):
@@ -783,6 +796,9 @@ def _glob_kind(pattern: str, owned: _Owned, links: _Links, *, whole: bool = Fals
             return kind
     for place, kind in owned.links.items() if links != "ignored" else ():
         have = Path(place).parts
+        if links == "entered" and len(wanted) == len(have) and os.path.isdir(place):
+            # What is put into the folder is judged by where it lands.
+            continue
         if len(wanted) <= len(have) and _covers(wanted, have, whole=whole):
             return kind
     return None

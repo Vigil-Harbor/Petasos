@@ -551,8 +551,13 @@ A path is compared by where it leads and by the links it crosses:
 - A link that a protected path itself goes through (a `plugins` folder linked
   to another disk) is protected as a link: removing or replacing it asks.
   Passing through it to a file that is not protected does not, and neither
-  does copying another plugin into the folder it leads to. `ln -n`, and `-T`
+  does copying another plugin into the folder it leads to, by its name, with a
+  slash after the source or through a wildcard. The `cp` of macOS puts the
+  contents there when the source ends in a slash, and still asks. `ln -n`, and `-T`
   on `ln`, `cp`, `mv` and `install`, replace the link and ask.
+- `rm` and `unlink` take away the link a path ends at, not what it leads to, so
+  only where the link stands counts. With a slash after it, or a path beyond
+  it, the target counts.
 - The folder such a link leads to counts like the folder it stands in: a
   command that names it, or a wildcard in it, asks when that covers a
   protected path (`rm -rf ~/.hermes/plugins/petas*`). A wildcard written before
@@ -563,8 +568,8 @@ A path is compared by where it leads and by the links it crosses:
   the like) or as the program `xargs`, `watch`, `strace` and similar start. As
   the operand of any other program it asks (`./run.sh <env>/bin/python`).
 - `find` reads the folders it starts in when every command it runs is a plain
-  reader. Links are then compared only by where they lead, so
-  `find <linked package> -exec grep x {} +` is quiet.
+  reader, so `find <package> -exec grep x {} +` is quiet. `sed` counts as one
+  when its only script picks lines to print (`sed -n 1,20p`).
 - A directory entered through a link keeps the way it was entered, for `cd`,
   `env -C`, `git -C` and the directory a command starts in. After `cd ..` both
   the shell's reading and the system's are candidates.
@@ -583,7 +588,8 @@ A path is compared by where it leads and by the links it crosses:
 - A `..` after a link leaves the folder the link leads to, whatever that folder
   is (`ln -s ~/.hermes/skills v; echo x > v/../config.yaml`).
 - A hard link to a protected file (`ln`, `cp -l`, `rsync --link-dest`) asks when
-  it is made. A later write to the new name would change the file, and nothing
+  it is made. `--link-dest` is read from the destination, as `rsync` does, and
+  from the working directory. A later write to the new name would change the file, and nothing
   about that name shows it.
 - A wildcard in a write also reaches through a link it matches on the disk
   (`rm vi*/config.yaml`), and a redirect or copy destination may be a wildcard.

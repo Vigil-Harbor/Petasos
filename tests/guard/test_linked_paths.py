@@ -461,3 +461,72 @@ def test_a_wildcard_for_another_name_stays_quiet(layout: Path, command: str) -> 
 def test_a_file_tool_path_with_a_wildcard(layout: Path) -> None:
     assert _hit(layout, "write_file", path="@/hermes/plug*/petasos/plugin.yaml") is not None
     assert _hit(layout, "write_file", path="@/work/app/[id]/page.tsx") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # ``rsync`` reads a relative folder from where it writes.
+        "rsync -a --link-dest=../../../hermes notes/ archive/new/",
+        "rsync -a --link-dest ../../../hermes notes/ archive/new",
+        "rsync -a --link-dest=../hermes notes/ archive/new/",
+        # What the link leads to, or a link the plugin is reached through.
+        "rm home/config.yaml",
+        "rm -rf home/",
+        "rm -rf home/.",
+        "rm -rf home/plugins",
+        "rm -f @/hermes/plugins",
+        "rm @/env/near/../site-packages/linked",
+        "cp -r ./petasos/ @/hermes/plugins/",
+        "cp -r ./petasos @/hermes/plug*/",
+        "cp -r ./notes/. @/hermes/plugins/petasos/",
+        "cp -rT ./notes/ @/hermes/plugins",
+        "rsync -a notes/ @/hermes/plugins/",
+        f"find -L {_LINKED} -exec sed -i 's/a/b/' {{}} +",
+        f"find -L {_LINKED} -exec sed -n 'w out' {{}} +",
+        f"find -L {_LINKED} -exec sed -n '1e rm x' {{}} +",
+        f"find -L {_LINKED} -exec sed -n -i 1p {{}} +",
+        f"find -L {_LINKED} -exec sed -f edits {{}} +",
+        "find @/store/petasos -type f -exec sed -i s/a/b/ {} +",
+        "find @/store/petasos -type f -exec grep -q x {} \\; -exec rm {} \\;",
+        "find . -type f -exec grep x {} + -fprint @/hermes/config.yaml",
+    ],
+)
+def test_the_nearest_changes_to_quiet_commands_still_ask(layout: Path, command: str) -> None:
+    _link(layout / "work" / "home", layout / "hermes")
+    assert _hit(layout, "terminal", command=command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync -an --link-dest=../../../hermes notes/ archive/new/",
+        "rsync -a --link-dest=../old notes/ archive/new/",
+        "cp -r ./notes @/hermes/plug*/",
+        "cp -r ./notes @/hermes/plugins/",
+        f"find -L {_LINKED} -name '*.py' -exec sed -n '1p' {{}} +",
+        f"find -L {_LINKED} -name '*.py' -exec sed -n 1,20p {{}} \\;",
+        f"find -L {_LINKED} -name '*.py' -exec sed -n '/import os/p' {{}} +",
+        "find @/env/site-packages/real -name '*.py' -exec sed -n 1p {} +",
+        "find @/store/petasos -type f -exec grep -n x {} +",
+    ],
+)
+def test_reading_through_a_link_and_copying_beside_the_plugin_stay_quiet(
+    layout: Path, command: str
+) -> None:
+    assert _hit(layout, "terminal", command=command) is None
+
+
+@pytest.mark.skipif(sys.platform not in {"linux", "win32"}, reason="BSD cp copies the contents")
+@pytest.mark.parametrize(
+    "command", ["cp -r ./notes/ @/hermes/plugins/", "mv notes/ @/hermes/plug*"]
+)
+def test_a_slash_after_a_copied_folder_keeps_its_name(layout: Path, command: str) -> None:
+    assert _hit(layout, "terminal", command=command) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a junction is removed with what it holds")
+@pytest.mark.parametrize("command", ["rm home", "rm -rf ./home", "unlink home", "rm -f hom*"])
+def test_removing_a_link_on_the_disk_leaves_its_target(layout: Path, command: str) -> None:
+    _link(layout / "work" / "home", layout / "hermes")
+    assert _hit(layout, "terminal", command=command) is None
