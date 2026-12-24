@@ -169,6 +169,7 @@ def test_plain_doctor_warns_when_the_administrator_s_settings_cannot_be_read(
         raise ValueError("The managed file is damaged or unreadable.")
 
     monkeypatch.setattr("petasos.hermes.doctor_pin.read_managed", damaged)
+    monkeypatch.setattr("petasos.hermes.doctor_pin.load_module", lambda _name: object())
     code, text = _plain(home, capsys)
     assert code == 1 and text.startswith("Protected, with warnings.")
     assert "The managed file is damaged or unreadable." in text
