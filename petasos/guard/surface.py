@@ -30,6 +30,7 @@ _COMMAND_TOOLS = frozenset(
 _KINDS = frozenset(
     {
         "settings",
+        "switch",
         "files",
         "approvals",
         "plugin",
@@ -40,8 +41,23 @@ _KINDS = frozenset(
         "whole",
     }
 )
-# Settings that turn off protection, or a part of it that stops a tool call.
-_SWITCHES = ("enabled", "tools.enabled", "frequency.enabled")
+# Settings one value of which can end a protection by itself. The heading "Kinds of
+# change" in docs/architecture/guardrail-integrity.md says why each is here.
+SWITCHES = (
+    "enabled",
+    "fail_mode",
+    "tools.enabled",
+    "tools.self_change",
+    "tools.lineage.enabled",
+    "tools.fanout.enabled",
+    "frequency.enabled",
+    "frequency.half_life_seconds",
+    "escalation.tier2",
+    "escalation.tier3",
+    "egress.recognise_tools",
+    "rules.confidence_floor",
+    "audit.enabled",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +239,7 @@ def library_rules() -> tuple[CommandRule, ...]:
         *words, label = item
         # First, because the first rule that matches is the one reported.
         switch = f"{label} of a protection switch, or of a setting that cannot be read"
-        rules.append(CommandRule("plugin", tuple(words), switch, settings=_SWITCHES))
+        rules.append(CommandRule("switch", tuple(words), switch, settings=SWITCHES))
         rules.append(CommandRule("settings", tuple(words), label))
     for kind, group in (("files", files), ("package", scanners), ("plugin", plugin)):
         for item in group:

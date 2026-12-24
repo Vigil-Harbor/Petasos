@@ -280,7 +280,9 @@ def test_a_git_bash_command_names_the_config(tmp_path: Path, template: str) -> N
     )
     hit = _recognize(tmp_path, "terminal", {"command": command})
     assert hit is not None, command
-    assert hit.kind == "files"
+    # The whole home holds the plugin and the event record as well as the settings.
+    whole = template in {"rm -rf {home}", "mv {home} {home}2"}
+    assert hit.kind == ("whole" if whole else "files")
 
 
 @windows_only

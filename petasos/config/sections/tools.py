@@ -153,8 +153,8 @@ class ToolsConfig:
         help=(
             "The agent may change Petasos or Hermes guardrails only after a person "
             "approves that change, or those changes may be refused in the conversation. "
-            "A session approval covers later changes of the same kind (settings, the plugin, "
-            "the event record, or installed packages), lasts only for the time below, and "
+            "A session approval covers later changes of the same kind, which the question "
+            "names, lasts only for the time below, and "
             "does not carry into another conversation. A command Petasos cannot read is asked "
             "about too, and an answer to that covers one call. Refusing a change "
             "does not make one impossible: an agent with a shell can still try a form "

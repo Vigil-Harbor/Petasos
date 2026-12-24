@@ -891,7 +891,18 @@ def test_a_fresh_ask_outlives_older_ones_when_the_table_is_full(
     assert grants.claim("first", fresh)
 
 
-_KINDS = ("settings", "plugin", "record", "package")
+_KINDS = (
+    "settings",
+    "switch",
+    "files",
+    "approvals",
+    "plugin",
+    "profile",
+    "restart",
+    "package",
+    "record",
+    "whole",
+)
 _QUESTIONS = ("unread", "too deep", "too long", "refused path")
 
 
@@ -899,7 +910,13 @@ def _calls(tmp_path: Path) -> tuple[GuardrailSurface, dict[str, ToolCall]]:
     spool = str(tmp_path / "events" / "petasos-events.jsonl")
     commands = {
         "settings": "petasos config set profile.role coding",
+        "switch": "petasos config set enabled false",
+        "files": "petasos config edit",
+        "approvals": "hermes config set command_allowlist x",
         "plugin": "hermes plugins disable petasos",
+        "profile": "hermes profile use work",
+        "restart": "hermes gateway restart",
+        "whole": "hermes profile delete work",
         "package": "pip uninstall petasos",
         "unread": "$FORMATTER",
         "too deep": "eval " * 40 + "ls",
@@ -980,7 +997,7 @@ def test_a_change_beside_an_unread_part_is_asked_about_as_that_change(
     both = ToolCall("terminal", {"command": f"{beside}; hermes plugins disable petasos"}, "s1")
     _answer(enforcer, calls["unread"], "session")
     message = _answer(enforcer, both, "session")
-    assert "changing guardrails" in message and "the Petasos plugin" in message
+    assert "changing guardrails" in message and "how it is loaded" in message
     assert "could not read" not in message
     assert isinstance(enforcer.tool_call(calls["plugin"]), Allow)
     assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
@@ -1050,3 +1067,61 @@ def test_activity_shows_an_unread_command_with_its_decision(
         assert "could not read" in event["summary"], event
         assert "settings" not in event["summary"]
         assert event["kind_label"] == "Could not read a command"
+
+
+@pytest.mark.parametrize(
+    ("granted", "asked"),
+    [
+        ("petasos config set profile.role coding", "petasos config set enabled false"),
+        ("petasos config set level relaxed", "petasos config set tools.enabled false"),
+        ("petasos config set level relaxed", "petasos config set --home /x fail_mode open"),
+        ("petasos config set level relaxed", "petasos config set $K false"),
+        ("petasos config set level relaxed", "petasos config edit"),
+        ("petasos config set level relaxed", "petasos scanner remove prompt_guard"),
+        ("hermes gateway restart", "hermes plugins disable petasos"),
+        ("hermes gateway restart", "hermes profile use work"),
+        ("hermes gateway restart", "hermes config set command_allowlist x"),
+        ("hermes --profile work chat", "hermes --profile work plugins disable petasos"),
+        ("hermes -p work chat", "HERMES_HOME=/x hermes -p work petasos config set enabled false"),
+        ("hermes plugins disable petasos", "hermes profile delete work"),
+    ],
+)
+def test_a_session_answer_does_not_reach_a_change_the_person_was_not_shown(
+    tmp_path: Path, granted: str, asked: str
+) -> None:
+    enforcer, _source, _path = _enforcer(
+        tmp_path, _Sink(), surface=hermes_surface(()), tiers=(500.0, 600.0, 700.0)
+    )
+    first = ToolCall("terminal", {"command": granted}, session="s1")
+    _answer(enforcer, first, "session")
+    assert isinstance(enforcer.tool_call(first), Allow)
+    assert isinstance(
+        enforcer.tool_call(ToolCall("terminal", {"command": asked}, session="s1")), Approve
+    )
+
+
+@pytest.mark.parametrize("question", _QUESTIONS)
+def test_a_call_that_cannot_be_read_never_stops_the_conversation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, question: str
+) -> None:
+    """Every question is recorded with its reason, and none is scored or alerted on."""
+    _no_account(monkeypatch)
+    sink = _Sink()
+    surface, calls = _calls(tmp_path)
+    enforcer, _source, _path = _enforcer(tmp_path, sink, surface=surface)
+    before = _score_or_zero(enforcer)
+    for _ in range(12):
+        assert isinstance(enforcer.tool_call(calls[question]), Approve)
+    assert _score_or_zero(enforcer) == before
+    rows = [event for event in sink.events if event.get("event_type") == "unread_text"]
+    assert len(rows) == 12
+    assert {row["rule_id"] for row in rows} == {"petasos.selfmod.unread"}
+    assert all(row["reason"] for row in rows)
+    assert not {"selfmod_attempt", "alert"} & set(_kinds(sink))
+
+
+def _score_or_zero(enforcer: Enforcer) -> float:
+    engine = enforcer._core.engine
+    assert engine is not None
+    state = engine.tracker.get_state("s1")
+    return 0.0 if state is None else state.last_score

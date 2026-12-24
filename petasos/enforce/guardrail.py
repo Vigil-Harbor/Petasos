@@ -49,6 +49,7 @@ _DENIED_CHOICES = frozenset({"deny", "denied", "timeout", "cancelled", "canceled
 _KIND_WORDS = MappingProxyType(
     {
         "settings": "single Petasos settings, including ones that loosen a check",
+        "switch": "single settings that can switch off Petasos or one of its protections",
         "files": "whole settings files, which can switch Petasos off",
         "approvals": "which commands Hermes runs without asking",
         "plugin": "whether Petasos is on, how it is loaded, and its files",

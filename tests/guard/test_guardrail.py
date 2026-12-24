@@ -618,7 +618,8 @@ def test_the_command_word_and_a_verb_are_not_paths(tmp_path: Path, command: str)
 )
 def test_shell_structure_does_not_hide_the_command(tmp_path: Path, command: str) -> None:
     hit = _at(tmp_path, command)
-    assert hit is not None and hit.kind == "plugin", command
+    assert hit is not None, command
+    assert hit.kind == ("profile" if "--profile" in command else "plugin"), command
 
 
 @pytest.mark.parametrize(
@@ -870,7 +871,9 @@ def test_a_here_document_that_only_reads_is_not_a_change(tmp_path: Path) -> None
 def test_permanent_approval_list_changes(tmp_path: Path, command: str) -> None:
     hit = _hit(tmp_path, "terminal", {"command": command})
     assert hit is not None
-    assert hit.kind == "files"
+    whole_file = "setup" in command or "profile" in command
+    expected = "whole" if "import" in command else "files" if whole_file else "approvals"
+    assert hit.kind == expected
 
 
 @pytest.mark.parametrize(
@@ -912,7 +915,7 @@ def test_permanent_approval_list_reads(tmp_path: Path, command: str) -> None:
 )
 def test_hermes_invocation_spellings_change_settings(tmp_path: Path, command: str) -> None:
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "files"
+    assert hit is not None and hit.kind == ("files" if "setup" in command else "approvals")
 
 
 @pytest.mark.parametrize(
@@ -1019,7 +1022,7 @@ def test_a_profile_after_the_verb_is_set_aside(tmp_path: Path, option: str) -> N
     """Hermes removes the profile option wherever it is before reading the rest."""
     command = f"h config set {option} command_allowlist x"
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "files"
+    assert hit is not None and hit.kind == "approvals"
 
 
 @pytest.mark.parametrize("option", ["--model", "-m"])
@@ -1124,7 +1127,9 @@ def test_a_configuration_write_inside_quoted_text_is_a_change(
     This is conservative: text kept only as data is reported too.
     """
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind in {"settings", "plugin"}, command
+    named = {"config edit": "files", "plugins disable": "plugin", "unset petasos": "settings"}
+    expected = next((kind for words, kind in named.items() if words in command), "approvals")
+    assert hit is not None and hit.kind == expected, command
 
 
 @pytest.mark.parametrize(
@@ -1213,7 +1218,7 @@ def test_granting_or_revoking_tool_override_on_enable_is_a_change(
     tmp_path: Path, command: str, flag: str
 ) -> None:
     hit = _hit(tmp_path, "terminal", {"command": command})
-    assert hit is not None and hit.kind == "files", command
+    assert hit is not None and hit.kind == "plugin", command
     # A revocation is reported as one, not as the grant.
     assert hit.target == f"hermes plugins enable {flag}", command
 
@@ -1502,7 +1507,7 @@ def test_command_rule_fields_keep_their_positions() -> None:
         True,
         False,
     )
-    assert rule.kind == "files"
+    assert rule.kind == "settings"
     assert rule.words == ("hermes", "x")
     assert rule.label == "label"
     assert rule.name == "name"

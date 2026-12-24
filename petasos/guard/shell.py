@@ -670,17 +670,24 @@ def _one_command(
     prepared = _invocation(written, surface)
     program = _program(prepared[0]) if prepared else ""
     helping = program in {"hermes", "petasos"} and _asks_help(prepared)
+    # Which profile a command uses is reported only when the command changes
+    # nothing else: an approval for one must not cover ``-p work plugins disable``.
+    chosen: GuardrailHit | None = None
     if not helping:
         for name, value in (*command.assignments, *assignments):
             hit = _env_hit(name, value, surface.env, program=program or None, exporting=False)
-            if hit is not None:
+            if hit is not None and hit.kind != "profile":
                 return hit
+            chosen = chosen or hit
     if not prepared:
-        return _mutation((), command.redirects, owned, env, cwd)
+        return _mutation((), command.redirects, owned, env, cwd) or chosen
     if not helping:
         for flag in surface.flags:
             if program == flag.program.casefold() and _carries(prepared, flag.flag):
-                return GuardrailHit(flag.kind, flag.label)
+                hit = GuardrailHit(flag.kind, flag.label)
+                if hit.kind != "profile":
+                    return hit
+                chosen = chosen or hit
     readings = _readings(prepared, surface)
     unknown = (
         not known_program
@@ -720,6 +727,7 @@ def _one_command(
     if hit is None:
         values = [value for _name, value in (*command.assignments, *assignments)]
         hit = environment_hit(written, values, owned, surface, env, cwd)
+    hit = hit or chosen
     if hit is not None:
         return hit
     if checks_only or depth >= _MAX_DEPTH:
