@@ -36,7 +36,7 @@ class PromptGuardConfig:
         restart=True,
         label="Use PromptGuard",
         help=(
-            "PromptGuard is an optional model that catches reworded hidden "
+            "PromptGuard is an optional model that looks for reworded hidden "
             "instructions the basic checks miss. Required makes it a failure when it "
             "cannot run."
         ),
@@ -230,7 +230,7 @@ class ScannersConfig:
     prompt_guard: PromptGuardConfig = setting(
         default=PromptGuardConfig(),
         label="PromptGuard",
-        help="An optional model that catches reworded hidden instructions.",
+        help="An optional model that looks for reworded hidden instructions.",
     )
     presidio: PresidioConfig = setting(
         default=PresidioConfig(),
