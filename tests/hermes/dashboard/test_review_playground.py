@@ -7,15 +7,13 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-import pytest
-
 from petasos.hermes.dashboard import playground
 from petasos.model import Position, ScanFinding, ScanResult, Severity
 from petasos.scanners.minimal import MinimalScanner
 from petasos.scanners.registry import ScannerSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    import pytest
 
     from petasos.model import Direction
 
@@ -57,14 +55,6 @@ async def test_cancelled_tool_scan_has_no_verdict() -> None:
     assert not any(row["participated"] for row in body["scanners"])
 
 
-@pytest.fixture(autouse=True)
-def _nothing_loaded() -> Iterator[None]:
-    """Each test starts with no scanner loaded, as a new dashboard does."""
-    playground._STARTER.submit(playground._LOADED.clear).result(5)
-    yield
-    playground._STARTER.submit(playground._LOADED.clear).result(5)
-
-
 class _Load:
     """A detector whose first scan loads an engine, and a count of the loads."""
 
@@ -74,6 +64,7 @@ class _Load:
         self.seconds = seconds
         self.errors = errors
         self.loads = 0
+        self.trials = playground.TrialScanners()
 
     def build(self, _section: Any, _context: Any) -> Any:
         load = self
@@ -121,6 +112,7 @@ class _Load:
             text=f"Write to {_ADDRESS} today.",
             registry=(_spec(self.build),),
             redactor=lambda value, **_kwargs: value,
+            trials=self.trials,
             **changes,
         )
 
@@ -186,4 +178,4 @@ async def test_live_and_trial_settings_each_keep_their_scanner() -> None:
     assert load.loads == 2
     for threshold in (0.7, 0.8, 0.9):
         await load.check(candidate=trial(threshold))
-    assert len(playground._LOADED) == playground._KEEP_EACH
+    assert len(load.trials._loaded) == playground._KEEP_EACH

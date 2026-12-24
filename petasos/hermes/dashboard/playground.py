@@ -64,12 +64,6 @@ MAX_CHARS = 20_000
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
 SCAN_BUDGET_S = 2.0
-# One worker, outside Hermes's shared executor: a load cannot be stopped, so
-# calls that arrive during it wait their turn and find its scanner loaded.
-_STARTER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
-# Loaded scanners by what built them. Only the worker above touches this. Live
-# and trial settings can differ, so two are kept for each scanner.
-_LOADED: dict[tuple[str, object, object], Scanner] = {}
 _KEEP_EACH = 2
 _SESSION = "petasos-playground"
 _DISPLAY_LIMIT = 500
@@ -166,6 +160,7 @@ async def try_input(
     guardrail_surface: Callable[[], GuardrailSurface] | None = None,
     time_budget: float = SCAN_BUDGET_S,
     max_chars: int = MAX_CHARS,
+    trials: TrialScanners | None = None,
 ) -> dict[str, Any]:
     """The decision for one text or one tool call.
 
@@ -175,6 +170,7 @@ async def try_input(
     download. ``protected_paths`` defaults to an empty set. A tool trial's
     guardrail surface defaults to the plugin's surface for the resolved
     Hermes home; pass ``guardrail_surface`` to read a chosen home instead.
+    ``trials`` keeps loaded scanners for the next call; without it none are kept.
     """
     document = combine(stored, candidate or {})
     body = await _try(
@@ -189,6 +185,7 @@ async def try_input(
         guardrail_surface=guardrail_surface,
         time_budget=time_budget,
         max_chars=max_chars,
+        trials=TrialScanners() if trials is None else trials,
     )
     return _mark(body, paused=document.get("enabled") is False)
 
@@ -244,43 +241,59 @@ def _load_engine(scanner: Scanner) -> None:
         load()
 
 
-def _start(
-    config: PetasosConfig, specs: tuple[ScannerSpec, ...], built_by: Mapping[str, object]
-) -> Composition:
-    """Compose for one trial on the worker thread, loading each new scanner once.
+class TrialScanners:
+    """The scanners Try it has loaded, held by whoever serves the trials.
 
-    Composition runs every time, so each status is current. A scanner that
-    failed to load is not kept: this check reports it and the next tries again.
+    One worker, outside Hermes's shared executor: a load cannot be stopped, so
+    calls that arrive during it wait their turn and find its scanner loaded.
+    Only that worker touches the table. Live and trial settings can differ, so
+    two of each scanner are kept.
     """
 
-    def key(spec: ScannerSpec) -> tuple[str, object, object]:
-        # Whether a scanner is required changes its status, not what is loaded.
-        section = replace(getattr(config.scanners, spec.section), enabled="auto")
-        return spec.id, built_by[spec.id], section
+    def __init__(self) -> None:
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="petasos-trial")
+        self._loaded: dict[tuple[str, object, object], Scanner] = {}
 
-    def reusing(spec: ScannerSpec) -> ScannerSpec:
-        def build(section: Any, context: BuildContext) -> Scanner:
-            kept = _LOADED.get(key(spec))
-            return spec.build(section, context) if kept is None else kept
+    def start(
+        self,
+        config: PetasosConfig,
+        specs: tuple[ScannerSpec, ...],
+        built_by: Mapping[str, object],
+    ) -> Composition:
+        """Compose for one trial on the worker thread, loading each new scanner once.
 
-        return replace(spec, build=build)
+        Composition runs every time, so each status is current. A scanner that
+        failed to load is not kept: this check reports it and the next tries again.
+        """
 
-    composition = compose(config, BuildContext(), registry=tuple(map(reusing, specs)))
-    active = {status.id for status in composition.statuses if status.state == "active"}
-    scanners = {scanner.name: scanner for scanner in composition.scanners}
-    for spec in specs:
-        if spec.id not in active or key(spec) in _LOADED or spec.id not in scanners:
-            continue
-        try:
-            _load_engine(scanners[spec.id])
-        except Exception:
-            logger.warning("playground could not load %s", spec.id, exc_info=True)
-            continue
-        same = [held for held in _LOADED if held[0] == spec.id]
-        for old in same[: len(same) - _KEEP_EACH + 1]:
-            del _LOADED[old]
-        _LOADED[key(spec)] = scanners[spec.id]
-    return composition
+        def key(spec: ScannerSpec) -> tuple[str, object, object]:
+            # Whether a scanner is required changes its status, not what is loaded.
+            section = replace(getattr(config.scanners, spec.section), enabled="auto")
+            return spec.id, built_by[spec.id], section
+
+        def reusing(spec: ScannerSpec) -> ScannerSpec:
+            def build(section: Any, context: BuildContext) -> Scanner:
+                kept = self._loaded.get(key(spec))
+                return spec.build(section, context) if kept is None else kept
+
+            return replace(spec, build=build)
+
+        composition = compose(config, BuildContext(), registry=tuple(map(reusing, specs)))
+        active = {status.id for status in composition.statuses if status.state == "active"}
+        scanners = {scanner.name: scanner for scanner in composition.scanners}
+        for spec in specs:
+            if spec.id not in active or key(spec) in self._loaded or spec.id not in scanners:
+                continue
+            try:
+                _load_engine(scanners[spec.id])
+            except Exception:
+                logger.warning("playground could not load %s", spec.id, exc_info=True)
+                continue
+            same = [held for held in self._loaded if held[0] == spec.id]
+            for old in same[: len(same) - _KEEP_EACH + 1]:
+                del self._loaded[old]
+            self._loaded[key(spec)] = scanners[spec.id]
+        return composition
 
 
 def _not_started(resolved: Any, redactor: _Redactor | None) -> dict[str, Any]:
@@ -306,6 +319,7 @@ async def _try(
     guardrail_surface: Callable[[], GuardrailSurface] | None,
     time_budget: float,
     max_chars: int,
+    trials: TrialScanners,
 ) -> dict[str, Any]:
     if (text is None) == (tool is None):
         raise ApiError("invalid_input", "Send either a piece of text or a tool call.")
@@ -330,7 +344,9 @@ async def _try(
     # The host's wrapper is a new function each time; the builder under it is not.
     built_by = {spec.id: spec.build for spec in chosen}
     paths = protected_paths if protected_paths is not None else (lambda: ())
-    pending = asyncio.wrap_future(_STARTER.submit(_start, resolved.config, specs, built_by))
+    pending = asyncio.wrap_future(
+        trials.worker.submit(trials.start, resolved.config, specs, built_by)
+    )
     try:
         # On timeout a queued start is dropped; one that is running finishes
         # and its scanners are there for the next call.
