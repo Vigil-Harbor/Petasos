@@ -1,12 +1,13 @@
-"""Read every string in one checkout's tests as a command, with two checkouts' guards.
+"""Read every string in two checkouts' tests as a command, with each checkout's guard.
 
 Run ``python tests/guard/compare_trees.py <base checkout> <your checkout> [commands.txt ...]``
 before pushing a change to the guard. It takes about a minute. Nothing is run
 and no Hermes home is read. ``QUIET`` lists what the base asks about and yours
 does not, ``VAGUE`` where the base names a change and yours only says it could
-not read the call, and ``RAISED`` what your reader failed on: all three must be
+not read the call, and ``CRASHED`` what your reader failed on: all three must be
 empty.
-``NEW`` lists what only yours asks about, to be read one by one.
+``NEW`` lists what only yours asks about, to be read one by one and named in the
+pull request.
 
 An extra file holds one command per line, plain or as a JSON string.
 The exit code is 1 when one of the three is not empty.
@@ -31,9 +32,9 @@ _NOT_READ = (
 )
 
 
-def strings(checkout: Path, extra: list[str]) -> list[str]:
+def strings(checkouts: tuple[Path, ...], extra: list[str]) -> list[str]:
     found: dict[str, None] = {}
-    for file in sorted((checkout / "tests").rglob("*.py")):
+    for file in (f for each in checkouts for f in sorted((each / "tests").rglob("*.py"))):
         for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             text = node.value if isinstance(node, ast.Constant) else None
             if isinstance(text, str) and " " in text and len(text) < 4000:
@@ -79,7 +80,7 @@ def read(checkout: str, home: str) -> None:
 
 
 def main(before: str, yours: str, extra: list[str]) -> int:
-    commands = strings(Path(before), extra)
+    commands = strings((Path(before), Path(yours)), extra)
     env = {name: value for name, value in os.environ.items() if name != "HERMES_HOME"}
     with tempfile.TemporaryDirectory(prefix="petasos-gate-") as raw:
         home = Path(raw).resolve()
@@ -116,12 +117,12 @@ def main(before: str, yours: str, extra: list[str]) -> int:
     ]
     raised = [(c, b) for c, _, b in rows if b and b.startswith("RAISED")]
     new = [(c, b) for c, a, b in rows if b and not a]
-    for title, found in (("QUIET", quiet), ("VAGUE", vague), ("RAISED", raised), ("NEW", new)):
+    for title, found in (("QUIET", quiet), ("VAGUE", vague), ("CRASHED", raised), ("NEW", new)):
         for command, answer in found:
-            print(f"{title:7}{answer} | {command[:200]!a}")
+            print(f"{title:8}{answer} | {command[:200]!a}")
     asks = [sum(bool(answer) for answer in tree) for tree in answers]
     print(f"{len(rows)} commands. The base asks {asks[0]}, yours {asks[1]}.", end=" ")
-    print(f"QUIET {len(quiet)}, VAGUE {len(vague)}, RAISED {len(raised)}, NEW {len(new)}")
+    print(f"QUIET {len(quiet)}, VAGUE {len(vague)}, CRASHED {len(raised)}, NEW {len(new)}")
     return 1 if quiet or vague or raised else 0
 
 

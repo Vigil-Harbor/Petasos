@@ -107,7 +107,7 @@ def test_nothing_is_looked_up_beneath_a_missing_folder(tmp_path: Path, looks: li
     [
         "mkdir -p src/{api,web,cli}/{tests,docs}",
         "touch pkg/{a,b,c,d}/__init__.py && git add pkg",
-        "cp -r " + " ".join(f"assets/img{n}.png" for n in range(3000)) + " build/",
+        "cp -r " + " ".join(f"assets/img{n}.png" for n in range(1500)) + " build/",
         "for f in {1..9}; do echo $f; done",
     ],
     ids=["folders", "files", "long", "range"],

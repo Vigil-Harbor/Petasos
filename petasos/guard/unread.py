@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from petasos.guard.bounds import _MAX_DEPTH, _TOO_DEEP, _TOO_LONG, _UNREAD
 from petasos.guard.code_text import code_hit
 from petasos.guard.decoded import encoded_command
+from petasos.guard.functions import calls_written_out
 from petasos.guard.mutations import _INTERPRETERS, _READERS, _TEXT_ONLY, _mutation
 from petasos.guard.native_shell import _native_script, _native_shell
 from petasos.guard.options import _asks_help, _passes, _readings
@@ -760,7 +761,13 @@ def unread_hit(
     if _SIGNS.search(text) is None:
         return None
     work = owned.work
-    read = _Text(_MARK.sub("", text), work)
+    called = calls_written_out(text, work)
+    if called is not None:
+        hit = work.set_aside(judge(called, depth))
+        hit = hit or unread_hit(called, owned, surface, rules, env, cwd, depth=depth, judge=judge)
+        if hit is not None:
+            return hit
+    read = _Text(_MARK.sub("", text), work, given=called is not None)
     try:
         latest = read.written_out(latest=True)
         read.settled = True

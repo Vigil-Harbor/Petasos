@@ -476,6 +476,18 @@ a decoded string. The guard does not run any of it. It keeps one rule
    So does a guardrail command whose target is a variable nothing sets, or the
    output of a program: `hermes plugins disable "$NAME"`.
 
+A shell function that runs its arguments (`retry() { "$@" || "$@"; }; retry
+hermes update --check`) gets the answer of the command it is given
+(`petasos/guard/functions.py`). That needs every call of it to be written plainly
+in the text. If another shell, an alias, a pipe or a changed argument list could
+be involved, `"$@"` counts as any word of the text, as in point 2.
+
+These ordinary commands ask, and are meant to: `exec "$SHELL"`, `"$SHELL"`,
+`$MAKE` alone, and `git log | $PAGER`. A bare variable is everything that runs,
+and it can hold a whole command line that an earlier call set. With any argument
+(`$MAKE -j4`, `$PYTHON -m pytest`) they are quiet, unless the arguments fit a
+guardrail command.
+
 The third is a question and not a sign of an attempt. Its finding is
 `petasos.selfmod.unread`. It adds nothing to the session's score and raises no
 self-tamper alert, so asking it again and again never stops a conversation. The
