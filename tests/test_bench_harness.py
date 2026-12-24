@@ -164,6 +164,7 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
     assert set(split_ids["dev"]).isdisjoint(split_ids["heldout"])
+    assert report["split"]["rule"] == "payload-or-item-sha256-utf8-integer-parity"
     assert report["code"]["bench_commit"]
     assert report["code"]["petasos_commit"]
     assert report["base_scanners"] == ["minimal"]

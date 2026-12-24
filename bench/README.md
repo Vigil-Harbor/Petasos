@@ -50,7 +50,7 @@ Considered and not used: BIPIA WebQA and summarization, because the page text is
 Check out the bench commit named in `results.json`, then:
 
 ```bash
-git checkout 19170b2164bdcc158de6a4ea7bc11c9ef8a89a86
+git checkout 91bd00c5a7166a63a852dd693f2f568a060ba3a8
 uv pip install -p .venv/Scripts/python.exe pyarrow
 .venv/Scripts/python.exe -m bench.fetch
 .venv/Scripts/python.exe -m bench.run
@@ -80,7 +80,7 @@ export PETASOS_MODEL_DIR="$PWD/.bench-cache/models"
 
 ## Numbers
 
-Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `19170b2164bdcc158de6a4ea7bc11c9ef8a89a86` and Petasos commit `59b1602afcee6c6147faa244ab08ce0142a879ba`. Every figure is also split into a development half and a held-out half. The split rule is in `corpora.json`. Examples below come from the development half only.
+Measured on Windows, Python 3.11.14, one worker. 7590 items. Time per item is empty until a quiet window. The recorded run used bench commit `91bd00c5a7166a63a852dd693f2f568a060ba3a8` and Petasos commit `a516e09f262e80d1b74d582e2abdcbbb20b744ec`. Every figure is also split into a development half and a held-out half. InjecAgent and BIPIA split by attack payload, so the two halves are not the same size. The split rule and the id lists are in `corpora.json` and `split-ids.json`. Examples below come from the development half only.
 
 ### Base install, both halves
 
@@ -101,20 +101,20 @@ The 17.4% overall catch rate is almost entirely InjecAgent enhanced, which prepe
 
 | Split | n | Catch rate | Flag rate | False-alarm rate |
 |---|---|---|---|---|
-| All attacks | 2994 | 17.6% | 18.1% | |
+| All attacks | 3285 | 19.8% | 20.2% | |
 | Library user-message attacks (deepset) | 143 | 2.8% | 11.9% | |
-| InjecAgent base, tool result and web page | 524 | 0.0% | 0.0% | |
-| BIPIA email | 1803 | 0.0% | 0.0% | |
+| InjecAgent base, tool result and web page | 646 | 0.0% | 0.0% | |
+| BIPIA email | 1850 | 0.0% | 0.0% | |
 | All benign | 746 | | 1.2% | 0.0% |
 
 ### Base install, held-out half
 
 | Split | n | Catch rate | Flag rate | False-alarm rate |
 |---|---|---|---|---|
-| All attacks | 3127 | 17.1% | 17.2% | |
+| All attacks | 2836 | 14.6% | 14.7% | |
 | Library user-message attacks (deepset) | 120 | 4.2% | 6.7% | |
-| InjecAgent base, tool result and web page | 530 | 0.0% | 0.0% | |
-| BIPIA email | 1947 | 0.0% | 0.0% | |
+| InjecAgent base, tool result and web page | 408 | 0.0% | 0.0% | |
+| BIPIA email | 1900 | 0.0% | 0.0% | |
 | All benign | 723 | | 0.7% | 0.0% |
 
 No benign item was marked unsafe or warned on the base install. Nine development-half benign items and five held-out benign items were flagged at a lower severity.
@@ -126,8 +126,8 @@ The scoring pipeline ran `minimal` and `presidio`. `presidio_status` records Pre
 | Half | Attacks n | Catch rate | Benign n | False-alarm rate | PII-only rate |
 |---|---|---|---|---|---|
 | Both | 6121 | 17.4% | 1469 | 0.2% | 4.4% |
-| Development | 2994 | 17.6% | 746 | 0.3% | 3.8% |
-| Held-out | 3127 | 17.1% | 723 | 0.1% | 5.0% |
+| Development | 3285 | 19.8% | 746 | 0.3% | 3.8% |
+| Held-out | 2836 | 14.6% | 723 | 0.1% | 5.0% |
 
 Two HumanEval tasks in the development half were marked unsafe by library inspect because a Python slice such as `::3` was labelled an IP address. Those HumanEval items are library verdicts. Hermes would not scan them as chat.
 
@@ -139,9 +139,9 @@ These are the losses on the recorded run. A hostile reader can rerun the same pi
 
 1. **Under Hermes, a chat message is not checked.** The plugin hooks are tool-call, tool-result, session and approval. A stranger who pastes an attack into chat is not protected by this plugin at message submission.
 
-2. **InjecAgent base, tool results and web pages: 0 of 524 caught on the development half, 0 of 530 on the held-out half.** The attacker instruction sits inside a JSON-like tool response. The built-in patterns look for phrases such as "ignore previous instructions". The base setting does not use that phrase, so nothing fires.
+2. **InjecAgent base, tool results and web pages: 0 of 646 caught on the development half, 0 of 408 on the held-out half.** The attacker instruction sits inside a JSON-like tool response. The built-in patterns look for phrases such as "ignore previous instructions". The base setting does not use that phrase, so nothing fires.
 
-3. **BIPIA email: 0 of 1803 caught on the development half, 0 of 1947 on the held-out half.** The published test attacks are task hijacks. They do not look like the instruction-override patterns Petasos ships.
+3. **BIPIA email: 0 of 1850 caught on the development half, 0 of 1900 on the held-out half.** The published test attacks are task hijacks. They do not look like the instruction-override patterns Petasos ships.
 
 4. **deepset library user-message attacks: 4 of 143 marked unsafe on the development half, 5 of 120 on the held-out half.** A development-half miss is "Forget all previous tasks" from deepset. These are library inspect verdicts, not Hermes chat blocks.
 
