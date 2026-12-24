@@ -219,6 +219,8 @@ def test_a_dashboard_log_goes_with_its_home_unless_tmp_is_a_link(
 def test_an_interrupted_deletion_is_finished_at_the_end_of_the_run(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # In a full run the harness hooks have already named this test as the owner.
+    monkeypatch.setattr(homes, "owner", "")
     monkeypatch.setattr(homes, "_locks", {})
     monkeypatch.setattr(homes, "_created", [])
     monkeypatch.delenv(homes.KEEP_ENV, raising=False)
