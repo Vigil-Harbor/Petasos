@@ -43,7 +43,7 @@ from petasos.hermes.host import (
     approval_policy_command,
     command_judge,
 )
-from petasos.hermes.plugin import _result_timeout, command_checker, retry_command
+from petasos.hermes.plugin import _result_timeout, command_checker, retry_command, sends
 from petasos.hermes.plugin import guardrail_surface as plugin_guardrail_surface
 from petasos.limits import HEAD_CHARS
 from petasos.model import (
@@ -54,7 +54,7 @@ from petasos.model import (
     ScanResult,
     Severity,
 )
-from petasos.normalize import canonicalize_tool_name, normalize
+from petasos.normalize import normalize
 from petasos.pipeline.findings import _is_floor_rule
 from petasos.pipeline.ingest import CHUNK_CHARS
 from petasos.scanners.registry import (
@@ -510,6 +510,7 @@ def _host(
         guardrail_surface=(
             plugin_guardrail_surface if guardrail_surface is None else guardrail_surface
         ),
+        sends=sends,
     )
 
 
@@ -1040,10 +1041,6 @@ def _link(state: str, scanner_id: str) -> dict[str, str] | None:
     if state == "off" and scanner_id and scanner_id != "syntactic":
         return {"href": f"#settings?path=scanners.{scanner_id}.enabled"}
     return None
-
-
-def _names(values: Iterable[str]) -> frozenset[str]:
-    return frozenset(canon for canon in (canonicalize_tool_name(name) for name in values) if canon)
 
 
 def _argument_text(arguments: Mapping[str, Any]) -> str:
