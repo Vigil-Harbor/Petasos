@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from petasos.config.floors import INJECTION_FAMILY
 from petasos.config.layers import resolve
 from petasos.config.schema import ConfigError, evolve, from_mapping
 from petasos.config.sections import PetasosConfig
@@ -18,14 +19,17 @@ class TestRoleFloorScope:
     """The coding role keeps the injection floor on inbound text only."""
 
     def test_codegen_suppresses_the_full_injection_family(self) -> None:
-        suppress = set(resolve({"role": "coding"}).config.rules.suppress)
-        assert {rule for rule in suppress if rule in _ALL_INJECTION_IDS} == _ALL_INJECTION_IDS
+        assert INJECTION_FAMILY in resolve({"role": "coding"}).config.rules.suppress
 
     def test_other_roles_keep_the_floor_on_every_direction(self) -> None:
         for name in ("general", "support", "research", "admin"):
             scope = resolve({"role": name}).config.rules.injection_floor_scope
             assert scope == "all", name
         assert resolve({"role": "coding"}).config.rules.injection_floor_scope == "inbound"
+
+    def test_the_family_needs_the_inbound_scope_like_any_of_its_rules(self) -> None:
+        with pytest.raises(ConfigError, match="rules.suppress"):
+            from_mapping(PetasosConfig, {"rules": {"suppress": [INJECTION_FAMILY]}})
 
     def test_inbound_scope_can_name_the_injection_family(self) -> None:
         config = from_mapping(

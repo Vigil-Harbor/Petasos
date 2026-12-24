@@ -26,14 +26,13 @@ from petasos.hermes.doctor_support import (
 from petasos.hermes.environment import probe_petasos, republish, runtime_python
 from petasos.hermes.file_write import atomic_write
 from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
-from petasos.hermes.manifest import render_manifest
+from petasos.hermes.manifest import entry_source, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
 from petasos.hermes.wheel import place_wheel, prune_wheels, wheel_filename, wheel_source
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-_INIT_SOURCE = "from petasos.hermes.plugin import register\n"
 _NAME_LINE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
 
 
@@ -128,10 +127,11 @@ def _development(
             "or resolves outside the selected home. Remove the link before installing.\n",
             2,
         )
-    if tab_source() is None:
+    entry = entry_source()
+    if entry is None or tab_source() is None:
         text = (
-            "Nothing was written. This copy of Petasos does not carry the files for "
-            "the Petasos tab, so it cannot set up a profile.\n"
+            "Nothing was written. This copy of Petasos does not carry the plugin's "
+            "files, so it cannot set up a profile.\n"
             f"Next: reinstall Petasos, then run {command('hermes install', home=home)} again.\n\n"
         )
         report = examine(home, home_reason=home_reason)
@@ -189,7 +189,11 @@ def _development(
         return InstallResult(text=text, exit_code=2, report=report)
     try:
         previous = wheel_source(target / "pyproject.toml")
-        written = _write_tree(target, wheel_name=wheel.relative_to(target / "wheels").as_posix())
+        written = _write_tree(
+            target,
+            entry=entry.read_text(encoding="utf-8"),
+            wheel_name=wheel.relative_to(target / "wheels").as_posix(),
+        )
     except OSError as exc:
         return _save_failure(home, exc)
     if written:
@@ -397,6 +401,16 @@ def _released(
         return InstallResult(text=text, exit_code=0, report=None)
     with use_home(home):
         ok, message = run_released_install(home=home)
+    if ok:
+        document, problem = _effective_selection(home)
+        on, off = plugin_lists(document)
+        if problem is None and (PLUGIN_ID not in on or PLUGIN_ID in off):
+            # Hermes's installer succeeds even when its enable step refuses.
+            ok = False
+            message = (
+                "Hermes saved the plugin files but did not turn the plugin on. "
+                "The reason is in Hermes's own message above."
+            )
     lines.extend(["", message])
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
@@ -475,11 +489,11 @@ def dashboard_texts() -> dict[str, str]:
     return texts
 
 
-def _write_tree(target: Path, *, wheel_name: str) -> bool:
+def _write_tree(target: Path, *, entry: str, wheel_name: str) -> bool:
     """Write the plugin files and the dashboard tab. Return True when a byte changed."""
     target.mkdir(parents=True, exist_ok=True)
     changed = _write_if_changed(target / "plugin.yaml", render_manifest())
-    changed = _write_if_changed(target / "__init__.py", _INIT_SOURCE) or changed
+    changed = _write_if_changed(target / "__init__.py", entry) or changed
     project = target / "pyproject.toml"
     requirement = petasos_requirement(project)
     extras = requirement[0] if requirement is not None else ()

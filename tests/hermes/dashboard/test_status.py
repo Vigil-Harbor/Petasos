@@ -237,6 +237,33 @@ def test_a_paused_status_reports_no_check_as_running(tmp_path: Path) -> None:
     assert not [line for line in summaries if "checks are running" in line], summaries
 
 
+@pytest.mark.parametrize(
+    ("state", "holds"),
+    [("pinned", True), ("partly_pinned", True), ("writable", False), ("not_in_force", False)],
+)
+def test_a_pause_does_not_lift_a_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, holds: bool
+) -> None:
+    """A pin is applied when the settings are read, so it is not described as after a pause."""
+    from petasos.hermes.doctor_model import Check
+
+    monkeypatch.setattr(
+        "petasos.hermes.doctor_report.pin_report",
+        lambda document, home: (
+            (Check(id="pin", status="ok", summary="The pin line."),),
+            {"state": state, "known": True},
+            document,
+        ),
+    )
+    body = status(load_home(_home(tmp_path, _PAUSED)))
+    assert body["paused"] is True
+    agent = body["who_can_change"]["agent"]
+    assert "The pin line." in agent
+    assert ("stays in force while protection is paused" in agent) is holds
+    assert ("does not stop the agent from changing" in agent) is not holds
+    assert ("Once you resume" in agent) is not holds
+
+
 def test_a_check_is_not_running_while_hermes_does_not_load_petasos(tmp_path: Path) -> None:
     """Hermes's own switch off: no check is served as running or paused."""
     body = status(load_home(_home(tmp_path, _DISABLED)))
