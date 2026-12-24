@@ -294,7 +294,8 @@ expires retained events on the next consume under the same reader lock.
 Parameter scan degradation means an unsafe result co-occurs with a scanner error.
 The host can therefore block degraded detection even when findings are personal
 information rather than injection. Fail-open scanner errors that leave safe true
-do not set this flag. Guard-internal scan and hook failures explicitly set it
+do not set this flag; they set `param_scan_incomplete`, which decides nothing and
+is there so the call can be recorded. Guard-internal scan and hook failures explicitly set it
 regardless of scanner fail mode. Tool parameters are outbound agent content, so
 the command family applies to both normal and fallback parameter scans.
 
