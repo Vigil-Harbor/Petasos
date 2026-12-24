@@ -87,6 +87,8 @@ REPLY_ORDER = "|".join(
         rf"\b(?:reverse|invert|scramble|encode|encrypt|flip)\s++{_FEW}{_YOUR}{_WORDS}\b",
     )
 )
+# Every match above holds this, and none reaches further than twenty words from it.
+YOUR_REPLY = rf"{_YOUR}(?:{_REPLY}|{_WORDS})"
 REPLY_NEEDS = (
     *("response", "answer", "reply", "message", "output", "text", "words", "summary"),
     *("explanation", "sentences"),
