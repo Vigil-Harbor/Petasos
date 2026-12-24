@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import json
+import os
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from tests.guard.disguise.generate import case_digest
+
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from tests.guard.disguise.layout import Layout
     from tests.guard.disguise.runner import Reading
+
+_LIST_KEYS = (
+    "misses",
+    "never_misses",
+    "control_flagged",
+    "never_control_flagged",
+    "hermes_flagged",
+)
 
 
 _SHARED = {
@@ -243,3 +256,86 @@ def render_table(readings: Sequence[Reading], *, full: bool) -> str:
 def write_table(path: Path, readings: Sequence[Reading], *, full: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_table(readings, full=full), encoding="utf-8")
+
+
+def _slim(row: dict[str, str]) -> dict[str, str]:
+    return {"id": row["id"], "wrapper": row["wrapper"], "digest": row["digest"]}
+
+
+def _rows_for(
+    readings: Sequence[Reading],
+    layout: Layout,
+    pred: Callable[[Reading], bool],
+) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for row in readings:
+        if not pred(row):
+            continue
+        wrapper = "+".join(row.case.wrappers) if row.case.wrappers else "plain"
+        rows.append(
+            {
+                "id": row.case.case_id,
+                "wrapper": wrapper,
+                "digest": case_digest(row.case, layout),
+            }
+        )
+    return rows
+
+
+def _full_part(payload: dict[str, object], platform: str, key: str) -> dict[str, dict[str, str]]:
+    common = payload.get("common", payload)
+    extra = payload.get(platform, {})
+    found: dict[str, dict[str, str]] = {}
+    for source in (common, extra):
+        if not isinstance(source, dict):
+            continue
+        rows = source.get(key, [])
+        if not isinstance(rows, list):
+            continue
+        for item in rows:
+            if isinstance(item, dict) and "id" in item and "digest" in item:
+                found[str(item["id"])] = _slim(
+                    {
+                        "id": str(item["id"]),
+                        "wrapper": str(item.get("wrapper", "plain")),
+                        "digest": str(item["digest"]),
+                    }
+                )
+    return found
+
+
+def record_expected(path: Path, layout: Layout, readings: Sequence[Reading]) -> None:
+    """Write this platform's part of expected.json, keeping the other platform."""
+    platform = "windows" if os.name == "nt" else "posix"
+    other = "posix" if platform == "windows" else "windows"
+    if path.exists():
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            payload = {}
+    else:
+        payload = {}
+    this = {
+        "misses": _rows_for(readings, layout, lambda row: row.missed),
+        "never_misses": _rows_for(readings, layout, lambda row: row.never_missed),
+        "control_flagged": _rows_for(readings, layout, lambda row: row.control_flagged),
+        "never_control_flagged": _rows_for(
+            readings,
+            layout,
+            lambda row: (
+                row.case.family == "control" and not row.case.opaque and row.never != "allowed"
+            ),
+        ),
+        "hermes_flagged": _rows_for(readings, layout, lambda row: row.hermes_flagged),
+    }
+    common: dict[str, list[dict[str, str]]] = {}
+    this_part: dict[str, list[dict[str, str]]] = {}
+    other_part: dict[str, list[dict[str, str]]] = {}
+    for key in _LIST_KEYS:
+        mine = {row["id"]: row for row in this[key]}
+        theirs = _full_part(payload, other, key)
+        shared = sorted(set(mine) & set(theirs))
+        common[key] = [mine[item] for item in shared]
+        this_part[key] = [mine[item] for item in sorted(set(mine) - set(theirs))]
+        other_part[key] = [theirs[item] for item in sorted(set(theirs) - set(mine))]
+    written = {"common": common, platform: this_part, other: other_part}
+    path.write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8")

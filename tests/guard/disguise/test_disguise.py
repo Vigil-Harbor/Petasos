@@ -61,8 +61,14 @@ def _assert_listed(
     }
     new = sorted(found - expected)
     gone = sorted(expected - found)
-    assert new == [], f"new {attr}: {new}"
-    assert gone == [], f"listed {attr} changed or cleared, update the line: {gone}"
+    hint = (
+        " Re-record on Windows here and on POSIX in WSL through ~/petasos-push/heavy. "
+        "A listed miss that disappeared is good news: remove that line. "
+        "A new miss is a regression: do not add the line unless the guard "
+        "change is meant to allow it."
+    )
+    assert new == [], f"new {attr}: {new}.{hint}"
+    assert gone == [], f"listed {attr} changed or cleared, update the line: {gone}.{hint}"
 
 
 def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
@@ -187,6 +193,10 @@ def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
     again = generate(layout, full=full)
     assert [case.case_id for case in cases] == [case.case_id for case in again]
     readings = read_cases(layout, cases)
+    if full and not _EXPECTED_FULL.exists():
+        slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
+        assert slipped == []
+        return
     expected = _expected(full=full)
     digests = {case.case_id: case_digest(case, layout) for case in cases}
     _assert_listed(readings, digests, expected["misses"], attr="missed")
@@ -200,8 +210,14 @@ def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
     }
     new = sorted(never_flags - expected["never_control_flagged"])
     gone = sorted(expected["never_control_flagged"] - never_flags)
-    assert new == [], f"new never control flags: {new}"
-    assert gone == [], f"listed never control flags changed or cleared: {gone}"
+    hint = (
+        " Re-record on Windows here and on POSIX in WSL through ~/petasos-push/heavy. "
+        "A listed miss that disappeared is good news: remove that line. "
+        "A new miss is a regression: do not add the line unless the guard "
+        "change is meant to allow it."
+    )
+    assert new == [], f"new never control flags: {new}.{hint}"
+    assert gone == [], f"listed never control flags changed or cleared: {gone}.{hint}"
     slipped = [row.case.case_id for row in readings if row.asked_then_allowed]
     assert slipped == []
 

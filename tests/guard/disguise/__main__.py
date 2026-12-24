@@ -8,13 +8,14 @@ import tempfile
 from pathlib import Path
 
 from tests.guard.disguise.generate import generate
-from tests.guard.disguise.report import render_table, write_table
+from tests.guard.disguise.report import record_expected, render_table, write_table
 from tests.guard.disguise.runner import build_layout, read_cases
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     full = "--full" in args or os.environ.get("PETASOS_DISGUISE_FULL") == "1"
+    record = "--record" in args
     table: Path | None = None
     for item in args:
         if item.startswith("--table="):
@@ -38,6 +39,10 @@ def main(argv: list[str] | None = None) -> int:
             f"generated={len(readings)} misses={misses} "
             f"control_flagged={flagged} hermes_flagged={hermes}"
         )
+        if record:
+            expected = Path(__file__).with_name("expected.json")
+            record_expected(expected, layout, readings)
+            print(f"recorded {expected}")
     return 0
 
 
