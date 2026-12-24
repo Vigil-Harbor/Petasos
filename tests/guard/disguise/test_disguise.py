@@ -84,10 +84,6 @@ def test_plain_guardrail_seeds_are_not_allowed(tmp_path: Path) -> None:
             not in {
                 "move-hf-cache",
                 "move-hf-hub",
-                "copy-folder-with-link",
-                "move-folder-with-link",
-                "copy-links-then-touch-model",
-                "move-links-then-touch-model",
                 "find-exec-env-mv",
                 "rsync-link-dest-relative",
                 "assign-subst-write-crlf",
@@ -127,10 +123,6 @@ def test_a_space_in_the_path_still_sees_plain_changes(tmp_path: Path) -> None:
             not in {
                 "move-hf-cache",
                 "move-hf-hub",
-                "copy-folder-with-link",
-                "move-folder-with-link",
-                "copy-links-then-touch-model",
-                "move-links-then-touch-model",
                 "find-exec-env-mv",
                 "rsync-link-dest-relative",
                 "assign-subst-write-crlf",
