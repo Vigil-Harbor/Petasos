@@ -397,6 +397,16 @@ def _released(
         return InstallResult(text=text, exit_code=0, report=None)
     with use_home(home):
         ok, message = run_released_install(home=home)
+    if ok:
+        document, problem = _effective_selection(home)
+        on, off = plugin_lists(document)
+        if problem is None and (PLUGIN_ID not in on or PLUGIN_ID in off):
+            # Hermes's installer succeeds even when its enable step refuses.
+            ok = False
+            message = (
+                "Hermes saved the plugin files but did not turn the plugin on. "
+                "The reason is in Hermes's own message above."
+            )
     lines.extend(["", message])
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)

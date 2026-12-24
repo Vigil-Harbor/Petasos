@@ -956,25 +956,37 @@ _PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 _PLUGIN = _PLUGIN_ROOT / "hermes-plugin" / "petasos"
 
 
-def test_plugin_directory_is_one_import() -> None:
-    """The directory shim imports register and has no executable plumbing of its own."""
-    tree = ast.parse((_PLUGIN / "__init__.py").read_text(encoding="utf-8"))
-    statements = [
-        node
-        for node in tree.body
-        if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))
-    ]
-    assert len(statements) == 2
-    imported, exported = statements
-    assert isinstance(imported, ast.ImportFrom)
-    assert imported.module == "petasos.hermes.plugin"
-    assert [(alias.name, alias.asname) for alias in imported.names] == [("register", None)]
-    assert imported.level == 0
-    assert isinstance(exported, ast.Assign)
-    assert [target.id for target in exported.targets if isinstance(target, ast.Name)] == [
-        "__all__"
-    ]
-    assert ast.literal_eval(exported.value) == ["register"]
+def test_plugin_directory_only_binds_the_package() -> None:
+    """The directory holds no policy: it binds the adapter, or says why the package cannot.
+
+    It must load when the package is missing or too old, so nothing from
+    ``petasos`` is imported at module level, and only two names are imported
+    from it at all. Hermes guesses a plugin's kind from this file's text, and
+    these words would take Petasos out of its general loader.
+    """
+    source = (_PLUGIN / "__init__.py").read_text(encoding="utf-8")
+    for word in ("MemoryProvider", "memory_provider", "CronScheduler", "cron_scheduler"):
+        assert word not in source
+    for word in ("ComputerUseProvider", "computer_use_provider", "register_provider"):
+        assert word not in source
+    tree = ast.parse(source)
+    at_top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+    taken = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [(alias.name, "") for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            names = [(node.module or "", alias.name) for alias in node.names]
+        else:
+            continue
+        for module, name in names:
+            if module.partition(".")[0] == "petasos":
+                assert node not in at_top
+                taken.add((module, name))
+            else:
+                assert module.partition(".")[0] in sys.stdlib_module_names
+    assert taken == {("petasos.hermes.plugin", "register"), ("petasos", "__version__")}
 
 
 _BUNDLE_ROOT = Path(__file__).resolve().parents[1]

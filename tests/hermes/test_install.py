@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import types
 from typing import TYPE_CHECKING
 
 import pytest
@@ -137,6 +138,21 @@ def test_released_route_prints_hermes_command(
     assert RELEASED_COMMAND in out
     assert "Nothing was run" in out
     assert not (tmp_path / "plugins").exists()
+
+
+def test_a_released_install_that_hermes_did_not_turn_on_does_not_say_it_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hermes's installer returns normally when the package it needs cannot be installed."""
+    installer = types.SimpleNamespace(cmd_install=lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        "petasos.hermes.host.load_module",
+        lambda name: installer if name == "hermes_cli.plugins_cmd" else None,
+    )
+    code, out = _run(["hermes", "install", "--home", str(tmp_path), "--released", "--run"], capsys)
+    assert code == 2
+    assert "did not turn the plugin on" in out
+    assert "finished the install" not in out
 
 
 def test_run_without_released_is_rejected(
