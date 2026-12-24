@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from petasos.config.layers import resolve
+from petasos.hermes.dashboard.errors import ApiError
 from petasos.hermes.dashboard.playground import try_input
 from petasos.model import Direction, Position, ScanFinding, ScanResult, Severity
 from petasos.scanners.registry import ScannerSpec
@@ -76,7 +77,10 @@ def test_hidden_text_uses_the_pipeline_and_redactor() -> None:
     body = _run()
     assert body["anonymization"] == {
         "code": "hidden",
-        "sentence": "Personal information selected by these settings is hidden below.",
+        "sentence": (
+            "Found personal information. In Hermes the agent still gets the text as it is. "
+            "Below is that text with what these settings hide taken out."
+        ),
     }
     assert body["anonymized"] == "Email <EMAIL_ADDRESS_1>. Keep this [secret] private."
     assert "marker-secret" not in json.dumps(body)
@@ -417,15 +421,10 @@ def test_the_score_reaches_a_named_stage_using_the_librarys_weights(tmp_path: Pa
     assert body["risk"]["sentence"] == "This input alone scores 35: tool calls blocked."
 
 
-def test_guard_only_settings_cannot_discard_a_text_result() -> None:
-    body = _run(text="hello", candidate={"overrides": {"tools": {"exempt": ["delegate_task"]}}})
-    assert body["decision"] == "allow"
-    assert body["outcome"]["label"] == "Allowed"
-    assert body["risk"]["score"] is None
-    assert body["risk"]["tier"] is None
-    assert body["risk"]["sentence"] == (
-        "The risk score could not be calculated with these settings."
-    )
+def test_settings_the_enforcer_cannot_start_with_give_no_answer() -> None:
+    """Live, nothing would be checked, so "Allowed" would claim a check there never was."""
+    with pytest.raises(ApiError, match="cannot start with these settings"):
+        _run(text="hello", candidate={"overrides": {"tools": {"exempt": ["delegate_task"]}}})
 
 
 def test_hiding_the_entire_input_explains_the_empty_preview(monkeypatch: Any) -> None:
@@ -434,4 +433,5 @@ def test_hiding_the_entire_input_explains_the_empty_preview(monkeypatch: Any) ->
     assert body["anonymized"] == ""
     assert body["anonymization"]["code"] == "hidden"
     assert body["anonymization"]["sentence"] == "No text remains in this preview."
-    assert "unchanged" not in body["outcome"]["sentence"]
+    # Hermes gives the agent the text itself; only the preview hides anything.
+    assert "unchanged" in body["outcome"]["sentence"]

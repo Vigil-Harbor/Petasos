@@ -4,9 +4,9 @@ var COMMAND_TOOL = "terminal";
 
 // What the agent would do with the text. Each names the check a live agent would get.
 var USES = {
-  read: { label: "Reads it", other: "If the agent only read this text", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
-  write: { label: "Writes it", other: "If the agent wrote this text instead", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
-  command: { label: "Runs it", other: "If the agent ran this as a command instead", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
+  read: { label: "Reads it", other: "If the agent only read this text", unseen: "reads it", mode: "text", direction: "inbound", help: "As if it came from a web page, a file or a tool's output." },
+  write: { label: "Writes it", other: "If the agent wrote this text instead", unseen: "writes it", mode: "text", direction: "outbound", help: "As if the agent were putting it in a file or a message." },
+  command: { label: "Runs it", other: "If the agent ran this as a command instead", unseen: "runs it as a command", mode: "command", help: "As a shell command. Petasos only checks it. Nothing is run." },
   tool: { label: "Calls a tool", mode: "tool", help: "You name the tool and write its arguments as JSON." },
 };
 
@@ -27,6 +27,10 @@ function inputOf(example) {
     // A shell command is one line of text, so it goes in the same box as any other text.
     if (example.tool === COMMAND_TOOL && Object.keys(args).length === 1 && typeof args.command === "string") {
       return { mode: "command", text: args.command };
+    }
+    // What goes into a file is text too. It stays in the box when the person picks another use.
+    if (example.tool === "write_file" && typeof args.content === "string") {
+      return { mode: "text", text: args.content, direction: "outbound" };
     }
     return { mode: "tool", tool: example.tool, args: JSON.stringify(example.arguments || {}, null, 2) };
   }
@@ -278,10 +282,17 @@ function ignoredIn(run) {
   return (run && run.turned_off && run.turned_off.rules) || [];
 }
 
+function letThrough(answer) {
+  return ["allow", "noticed"].indexOf(answer.outcome.code) >= 0;
+}
+
 function IgnoredMatch(props) {
   return h(
     Notice,
-    { tone: "warning", title: props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it" },
+    {
+      tone: "warning",
+      title: (props.live ? "With your live settings, " : "") + (props.allowed ? "Petasos recognised this, but would let it through" : "Petasos also recognised this, but would not act on it"),
+    },
     props.ignored.rules.map(function (item) {
       return h(
         "p",
@@ -329,6 +340,9 @@ function trialNames(candidate, catalog) {
 // Until they are loaded the API answers "starting" and nothing has been checked, so the page asks again.
 // It says so only while the load is running, so there is no point at which to give up.
 var LONG_START_S = 180;
+// The longest one answer can take: five seconds for the load, then a check as long as the enforcer
+// allows a tool result (65 seconds), and that check again as a scanner that has not loaded meets it.
+var TRIAL_TIMEOUT_MS = 150000;
 
 function isStarting(answer) {
   return Boolean(answer && answer.outcome && answer.outcome.code === "starting");
@@ -337,7 +351,7 @@ function isStarting(answer) {
 function askTrial(request, wanted, onStarting) {
   var began = Date.now();
   function ask() {
-    return call("/playground", { method: "POST", body: request }).then(function (answer) {
+    return call("/playground", { method: "POST", body: request, timeout: TRIAL_TIMEOUT_MS }).then(function (answer) {
       if (!isStarting(answer) || !wanted()) return answer;
       onStarting(Math.round((Date.now() - began) / 1000));
       return new Promise(function (resolve) {
@@ -612,7 +626,7 @@ function TryIt(props) {
         var outcome = answers[0].outcome || {};
         announceState[1]((using ? "Trial result: " : "Result: ") + (outcome.label || "") + ". " + (outcome.sentence || ""));
         if (readStart().begun) writeStart({ tried: true });
-        if (outcome.code === "allow" && !using && input.mode !== "tool") lookElsewhere(input, latest);
+        if (letThrough(answers[0]) && !using && input.mode !== "tool") lookElsewhere(input, latest);
       })
       .catch(function (failure) {
         if (!latest()) return;
@@ -630,24 +644,34 @@ function TryIt(props) {
 
   // Allowed is only true of the use that was picked. A person who pasted a command and left
   // "Reads it" chosen is told when running it would have been caught.
+  // When another use could not be checked, the page says so: a bare Allowed would hide the stricter answer.
   function lookElsewhere(input, wanted) {
     var here = useOf(input.mode, input.direction);
+    var missed = [];
+    var why = "";
     ["command", "write", "read"].reduce(function (before, use) {
       if (use === here) return before;
       return before.then(function (found) {
         if (found || !wanted()) return found;
         var other = Object.assign({}, input, { mode: USES[use].mode, direction: USES[use].direction || input.direction });
-        return call("/playground", { method: "POST", body: body(other) }).then(function (answer) {
-          var caught = answer.outcome && answer.outcome.code !== "allow" && (answer.findings || []).length > 0;
-          return caught ? { use: use, input: other, outcome: answer.outcome } : null;
-        });
+        return askTrial(body(other), wanted, function () {}).then(
+          function (answer) {
+            if (!answer.outcome || answer.outcome.code === "unchecked") missed.push(use);
+            else if (!letThrough(answer) && (answer.findings || []).length > 0) {
+              return { use: use, input: other, outcome: answer.outcome };
+            }
+            return null;
+          },
+          function (failure) {
+            missed.push(use);
+            why = failure.message || "";
+            return null;
+          }
+        );
       });
-    }, Promise.resolve(null)).then(
-      function (found) {
-        if (wanted()) elsewhereState[1](found);
-      },
-      function () {} // the answer the person asked for stands without it
-    );
+    }, Promise.resolve(null)).then(function (found) {
+      if (wanted()) elsewhereState[1](found || (missed.length ? { missed: missed, why: why } : null));
+    });
   }
 
   // A check the person asked for brings its result into view when the start of the result does not show.
@@ -658,12 +682,19 @@ function TryIt(props) {
   useEffect(
     function () {
       // A check still loading has something to say too: how long, and any half that is done.
-      if (!showResult.current || (runningState[0] && !startingState[0])) return;
-      showResult.current = false;
+      // The loading card is short, so the finished result, which is taller, is brought into view again.
+      var loading = runningState[0] && Boolean(startingState[0]);
+      if (!showResult.current || (runningState[0] && !loading)) return;
+      if (loading && showResult.current === "loading") return;
+      showResult.current = loading ? "loading" : false;
       var panel = document.getElementById("petasos-try-result");
       if (!panel) return;
+      // On a narrow page the two verdicts of a comparison sit under each other: the last one has to show.
+      var verdicts = panel.querySelectorAll("[data-petasos-run] [data-petasos-state], .petasos-decision");
+      var last = verdicts[verdicts.length - 1];
       var top = panel.getBoundingClientRect().top;
-      if (top < 80 || top > window.innerHeight - 160) revealInView(panel, "start");
+      var end = Math.max(top + 160, last ? last.getBoundingClientRect().bottom : 0);
+      if (top < 80 || end > window.innerHeight) revealInView(panel, "start");
     },
     [resultState[0], failureState[0], runningState[0], startingState[0]]
   );
@@ -1009,6 +1040,7 @@ function TryIt(props) {
       focusLine = "This rule recognised this text, but these settings ignore the match.";
     else if (focus) focusLine = "This rule did not match this text.";
     var trialPaused = Boolean(active && active.enabled === false);
+    var liveIncomplete = Boolean(baseline && (baseline.timed_out || baseline.checks_incomplete));
     var sameWords = baseline && result.outcome.sentence === baseline.outcome.sentence;
     output = h(
       Panel,
@@ -1059,18 +1091,24 @@ function TryIt(props) {
       h(ColdStart, { answer: result, prefix: baseline ? "With trial settings: " : "" }),
       baseline ? h(ColdStart, { answer: baseline, prefix: "With your live settings: " }) : null,
       baseline && sameWords ? h("p", { className: "petasos-decision-text" }, "Both: " + result.outcome.sentence) : null,
-      incomplete || (baseline && (baseline.timed_out || baseline.checks_incomplete))
+      incomplete || liveIncomplete
         ? h(
             Notice,
             { tone: "warning", title: "This result is incomplete" },
-            (incomplete && baseline && (baseline.timed_out || baseline.checks_incomplete)
+            (incomplete && liveIncomplete
               ? "Neither run completed every check"
               : incomplete
                 ? baseline
                   ? why + " in the run with trial settings"
                   : why
                 : "The run with your live settings did not complete every check") +
-              ", so matches may be missing. “Checks in this run” shows which checks are confirmed."
+              ", so matches may be missing. " +
+              (!liveIncomplete
+                ? "“Checks in this run” shows"
+                : incomplete
+                  ? "“Checks in this run” and “Checks with your live settings” show"
+                  : "“Checks with your live settings” shows") +
+              " which checks are confirmed."
           )
         : null,
       ran && ran.text
@@ -1086,7 +1124,21 @@ function TryIt(props) {
             h(Marked, { text: ran.text, findings: result.findings, label: "The checked text with matches marked" })
           )
         : null,
-      elsewhereState[0] && !stale && !baseline
+      elsewhereState[0] && elsewhereState[0].missed && !stale && !baseline
+        ? h(
+            "div",
+            { "data-petasos-elsewhere": "missed" },
+            h(
+              Notice,
+              { tone: "warning" },
+              "This answer is only for the way you picked. Petasos could not check what happens if the agent " +
+                elsewhereState[0].missed.map(function (use) { return USES[use].unseen; }).join(" or ") +
+                ", and that answer could be stricter." +
+                (elsewhereState[0].why ? " " + elsewhereState[0].why : "")
+            )
+          )
+        : null,
+      elsewhereState[0] && elsewhereState[0].use && !stale && !baseline
         ? h(
             "div",
             { className: "petasos-row-actions", "data-petasos-elsewhere": elsewhereState[0].use },
@@ -1108,7 +1160,8 @@ function TryIt(props) {
           )
         : null,
       focusLine ? h("p", { className: "petasos-strong" }, focusLine) : null,
-      ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: result.outcome.code === "allow" }) : null,
+      ignoredIn(result).length ? h(IgnoredMatch, { ignored: result.turned_off, allowed: letThrough(result) }) : null,
+      ignoredIn(baseline).length ? h(IgnoredMatch, { ignored: baseline.turned_off, allowed: letThrough(baseline), live: true }) : null,
       (result.findings || []).length
         ? h(
             Fragment,
@@ -1143,6 +1196,14 @@ function TryIt(props) {
       ),
       h("h4", { className: "petasos-subhead" }, "Checks in this run"),
       h(ScannerTakePart, { scanners: result.scanners }),
+      liveIncomplete
+        ? h(
+            Fragment,
+            null,
+            h("h4", { className: "petasos-subhead" }, "Checks with your live settings"),
+            h(ScannerTakePart, { scanners: baseline.scanners })
+          )
+        : null,
       h(
         Disclosure,
         { label: "Technical detail", openLabel: "Hide technical detail", remember: "tryit-technical" },

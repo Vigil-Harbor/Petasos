@@ -102,9 +102,9 @@ async def test_a_hermes_guardrail_command_previews_as_the_live_policy(
     assert body["outcome"]["code"] == expected
     if expected == "approve":
         assert body["outcome"]["label"] == "Asks a person"
-        assert "approve this guardrail change" in body["message"]
+        assert "asks for approval before changing guardrails" in body["message"]
     elif mode == "never":
-        assert "cannot change guardrails" in body["message"]
+        assert "NOT executed" in body["message"]
     else:
         assert "nobody can be asked" in body["message"]
     state = live.get_state("live")

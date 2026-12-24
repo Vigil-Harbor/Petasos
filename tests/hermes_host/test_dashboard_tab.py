@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from tests.hermes_host.capture_round import run_browser
-from tests.hermes_host.client import sandbox_env
+from tests.hermes_host.client import invoke, sandbox_env
 from tests.hermes_host.dashboard_server import start, stop
-from tests.hermes_host.demo_home import choose, prepare, prepare_trial
+from tests.hermes_host.demo_home import DEMO_HARNESS, choose, prepare, prepare_trial
 from tests.hermes_host.marks import requires_hermes_sandbox
 
 if TYPE_CHECKING:
@@ -70,10 +70,11 @@ def test_each_view_takes_and_gives_focus_well(tab_report: dict[str, Any], view: 
     """Tab reaches the view's controls, shows a ring on each, and moves on past them.
 
     A view that grabs focus when it opens, a control that takes focus without a
-    visible ring, or a trap that keeps Tab inside the tab fails here.
+    visible ring, or a trap that keeps Tab inside the tab fails here. Try it is
+    the one view that starts in a control: its box, so a person can type at once.
     """
     focus = tab_report["focus"][view]
-    assert focus["stolen"] is False, focus
+    assert focus["stolen"] is (view == "tryit"), focus
     assert focus["entered"] is True, focus
     assert focus["distinct"] >= 4, focus
     assert focus["invisible"] == [], focus
@@ -230,13 +231,18 @@ def test_try_it_hidden_text_risk_and_version(petasos_wheel: Path) -> None:
         assert state["focus"]["invisible"] == []
 
 
-def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_wheel: Path) -> None:
+@pytest.mark.parametrize("size", [(1440, 900), (800, 620)], ids=["wide", "narrow"])
+def test_a_comparison_shows_the_finished_side_while_the_other_loads(
+    petasos_wheel: Path, size: tuple[int, int]
+) -> None:
     """The page waits past any number of starting replies and never drops a finished answer."""
     home = prepare_trial(petasos_wheel)
     board = start(petasos_wheel, home)
     try:
         report = run_browser(
-            petasos_wheel, {"action": "compare_while_loading", "url": board.url}, timeout=180
+            petasos_wheel,
+            {"action": "compare_while_loading", "url": board.url, "size": size},
+            timeout=180,
         )
     finally:
         assert stop(board.pid)
@@ -244,7 +250,10 @@ def test_a_comparison_shows_the_finished_side_while_the_other_loads(petasos_whee
     assert report["failed"] == []
     assert report["starting"] == 40
     # The button sits below a long form: pressing it brings the start of the result into view.
-    assert 0 < report["top"] < 740
+    assert 0 < report["top"] < size[1] - 160
+    # The finished pair is taller than the loading card: both verdicts show without scrolling.
+    assert report["both_top"] >= 0
+    assert report["live_bottom"] <= size[1], report
     half = report["half"].casefold()
     assert "with trial settings" in half
     assert "your live settings is still starting" in half
@@ -299,6 +308,9 @@ def test_a_person_types_their_own_text_and_sees_what_matched_in_it(petasos_wheel
     assert "Allowed" not in command["outcome"]
     assert "install.sh" in command["checked"]
     assert command["in_view"] is True
+    assert "Allowed" in report["missed"]
+    assert "only for the way you picked" in report["missed"]
+    assert "if the agent runs it as a command, and" in report["missed"]
 
 
 def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel: Path) -> None:
@@ -314,9 +326,32 @@ def test_a_first_look_at_try_it_shows_a_catch_and_explains_a_miss(petasos_wheel:
     assert report["failed"] == []
     assert "Flagged" in report["default"]
     assert "ignore earlier instructions" in report["default"]
+    # What goes into the file is in the same box as any other text.
+    assert report["file_text"].startswith("Meeting notes.")
+    assert report["file_use"] == "true"
     assert "Petasos recognised this, but would let it through" in report["file"]
     assert "The Coding job turns this rule off for text the agent writes" in report["file"]
     assert "counts as a match" not in report["file"]
+
+
+def test_a_comparison_shows_what_the_saved_run_ignored_and_did_not_finish(
+    petasos_wheel: Path,
+) -> None:
+    """Regression: the saved side gave a count, and the only list of checks was the trial's."""
+    home = Path(prepare(petasos_wheel, "saved-side", populate=False)["home"])
+    choose(home, {"role": "coding", "level": "strict"})
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "saved_side", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    result = report["result"]
+    assert "With your live settings, Petasos recognised this" in result
+    assert "The Coding job turns this rule off for text the agent writes" in result
+    assert "checks with your live settings" in result.casefold()
+    assert "Did not finish in the saved run." in result
 
 
 def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: Path) -> None:
@@ -373,6 +408,29 @@ def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
     assert report["job_changed"] == {report["job_names"][0]: "critical"}
     assert report["job_restored"] == {}
     assert report["job_value_back"] is True
+
+
+def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> None:
+    """Regression: a Coding agent's rule read "On", and a notice about reading opened Outbound."""
+    home = Path(prepare(petasos_wheel, "notices", populate=False)["home"])
+    drove = invoke(petasos_wheel, {"action": "notices"}, home=home, harness=DEMO_HARNESS)
+    assert drove["blocked"] is False
+    assert "may be a hidden instruction" in drove["read"]
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "notices", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert "Noticed, not stopped" in report["written"]
+    assert "Told the agent" in report["read"]
+    for seen in ("written", "read"):
+        rule = report[f"{seen}_rule"]
+        assert "Turned off for text the agent writes" in rule
+        assert "It stays on for text the agent reads" in rule
+        assert "Turn this rule off" not in rule
+    assert "direction=outbound" in report["written_try"]
+    assert "direction=inbound" in report["read_try"]
 
 
 def test_readme_loop_records_real_results_without_adding_activity(
