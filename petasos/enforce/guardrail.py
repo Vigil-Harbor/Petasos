@@ -189,6 +189,18 @@ def host_asks_person(host: HostInfo, call: ToolCall) -> bool:
         return False
 
 
+def _person_judges(host: HostInfo, call: ToolCall) -> bool:
+    command = call.args.get("command")
+    try:
+        return (
+            canonicalize_tool_name(call.tool) == "terminal"
+            and isinstance(command, str)
+            and host.command_judge(command) is CommandJudge.PERSON
+        )
+    except Exception:
+        return False
+
+
 def ruling_for(
     core: Core,
     call: ToolCall,
@@ -196,9 +208,12 @@ def ruling_for(
     *,
     kind: str,
     target: str,
+    sent: bool = False,
 ) -> Ruling:
     """Decide one recognised change. Emits the decision event except a covered one.
 
+    ``sent`` is a file that only leaves the machine. Hermes's own question to a
+    person is then the one question; its guardian's judgment never is.
     A covered change is emitted by the caller after combining both policies.
     """
     shown, redaction = _shown(core, target)
@@ -249,7 +264,7 @@ def ruling_for(
             target=shown,
             redaction=redaction,
         )
-    if host_asks_person(core.host, call):
+    if host_asks_person(core.host, call) or (sent and _person_judges(core.host, call)):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
     until = core.grants.live(session_id, core.clock.monotonic())
     if until is not None:

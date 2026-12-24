@@ -146,10 +146,15 @@ class GuardrailSurface:
 
 @dataclass(frozen=True, slots=True)
 class GuardrailHit:
-    """One recognised change. ``target`` is a short display form, not contents."""
+    """One recognised change. ``target`` is a short display form, not contents.
+
+    ``sent`` marks a credential file that ``curl`` or ``wget`` is told to send
+    and nothing in the call changes. A person is still asked about it.
+    """
 
     kind: str
     target: str
+    sent: bool = False
 
 
 def library_rules() -> tuple[CommandRule, ...]:

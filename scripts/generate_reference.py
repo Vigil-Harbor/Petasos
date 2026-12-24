@@ -4,13 +4,23 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import fields
 from pathlib import Path
 
 from petasos.config.layers import LEVELS, ROLES, SETTING_HELP, SETTING_LABEL, Settings, contains
 from petasos.config.schema import FieldInfo, describe, leaves
 from petasos.config.sections import PetasosConfig
+from petasos.guard.credentials import (
+    KEY_FOLDERS,
+    KEY_NAMES,
+    KEY_SUFFIXES,
+    VALUE_FOLDERS,
+    VALUE_NAMES,
+    VALUE_PATHS,
+)
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
+from petasos.guard.uploads import SENDERS
 from petasos.hermes.commands import _parser, install_registered_cli
 from petasos.scanners.minimal.taxonomy import RULE_HELP
 from petasos.scanners.registry import REGISTRY
@@ -145,9 +155,17 @@ def layers_page() -> str:
     return "\n".join(lines)
 
 
+def _names(values: Iterable[str]) -> str:
+    return ", ".join(f"`{value}`" for value in sorted(values))
+
+
 def scanners_page() -> str:
     """Describe optional checks without constructing or probing a backend."""
-    lines = _header("Scanner reference", "`petasos.scanners.registry.REGISTRY`")
+    lines = _header(
+        "Scanner reference",
+        "`petasos.scanners.registry.REGISTRY`, `petasos.guard.uploads` "
+        "and `petasos.guard.credentials`",
+    )
     lines += [
         "The registry lists optional backends. "
         "The pipeline also runs its built-in syntactic scanner.",
@@ -172,6 +190,28 @@ def scanners_page() -> str:
         "| Rule | What it means |",
         "|---|---|",
         *(f"| `{rule}` | {_cell(sentence)} |" for rule, sentence in RULE_HELP.items()),
+        "",
+        "## Sending a key or credential file",
+        "",
+        f"`{UPLOAD_RULE}` belongs to the tool guard. It asks before a command sends a key or",
+        "credential file to another machine, and `rules.suppress` turns it off. It follows a file",
+        "through pipes, substitutions, loops, variables and copies made in the same command. When",
+        "Hermes itself puts the command to a person or its guardian, Petasos records that and",
+        "does not ask as well. A file of Hermes's own is the exception: when only the guardian",
+        "would judge it, Petasos asks a person.",
+        "",
+        "A file is known by its name, its folder, or where a link leads. The rule opens no file.",
+        "",
+        "- **Programs that send:** " + _names(SENDERS) + ", `openssl s_client`, and a shell's",
+        "  `/dev/tcp`.",
+        "- **Key files, by name:** " + _names(KEY_NAMES) + ".",
+        "- **Key files, by ending:** " + _names(KEY_SUFFIXES) + ". A `.pem` named as a public",
+        "  certificate or key (`ca.pem`, `fullchain.pem`, `public-key.pem`) is not one.",
+        "- **Key folders:** " + _names(KEY_FOLDERS) + ".",
+        "- **Credential files, by name:** " + _names(VALUE_NAMES) + ", and `.env.*` or `*.env`",
+        "  unless it is an example or a template.",
+        "- **Credential folders, sent whole:** " + _names(VALUE_FOLDERS) + ".",
+        "- **Credential files, by path:** " + _names(VALUE_PATHS) + ".",
         "",
     ]
     return "\n".join(lines)

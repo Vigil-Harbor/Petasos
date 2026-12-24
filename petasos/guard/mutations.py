@@ -6,11 +6,13 @@ from __future__ import annotations
 import os
 import re
 import sys
+from dataclasses import replace
 from fnmatch import fnmatchcase
 from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _UNREADABLE
+from petasos.guard.credentials import _without_sent
 from petasos.guard.paths import (
     _GLOB,
     _BraceLimit,
@@ -242,6 +244,18 @@ def _mutation(
             return hit
     if not argv:
         return None
+    hit = _acts_on(argv, owned, env, cwd)
+    kept = _without_sent(argv) if hit is not None else argv
+    if hit is None or len(kept) == len(argv):
+        return hit
+    # The rest of the call may still change something, which comes first.
+    owned.sent.append(replace(hit, sent=True))
+    return _acts_on(kept, owned, env, cwd)
+
+
+def _acts_on(
+    argv: tuple[str, ...], owned: _Owned, env: Mapping[str, str], cwd: str
+) -> GuardrailHit | None:
     program = _program(argv[0])
     if program in _TEXT_ONLY or _powershell_reads(program, argv):
         return None
