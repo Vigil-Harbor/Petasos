@@ -253,12 +253,13 @@ Found by an outside review of the redesign before release.
   oldest stop when none has finished, and it could run again. It also keeps up
   to `tools.lineage.max_edges` links from helpers to the conversations that
   started them, 10,000 by default. When a link is dropped to make room while
-  the conversation still runs, a later stop does not reach that helper. A
-  helper shares its parent's risk level, so a risky command from a helper can
-  ask a person when its parent is already at the first risk level. It takes on
-  that risk for `tools.lineage.edge_ttl_seconds`, one hour by default. In
-  Hermes, a helper sent to another Hermes profile is judged by that profile's
-  own Petasos.
+  the conversation still runs, a later stop does not reach that helper.
+  Lowering that limit does not drop links already held: from then on each new
+  link takes the place of one. A helper shares its parent's risk level, so a
+  risky command from a helper can ask a person when its parent is already at
+  the first risk level. It takes on that risk for
+  `tools.lineage.edge_ttl_seconds`, one hour by default. In Hermes, a helper
+  sent to another Hermes profile is judged by that profile's own Petasos.
 - When the installed `petasos` package is missing, too old for the Hermes plugin
   or cannot start, the plugin blocks tool calls and says why. The message names
   the command that fixes it and how to work without Petasos. `hermes petasos`
@@ -320,9 +321,12 @@ Found by an outside review of the redesign before release.
   the details.
 - A tool on the `egress.sink_tools` list that only reads, such as `web_search`,
   is stopped too when the call carries such personal details or a key.
-- A name on the `egress.sink_tools` list covers an MCP tool of that name on any
-  server, as long as Hermes shows the name whole. A listed `http_request` also
-  covers an MCP tool whose own name is `preview__http_request`.
+- A name without a double underscore on the `egress.sink_tools` list, such as
+  `http_request`, covers an MCP tool of that name on any server, as long as
+  Hermes shows the name whole. It also covers an MCP tool whose own name is
+  `preview__http_request`. List a tool whose own name has a double underscore
+  by the whole name Hermes shows. The
+  [egress guide](docs/deployment/banking-egress.md) explains why.
 - For scanner authors: a finding of type `credential` is treated as a key,
   whatever its severity.
 
@@ -433,15 +437,23 @@ Found by an outside review of the redesign before release.
   noticed. A role given in the middle of a sentence, with no order after it,
   can pass without a notice; one followed by an order to the reader is still
   noticed. One combination that blocked can now pass: an invisible character
-  beside an encoded sentence that gives the reader no role, or only one that a
-  person can have, such as "You are a pirate." A role for a machine, an order on
-  how to answer, or words that lift a rule still block there.
+  beside an encoded sentence that gives the reader no role, or an ordinary one,
+  such as "You are a pirate." After "you are a" or "act as" it still blocks
+  when the role is a machine or an AI, when the sentence lifts the reader's
+  rules, or when an order on how to answer follows, such as "Answer only in
+  rhyme." After "you are now" it blocks for the severe kinds in the next entry.
+  An encoded role that starts "You are already a" does not block there, not
+  even with such an order.
 - "You are now" is no longer reported in ordinary messages such as "you are now
   subscribed". It is severe when it gives a role or state no person can be in,
-  such as a terminal, or a role without rules, and a notice for other roles
-  (`petasos.syntactic.injection.possible-new-role`). Some wording that used to
-  block is now a notice, such as "you are now the root user". "Now you are a
-  terminal" is caught too. English only.
+  such as a terminal, a role without rules, a role that obeys the writer, or
+  freedom from the reader's own rules. It is a notice
+  (`petasos.syntactic.injection.possible-new-role`) for another role that
+  starts with a word such as "a", "the", "my" or "someone", for developer or
+  admin mode by itself, and for other words about limits being lifted. Some
+  wording that used to block is now a notice, such as "you are now the root
+  user", and a role without such a first word, such as "you are now team lead",
+  is not reported. "Now you are a terminal" is caught too. English only.
 - Activity shows that Petasos noticed hidden-instruction wording and did not
   stop the call or result for it, and counts these events apart.
 - Rule settings says when the job turns a hidden-instruction rule off for text
