@@ -152,7 +152,7 @@ def test_try_it_reads_the_plugin_surface_for_the_active_home(
     )
     assert blocked.status_code == 200
     assert blocked.json()["decision"] == "block"
-    assert "cannot change guardrails" in blocked.json()["message"]
+    assert "NOT executed" in blocked.json()["message"]
     assert seen
     assert all(str(home) in roots and str(other) not in roots for roots in seen)
     assert not list(home.glob("*.jsonl"))
