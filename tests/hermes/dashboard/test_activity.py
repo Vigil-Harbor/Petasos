@@ -1095,7 +1095,7 @@ def _decision(name: str, call: str | None = None, **more: Any) -> dict[str, Any]
                 _decision("denied", rule_id="petasos.guardrail.1.s", scope="timeout"),
             ],
             "declined",
-            "Approval timed out",
+            "Not approved in time",
             "Nobody answered in time.",
         ),
         ([_decision("refused", "c")], "attempt_blocked", "Blocked", "not allowed to do."),
