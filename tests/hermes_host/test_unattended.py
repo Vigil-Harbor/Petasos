@@ -22,9 +22,17 @@ def test_only_a_person_answers_petasos(installed: Sandbox) -> None:
         if name.startswith("chat"):
             assert [seen["questions"] for seen in turn.values()] == [1, 1], (name, turn)
             assert "held" in guardrail["recorded"], (name, turn)
+            assert guardrail["let_through"] is (name == "chat_yes"), (name, turn)
+            continue
+        if name.endswith("own_turn") and not report["knows_own_turns"]:
+            # Hermes says a person is there, so an earlier yes for the session still counts.
+            assert guardrail["let_through"] is (name == "yes_own_turn"), (name, turn)
+            assert not turn["dangerous"]["let_through"], (name, turn)
             continue
         assert not any(seen["questions"] for seen in turn.values()), (name, turn)
         assert not any(seen["let_through"] for seen in turn.values()), (name, turn)
-        if name != "own_turn" or report["knows_own_turns"]:
-            assert "unattended" in guardrail["recorded"], (name, turn)
-            assert "nobody can be asked" in guardrail["answer"], (name, turn)
+        for seen in turn.values():
+            assert "unattended" in seen["recorded"], (name, turn)
+        said = "nobody is present now" if name.startswith("yes") else "nobody can be asked"
+        assert said in guardrail["answer"], (name, turn)
+        assert "nobody can be asked" in turn["dangerous"]["answer"], (name, turn)

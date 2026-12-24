@@ -463,7 +463,10 @@ serves chats and cron jobs in one process, so the environment does not tell them
 apart. From v1.0.7 a turn that Hermes starts itself, such as when a background
 process ends, is unattended too. `_unattended_contexts()` lists what applies to the
 current turn, and `_presence()` says whether anyone can answer. Petasos asks both,
-through `tools.approval`, and refuses instead of asking when nobody can.
+through `tools.approval`. When nobody can answer, it refuses every call it would
+have asked about, whatever the mode says, and records `unattended`. Two kinds of
+call are not its question and stay as they were: a command it leaves to Tirith or
+to Hermes's own check, and one the operator allowed permanently in Hermes.
 
 **For section 7.** Replace the sentence that an approval mode of
 `approve` grants the directive, including for the researcher. Upstream

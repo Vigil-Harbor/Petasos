@@ -231,6 +231,9 @@ def ruling_for(
     call is covered only when every one of them is, and one question asks about all
     that are not. A covered change is emitted by the caller after combining both
     policies.
+
+    With nobody there the change is refused, also when a person allowed that kind
+    earlier: a session answer covers only turns a person is present in.
     """
     shown, redaction = _shown(core, target)
     mode = _mode(core)
@@ -257,7 +260,13 @@ def ruling_for(
             target=shown,
             redaction=redaction,
         )
-    if _cannot_ask(core):
+    now = core.clock.monotonic()
+    changes = ((kind, target), *also)
+    nobody = _nobody_there(core)
+    if nobody or _cannot_ask(core):
+        earlier = nobody and all(
+            core.grants.live(session_id, name, now) is not None for name, _target in changes
+        )
         _emit(
             core,
             call,
@@ -274,7 +283,7 @@ def ruling_for(
             kind,
         )
         return Ruling(
-            Block(_unattended(call.tool, kind)),
+            Block(_unattended(call.tool, kind, earlier=earlier)),
             "unattended",
             kind=kind,
             target=shown,
@@ -282,10 +291,9 @@ def ruling_for(
         )
     if host_asks_person(core.host, call):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
-    now = core.clock.monotonic()
     lasting: list[float] = []
     asking: list[tuple[str, str]] = []
-    for change in ((kind, target), *also):
+    for change in changes:
         until = core.grants.live(session_id, change[0], now)
         if until is None:
             asking.append(change)
@@ -300,9 +308,7 @@ def ruling_for(
     texts = [_shown(core, text) for _name, text in asking]
     shown = "; ".join(text for text, _redaction in texts)
     redaction = next((state for _text, state in texts if state != "unchanged"), "unchanged")
-    key = None
-    if not _nobody_there(core):
-        key = core.grants.issue(session_id, kinds, lambda rule: _always(core, rule))
+    key = core.grants.issue(session_id, kinds, lambda rule: _always(core, rule))
     if key is None:
         _emit(
             core,
@@ -573,7 +579,7 @@ def _cannot_ask(core: Core) -> bool:
 
 def _nobody_there(core: Core) -> bool:
     try:
-        return core.host.approval_grant().nobody
+        return core.host.approval_grant().nobody is not False
     except Exception:
         return True
 
@@ -613,12 +619,18 @@ def refused_message(tool: str, kind: str = "") -> str:
     )
 
 
-def _unattended(tool: str, kind: str) -> str:
+def _unattended(tool: str, kind: str, *, earlier: bool = False) -> str:
     if kind == UNREAD_KIND:
         return (
             f"{_PREFIX} Tool '{tool}' was NOT executed. "
             "Petasos could not read part of this command, so a person must approve it, "
             "and nobody can be asked. Write the command out in full."
+        )
+    if earlier:
+        return (
+            f"{_PREFIX} Tool '{tool}' was NOT executed. "
+            "A person approved this kind of change to Petasos or Hermes guardrails earlier, "
+            "but nobody is present now. The change was refused."
         )
     return (
         f"{_PREFIX} Tool '{tool}' was NOT executed. "

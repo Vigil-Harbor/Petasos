@@ -103,6 +103,7 @@ def _decide(
     seen: list[str] | None = None,
     checker: str | None = None,
     checker_raises: bool = False,
+    nobody: bool = False,
 ) -> tuple[Block | Approve | None, list[str], list[dict[str, object]]]:
     logs: list[str] = []
     events: list[dict[str, object]] = []
@@ -151,10 +152,50 @@ def _decide(
             command_guardian_name="Host guardian",
             score=score,
             tier=tier,
+            nobody=nobody,
         )
     finally:
         logger.removeHandler(handler)
     return decision, logs, events
+
+
+@pytest.mark.parametrize("yolo", [False, True])
+@pytest.mark.parametrize("degraded", [False, True])
+def test_a_call_petasos_would_ask_about_is_refused_with_nobody_there(
+    degraded: bool, yolo: bool
+) -> None:
+    result = _guard(
+        *(() if degraded else (_finding("petasos.syntactic.command.alias-escape"),)),
+        degraded=degraded,
+    )
+    asked, _logs, _events = _decide(result, posture="approve", approve=True)
+    assert isinstance(asked, Approve)
+
+    refused, _logs, events = _decide(
+        result, posture="approve", approve=True, yolo=yolo, recorded=True, nobody=True
+    )
+    assert isinstance(refused, Block)
+    assert "nobody can be asked" in refused.message
+    assert [event["decision"] for event in events] == ["unattended"]
+
+    # A role that blocks never asks, so nobody was missing.
+    blocked, _logs, events = _decide(result, nobody=True)
+    assert isinstance(blocked, Block)
+    assert "nobody" not in blocked.message
+    assert "decision" not in events[0]
+
+
+def test_nobody_there_changes_nothing_for_a_call_that_needs_no_answer() -> None:
+    finding = _finding("petasos.syntactic.command.fetch-exec")
+    for call in (
+        {"always": {"petasos.syntactic.command.fetch-exec"}},
+        {"checker": "Tirith"},
+        {"judge": CommandJudge.REFUSED},
+    ):
+        decision, _logs, _events = _decide(
+            _guard(finding), posture="approve", approve=True, nobody=True, **call
+        )
+        assert decision is None, call
 
 
 def test_blocks_high_and_critical_only() -> None:

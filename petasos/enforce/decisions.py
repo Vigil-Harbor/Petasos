@@ -199,6 +199,9 @@ def approve_decision(
     return Approve(message, rule_key)
 
 
+_NOBODY_TO_ASK = " A person could approve this call, and nobody can be asked in this run."
+
+
 def _name_note(tool_name: str) -> str:
     return " (the host shortened this tool's name)" if name_was_shortened(tool_name) else ""
 
@@ -228,6 +231,7 @@ def dangerous_tool_decision(
     tier: str | None = None,
     retry_command: RetryCommand | None = None,
     dangerous: bool = True,
+    nobody: bool = False,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
@@ -238,7 +242,8 @@ def dangerous_tool_decision(
     leaving through an egress sink, a degraded parameter scan, and command-rule
     findings are considered in that order. ``always_approved`` and
     ``degraded_recorded`` are host facts. ``excerpt_for`` runs only when the
-    decision is an approval.
+    decision is an approval. With ``nobody`` there to answer, a call that would
+    be asked about is refused, and its record says ``unattended``.
 
     A terminal command-rule finding is recorded and not decided here when the
     posture is ``approve``, the host would not grant that approval with nobody
@@ -248,7 +253,10 @@ def dangerous_tool_decision(
     rules in ``CHECKER_COMMAND_RULES``. Every remaining command finding must
     have an owner before standing aside. Anything else is decided as before.
     """
-    approve_effective = posture == "approve" and approve_available and not yolo
+    asks = posture == "approve" and approve_available
+    approve_effective = asks and not yolo and not nobody
+    alone = asks and nobody
+    unattended = {"decision": "unattended"} if alone else {}
     # Severity does not decide for a credential: only the exit does.
     credentials = tuple(f for f in result.findings if is_credential(f))
     blocking = [f for f in result.findings if blocks(f.severity) and not is_credential(f)]
@@ -346,17 +354,17 @@ def dangerous_tool_decision(
                 event_type="quarantine",
                 param_scan_degraded=True,
                 reason="param scan degraded",
+                **unattended,
             )
-            return Block(
-                format_content_block(
-                    "degraded",
-                    tool_name,
-                    tuple(blocking),
-                    faults=result.scanner_faults,
-                    failed=result.failed_scanners,
-                    retry_command=retry_command,
-                )
+            message = format_content_block(
+                "degraded",
+                tool_name,
+                tuple(blocking),
+                faults=result.scanner_faults,
+                failed=result.failed_scanners,
+                retry_command=retry_command,
             )
+            return Block(message + _NOBODY_TO_ASK if alone else message)
         elif degraded_recorded(session_id):
             pass
         else:
@@ -448,8 +456,10 @@ def dangerous_tool_decision(
             severity=top.severity.name,
             rule_id=top.rule_id,
             reason=top.message,
+            **unattended,
         )
-        return Block(format_content_block("non_pii_param", tool_name, tuple(remaining)))
+        message = format_content_block("non_pii_param", tool_name, tuple(remaining))
+        return Block(message + _NOBODY_TO_ASK if alone else message)
     return None
 
 

@@ -230,14 +230,30 @@ def test_an_auto_grant_blocks(tmp_path: Path, grant: ApprovalGrant) -> None:
     assert any(event.get("decision") == "unattended" for event in sink.events)
 
 
-def test_a_session_yes_still_covers_a_later_turn_with_nobody_there(tmp_path: Path) -> None:
+@pytest.mark.parametrize("choice", ["session", "always"])
+def test_an_earlier_yes_does_not_cover_a_turn_with_nobody_there(
+    tmp_path: Path, choice: str
+) -> None:
+    sink = _Sink()
     grant = SimpleNamespace(unattended=False, nobody=False)
-    enforcer, _source, path = _enforcer(tmp_path, _Sink(), grant=grant)
-    _answer(enforcer, _write(path), "session")
-    grant.nobody = True
-
+    enforcer, _source, path = _enforcer(tmp_path, sink, grant=grant, tiers=(500.0, 600.0, 700.0))
+    _answer(enforcer, _write(path), choice)
     assert isinstance(enforcer.tool_call(_write(path)), Allow)
-    assert isinstance(enforcer.tool_call(_write(path, session="another")), Block)
+
+    grant.nobody = True
+    refused = enforcer.tool_call(_write(path))
+    assert isinstance(refused, Block)
+    assert "approved this kind of change" in refused.message
+    assert "nobody is present now" in refused.message
+    assert sink.events[-1]["decision"] == "unattended"
+    # No earlier yes in this conversation, so the message names none.
+    other = enforcer.tool_call(_write(path, session="another"))
+    assert isinstance(other, Block)
+    assert "nobody can be asked" in other.message
+
+    # The person is back before the answer ran out.
+    grant.nobody = False
+    assert isinstance(enforcer.tool_call(_write(path)), Allow)
 
 
 class _FailingGrant:
@@ -1065,7 +1081,7 @@ def test_a_call_that_changes_two_kinds_needs_an_answer_about_both(
     assert isinstance(enforcer.tool_call(calls["settings"]), Approve)
 
 
-def test_with_nobody_there_every_kind_needs_its_own_earlier_yes(tmp_path: Path) -> None:
+def test_a_yes_to_a_restart_covers_no_plugin_change_beside_it(tmp_path: Path) -> None:
     sink = _Sink()
     grant = SimpleNamespace(unattended=False, nobody=False)
     surface, calls = _calls(tmp_path)
@@ -1076,16 +1092,26 @@ def test_with_nobody_there_every_kind_needs_its_own_earlier_yes(tmp_path: Path) 
         "terminal", {"command": "hermes gateway restart; hermes plugins disable petasos"}, "s1"
     )
     _answer(enforcer, calls["restart"], "session")
-    grant.nobody = True
     assert isinstance(enforcer.tool_call(calls["restart"]), Allow)
-    assert isinstance(enforcer.tool_call(both), Block)
-    refused = [row for row in sink.events if row.get("decision") == "unattended"]
-    assert [row["kind"] for row in refused] == ["plugin"]
+    asked = enforcer.tool_call(both)
+    assert isinstance(asked, Approve)
+    assert "how it is loaded" in asked.message
+
+    grant.nobody = True
+    refused = enforcer.tool_call(both)
+    assert isinstance(refused, Block)
+    # Only the restart was allowed, so this does not say the call was.
+    assert "nobody can be asked" in refused.message
 
     grant.nobody = False
-    _answer(enforcer, calls["plugin"], "session")
-    grant.nobody = True
+    _answer(enforcer, both, "session")
     assert isinstance(enforcer.tool_call(both), Allow)
+    grant.nobody = True
+    refused = enforcer.tool_call(both)
+    assert isinstance(refused, Block)
+    assert "nobody is present now" in refused.message
+    rows = [row for row in sink.events if row.get("event_type") == "guardrail"]
+    assert [row["decision"] for row in rows[-3:]] == ["session", "covered", "unattended"]
 
 
 def test_a_package_approval_does_not_cover_a_plugin_change_inside_a_checkout(

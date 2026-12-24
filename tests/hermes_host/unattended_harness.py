@@ -33,7 +33,14 @@ _TURNS = {
     "graph": ("unattended_mode", "approve", {"HERMES_SESSION_PLATFORM": "msgraph_webhook"}),
     "own_turn": ("unattended_mode", "approve", {}),
     "chat_again": ("unattended_mode", "approve", {}),
+    # A person answers for the session. Two turns with nobody there follow in that chat.
+    "chat_yes": ("unattended_mode", "deny", {}),
+    "yes_cron": ("cron_mode", "deny", {"HERMES_CRON_SESSION": "1"}),
+    "yes_own_turn": ("unattended_mode", "deny", {}),
 }
+
+
+_NOW: list[str] = []
 
 
 def _spool() -> list[dict[str, Any]]:
@@ -46,11 +53,12 @@ def _turn(name: str, marks: dict[str, str]) -> dict[str, Any]:
     session = _import("gateway.session_context")
     for key, value in marks.items():
         session._VAR_MAP[key].set(value)
-    if name == "own_turn":
+    if name.endswith("own_turn"):
         # What a turn has when Hermes starts it because a background process ended.
         starter = SimpleNamespace(turn_origin=lambda: "process_notification")
         session._SESSION_TURN_EVENT.set(starter)
     seen = {}
+    talk = "chat_yes" if name.startswith("yes") else name
     for label, command in _CALLS.items():
         order_harness.EXECUTED.clear()
         order_harness.PROMPTS.clear()
@@ -58,18 +66,24 @@ def _turn(name: str, marks: dict[str, str]) -> dict[str, Any]:
         answer = _import("model_tools").handle_function_call(
             "terminal",
             {"command": command},
-            task_id=name,
-            session_id=name,
+            task_id=talk,
+            session_id=talk,
             tool_call_id=f"{name}-{label}",
         )
         events = _spool()[before:]
         seen[label] = {
             "let_through": command in order_harness.EXECUTED,
             "questions": len(order_harness.PROMPTS),
-            "answer": str(answer)[:300],
+            "answer": str(answer)[:800],
             "recorded": [event.get("decision") or event["event_type"] for event in events],
         }
     return seen
+
+
+def _person(command: str, description: str, **_kwargs: Any) -> str:
+    order_harness.PROMPTS.append({"command": command, "description": description})
+    yes = _NOW == ["chat_yes"] and "changing guardrails" in description
+    return "session" if yes else "deny"
 
 
 def run() -> dict[str, Any]:
@@ -80,6 +94,7 @@ def run() -> dict[str, Any]:
     (registration,) = plugin._registrations.values()
     assert registration.enforcer.settle(30)
     order_harness._install("manual")
+    _import("tools.terminal_tool").set_approval_callback(_person)
     turns = {}
     for name, (setting, answer, marks) in _TURNS.items():
         _merge_config({"approvals": {"cron_mode": "deny", "unattended_mode": "deny"}})
@@ -90,6 +105,7 @@ def run() -> dict[str, Any]:
         if name.startswith("chat"):
             del os.environ["HERMES_EXEC_ASK"]
             os.environ["HERMES_INTERACTIVE"] = "1"
+        _NOW[:] = [name]
         turns[name] = contextvars.copy_context().run(_turn, name, marks)
     context = _import("tools.approval_context")
     return {

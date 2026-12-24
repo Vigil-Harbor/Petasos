@@ -125,6 +125,11 @@ must be fresh and must come from a person:
 - **Nobody there, no change.** If there is no one to ask, the call is
   blocked. A cron job, a webhook or a turn Hermes started itself has no one,
   also when the same process serves a chat, and the record says `unattended`.
+  A live "for this session" answer does not change that: it covers turns a
+  person is present in. The refusal says that a person approved this kind
+  earlier and nobody is present now. The answer still counts when the person is
+  back before it runs out. Hermes 0.23 does not mark a turn it started itself,
+  so there an earlier answer still covers such a turn.
 
 ### One fresh Hermes prompt for approval-policy commands
 

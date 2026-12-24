@@ -1053,7 +1053,7 @@ or plugin, whatever `tools.enabled` says. With the switch off the guard still
 derives tier 3 and still recognises a guardrail change, so the enforcer's
 `tools.self_change` floor runs as it does with the switch on: `never` refuses,
 `approve` asks, an unattended host or an auto-approved key refuses, and a live
-session grant covers. A recognition failure follows the same failure policy.
+session grant covers a turn a person is present in. A recognition failure follows the same failure policy.
 The switch still turns off what it was for: the parameter scan, tiers 1 and 2,
 and the fan-out limit. A call that is not a guardrail change gets the
 feature-off result unchanged.
