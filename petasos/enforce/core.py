@@ -315,6 +315,8 @@ class Core:
             if snap is not None:
                 self._secret_invalid = snap.secret_invalid
             config, secrets = self._materialise(snap)
+            # Before the build, so the record of a build that fails is signed too.
+            self._install_secret(secrets)
             if snap is not None and snap.error is None:
                 self._token = snap.token
                 self.armed = snap.armed
@@ -331,7 +333,6 @@ class Core:
                 origin=snap.origin if snap is not None and snap.error is None else None,
                 check_failures=self.check_failures,
             )
-            self._install_secret(secrets)
             self.engine = engine
             self.fail_mode = engine.fail_mode()
             self.phase = Phase.READY
