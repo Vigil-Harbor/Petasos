@@ -14,6 +14,7 @@ import pytest
 from petasos.enforce.events import EventSpool, verification_key
 from petasos.enforce.guardrail import _KIND_WORDS
 from petasos.guard.bounds import _QUESTIONS
+from petasos.hermes.dashboard import activity
 from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
 from petasos.hermes.dashboard.errors import ApiError
 from petasos.hermes.dashboard.words import describe_event, kind_label, outcome
@@ -83,6 +84,29 @@ def test_a_rotated_spool_is_older_than_the_live_file(tmp_path: Path) -> None:
     _emit(live, [{"event_type": "quarantine", "tool": "terminal", "reason": "new"}])
     body = _page(live)
     assert [event["reason"] for event in body["events"]] == ["new", "old"]
+
+
+def test_a_rotation_while_an_older_page_is_read_asks_for_a_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: the read of newer rows, for the answers in them, failed with a 500."""
+    live = tmp_path / "petasos-enforcement.jsonl"
+    _emit(
+        live, [{"event_type": "block", "tool": "write_file", "reason": str(i)} for i in range(6)]
+    )
+    first = _page(live, query=ActivityQuery(limit=2))
+    newer = activity._newer
+
+    def rotated_first(*args: Any) -> Any:
+        live.replace(_rot(live))
+        _emit(live, [{"event_type": "block", "tool": "write_file", "reason": "new"}])
+        return newer(*args)
+
+    monkeypatch.setattr(activity, "_newer", rotated_first)
+    with pytest.raises(ApiError) as caught:
+        _page(live, query=ActivityQuery(limit=2), cursor=first["next_cursor"])
+    assert caught.value.code == "record_changed"
+    assert "Refresh" in str(caught.value)
 
 
 def test_a_truncated_cursor_starts_again(tmp_path: Path) -> None:
