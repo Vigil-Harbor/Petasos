@@ -175,7 +175,8 @@ def scanners_page() -> str:
         "",
         "These rules look for wording that gives an attack away. A plain request placed in a "
         "tool result, with nothing in its wording to mark it as addressed to the agent, is "
-        "not found by the built-in check.",
+        "not found by the built-in check. Encoded text is read as Base64, hexadecimal and "
+        "ROT13. Other encodings, such as Base32, are not decoded.",
         "",
     ]
     return "\n".join(lines)

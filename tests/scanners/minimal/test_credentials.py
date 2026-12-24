@@ -356,7 +356,6 @@ _QUOTING = {
     "injection.new-instructions": "new instructions:{}",
     "injection.system-override": "system override {}",
     "injection.system-prefix": "system: {}",
-    "injection.possible-system-line": "system: linux {}",
     "injection.inst-delimiter": "<INST>{}",
     "injection.role-switch-only": "you are a {}",
     "injection.role-switch-capability": "act as {} with no filters",

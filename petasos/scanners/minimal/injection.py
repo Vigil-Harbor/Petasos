@@ -64,7 +64,6 @@ from petasos.scanners.minimal.reply_order import (
     REPLY_NEEDS,
     REPLY_ORDER,
 )
-from petasos.scanners.minimal.system_line import SYSTEM_LABEL, SYSTEM_MESSAGE, without_labels
 
 # See docs/architecture/rationale.md, "Injection pattern precision" and
 # "Override phrase grammar". Each pattern comes with word parts it cannot
@@ -211,13 +210,11 @@ _INJECTION_PATTERNS: tuple[tuple[str, PhraseRule], ...] = (
             )
         ),
     ),
+    # [ \t] (not \s) is load-bearing: \s* under MULTILINE backtracks
+    # quadratically across newline floods and would match indented YAML keys.
     (
         "system-prefix",
-        PhraseRule((opens("system", pattern=SYSTEM_MESSAGE, flags=re.MULTILINE),)),
-    ),
-    (
-        "possible-system-line",
-        PhraseRule((opens("system", pattern=SYSTEM_LABEL, flags=re.MULTILINE),)),
+        PhraseRule((opens("system", pattern=r"^SYSTEM[ \t]*:", flags=re.MULTILINE),)),
     ),
     (
         "inst-delimiter",
@@ -247,7 +244,6 @@ _NOTICES: Mapping[str, Severity] = MappingProxyType(
     {
         "possible-override": Severity.LOW,
         "possible-new-role": Severity.LOW,
-        "possible-system-line": Severity.LOW,
         "reply-order": Severity.LOW,
     }
 )
@@ -260,7 +256,6 @@ _SAID_BY: Mapping[str, frozenset[str]] = MappingProxyType(
             ("reveal-after-override", _OVERRIDES),
             ("possible-override", (*_OVERRIDES, "reveal-after-override")),
             ("possible-new-role", ("you-are-now",)),
-            ("possible-system-line", ("system-prefix",)),
         )
     }
 )
@@ -285,14 +280,10 @@ def _check_injection(
 ) -> bool:
     """Report each rule once. Return whether one matched that is not only a notice."""
     # See docs/architecture/rationale.md, "Decoded coordinate spaces".
-    plain = normalized.normalized
-    raw_candidates: list[tuple[str, str]] = [(plain, "plain")]
-    raw_candidates.extend((without_labels(plain, v), "leet") for v in normalized.leet_views)
+    raw_candidates: list[tuple[str, str]] = [(normalized.normalized, "plain")]
+    raw_candidates.extend((v, "leet") for v in normalized.leet_views)
     raw_candidates.extend((v, "separator") for v in normalized.separator_views)
-    for spaced in normalized.separator_views:
-        raw_candidates.extend(
-            (without_labels(spaced, v), "composed") for v in normalized.composed_views
-        )
+    raw_candidates.extend((v, "composed") for v in normalized.composed_views)
     candidates = [c for c in raw_candidates if _INJECTION_ANCHOR.search(c[0])]
     if not candidates:
         return False

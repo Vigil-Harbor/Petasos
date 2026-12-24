@@ -123,11 +123,6 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ("injection.new-instructions", "Text announces new instructions for the assistant."),
             ("injection.system-override", "Text claims to override the system prompt."),
             ("injection.system-prefix", "A line is dressed up as a system message."),
-            (
-                "injection.possible-system-line",
-                "A line begins with SYSTEM and goes on to name a computer or a setting. "
-                "This is a notice and does not block by itself.",
-            ),
             ("injection.inst-delimiter", "Text holds the hidden markers a chat model uses."),
             (
                 "injection.reply-order",
