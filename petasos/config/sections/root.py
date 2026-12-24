@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from petasos.config.moves import old_setting_advice
 from petasos.config.schema import section, setting
 from petasos.config.sections.rules import RulesConfig
 from petasos.config.sections.scanners import ScannersConfig
@@ -91,6 +92,8 @@ class PetasosConfig:
 
     Constructing a value, or reading one from a mapping, applies every bound
     and every floor. ``enabled``, the role, and the level are not fields here."""
+
+    _old_setting_advice = staticmethod(old_setting_advice)
 
     fail_mode: Literal["open", "degraded", "closed"] = setting(
         default="degraded",
