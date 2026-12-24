@@ -987,7 +987,7 @@ def _folders_below(
     starts: list[str], owned: _Owned, env: Mapping[str, str], cwd: str
 ) -> list[str]:
     """``starts``, the folder above each, and those below that a protected path stands under."""
-    tops = [top for start in starts for top in _expand_path(start, env, cwd, hedge=False)]
+    tops = [top for start in starts for top in _expand_path(start, owned, env, cwd, hedge=False)]
     held = [
         folder
         for folder in holding(owned)
