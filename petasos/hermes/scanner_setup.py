@@ -68,7 +68,7 @@ def prepare_in_runtime(
     endpoint = child_env.get("HF_ENDPOINT", "").strip().rstrip("/")
     withheld = False
     if spec.id == "prompt_guard":
-        token = secret_value(profile_secrets(home), HF_TOKEN_ENV)
+        token = secret_value(profile_secrets(home, (HF_TOKEN_ENV,)), HF_TOKEN_ENV)
         if token is not None and endpoint in ("", _HUB):
             child_env[HF_TOKEN_ENV] = token
         else:

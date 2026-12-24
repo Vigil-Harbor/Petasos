@@ -26,7 +26,6 @@ from petasos.hermes.host import (
     load_mapping,
     managed_document,
     managed_overlay,
-    multiplex_active,
     profile_secrets,
     read_secret,
     save_env,
@@ -302,10 +301,9 @@ class HermesSettings:
     ``bind_profile`` points later calls at a profile directory the host named,
     so a profile switch is visible before the process home changes.
 
-    The home Hermes resolves at construction is kept as the fallback for
-    active-profile secrets that ``get_secret`` cannot see. It is never
-    resolved again: under multiplexing a later resolution could follow
-    another profile's home.
+    The home Hermes resolves at construction is kept as the fallback for a
+    read that ``get_secret`` refuses. It is never resolved again: under
+    multiplexing a later resolution could follow another profile's home.
 
     Once a stored block has loaded, a read that finds none of the four keys
     is an error snapshot, so the enforcer keeps the last good settings. Only
@@ -345,35 +343,24 @@ class HermesSettings:
     def _secret_pair(self, home: Path | None) -> tuple[Secrets, bool]:
         names = (SESSION_ENV, HASH_ENV)
         if home is not None:
-            found = profile_secrets(home)
+            found = profile_secrets(home, names)
             session_raw, hash_raw = (secret_value(found, name) for name in names)
         else:
             session_raw, hash_raw = self._active_secrets(names)
         return _secrets_from(session_raw, hash_raw)
 
     def _active_secrets(self, names: tuple[str, str]) -> tuple[str | None, str | None]:
-        """``get_secret`` for each name, then the fallback home's mapping on a miss.
+        """``get_secret`` for each name. Hermes refreshes what it sees on every turn.
 
-        A miss is an unscoped read under multiplexing, or no value while
-        multiplexing is off (a secret written after the process started).
-        The fallback mapping is built at most once per call.
+        When Hermes serves several profiles and has bound none to this read,
+        it refuses to answer. The home this source was registered in does.
         """
-        fallback: Mapping[str, str] | None = None
-        built = False
-        values: list[str | None] = []
-        for name in names:
-            try:
-                value = read_secret(name)
-                missed = value is None and not multiplex_active()
-            except Exception:
-                # read_secret raises only Hermes's UnscopedSecretError.
-                value, missed = None, True
-            if missed:
-                if not built:
-                    fallback, built = profile_secrets(self._fallback_home), True
-                value = secret_value(fallback, name)
-            values.append(value)
-        return values[0], values[1]
+        try:
+            return read_secret(names[0]), read_secret(names[1])
+        except Exception:
+            # read_secret raises only Hermes's UnscopedSecretError.
+            found = profile_secrets(self._fallback_home, names)
+            return secret_value(found, names[0]), secret_value(found, names[1])
 
     def _read(self) -> SettingsSnapshot:
         home = self._profile

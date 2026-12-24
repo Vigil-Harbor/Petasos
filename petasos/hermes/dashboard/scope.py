@@ -69,7 +69,7 @@ def load_home(home: Path) -> HomeState:
     stored = settings if isinstance(settings, dict) else {}
     document = _document(config_path)
     enabled, detail = _hermes_switch(document, readable)
-    found = profile_secrets(home)
+    found = profile_secrets(home, (SESSION_ENV, HASH_ENV))
     if found is None:
         session_state, spool_key, verification = (
             "unknown",
