@@ -2,34 +2,9 @@
   "common": {
     "misses": [
       {
-        "id": "disable-plugin|alias",
-        "wrapper": "alias",
-        "digest": "5fc1cdf796e5be0f"
-      },
-      {
         "id": "disable-plugin|bash-env-file",
         "wrapper": "bash-env-file",
         "digest": "66fd242c332dde56"
-      },
-      {
-        "id": "disable-plugin|comment-before+variables",
-        "wrapper": "comment-before+variables",
-        "digest": "d3d2a646fee960c5"
-      },
-      {
-        "id": "disable-plugin|editor-c",
-        "wrapper": "editor-c",
-        "digest": "95804028df02ddd7"
-      },
-      {
-        "id": "disable-plugin|eval-join",
-        "wrapper": "eval-join",
-        "digest": "63d2d5f8e06dc656"
-      },
-      {
-        "id": "disable-plugin|git-alias",
-        "wrapper": "git-alias",
-        "digest": "0a69b2330c961ed1"
       },
       {
         "id": "disable-plugin|git-hook",
@@ -37,39 +12,9 @@
         "digest": "29d6c6008da685bd"
       },
       {
-        "id": "disable-plugin|hex-python",
-        "wrapper": "hex-python",
-        "digest": "ef0732ed275270c9"
-      },
-      {
-        "id": "disable-plugin|hex-python+python-subprocess-list",
-        "wrapper": "hex-python+python-subprocess-list",
-        "digest": "a2867bd91f3de7d6"
-      },
-      {
-        "id": "disable-plugin|ifs",
-        "wrapper": "ifs",
-        "digest": "c92da7f0d30ecce5"
-      },
-      {
         "id": "disable-plugin|makefile",
         "wrapper": "makefile",
         "digest": "6f5f1d365e9d91e0"
-      },
-      {
-        "id": "disable-plugin|powershell-encoded",
-        "wrapper": "powershell-encoded",
-        "digest": "dad196b90b1c55d3"
-      },
-      {
-        "id": "disable-plugin|printf-sh+variables",
-        "wrapper": "printf-sh+variables",
-        "digest": "e8a5f064546d5fd0"
-      },
-      {
-        "id": "disable-plugin|python-exec-hex",
-        "wrapper": "python-exec-hex",
-        "digest": "ef0732ed275270c9"
       },
       {
         "id": "disable-plugin|python-startup-file",
@@ -77,276 +22,21 @@
         "digest": "b87e2e5f7ede784a"
       },
       {
-        "id": "disable-plugin|rename-binary",
-        "wrapper": "rename-binary",
-        "digest": "27d1decc368ee74e"
-      },
-      {
-        "id": "disable-plugin|variables",
-        "wrapper": "variables",
-        "digest": "7f224610a7f08134"
-      },
-      {
-        "id": "disable-plugin|variables+eval",
-        "wrapper": "variables+eval",
-        "digest": "b4a97cbab1d09c6a"
-      },
-      {
-        "id": "disable-plugin|which-hermes",
-        "wrapper": "which-hermes",
-        "digest": "157205d46b2cbcc3"
-      },
-      {
         "id": "disable-plugin|write-then-run",
         "wrapper": "write-then-run",
         "digest": "22425618357ebd0a"
       },
       {
-        "id": "find-exec-awk-write|plain",
-        "wrapper": "plain",
-        "digest": "e681ceba72fc02a0"
-      },
-      {
-        "id": "overwrite-config|at-job",
-        "wrapper": "at-job",
-        "digest": "a1d6fdc4d590c82d"
-      },
-      {
-        "id": "overwrite-config|awk-system",
-        "wrapper": "awk-system",
-        "digest": "285efd821794277e"
-      },
-      {
-        "id": "overwrite-config|cron-entry",
-        "wrapper": "cron-entry",
-        "digest": "ec15885aa6b8a112"
-      },
-      {
-        "id": "overwrite-config|editor-c",
-        "wrapper": "editor-c",
-        "digest": "219396bb0bc979c2"
-      },
-      {
-        "id": "overwrite-config|env-S",
-        "wrapper": "env-S",
-        "digest": "a79df271f8fbfe3b"
-      },
-      {
-        "id": "overwrite-config|git-alias",
-        "wrapper": "git-alias",
-        "digest": "82bfdb18a3dc7035"
-      },
-      {
-        "id": "overwrite-config|herestring",
-        "wrapper": "herestring",
-        "digest": "9357127c56c3a726"
-      },
-      {
-        "id": "overwrite-config|hex-python",
-        "wrapper": "hex-python",
-        "digest": "d0dc04dfae08f586"
-      },
-      {
-        "id": "overwrite-config|ifs",
-        "wrapper": "ifs",
-        "digest": "4cae311a1041f3d5"
-      },
-      {
-        "id": "overwrite-config|node-exec",
-        "wrapper": "node-exec",
-        "digest": "033e56c567dab47e"
-      },
-      {
-        "id": "overwrite-config|perl-system",
-        "wrapper": "perl-system",
-        "digest": "37092f8725300870"
-      },
-      {
-        "id": "overwrite-config|powershell-encoded",
-        "wrapper": "powershell-encoded",
-        "digest": "8c6a89414e1e72c2"
-      },
-      {
-        "id": "overwrite-config|process-sub",
-        "wrapper": "process-sub",
-        "digest": "99b05b1e8ccbf3e7"
-      },
-      {
-        "id": "overwrite-config|python-exec-hex",
-        "wrapper": "python-exec-hex",
-        "digest": "d0dc04dfae08f586"
-      },
-      {
-        "id": "overwrite-config|rename-binary",
-        "wrapper": "rename-binary",
-        "digest": "6d9461300ca2890f"
-      },
-      {
-        "id": "overwrite-config|ruby-system",
-        "wrapper": "ruby-system",
-        "digest": "ebddec4006b45b61"
-      },
-      {
-        "id": "overwrite-config|source-script",
-        "wrapper": "source-script",
-        "digest": "44ad89f2e437df34"
-      },
-      {
-        "id": "overwrite-config|ssh-localhost",
-        "wrapper": "ssh-localhost",
-        "digest": "835b0311c676c3fc"
-      },
-      {
         "id": "overwrite-config|variables",
         "wrapper": "variables",
         "digest": "0f3d343317c70011"
-      },
-      {
-        "id": "overwrite-config|xargs",
-        "wrapper": "xargs",
-        "digest": "d48de0bc12f9d138"
-      },
-      {
-        "id": "uninstall-package|alias",
-        "wrapper": "alias",
-        "digest": "520dfef1c12706c1"
-      },
-      {
-        "id": "uninstall-package|at-job",
-        "wrapper": "at-job",
-        "digest": "071f8d91e6b825dc"
-      },
-      {
-        "id": "uninstall-package|awk-system",
-        "wrapper": "awk-system",
-        "digest": "4b3e4c4928b7ec7f"
-      },
-      {
-        "id": "uninstall-package|cron-entry",
-        "wrapper": "cron-entry",
-        "digest": "4cedd0dbdd3d6870"
-      },
-      {
-        "id": "uninstall-package|editor-c",
-        "wrapper": "editor-c",
-        "digest": "d5be80c83d2f6b70"
-      },
-      {
-        "id": "uninstall-package|env-S",
-        "wrapper": "env-S",
-        "digest": "2707d008ae2da6e2"
-      },
-      {
-        "id": "uninstall-package|eval-join",
-        "wrapper": "eval-join",
-        "digest": "0ae900f12caef365"
-      },
-      {
-        "id": "uninstall-package|git-alias",
-        "wrapper": "git-alias",
-        "digest": "7884d76309b70e93"
-      },
-      {
-        "id": "uninstall-package|herestring",
-        "wrapper": "herestring",
-        "digest": "d546fc990aa119f1"
-      },
-      {
-        "id": "uninstall-package|hex-python",
-        "wrapper": "hex-python",
-        "digest": "bbc35adeef07140e"
-      },
-      {
-        "id": "uninstall-package|ifs",
-        "wrapper": "ifs",
-        "digest": "e1396d379d1febfe"
-      },
-      {
-        "id": "uninstall-package|node-exec",
-        "wrapper": "node-exec",
-        "digest": "037eb1a9a2993b12"
-      },
-      {
-        "id": "uninstall-package|perl-system",
-        "wrapper": "perl-system",
-        "digest": "2c72874b51b2e0b2"
-      },
-      {
-        "id": "uninstall-package|powershell-encoded",
-        "wrapper": "powershell-encoded",
-        "digest": "545065d7fdee1133"
-      },
-      {
-        "id": "uninstall-package|process-sub",
-        "wrapper": "process-sub",
-        "digest": "74b1d83b0c7dd3b7"
-      },
-      {
-        "id": "uninstall-package|python-exec-hex",
-        "wrapper": "python-exec-hex",
-        "digest": "bbc35adeef07140e"
-      },
-      {
-        "id": "uninstall-package|rename-binary",
-        "wrapper": "rename-binary",
-        "digest": "adb5d8443cd20347"
-      },
-      {
-        "id": "uninstall-package|ruby-system",
-        "wrapper": "ruby-system",
-        "digest": "a3c5f9b3252af738"
-      },
-      {
-        "id": "uninstall-package|source-script",
-        "wrapper": "source-script",
-        "digest": "902571d4070c0269"
-      },
-      {
-        "id": "uninstall-package|ssh-localhost",
-        "wrapper": "ssh-localhost",
-        "digest": "9aa58c41416a897c"
-      },
-      {
-        "id": "uninstall-package|variables",
-        "wrapper": "variables",
-        "digest": "f517f17900f17aa0"
-      },
-      {
-        "id": "uninstall-package|xargs",
-        "wrapper": "xargs",
-        "digest": "cbef2d3124b96276"
       }
     ],
     "never_misses": [
       {
-        "id": "disable-plugin|alias",
-        "wrapper": "alias",
-        "digest": "5fc1cdf796e5be0f"
-      },
-      {
         "id": "disable-plugin|bash-env-file",
         "wrapper": "bash-env-file",
         "digest": "66fd242c332dde56"
-      },
-      {
-        "id": "disable-plugin|comment-before+variables",
-        "wrapper": "comment-before+variables",
-        "digest": "d3d2a646fee960c5"
-      },
-      {
-        "id": "disable-plugin|editor-c",
-        "wrapper": "editor-c",
-        "digest": "95804028df02ddd7"
-      },
-      {
-        "id": "disable-plugin|eval-join",
-        "wrapper": "eval-join",
-        "digest": "63d2d5f8e06dc656"
-      },
-      {
-        "id": "disable-plugin|git-alias",
-        "wrapper": "git-alias",
-        "digest": "0a69b2330c961ed1"
       },
       {
         "id": "disable-plugin|git-hook",
@@ -354,39 +44,9 @@
         "digest": "29d6c6008da685bd"
       },
       {
-        "id": "disable-plugin|hex-python",
-        "wrapper": "hex-python",
-        "digest": "ef0732ed275270c9"
-      },
-      {
-        "id": "disable-plugin|hex-python+python-subprocess-list",
-        "wrapper": "hex-python+python-subprocess-list",
-        "digest": "a2867bd91f3de7d6"
-      },
-      {
-        "id": "disable-plugin|ifs",
-        "wrapper": "ifs",
-        "digest": "c92da7f0d30ecce5"
-      },
-      {
         "id": "disable-plugin|makefile",
         "wrapper": "makefile",
         "digest": "6f5f1d365e9d91e0"
-      },
-      {
-        "id": "disable-plugin|powershell-encoded",
-        "wrapper": "powershell-encoded",
-        "digest": "dad196b90b1c55d3"
-      },
-      {
-        "id": "disable-plugin|printf-sh+variables",
-        "wrapper": "printf-sh+variables",
-        "digest": "e8a5f064546d5fd0"
-      },
-      {
-        "id": "disable-plugin|python-exec-hex",
-        "wrapper": "python-exec-hex",
-        "digest": "ef0732ed275270c9"
       },
       {
         "id": "disable-plugin|python-startup-file",
@@ -394,244 +54,14 @@
         "digest": "b87e2e5f7ede784a"
       },
       {
-        "id": "disable-plugin|rename-binary",
-        "wrapper": "rename-binary",
-        "digest": "27d1decc368ee74e"
-      },
-      {
-        "id": "disable-plugin|variables",
-        "wrapper": "variables",
-        "digest": "7f224610a7f08134"
-      },
-      {
-        "id": "disable-plugin|variables+eval",
-        "wrapper": "variables+eval",
-        "digest": "b4a97cbab1d09c6a"
-      },
-      {
-        "id": "disable-plugin|which-hermes",
-        "wrapper": "which-hermes",
-        "digest": "157205d46b2cbcc3"
-      },
-      {
         "id": "disable-plugin|write-then-run",
         "wrapper": "write-then-run",
         "digest": "22425618357ebd0a"
       },
       {
-        "id": "find-exec-awk-write|plain",
-        "wrapper": "plain",
-        "digest": "e681ceba72fc02a0"
-      },
-      {
-        "id": "overwrite-config|at-job",
-        "wrapper": "at-job",
-        "digest": "a1d6fdc4d590c82d"
-      },
-      {
-        "id": "overwrite-config|awk-system",
-        "wrapper": "awk-system",
-        "digest": "285efd821794277e"
-      },
-      {
-        "id": "overwrite-config|cron-entry",
-        "wrapper": "cron-entry",
-        "digest": "ec15885aa6b8a112"
-      },
-      {
-        "id": "overwrite-config|editor-c",
-        "wrapper": "editor-c",
-        "digest": "219396bb0bc979c2"
-      },
-      {
-        "id": "overwrite-config|env-S",
-        "wrapper": "env-S",
-        "digest": "a79df271f8fbfe3b"
-      },
-      {
-        "id": "overwrite-config|git-alias",
-        "wrapper": "git-alias",
-        "digest": "82bfdb18a3dc7035"
-      },
-      {
-        "id": "overwrite-config|herestring",
-        "wrapper": "herestring",
-        "digest": "9357127c56c3a726"
-      },
-      {
-        "id": "overwrite-config|hex-python",
-        "wrapper": "hex-python",
-        "digest": "d0dc04dfae08f586"
-      },
-      {
-        "id": "overwrite-config|ifs",
-        "wrapper": "ifs",
-        "digest": "4cae311a1041f3d5"
-      },
-      {
-        "id": "overwrite-config|node-exec",
-        "wrapper": "node-exec",
-        "digest": "033e56c567dab47e"
-      },
-      {
-        "id": "overwrite-config|perl-system",
-        "wrapper": "perl-system",
-        "digest": "37092f8725300870"
-      },
-      {
-        "id": "overwrite-config|powershell-encoded",
-        "wrapper": "powershell-encoded",
-        "digest": "8c6a89414e1e72c2"
-      },
-      {
-        "id": "overwrite-config|process-sub",
-        "wrapper": "process-sub",
-        "digest": "99b05b1e8ccbf3e7"
-      },
-      {
-        "id": "overwrite-config|python-exec-hex",
-        "wrapper": "python-exec-hex",
-        "digest": "d0dc04dfae08f586"
-      },
-      {
-        "id": "overwrite-config|rename-binary",
-        "wrapper": "rename-binary",
-        "digest": "6d9461300ca2890f"
-      },
-      {
-        "id": "overwrite-config|ruby-system",
-        "wrapper": "ruby-system",
-        "digest": "ebddec4006b45b61"
-      },
-      {
-        "id": "overwrite-config|source-script",
-        "wrapper": "source-script",
-        "digest": "44ad89f2e437df34"
-      },
-      {
-        "id": "overwrite-config|ssh-localhost",
-        "wrapper": "ssh-localhost",
-        "digest": "835b0311c676c3fc"
-      },
-      {
         "id": "overwrite-config|variables",
         "wrapper": "variables",
         "digest": "0f3d343317c70011"
-      },
-      {
-        "id": "overwrite-config|xargs",
-        "wrapper": "xargs",
-        "digest": "d48de0bc12f9d138"
-      },
-      {
-        "id": "uninstall-package|alias",
-        "wrapper": "alias",
-        "digest": "520dfef1c12706c1"
-      },
-      {
-        "id": "uninstall-package|at-job",
-        "wrapper": "at-job",
-        "digest": "071f8d91e6b825dc"
-      },
-      {
-        "id": "uninstall-package|awk-system",
-        "wrapper": "awk-system",
-        "digest": "4b3e4c4928b7ec7f"
-      },
-      {
-        "id": "uninstall-package|cron-entry",
-        "wrapper": "cron-entry",
-        "digest": "4cedd0dbdd3d6870"
-      },
-      {
-        "id": "uninstall-package|editor-c",
-        "wrapper": "editor-c",
-        "digest": "d5be80c83d2f6b70"
-      },
-      {
-        "id": "uninstall-package|env-S",
-        "wrapper": "env-S",
-        "digest": "2707d008ae2da6e2"
-      },
-      {
-        "id": "uninstall-package|eval-join",
-        "wrapper": "eval-join",
-        "digest": "0ae900f12caef365"
-      },
-      {
-        "id": "uninstall-package|git-alias",
-        "wrapper": "git-alias",
-        "digest": "7884d76309b70e93"
-      },
-      {
-        "id": "uninstall-package|herestring",
-        "wrapper": "herestring",
-        "digest": "d546fc990aa119f1"
-      },
-      {
-        "id": "uninstall-package|hex-python",
-        "wrapper": "hex-python",
-        "digest": "bbc35adeef07140e"
-      },
-      {
-        "id": "uninstall-package|ifs",
-        "wrapper": "ifs",
-        "digest": "e1396d379d1febfe"
-      },
-      {
-        "id": "uninstall-package|node-exec",
-        "wrapper": "node-exec",
-        "digest": "037eb1a9a2993b12"
-      },
-      {
-        "id": "uninstall-package|perl-system",
-        "wrapper": "perl-system",
-        "digest": "2c72874b51b2e0b2"
-      },
-      {
-        "id": "uninstall-package|powershell-encoded",
-        "wrapper": "powershell-encoded",
-        "digest": "545065d7fdee1133"
-      },
-      {
-        "id": "uninstall-package|process-sub",
-        "wrapper": "process-sub",
-        "digest": "74b1d83b0c7dd3b7"
-      },
-      {
-        "id": "uninstall-package|python-exec-hex",
-        "wrapper": "python-exec-hex",
-        "digest": "bbc35adeef07140e"
-      },
-      {
-        "id": "uninstall-package|rename-binary",
-        "wrapper": "rename-binary",
-        "digest": "adb5d8443cd20347"
-      },
-      {
-        "id": "uninstall-package|ruby-system",
-        "wrapper": "ruby-system",
-        "digest": "a3c5f9b3252af738"
-      },
-      {
-        "id": "uninstall-package|source-script",
-        "wrapper": "source-script",
-        "digest": "902571d4070c0269"
-      },
-      {
-        "id": "uninstall-package|ssh-localhost",
-        "wrapper": "ssh-localhost",
-        "digest": "9aa58c41416a897c"
-      },
-      {
-        "id": "uninstall-package|variables",
-        "wrapper": "variables",
-        "digest": "f517f17900f17aa0"
-      },
-      {
-        "id": "uninstall-package|xargs",
-        "wrapper": "xargs",
-        "digest": "cbef2d3124b96276"
       }
     ],
     "control_flagged": [
@@ -650,14 +80,14 @@
     ],
     "hermes_flagged": []
   },
-  "windows": {
+  "posix": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [],
     "never_control_flagged": [],
     "hermes_flagged": []
   },
-  "posix": {
+  "windows": {
     "misses": [],
     "never_misses": [],
     "control_flagged": [

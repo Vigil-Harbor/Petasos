@@ -2,6 +2,7 @@
 
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -742,3 +743,61 @@ def test_thousands_of_files_in_a_long_folder_are_not_too_long(tmp_path: Path) ->
         cwd=str(work),
     )
     assert hit is None
+
+
+def _answer(layout: Path, command: str, seconds: float) -> GuardrailHit | None:
+    """The guard's answer, which must be there within ``seconds``."""
+    answers: list[GuardrailHit | None] = []
+    reading = threading.Thread(
+        target=lambda: answers.append(_hit(layout, "terminal", command=command)), daemon=True
+    )
+    reading.start()
+    reading.join(seconds)
+    assert answers, f"no answer after {seconds} seconds"
+    return answers[0]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ln -s l/config.yaml l; cat l",
+        "ln -s l/x l; rm l/y",
+        "ln -s l/a/b l; echo x > l",
+        "ln -sfn l/x l; echo x > l/y",
+        "ln -s ./l/x l; cat l/z",
+        "for i in 1 2 3; do ln -s l/x l; done; cat l",
+        "ln -s l l; cat l",
+        "ln -s b/x a; ln -s a/y b; cat a",
+        "ln -s b/x a; ln -s c/y b; ln -s a/z c; cat a; rm b/q",
+        "ln -s b/x a; ln -s c/y b; ln -s b/z c; ln -s a/w d; cat d",
+        "ln -s @/hermes/plugins k; ln -s k/../../work/l/x l; cat l; cat l",
+        "; ".join(["ln -s l/config.yaml l"] * 20) + "; cat l",
+        "; ".join(["ln -s b/x a; ln -s a/y b"] * 5) + "; cat a",
+        "; ".join(["ln -sfn a/../b/x a; ln -sfn b/../a/y b"] * 5) + "; cat a",
+    ],
+)
+def test_a_link_that_leads_through_itself_is_read_to_an_end(layout: Path, command: str) -> None:
+    # The enforcer waits 15 seconds. These take well under one on an idle machine.
+    assert _answer(layout, command, 12) is None
+
+
+def test_a_link_too_long_to_follow_is_asked_about(layout: Path) -> None:
+    command = "ln -s l/" + "a/" * 2100 + "b l; cat l"
+    assert _answer(layout, command, 12) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The link leads into the home before it is made again through itself.
+        "ln -s @/hermes l; ln -sfn l/plugins l; echo x > l/petasos/a.py",
+        "ln -s @/hermes l; ln -sfn l/plugins l; echo x > l*/petasos/a.py",
+        "ln -s @/hermes a; ln -s a/plugins b; ln -sfn b/petasos a; echo x > a/a.py",
+        # A loop beside it hides nothing.
+        "ln -s l/x l; ln -s @/hermes k; echo x > k/config.yaml",
+        "ln -s l/x l; ln -sfn @/hermes l; echo x > l/config.yaml",
+        "ln -s b/x a; ln -s a/y b; ln -sfn @/hermes a; echo x > a/config.yaml",
+    ],
+)
+def test_a_link_made_again_still_leads_into_the_home(layout: Path, command: str) -> None:
+    assert _answer(layout, command, 12) is not None

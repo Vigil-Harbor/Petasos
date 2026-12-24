@@ -112,6 +112,28 @@ def test_a_missing_model_is_reported_even_when_the_look_at_it_runs_out_of_time(
     going_on.join(30)
 
 
+@pytest.mark.parametrize("stalls", ["_folders", "_blocked"])
+def test_an_unreadable_model_is_reported_in_time_wherever_the_look_stalls(
+    stalls: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder is named only when the look got that far, and is not looked up again."""
+    release = threading.Event()
+    monkeypatch.setattr("tests.hermes.test_doctor_models._MISSING", pg._UNREADABLE)
+    monkeypatch.setattr(doctor_models, "_folders", lambda _: (tmp_path, tmp_path))
+    monkeypatch.setattr(doctor_models, stalls, lambda _: release.wait(30) and None)
+    try:
+        began = time.monotonic()
+        check, _, _ = _line(_registry(lambda: None, missing=True), model_wait=0.5)
+        took = time.monotonic() - began
+        going_on = doctor_models._reading("prompt_guard")
+    finally:
+        release.set()
+    assert going_on is not None and took < 10
+    assert "cannot be read" in check.summary and "permission to read" in check.next_step
+    assert (str(tmp_path) in check.next_step) is (stalls == "_blocked")
+    going_on.join(30)
+
+
 def _snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hub home"))
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)

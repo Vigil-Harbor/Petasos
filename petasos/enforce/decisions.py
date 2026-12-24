@@ -7,13 +7,14 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from petasos.enforce.messages import (
     RetryCommand,
-    fault_sentences,
+    failure_sentences,
     format_block_message,
     format_content_block,
     format_result_notice,
@@ -44,6 +45,8 @@ _Recorded = Callable[[str], bool]
 _Excerpt = Callable[[], str]
 _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
+
+ONE_CALL = "An answer here covers this one call, also when it is given for the session."
 
 
 def _no_judge(_command: str) -> CommandJudge:
@@ -157,17 +160,19 @@ def approve_message(
     excerpt: str,
     *,
     faults: Sequence[ModelFault] = (),
+    failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
     detail: str = "",
 ) -> str:
     """The model-facing text for one approval ask.
 
     ``detail`` is a sentence that says what the command does. For a degraded
-    scan, each model fault is named with its repair command.
+    scan, each model fault is named with its repair command, and each other
+    scanner in ``failed`` by its name.
     """
     label = f"Command (from tool arguments): {excerpt}"
     if rule_key == "petasos.degraded":
-        sentences = fault_sentences(faults, retry_command)
+        sentences = failure_sentences(faults, failed, retry_command)
         detail = f"{sentences} " if sentences else ""
         return (
             f"Petasos asks for approval before running '{tool_name}'. "
@@ -187,13 +192,20 @@ def approve_decision(
     *,
     logger: logging.Logger,
     faults: Sequence[ModelFault] = (),
+    failed: Sequence[str] = (),
     retry_command: RetryCommand | None = None,
     detail: str = "",
 ) -> Approve:
     """Ask the host to approve one call. Logs the ask on ``logger``."""
     logger.info("PETASOS_APPROVE tool=%s session=%s rule_key=%s", tool_name, session_id, rule_key)
     message = approve_message(
-        tool_name, rule_key, excerpt, faults=faults, retry_command=retry_command, detail=detail
+        tool_name,
+        rule_key,
+        excerpt,
+        faults=faults,
+        failed=failed,
+        retry_command=retry_command,
+        detail=detail,
     )
     return Approve(message, rule_key)
 
@@ -358,6 +370,7 @@ def dangerous_tool_decision(
                     tool_name,
                     tuple(blocking),
                     faults=result.scanner_faults,
+                    failed=result.failed_scanners,
                     retry_command=retry_command,
                 )
             )
@@ -371,6 +384,7 @@ def dangerous_tool_decision(
                 excerpt_for(),
                 logger=logger,
                 faults=result.scanner_faults,
+                failed=result.failed_scanners,
                 retry_command=retry_command,
             )
 
@@ -439,10 +453,12 @@ def dangerous_tool_decision(
             return approve_decision(
                 tool_name,
                 session_id,
-                top.rule_id,
+                # A key of its own: the host remembers a session answer by it, and
+                # the next command may send another file, or this one elsewhere.
+                f"{UPLOAD_RULE}.{secrets.token_hex(4)}" if uploads else top.rule_id,
                 excerpt_for(),
                 logger=logger,
-                detail=uploads[0].message if uploads else "",
+                detail=f"{uploads[0].message} {ONE_CALL}" if uploads else "",
             )
         logger.warning(
             "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",

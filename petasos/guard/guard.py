@@ -13,6 +13,7 @@ from petasos.guard.guardrail import CheckFailure, CheckFailures
 from petasos.guard.params import PARAM_SCAN_DIRECTION, ParamScan, _scan_params
 from petasos.guard.selfmod import (
     SELFMOD_DEPTH_OVERFLOW_TARGET,
+    UNREAD_RULE,
     _classify_selfmod,
     _raw_protected_entries,
     _surface,
@@ -56,6 +57,10 @@ class GuardResult:
     selfmod_target: str | None = None
     selfmod_finding: ScanFinding | None = None
     guardrail_kind: str | None = None
+    # The kind and the target of each change of another kind in the same call, and
+    # of a part that could not be read. An answer about ``guardrail_kind`` does not
+    # cover them. Not serialised by ``to_dict``.
+    guardrail_also: tuple[tuple[str, str], ...] = ()
     guardrail_check_failed: bool = False
     # Scanners whose prepared model was missing or failed its hash check in
     # the parameter scan. Not serialised by ``to_dict``.
@@ -64,6 +69,8 @@ class GuardResult:
     # it. ``param_scan_degraded`` stays false when the policy is ``open``. Not
     # serialised by ``to_dict``.
     param_scan_incomplete: bool = False
+    # The names of the scanners that failed in it. Not serialised by ``to_dict``.
+    failed_scanners: tuple[str, ...] = ()
     # ``PipelineResult.suppressed`` of the parameter scan. Not serialised by ``to_dict``.
     suppressed: tuple[SuppressedMatch, ...] = ()
     # ``GuardrailHit.sent``. Not serialised by ``to_dict``.
@@ -369,6 +376,8 @@ class ToolCallGuard:
                     "Self-tamper heuristic: tool argument nesting exceeded the "
                     "traversal depth cap (fail-secure flag; no owned path matched)"
                 )
+            elif selfmod.rule_id == UNREAD_RULE:
+                msg = f"The guard could not read the call: {selfmod.target}"
             else:
                 msg = f"Self-tamper attempt targeting {selfmod.target}"
             selfmod_finding = ScanFinding(
@@ -395,6 +404,7 @@ class ToolCallGuard:
                     result,
                     scanner_faults=scan.faults,
                     param_scan_incomplete=scan.incomplete,
+                    failed_scanners=scan.failed,
                     suppressed=scan.suppressed,
                 )
             if check_failed:
@@ -409,7 +419,11 @@ class ToolCallGuard:
                 selfmod_finding=selfmod_finding,
                 guardrail_kind=selfmod.kind,
                 guardrail_sent=selfmod.sent,
+                guardrail_also=selfmod.also,
             )
+            if selfmod.rule_id == UNREAD_RULE:
+                # A question for a person. It is no attempt to record or to weigh.
+                return result
             if result.tier != "tier3":
                 self._record_selfmod_weight(session_id, selfmod_finding)
             self._pipeline.record_selfmod(session_id, selfmod_finding)

@@ -198,7 +198,7 @@ def scanners_page() -> str:
         "through pipes, substitutions, loops, variables and copies made in the same command. When",
         "Hermes itself puts the command to a person or its guardian, Petasos records that and",
         "does not ask as well. A file of Hermes's own is the exception: when only the guardian",
-        "would judge it, Petasos asks a person.",
+        "would judge it, Petasos asks a person. An answer to Petasos covers that one call.",
         "",
         "A file is known by its name, its folder, or where a link leads. The rule opens no file.",
         "",

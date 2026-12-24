@@ -245,12 +245,13 @@ def _mutation(
             return hit
     if not argv:
         return None
-    hit = _acts_on(argv, owned, env, cwd)
-    kept = _without_sent(argv) if hit is not None else argv
-    if hit is None or len(kept) == len(argv):
-        return hit
-    # The rest of the call may still change something, which comes first.
-    owned.sent.append(replace(hit, sent=True))
+    kept = _without_sent(argv)
+    if len(kept) < len(argv):
+        # A file that is sent counts whatever kind of change was found before. The
+        # rest of the call may still change something, which comes first.
+        hit = _acts_on(argv, replace(owned, found=frozenset(), seen={}), env, cwd)
+        if hit is not None:
+            owned.sent.append(replace(hit, kind="upload", sent=True))
     return _acts_on(kept, owned, env, cwd)
 
 
