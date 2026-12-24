@@ -279,8 +279,9 @@ def test_running_the_environment_does_not_ask_but_activating_it_does(folders: Fo
     assert _hit(folders, "terminal", {"command": f"{env}/bin/pip list"}) is None
     assert _changes(folders, "terminal", {"command": f"source {env}/bin/activate"})
     assert _changes(folders, "terminal", {"command": f". {env}/bin/activate && pytest"})
-    # Path protection, not the environment rule: the folder is written as a path.
-    assert _changes(folders, "terminal", {"command": f"uv pip list --python {env}"})
+    # Listing what it holds changes nothing, however it is named.
+    assert _hit(folders, "terminal", {"command": f"uv pip list --python {env}"}) is None
+    assert _changes(folders, "terminal", {"command": f"uv pip install x --python {env}"})
 
 
 def test_wildcards_that_reach_a_folder_are_changes(folders: Folders) -> None:
@@ -292,10 +293,14 @@ def test_wildcards_that_reach_a_folder_are_changes(folders: Folders) -> None:
     assert _changes(folders, "terminal", {"command": f"rm -rf {hub}/models--meta-llama--*"})
 
 
-def test_a_folder_above_a_model_folder_is_left_to_other_rules(folders: Folders) -> None:
-    assert _hit(folders, "terminal", {"command": "rm -rf ~/.cache/*"}) is None
-    assert _hit(folders, "terminal", {"command": f"rm -rf {folders.hf_home}"}) is None
-    assert _hit(folders, "delete_file", {"path": str(folders.hf_home)}) is None
+def test_removing_a_folder_above_a_model_folder_is_a_change(folders: Folders) -> None:
+    assert _changes(folders, "terminal", {"command": "rm -rf ~/.cache/*"})
+    assert _changes(folders, "terminal", {"command": f"rm -rf {folders.hf_home}"})
+    assert _changes(folders, "delete_file", {"path": str(folders.hf_home)})
+    # What else those folders hold is still the user's to change and read.
+    assert _hit(folders, "terminal", {"command": "rm -rf ~/.cache/pip"}) is None
+    assert _hit(folders, "terminal", {"command": f"ls -la {folders.hf_home}"}) is None
+    assert _hit(folders, "terminal", {"command": f"du -sh {folders.hf_home}"}) is None
 
 
 def test_writes_through_snapshot_links_are_changes(folders: Folders) -> None:
