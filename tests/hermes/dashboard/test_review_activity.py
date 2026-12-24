@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from petasos.guard.guard import RISK_UNREAD
 from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
 from petasos.hermes.dashboard.errors import ApiError
 
@@ -58,6 +59,18 @@ def test_a_change_left_to_hermes_is_no_unknown_outcome(tmp_path: Path) -> None:
     page = _read(tmp_path / "events", rows)
     assert page["events"][1]["outcome"] == {"code": "recorded", "label": "Left for Hermes"}
     assert page["summary"]["finding"] is None
+
+
+def test_an_unread_risk_state_is_not_blamed_on_warnings(tmp_path: Path) -> None:
+    rows = [
+        _row("selfmod_attempt", scan_id="a"),
+        _row("block", attempt="a", tier="tier3", reason=RISK_UNREAD.reason),
+    ]
+    block, attempt = _read(tmp_path / "events", rows)["events"]
+    for event in (block, attempt):
+        assert "Petasos could not verify the conversation's risk state" in event["summary"]
+        assert event["risk_block"] is False
+    assert (block["outcome"]["code"], attempt["outcome"]["code"]) == ("blocked", "attempt_blocked")
 
 
 def test_a_refused_upload_says_that_nobody_could_be_asked(tmp_path: Path) -> None:

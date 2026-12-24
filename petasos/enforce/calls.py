@@ -18,7 +18,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 from petasos.enforce.approvals import command_excerpt, degraded_pending_key
@@ -479,7 +479,8 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threadin
             core.runtime.inspect.release()
 
 
-def _terminated(core: Core, session_id: str) -> bool:
+def _terminated(core: Core, session_id: str) -> Literal["", "stopped", "unread"]:
+    """Whether the conversation or one it came from was stopped, or cannot be read."""
     engine = core.engine
     tracker = None if engine is None else engine.tracker
     if tracker is None:
@@ -487,22 +488,22 @@ def _terminated(core: Core, session_id: str) -> bool:
             "terminated-floor check failed for session=%s — returning tier3 fail-secure",
             session_id,
         )
-        return True
+        return "unread"
     try:
         if tracker.is_terminated(session_id):
-            return True
+            return "stopped"
         lineage = engine.lineage if engine is not None else None
         if lineage is not None:
             for ancestor in lineage.ancestors(session_id):
                 if tracker.is_terminated(ancestor):
-                    return True
-        return False
+                    return "stopped"
+        return ""
     except Exception:
         logger.exception(
             "terminated-floor check failed for session=%s — returning tier3 fail-secure",
             session_id,
         )
-        return True
+        return "unread"
 
 
 def _note_eval(
@@ -704,8 +705,14 @@ def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
             cause = _EVAL_ERROR
             reason = _EVAL_ERROR_REASON
         _note_eval(core, call, session_id, exc, cause)
-        if _terminated(core, session_id):
-            return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
+        if stopped := _terminated(core, session_id):
+            return tier3_unavailable_block(
+                call.tool,
+                session_id,
+                logger=logger,
+                emit=core.emit,
+                unread=stopped == "unread",
+            )
         # A tool that only reads but sends gets the built-in scan after a check that
         # broke, and then the failure policy decides about it as about one that acts.
         sends = broke and _read_only(call.tool) and _sends(core, call)

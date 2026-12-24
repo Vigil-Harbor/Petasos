@@ -533,9 +533,10 @@ def guard_denial(
     """Block a tier-3 or otherwise disallowed guard result.
 
     ``None`` when the guard allowed the call. Tier 3 is logged and emitted
-    ahead of any other denial.
+    ahead of any other denial. A risk state that could not be read ends no
+    conversation, so that one is recorded as a block with its reason.
     """
-    if result.tier == "tier3":
+    if result.tier == "tier3" and not result.risk_unread:
         logger.critical(
             "PETASOS_TIER3 tool=%s session=%s — all tool calls blocked", tool_name, session_id
         )

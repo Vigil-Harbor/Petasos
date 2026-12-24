@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from petasos.config.floors import INJECTION_PREFIX
-from petasos.enforce.decisions import Block, blocks, worst
+from petasos.enforce.decisions import Block, blocks, guard_denial, worst
 from petasos.enforce.messages import format_block_message, format_content_block
-from petasos.guard.guard import GuardResult
+from petasos.guard.guard import RISK_UNREAD, GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
 from petasos.guard.uploads import upload_finding
 from petasos.normalize import canonicalize_tool_name
@@ -237,8 +237,15 @@ def tier3_unavailable_block(
     *,
     logger: logging.Logger,
     emit: _Emit,
+    unread: bool = False,
 ) -> Block:
-    """Block every tool when a failed evaluation finds a terminated session."""
+    """Block every tool when a failed evaluation finds a terminated session.
+
+    ``unread`` is for one that could not be read, which blocks as well.
+    """
+    if unread:
+        denied = guard_denial(tool_name, session_id, RISK_UNREAD, logger=logger, emit=emit)
+        return denied or Block(format_block_message(RISK_UNREAD, tool_name))
     logger.critical(
         "PETASOS_TIER3 tool=%s session=%s — all tool calls blocked", tool_name, session_id
     )

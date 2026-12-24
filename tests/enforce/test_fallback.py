@@ -17,7 +17,7 @@ from petasos.enforce.fallback import (
     tier3_unavailable_block,
 )
 from petasos.enforce.messages import format_block_message, format_content_block
-from petasos.guard.guard import GuardResult
+from petasos.guard.guard import RISK_UNREAD, GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION
 from tests.enforce.helpers import run_now
 
@@ -179,6 +179,19 @@ def test_unclassifiable_name_fails_secure() -> None:
         emit=lambda **_fields: None,
     )
     assert allowed is None
+
+
+def test_an_unread_risk_state_is_not_called_a_stopped_conversation() -> None:
+    events: list[dict[str, object]] = []
+    decision = tier3_unavailable_block(
+        "read_file",
+        "sess",
+        logger=logging.getLogger("petasos.enforce.test.fallback"),
+        emit=lambda **fields: events.append(fields),
+        unread=True,
+    )
+    assert "could not verify this conversation's risk state" in decision.message
+    assert [(e["event_type"], e["reason"]) for e in events] == [("block", RISK_UNREAD.reason)]
 
 
 def test_tier3_unavailable_block_uses_the_guard_message() -> None:

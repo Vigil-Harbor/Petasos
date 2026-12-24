@@ -139,7 +139,7 @@ def test_check_participation_comes_from_this_tool_requests_scan(
             calls.append(text)
             return await super().scan(text, direction=direction, session_id=session_id)
 
-    monkeypatch.setattr(ToolCallGuard, "_derive_tier", lambda _self, _session, **_kw: tier)
+    monkeypatch.setattr(ToolCallGuard, "_read_tier", lambda _self, _session, **_kw: tier)
     body = _run(
         tool="write_file",
         arguments=arguments,
