@@ -170,6 +170,8 @@ def _matches(folder: str, parts: tuple[str, ...], work: _Work) -> Iterator[str]:
 def _disk_kind(place: str, work: _Work) -> int:
     """The kind of ``place`` by where it leads, and of what a wildcard matches there."""
     native = _native_drive(place) if os.name == "nt" else place
+    if disk._elsewhere(native):
+        return _NONE
     try:
         if not _GLOB.search(native):
             return _file_kind(disk.look(work, os.path.realpath, native, native))
