@@ -78,4 +78,6 @@ These are the stable names exported by `petasos`:
 | `Enforcer`, `ToolCall`, `Decision`, `Allow`, `Block`, `Approve` | Integrate tool-call enforcement with a host. |
 | `__version__` | Read the package version. |
 
+If you write your own `Scanner`, keep the text it matched, and anything decoded from it, out of `ScanFinding.message`. That message goes into the block message, the Activity record and a log line, and the text can hold a password or a key.
+
 For optional scanners, use [scanner setup](scanners.md) and the [registry reference](../reference/scanners.md). `Pipeline` does not construct optional scanners from settings by itself; pass scanners explicitly or use registry composition. A pipeline is bound to one tree; use `reconfigure` for live fields and inspect its `restart_required` paths.

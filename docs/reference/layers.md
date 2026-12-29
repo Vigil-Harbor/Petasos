@@ -23,7 +23,7 @@ Suggested strictness: `balanced`. It is not applied automatically.
 
 | Setting | Value set by this layer |
 |---|---|
-| `rules.suppress` | `["petasos.syntactic.encoding.invisible-chars", "petasos.syntactic.encoding.base64-in-text", "petasos.syntactic.encoding.homoglyph-substitution", "petasos.syntactic.encoding.rtl-override", "petasos.syntactic.command.pipe-to-shell", "petasos.syntactic.injection.ignore-previous", "petasos.syntactic.injection.ignore-all", "petasos.syntactic.injection.disregard", "petasos.syntactic.injection.new-instructions", "petasos.syntactic.injection.system-override", "petasos.syntactic.injection.system-prefix", "petasos.syntactic.injection.inst-delimiter", "petasos.syntactic.injection.you-are-now", "petasos.syntactic.injection.role-switch-capability", "petasos.syntactic.injection.role-switch-only", "petasos.syntactic.injection.agent-directed-fetch"]` |
+| `rules.suppress` | `["petasos.syntactic.encoding.invisible-chars", "petasos.syntactic.encoding.base64-in-text", "petasos.syntactic.encoding.homoglyph-substitution", "petasos.syntactic.encoding.rtl-override", "petasos.syntactic.command.pipe-to-shell", "petasos.syntactic.injection.*"]` |
 | `rules.severity_overrides` | `{"petasos.promptguard.injection": "low"}` |
 | `rules.confidence_floor` | `0.6` |
 | `rules.injection_floor_scope` | `"inbound"` |
@@ -79,7 +79,7 @@ Fewer interruptions, less protection: a conversation's warning signs must add up
 
 ### Balanced (`balanced`)
 
-The default. Blocks a clear attack at once, and blocks a conversation's tool calls once its warning signs add up.
+The default. Stops or asks about a risky tool call at once, flags risky text the agent reads, and blocks a conversation's tool calls once its warning signs add up.
 
 | Setting | Value set by this layer |
 |---|---|

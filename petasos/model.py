@@ -337,6 +337,14 @@ class Alert:
 
 
 @dataclass(frozen=True)
+class SuppressedMatch:
+    """A rule that matched, and the setting that told Petasos not to act on it."""
+
+    rule_id: str
+    setting: Literal["rules.suppress", "rules.confidence_floor"]
+
+
+@dataclass(frozen=True)
 class PipelineResult:
     """Aggregate result from pipeline execution."""
 
@@ -349,6 +357,8 @@ class PipelineResult:
     session_score: float | None = None
     feature_status: MappingProxyType[str, str] | None = None
     backend_coverage: Mapping[str, ScanCoverage] | None = None
+    # For display only: no decision, score, audit record or ``to_dict`` includes it.
+    suppressed: tuple[SuppressedMatch, ...] = ()
 
     def __post_init__(self) -> None:
         if self.backend_coverage is not None:

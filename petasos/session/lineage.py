@@ -10,24 +10,44 @@ import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from petasos.config.sections import PetasosConfig
 
 _logger = logging.getLogger(__name__)
 
 
 class LineageRegistry:
-    """Thread-safe store of ``child -> (parent, registered_monotonic)`` edges."""
+    """Thread-safe store of ``child -> (parent, registered_monotonic)`` edges.
 
-    def __init__(self, config: PetasosConfig) -> None:
+    ``monotonic`` must be the clock the tracker beside this registry reads, so
+    an edge and the session it keeps alive expire on the same time. Without
+    one, both read ``time.monotonic``.
+
+    An edge that expired, or whose child's session was evicted, passes on no
+    risk score and keeps no parent alive. It is still remembered, because a
+    stop reaches every helper below the stopped conversation however old the
+    link is.
+    """
+
+    def __init__(
+        self, config: PetasosConfig, *, monotonic: Callable[[], float] | None = None
+    ) -> None:
+        self._monotonic = monotonic
         self._config = config
         self._apply_bounds(config)
         self._lock = threading.Lock()
-        self._edges: dict[str, tuple[str, float]] = {}
+        # Oldest registration first. The flag is false once a link is let go.
+        self._edges: dict[str, tuple[str, float, bool]] = {}
+        self._children: dict[str, set[str]] = {}
 
     @property
     def config(self) -> PetasosConfig:
         """The config tree this registry reads."""
         return self._config
+
+    def _now(self) -> float:
+        return time.monotonic() if self._monotonic is None else self._monotonic()
 
     def _apply_bounds(self, config: PetasosConfig) -> None:
         lineage = config.tools.lineage
@@ -36,8 +56,16 @@ class LineageRegistry:
         self._edge_ttl = lineage.edge_ttl_seconds
 
     def apply_config(self, new_config: PetasosConfig) -> None:
-        """Apply cached lineage bounds under the registry lock, preserving edges."""
+        """Apply cached lineage bounds under the registry lock, preserving edges.
+
+        An edge that has expired is let go first, so a longer lifetime does not
+        bring it back.
+        """
+        now = self._now()
         with self._lock:
+            for child in tuple(self._edges):
+                if not self._live(child, now):
+                    self._let_go(child)
             self._config = new_config
             self._apply_bounds(new_config)
 
@@ -50,7 +78,7 @@ class LineageRegistry:
         cannot mask an escalating one) — an in-place update is *not* a new
         insertion, so it never evicts an unrelated oldest edge. A genuinely new
         ``child`` key enforces ``lineage_max_edges`` by evicting the oldest edge
-        by timestamp. Expired edges are opportunistically pruned first.
+        that is no longer live, or the oldest edge when all are live.
         """
         if not child or not parent:
             _logger.warning(
@@ -60,22 +88,60 @@ class LineageRegistry:
         if child == parent:
             _logger.warning("lineage.register rejected self-edge (id=%r)", child)
             return
-        now = time.monotonic()
+        now = self._now()
         with self._lock:
-            self._prune_expired_locked(now)
-            if child in self._edges:
-                # Reparenting must not evict an unrelated edge.
-                self._edges[child] = (parent, now)
-                return
-            if len(self._edges) >= self._max_edges:
-                oldest = min(self._edges, key=lambda c: self._edges[c][1])
-                del self._edges[oldest]
-            self._edges[child] = (parent, now)
+            # Reparenting must not evict an unrelated edge.
+            if child not in self._edges and len(self._edges) >= self._max_edges:
+                spent = (c for c in self._edges if not self._live(c, now))
+                self._unlink(next(spent, next(iter(self._edges))))
+            self._unlink(child)
+            self._edges[child] = (parent, now, True)
+            self._children.setdefault(parent, set()).add(child)
 
     def unregister(self, child: str) -> None:
-        """Drop ``child``'s edge. Idempotent — a missed/duplicate stop is a no-op."""
+        """Drop the edge of a ``child`` that finished. Idempotent.
+
+        Helpers that ``child`` started may still run. While it has any, its own
+        edge is only let go, so a stop further up still reaches them.
+        """
         with self._lock:
-            self._edges.pop(child, None)
+            if child in self._children:
+                self._let_go(child)
+            else:
+                self._unlink(child)
+
+    def let_go(self, child: str) -> None:
+        """Stop ``child``'s edge from passing on risk or keeping its parent alive."""
+        with self._lock:
+            self._let_go(child)
+
+    def descendants(self, session_id: str) -> list[str]:
+        """Every helper below ``session_id``, however old its link, nearest first."""
+        with self._lock:
+            found = [session_id]
+            seen = {session_id}
+            for current in found:
+                new = self._children.get(current, set()) - seen
+                seen |= new
+                found.extend(sorted(new))
+            return found[1:]
+
+    def _live(self, child: str, now: float) -> bool:
+        _parent, registered, kept = self._edges[child]
+        return kept and now - registered <= self._edge_ttl
+
+    def _let_go(self, child: str) -> None:
+        edge = self._edges.get(child)
+        if edge is not None:
+            self._edges[child] = (edge[0], edge[1], False)
+
+    def _unlink(self, child: str) -> None:
+        edge = self._edges.pop(child, None)
+        if edge is not None:
+            siblings = self._children[edge[0]]
+            siblings.discard(child)
+            if not siblings:
+                del self._children[edge[0]]
 
     def ancestors(self, session_id: str) -> list[str]:
         """Return a **snapshot** list of ancestor ids, nearest-first.
@@ -86,18 +152,15 @@ class LineageRegistry:
         Bounded by ``lineage_max_depth`` and a ``visited`` set (cycle-safe), and
         stops at the first edge older than ``lineage_edge_ttl_seconds``.
         """
-        now = time.monotonic()
+        now = self._now()
         result: list[str] = []
         with self._lock:
             visited: set[str] = {session_id}
             current = session_id
             while len(result) < self._max_depth:
-                edge = self._edges.get(current)
-                if edge is None:
+                if current not in self._edges or not self._live(current, now):
                     break
-                parent, registered = edge
-                if now - registered > self._edge_ttl:
-                    break
+                parent = self._edges[current][0]
                 if parent in visited:
                     break
                 result.append(parent)
@@ -110,21 +173,13 @@ class LineageRegistry:
 
         "Live" = non-expired (monotonic TTL) and the child still registered
         (an unregistered child has no entry in ``_edges``). Cheap; takes only
-        the registry lock. Shares ``time.monotonic()`` with ``FrequencyTracker``
-        so the pin window and the session-TTL window agree.
+        the registry lock. Reads the same clock as ``FrequencyTracker`` so the
+        pin window and the session-TTL window agree.
 
         This is the predicate ``FrequencyTracker`` consults to keep a tier-1/2
         parent alive while a child references it. It MUST stay O(small) and
         non-blocking, and must never call back into the tracker.
         """
-        now = time.monotonic()
+        now = self._now()
         with self._lock:
-            for parent, registered in self._edges.values():
-                if parent == session_id and (now - registered) <= self._edge_ttl:
-                    return True
-        return False
-
-    def _prune_expired_locked(self, now: float) -> None:
-        expired = [child for child, (_p, ts) in self._edges.items() if (now - ts) > self._edge_ttl]
-        for child in expired:
-            del self._edges[child]
+            return any(self._live(child, now) for child in self._children.get(session_id, ()))

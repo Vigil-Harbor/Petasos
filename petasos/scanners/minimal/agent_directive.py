@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from petasos.scanners.minimal.taxonomy import _AGENT_DIRECTIVE_RULE_IDS
 from petasos.scanners.minimal.views import (
     _DecodeCandidate,
+    _decoded_position,
     _family_search_views,
     _separator_extras,
 )
@@ -119,11 +120,14 @@ def _together(
 
 def _agent_directive_line_hit(text: str) -> tuple[int, int] | None:
     """Return the first marker with an action and a resource close by on its line."""
-    if not _AGENT_DIRECTIVE_ANCHOR.search(text):
-        return None
     # See docs/architecture/rationale.md, "Agent directive boundaries".
-    offset = 0
-    for line in text.split("\n"):
+    end = -1
+    while anchor := _AGENT_DIRECTIVE_ANCHOR.search(text, end + 1):
+        offset = text.rfind("\n", 0, anchor.start()) + 1
+        end = text.find("\n", anchor.end())
+        if end < 0:
+            end = len(text)
+        line = text[offset:end]
         if _first_match(_AGENT_DIRECTIVE_ACTIONS, line) is not None:
             actions = _spans(_AGENT_DIRECTIVE_ACTIONS, line)
             if _first_match(_AGENT_DIRECTIVE_MARKERS, line) is not None:
@@ -140,7 +144,6 @@ def _agent_directive_line_hit(text: str) -> tuple[int, int] | None:
                 hit = _together([tag.span()], actions, _spans([_AGENT_DIRECTIVE_ARCHIVE], line))
                 if hit is not None:
                     return offset + hit[0], offset + hit[1]
-        offset += len(line) + 1
     return None
 
 
@@ -193,18 +196,6 @@ def _rescan_agent_directive(
         hit = _agent_directive_line_hit(scan_text)
         if hit is None:
             continue
-        start, end = hit
-        extra = idx > 0
-        if cand.position is not None:
-            assert cand.matched_text is not None
-            position: Position | None = cand.position
-            matched_text: str | None = cand.matched_text
-        elif extra:
-            position = None
-            matched_text = None
-        else:
-            position = Position(start=start, end=end)
-            matched_text = cand.origin_text[start:end]
         message = f"Agent-directed fetch/install directive detected ({cand.carrier}-decoded)"
         findings.append(
             ScanFinding(
@@ -214,8 +205,7 @@ def _rescan_agent_directive(
                 confidence=1.0,
                 message=message,
                 scanner_name=self.name,
-                position=position,
-                matched_text=matched_text,
+                position=_decoded_position(cand, hit, extra=idx > 0),
             )
         )
         return True

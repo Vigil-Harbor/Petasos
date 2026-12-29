@@ -8,7 +8,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -18,6 +18,7 @@ from petasos.hermes.scanner_setup import host_registry, prepare_in_runtime
 from petasos.pipeline import Pipeline
 from petasos.scanners import prompt_guard as pg
 from petasos.scanners.model_check import fault_of
+from petasos.scanners.presidio_model import MODEL_ALTERED
 from petasos.scanners.registry import REGISTRY, BuildContext, compose, spec_for
 
 
@@ -122,3 +123,35 @@ def test_real_prepare_child_no_token_no_terminal(
     else:
         assert result.state in {"needs_token", "not_installed"}
     assert "scanner add prompt_guard" in result.sentence
+
+
+@pytest.mark.parametrize(
+    ("scanner_id", "fault"),
+    [
+        ("presidio", MODEL_ALTERED),
+        ("prompt_guard", pg._altered_message(allow_model_download=False)),
+    ],
+)
+def test_doctor_does_not_call_a_scanner_with_a_damaged_model_running(
+    scanner_id: str, fault: str
+) -> None:
+    class Damaged:
+        name = scanner_id
+
+        def availability(self) -> tuple[bool, str | None]:
+            return True, None
+
+        def check_model(self) -> str:
+            return fault
+
+    specs = tuple(
+        replace(spec, build=cast("Any", lambda *_: Damaged()))
+        for spec in REGISTRY
+        if spec.id == scanner_id
+    )
+    checks, _, rows = scanner_report(resolve({}), registry=specs, model_wait=20)
+    check = next(c for c in checks if c.id == f"scanner_{scanner_id}")
+    row = next(r for r in rows if r["id"] == scanner_id)
+    assert check.status == "warn" and row["state"] == "unavailable"
+    assert "damaged or was changed" in check.summary and row["reason"] == check.summary
+    assert check.next_step.endswith(f"scanner add {scanner_id}") and row["fix"] == check.next_step

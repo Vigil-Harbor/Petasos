@@ -272,7 +272,9 @@ async def test_rot13_wrapped_directive_offset_map() -> None:
     assert rot.severity == Severity.HIGH
     assert rot.position is not None
     norm = normalize(cipher).normalized
-    assert rot.matched_text == norm[rot.position.start : rot.position.end]
+    found = codecs.decode(norm[rot.position.start : rot.position.end], "rot_13")
+    assert found and found in normalize(AGENT_DIRECTIVE_CANONICAL).normalized
+    assert rot.matched_text is None
 
 
 def _invis_finding(findings: Iterable[ScanFinding]) -> ScanFinding | None:

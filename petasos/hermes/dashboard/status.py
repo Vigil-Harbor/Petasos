@@ -8,6 +8,7 @@ again: Hermes's validator would import it in a subprocess.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -17,16 +18,22 @@ from petasos.hermes.dashboard.words import (
     BASIC_CHECKS_COVER,
     CAPABILITY_WORDS,
     CHECKS_NOTE,
+    OPEN_WHILE_PAUSED,
     OPERATING_WORDS,
     PIN_SCOPE,
+    PIN_WHILE_PAUSED,
     PROTECTION_SCOPE,
     WHO_CAN_CHANGE,
     choices_note,
 )
 from petasos.hermes.doctor import examine, report_payload
-from petasos.hermes.invocation import command, invocation
+from petasos.hermes.environment import runtime_python
+from petasos.hermes.invocation import command, fresh_shell_home, invocation
+from petasos.scanners.registry import spec_for
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from petasos.hermes.dashboard.scope import HomeState
     from petasos.hermes.doctor import Check
     from petasos.scanners.registry import ScannerSpec
@@ -97,8 +104,14 @@ def status(
         scanners = []
     loaded = hermes_flag is True and valid and not environment_off
     paused = petasos_flag is False
+    waiting = _waiting_for_restart(state.home, scanners)
     scanners = [
-        dict(row, operating=operating(row, loaded=loaded, paused=paused))
+        dict(
+            row,
+            operating=operating(
+                row, loaded=loaded, paused=paused, restart=row.get("id") in waiting
+            ),
+        )
         if isinstance(row, dict)
         else row
         for row in scanners
@@ -133,14 +146,18 @@ def status(
         ),
         scanners=scanners,
         coverage=coverage(scanners, list(report.suggestions), registry=registry),
-        who_can_change=_who(report),
+        who_can_change=_who(report, paused=loaded and paused),
         pin=detail.get("pin", {"state": "unknown", "known": False}),
-        record_signing=record_signing(
-            secrets,
-            home_label,
-            session_check=next(
-                (check for check in report.checks if check.id == "session_secret"), None
+        record_signing=dict(
+            record_signing(
+                secrets,
+                home_label,
+                session_check=next(
+                    (check for check in report.checks if check.id == "session_secret"), None
+                ),
             ),
+            # Names the profile when a plain command would look at another one.
+            doctor_command=command("doctor", home=fresh_shell_home(state.home)),
         ),
         recommendations=list(report.suggestions),
         role=role if isinstance(role, str) else None,
@@ -154,8 +171,13 @@ def status(
     return body
 
 
-def _who(report: object) -> dict[str, str]:
-    """Who can change settings. The agent line is the profile's guardrail state."""
+def _who(report: object, *, paused: bool) -> dict[str, str]:
+    """Who can change settings. The agent line is the profile's guardrail state.
+
+    While paused, a call is let through before anything looks at what it changes. A pin
+    is applied when the settings are read, so a pause does not lift it. One this account
+    can write holds nothing while nobody checks what the agent edits.
+    """
     who = dict(WHO_CAN_CHANGE)
     checks = getattr(report, "checks", ())
     for check in checks:
@@ -172,11 +194,16 @@ def _who(report: object) -> dict[str, str]:
         break
     detail = getattr(report, "detail", {})
     pin = detail.get("pin")
-    if isinstance(pin, dict) and pin.get("state") not in {"unknown", "unpinned"}:
+    state = pin.get("state") if isinstance(pin, dict) else "unknown"
+    if state not in {"unknown", "unpinned"}:
         check = next((item for item in checks if getattr(item, "id", "") == "pin"), None)
         if check is not None:
             who["agent"] = f"{check.summary} {check.meaning}"
             who["administrator"] = f"{check.summary} {PIN_SCOPE}"
+    if paused and state in {"pinned", "partly_pinned"}:
+        who["agent"] = f"{PIN_WHILE_PAUSED} {who['agent']}"
+    elif paused:
+        who["agent"] = f"{OPEN_WHILE_PAUSED} {who['agent']}"
     return who
 
 
@@ -187,18 +214,56 @@ def _state_sentences(meaning: object) -> list[str]:
     return [part.strip().rstrip(".") for part in meaning.split(". ") if part.strip()]
 
 
-def operating(row: dict[str, Any], *, loaded: bool, paused: bool) -> dict[str, str]:
+def _waiting_for_restart(home: Path, scanners: list[Any]) -> frozenset[str]:
+    """Checks this process lacks and the environment Hermes starts next has.
+
+    ``scanner add`` builds a new environment. A dashboard that was already
+    open keeps the old one, where the check is still not installed.
+    """
+    lacking = {
+        spec.id: spec.packages
+        for row in scanners
+        if isinstance(row, dict) and row.get("state") == "not_installed"
+        if (spec := spec_for(str(row.get("id")))) is not None and spec.packages
+    }
+    runtime = runtime_python(home) if lacking else None
+    if runtime is None:
+        return frozenset()
+    root = runtime.python.parent.parent
+    # Read the folders themselves: importlib.metadata remembers a folder by its
+    # modified time, and misses a package added within the same clock tick.
+    present = {
+        _package_name(info.name.split("-", 1)[0])
+        for site in (*root.glob("lib/python*/site-packages"), root / "Lib" / "site-packages")
+        for info in site.glob("*.dist-info")
+        if (info / "METADATA").is_file()
+    }
+    return frozenset(
+        name
+        for name, packages in lacking.items()
+        if all(_package_name(package) in present for package in packages)
+    )
+
+
+def _package_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def operating(
+    row: dict[str, Any], *, loaded: bool, paused: bool, restart: bool = False
+) -> dict[str, str]:
     """Whether one check is checking the agent's actions now, as ``{code, label}``.
 
     This is the one value every view draws a check's state from. It is not
     whether the check is installed or turned on: a working check is
     ``paused`` while protection is paused, and ``stopped`` while Hermes is
     not running Petasos or the saved settings cannot be used. A check that is
-    not installed, or turned off, says so whatever the switches are.
+    not installed, or turned off, says so whatever the switches are. With
+    ``restart``, it was added and Hermes has not been restarted since.
     """
     state = row.get("state")
     if state == "not_installed":
-        code = "not_installed"
+        code = "restart" if restart else "not_installed"
     elif state == "off":
         code = "off"
     elif not loaded:
@@ -294,9 +359,8 @@ def coverage(
         entry["held"] = row.get("state") == "unavailable"
         entry["consequence"] = row.get("consequence")
         entry["reason"] = row.get("reason")
-        entry["command"] = (
-            fix if isinstance(fix, str) and fix.startswith(command("scanner add") + " ") else None
-        )
+        added = (row.get("operating") or {}).get("code") == "restart"
+        entry["command"] = fix if fix == add and not added else None
         missing.append(entry)
     return {
         "complete": not missing and bool(running),

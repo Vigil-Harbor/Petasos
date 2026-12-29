@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
@@ -104,6 +105,22 @@ def model_lock(path: Path, *, timeout: float = 30) -> Iterator[None]:
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+class NoRoom(OSError):
+    """The disk cannot hold what setup is about to write."""
+
+    def __init__(self, needed: int, free: int) -> None:
+        super().__init__(errno.ENOSPC, "not enough disk space")
+        self.needed = needed
+        self.free = free
+
+
+def require_room(needed: int, folder: Path) -> None:
+    """Raise ``NoRoom`` unless ``folder``'s disk has ``needed`` bytes free."""
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise NoRoom(needed, free)
+
+
 class InsecureDownload(ValueError):
     """The download, or a redirect of it, is not HTTPS."""
 
@@ -136,8 +153,12 @@ def fetch_verified(
     archive: Path,
     *,
     open_url: Callable[[urllib.request.Request], Any] = open_https,
+    progress: Callable[[int, int], None] | None = None,
 ) -> None:
     """Resume into a partial file, then publish only a matching archive.
+
+    ``progress`` gets the bytes on disk and the full size, 0 when the server does
+    not say: once before the first byte is written, then after each chunk.
 
     The caller holds the model lock. Injected transports are used by tests with
     loopback HTTP servers; the production transport refuses HTTP and downgrades.
@@ -194,12 +215,16 @@ def fetch_verified(
             raise UnsafeArchive("download exceeds the size limit")
         expected = response.headers.get("Content-Length")
         received = 0
+        if progress is not None:
+            progress(offset, total)
         with partial.open("ab" if offset else "wb") as stream:
             while chunk := response.read(_CHUNK):
                 received += len(chunk)
                 if offset + received > MAX_DOWNLOAD_BYTES:
                     raise UnsafeArchive("download exceeds the size limit")
                 stream.write(chunk)
+                if progress is not None:
+                    progress(offset + received, total)
             stream.flush()
             os.fsync(stream.fileno())
         if expected is not None and received != int(expected):
@@ -210,6 +235,28 @@ def fetch_verified(
         partial.unlink()
         raise HashMismatch("release checksum did not match")
     os.replace(partial, archive)
+
+
+def remove_replaced(destination: Path) -> None:
+    """Delete old copies a new model took the place of. The caller holds the model lock."""
+    for old in destination.parent.glob(f".{destination.name}-replaced-*"):
+        # The new model works even where an old one cannot be deleted.
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _publish(stage: Path, destination: Path) -> None:
+    """Put ``stage`` where ``destination`` is."""
+    # Beside it, because moving a folder elsewhere needs write access to the folder.
+    old = destination.with_name(f".{destination.name}-replaced-{uuid.uuid4().hex}")
+    try:
+        if destination.exists():
+            os.replace(destination, old)
+        os.replace(stage, destination)
+    except BaseException:
+        if old.exists() and not destination.exists():
+            os.replace(old, destination)
+        raise
+    remove_replaced(destination)
 
 
 def unpack_model(
@@ -223,7 +270,9 @@ def unpack_model(
     """Extract model data only, with bounds and no links or escaping paths.
 
     A ready marker and every model file move together in one directory rename.
-    The caller verifies the archive and holds the model lock.
+    What was at ``destination`` stays until the new files are validated, and
+    comes back when they cannot take its place. The caller verifies the archive
+    and holds the model lock.
     """
     stage_prefix = f".{destination.name}-staging-"
     # Only this artifact's unpublished directories, while holding its lock.
@@ -236,6 +285,9 @@ def unpack_model(
             infos = wheel.infolist()
             if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UNPACK_BYTES:
                 raise UnsafeArchive("archive exceeds extraction limits")
+            # Asked again here: a retry that kept the archive skips the download,
+            # and the check before it. No margin: this must not refuse what fits.
+            require_room(sum(i.file_size for i in infos if i.filename.startswith(prefix)), stage)
             seen: set[str] = set()
             for info in infos:
                 name = info.filename
@@ -272,7 +324,7 @@ def unpack_model(
             marker.write(digest)
             marker.flush()
             os.fsync(marker.fileno())
-        os.replace(stage, destination)
+        _publish(stage, destination)
     finally:
         if stage.exists():
             shutil.rmtree(stage)

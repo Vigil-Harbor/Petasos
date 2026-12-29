@@ -7,7 +7,7 @@ Regenerate with `python -m scripts.generate_reference`.
 
 | Path | Label | Help | Type | Default | Choices (value: label) | Restart |
 |---|---|---|---|---|---|---|
-| `enabled` | Protection | Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records each one. | bool | `true` | — | No |
+| `enabled` | Protection | Whether Petasos checks this agent's tool calls. Off lets tool calls through unchecked and records one at most every 30 seconds, with a count of that conversation's calls so far. | bool | `true` | — | No |
 | `role` | Job | What the agent mostly does. It decides which checks matter. | choice | `"general"` | `general`: General; `coding`: Coding; `research`: Research; `support`: Customer support; `admin`: Admin | No |
 | `level` | Strictness | How soon Petasos blocks a conversation whose warning signs add up. | choice | `"balanced"` | `relaxed`: Relaxed; `balanced`: Balanced; `strict`: Strict | No |
 | `overrides` | Your changes | Your own changes on top of the job and strictness, as a JSON object nested by group, for example {"anonymization": {"enabled": true}}. | mapping | `{}` | — | No |
@@ -18,7 +18,7 @@ Defaults below belong to the tree before jobs, strictness and overrides are appl
 
 ### `fail_mode` — If a check breaks
 
-What happens when an optional check crashes or times out. The basic checks always run either way.
+What happens when an optional check crashes or times out. The basic checks always run either way. Whatever you choose, a call that sends data out is refused, and nobody is asked, when its check for keys did not finish. When Petasos itself fails, the first choice lets any other call go and records it; a stopped conversation stays stopped.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -75,7 +75,7 @@ Swap look-alike letters, such as a Cyrillic a, for the ordinary letter before th
 
 ### `normalization.decode_payloads` — Decode hidden text
 
-Decode text hidden in base64, hex or ROT13 and check what it says for instructions.
+Decode text hidden in base64, hex, ROT13 or characters that cannot be seen, and check what it says for instructions.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -113,13 +113,13 @@ How long a paused check sits out before it is tried again.
 
 ### `scanners.prompt_guard` — PromptGuard
 
-An optional model that catches reworded hidden instructions.
+An optional model that looks for reworded hidden instructions.
 
 Section. Audience: advanced. Restart: No.
 
 ### `scanners.prompt_guard.enabled` — Use PromptGuard
 
-PromptGuard is an optional model that catches reworded hidden instructions the basic checks miss. Required makes it a failure when it cannot run.
+PromptGuard is an optional model that looks for reworded hidden instructions the basic checks miss. Required makes it a failure when it cannot run.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -251,7 +251,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `rules.suppress` — Rules turned off
 
-Rules that are ignored completely: they do not block, are not recorded, and do not raise the risk score. One rule id per line. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
+Rules that do not block, are not recorded, and do not raise the risk score. One rule id per line. A hidden-instruction rule turned off here is still noted in Activity, and to the agent where its result allows, when it matches text the agent sends out; petasos.syntactic.injection.* names all of them. Rules that check the shape of the input, or changes to Petasos itself, cannot be turned off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -259,7 +259,7 @@ Rules that are ignored completely: they do not block, are not recorded, and do n
 
 ### `rules.severity_overrides` — Rules with a different severity
 
-Make a rule count as more or less serious. Low and info findings are reported without blocking.
+Make a rule count as more or less serious. Low and info findings are reported without blocking. For a hidden-instruction rule they also leave the risk score as it is, unless the same text holds a serious finding. A key or token never adds risk, and a tool that sends data out may not carry one whatever severity its rule has.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -269,7 +269,7 @@ Entry labels: Rule id; Severity.
 
 ### `rules.confidence_floor` — Ignore weak matches below
 
-Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored. 0 keeps everything.
+Each finding carries a match strength from 0 to 1. Findings weaker than this are ignored, also when a key or personal details would leave. 0 keeps everything.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -419,7 +419,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `tools.enabled` — Check tool calls
 
-Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. Off skips the check of what a tool call passes in, the warning and blocking steps as risk rises, and the limit on starting sub-agents. Off never lets a conversation Petasos has ended call tools again, and never lets the agent change Petasos's or Hermes's settings or plugins unchecked: those changes are still refused or held for a person, as 'When the agent tries to change its own guardrails' says.
+Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. When this is off, what a tool call passes in is not checked, rising risk does not warn or block, and there is no limit on how many helper agents are started. Keys and passwords in a call that sends data out are not looked for either. Two things stay on: a conversation Petasos has stopped cannot call tools, and a change to Petasos's or Hermes's settings or plugins, or sending one of their files to another machine, is refused or needs a person.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -438,9 +438,9 @@ What happens when a tool call that can change things, such as a shell command or
 | `"block"` | Block it |
 | `"approve"` | Ask a person for approval |
 
-### `tools.exempt` — Tools allowed while the conversation is blocked
+### `tools.exempt` — Tools still allowed while tool calls are blocked
 
-Tools that keep working after a conversation's tool calls are blocked. One tool name per line, such as web_search.
+Tools that keep working after a conversation's tool calls are blocked, but not once the conversation is stopped. One tool name per line, such as search_files.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -496,7 +496,7 @@ How many helper-to-parent links Petasos remembers at once.
 
 ### `tools.lineage.edge_ttl_seconds` — Link lifetime (seconds)
 
-How long a helper's link to the conversation that launched it is kept.
+How long a helper takes on the risk of the conversation that launched it. If that conversation is stopped, the helper is stopped too, however old the link is.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -534,7 +534,7 @@ The length of time the helper limit is counted over.
 
 ### `tools.self_change` — When the agent tries to change its own guardrails
 
-The agent may change Petasos or Hermes guardrails only after a person approves that change, or those changes may be refused in the conversation. A session approval lasts only for the time below, and it does not carry into another conversation. Refusing a change does not make one impossible: an agent with a shell can still try a form Petasos does not recognise. You can always change these settings from outside the agent.
+The agent may change Petasos or Hermes guardrails only after a person approves that change, or those changes may be refused in the conversation. A session approval covers later changes of the same kind, which the question names, lasts only for the time below, and does not carry into another conversation. A command Petasos cannot read is asked about too, and an answer to that covers one call. Refusing a change does not make one impossible: an agent with a shell can still try a form Petasos does not recognise. You can always change these settings from outside the agent.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -547,7 +547,7 @@ The agent may change Petasos or Hermes guardrails only after a person approves t
 
 ### `tools.self_change_minutes` — How long a session approval lasts (minutes)
 
-After a person allows guardrail changes for this conversation, further changes are allowed only until this many minutes have passed. Then a person has to approve again, even if the conversation is still open. The longest is 24 hours (1440 minutes), so an approval cannot stand indefinitely.
+After a person allows a guardrail change for this conversation, further changes of that kind are allowed only until this many minutes have passed. Then a person has to approve again, even if the conversation is still open. The longest is 24 hours (1440 minutes), so an approval cannot stand indefinitely.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -561,11 +561,19 @@ Section. Audience: advanced. Restart: No.
 
 ### `egress.sink_tools` — Tools that send data out
 
-Tools that send content off the machine, such as email or a web request. One per line.
+Tools that send content off the machine, such as email or a web request. One per line. A tool's own name, such as http_request, covers an MCP tool on any server whose name ends in it after a double underscore. A whole name, such as mcp__office__http_request, covers that tool alone. A call to one is stopped when a check finds what looks like a key, token or password in it, or a personal detail rated high or critical, such as an email address, phone number, card number or ID number. A name, place or date is rated medium and does not stop it. In a call to any other tool a key is only recorded in Activity. That includes a key in an address given to a browser or web tool, unless you add that tool here. An empty list turns this protection off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
 | `tuple[str, ...]` | `["send_email", "send_message", "post_social", "http_request", "send_webhook", "clipboard_write"]` | No | No | advanced | — |
+
+### `egress.recognise_tools` — Recognise sending tools by name
+
+Also cover a tool whose name says that it sends, such as slack_post_message, and the agent's own messaging tools. A tool whose name Hermes had to shorten counts as one that sends, because the name no longer says what it does. Turn this off to cover only the tools in the list. Terminal, browser and web tools are not recognised. Neither is a sending tool whose name does not say so.
+
+| Type | Default | Nullable | Restart | Audience | Bounds |
+|---|---|---|---|---|---|
+| `bool` | `true` | No | No | advanced | — |
 
 ### `egress.taint_namespaces` — Tools whose results must not leave
 
@@ -791,6 +799,14 @@ How many stopped conversations are remembered, so one cannot restart with a clea
 |---|---|---|---|---|---|
 | `int` | `10000` | No | No | expert | gt=0 |
 
+### `sessions.max_stopped_helpers` — Stopped helpers remembered
+
+How many helpers, and copies of a conversation, stay stopped with the conversation they came from. Above this, the helper that finished first is forgotten, or the oldest one when none has finished, and it could run again.
+
+| Type | Default | Nullable | Restart | Audience | Bounds |
+|---|---|---|---|---|---|
+| `int` | `50000` | No | No | expert | gt=0 |
+
 ### `startup` — Startup
 
 How long a tool call waits while the checks are still starting.
@@ -799,7 +815,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `startup.wait_seconds` — Startup wait (seconds)
 
-How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone.
+How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, by the same rule settings. A settings file that cannot be read turns every rule back on until it can.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

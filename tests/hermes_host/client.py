@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from tests.hermes_host import homes
+
 HARNESS = Path(__file__).resolve().parent / "harness.py"
 PETASOS_HARNESS = Path(__file__).resolve().parent / "petasos_harness.py"
 _HOME_ENV = "PETASOS_HERMES_HOME"
@@ -37,14 +39,16 @@ def fresh_home(sandbox: Path, label: str) -> Path:
     """Create a new Hermes home under ``<sandbox>/homes`` and return it.
 
     The directory is empty. Hermes keeps its managed environments under the
-    home (``installs/``), so a new home is a new environment too.
+    home (``installs/``), so a new home is a new environment too. The run
+    that made the home removes it (``homes.py``).
     """
     root = sandbox.resolve()
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", label).strip("-")[:60] or "home"
-    home = (root / "homes" / f"{slug}-{uuid.uuid4().hex[:8]}").resolve()
+    home = (homes.directory(root) / f"{slug}-{uuid.uuid4().hex[:8]}").resolve()
     if root not in home.parents:
         raise RuntimeError(f"refusing Hermes home outside the sandbox: {home}")
     home.mkdir(parents=True)
+    homes.record(root, home)
     return home
 
 

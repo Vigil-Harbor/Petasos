@@ -94,7 +94,7 @@ def test_powershell_text_the_first_tokenizer_misread(tmp_path: Path, script: str
     """A block comment, uncommon white space, and a variable that is not set."""
     hit = _recognize(tmp_path, f"powershell -NoProfile -c '{script}'")
     assert hit is not None, script
-    assert hit.kind == "settings"
+    assert hit.kind == "files"
 
 
 @pytest.mark.parametrize(

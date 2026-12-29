@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+from petasos.config.moves import Removed, old_setting_advice, old_setting_read
 from petasos.config.schema import section, setting
 from petasos.config.sections.rules import RulesConfig
 from petasos.config.sections.scanners import ScannersConfig
@@ -47,7 +48,8 @@ class NormalizationConfig:
         default=True,
         label="Decode hidden text",
         help=(
-            "Decode text hidden in base64, hex or ROT13 and check what it says for instructions."
+            "Decode text hidden in base64, hex, ROT13 or characters that cannot be seen, and "
+            "check what it says for instructions."
         ),
     )
 
@@ -92,12 +94,33 @@ class PetasosConfig:
     Constructing a value, or reading one from a mapping, applies every bound
     and every floor. ``enabled``, the role, and the level are not fields here."""
 
+    _old_setting_advice = staticmethod(old_setting_advice)
+    if not TYPE_CHECKING:
+        copy = Removed("A config cannot change, so use it as it is.")
+        from_dict = Removed(
+            "Use petasos.config.from_mapping(petasos.PetasosConfig, data) for the 0.6 form. "
+            "For a stored 0.5 one, use petasos.resolve(migrate(data).settings).config, "
+            "after from petasos.config.migrate import migrate."
+        )
+        to_dict = Removed("Use petasos.config.to_mapping(config). A config holds no secret.")
+
+        def __getattr__(self, name: str) -> object:
+            old = type(self).__dict__.get(name)
+            if isinstance(old, Removed):
+                old.__get__(self, type(self))
+            advice = old_setting_read(name)
+            text = f"PetasosConfig has no setting {name!r}"
+            raise AttributeError(f"{text}. {advice}" if advice else text, name=name, obj=self)
+
     fail_mode: Literal["open", "degraded", "closed"] = setting(
         default="degraded",
         label="If a check breaks",
         help=(
             "What happens when an optional check crashes or times out. The basic "
-            "checks always run either way."
+            "checks always run either way. Whatever you choose, a call that sends data out is "
+            "refused, and nobody is asked, when its check for keys did not finish. When Petasos "
+            "itself fails, the first choice lets any other call go and records it; a stopped "
+            "conversation stays stopped."
         ),
         choice_labels={
             "open": "Let the text through",

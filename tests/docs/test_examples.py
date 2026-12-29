@@ -9,6 +9,7 @@ temporary home, with Hermes imports explicitly unavailable.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGES = (
     ROOT / "README.md",
     ROOT / "CLAUDE.md",
+    ROOT / "hermes-plugin" / "petasos" / "README.md",
     *sorted((ROOT / "docs" / "usage").glob("*.md")),
     *sorted((ROOT / "docs" / "deployment").glob("*.md")),
     ROOT / "docs" / "security-hardening-checklist.md",
@@ -34,22 +36,19 @@ PYTHON = [
     for index, (language, body) in enumerate(FENCES.findall(path.read_text(encoding="utf-8")))
     if language == "python"
 ]
-COMMANDS = sorted(
-    {
-        snippet
-        for path in PAGES
-        for snippet in re.findall(r"`([^`\n]+)`", path.read_text(encoding="utf-8"))
-        if snippet.startswith("petasos ")
-    }
-    | {
-        line
-        for path in PAGES
-        for language, body in FENCES.findall(path.read_text(encoding="utf-8"))
-        if language == "bash"
-        for line in body.splitlines()
-        if line.startswith("petasos ")
-    }
-)
+SNIPPETS = {
+    snippet
+    for path in PAGES
+    for snippet in re.findall(r"`([^`\n]+)`", path.read_text(encoding="utf-8"))
+} | {
+    line
+    for path in PAGES
+    for language, body in FENCES.findall(path.read_text(encoding="utf-8"))
+    if language in {"bash", "powershell"}
+    for line in body.splitlines()
+}
+COMMANDS = sorted(snippet for snippet in SNIPPETS if snippet.startswith("petasos "))
+HERMES_COMMANDS = sorted(snippet for snippet in SNIPPETS if snippet.startswith("hermes petasos "))
 
 
 def _environment(tmp_path: Path) -> dict[str, str]:
@@ -96,6 +95,22 @@ def test_command_example_help(command: str, tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.startswith("usage: petasos "), completed.stdout
+
+
+@pytest.mark.parametrize("command", HERMES_COMMANDS)
+def test_hermes_command_example_help(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Most readers run these: the plugin install puts no ``petasos`` on the path."""
+    from petasos.hermes.commands import install_registered_cli
+
+    parser = argparse.ArgumentParser(prog="hermes petasos")
+    install_registered_cli(parser)
+    args = shlex.split(command)[2:]
+    with pytest.raises(SystemExit) as stopped:
+        parser.parse_args(args if "--help" in args else [*args, "--help"])
+    output = capsys.readouterr()
+    assert stopped.value.code == 0, output.err
+    words = [word for word in args if not word.startswith("-")]
+    assert output.out.startswith(f"usage: hermes petasos {words[0]}"), output.out
 
 
 @pytest.mark.parametrize("args", [["doctor", "--json"], ["hermes", "install", "--dry-run"]])

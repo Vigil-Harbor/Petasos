@@ -32,6 +32,7 @@ from petasos.scanners.model_check import (
     ModelFile,
     Signature,
     file_matches,
+    out_of_reach,
     signature,
 )
 
@@ -98,12 +99,16 @@ _MODEL: tuple[Any, Any] | None = None
 _LOAD_ERROR: _LoadFailure | None = None
 _LOAD_STARTED: float | None = None
 _FALLBACK_WARNED = False
+# What ``check_model`` or a load last found, for a snapshot that still has that
+# signature. A load never relies on it: a load checks the files itself.
+_REPORTED: tuple[str, Signature, bool] | None = None
 _LOAD_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 
 
 def _reset_for_tests() -> None:
-    global _MODEL, _LOAD_ERROR, _LOAD_STARTED, _FALLBACK_WARNED
+    global _MODEL, _LOAD_ERROR, _LOAD_STARTED, _FALLBACK_WARNED, _REPORTED
+    _REPORTED = None
     _MODEL = None
     _LOAD_ERROR = None
     _LOAD_STARTED = None
@@ -180,6 +185,25 @@ def _altered_message(*, allow_model_download: bool = True) -> str:
         else "hermes petasos scanner add prompt_guard"
     )
     return f"PromptGuard's model failed its hash check: revision {_MODEL_REVISION}; run {retry}."
+
+
+_UNREADABLE = "PromptGuard's model is there but could not be read; check who may read its folder."
+
+
+def _absent_message(*, allow_model_download: bool = True) -> str:
+    """Why the snapshot is not complete: files are missing, or this account may not look."""
+    folder = Path(_snapshot_dir())
+    if out_of_reach(folder / file.name for file in MODEL_FILES):
+        return _UNREADABLE
+    return _prerequisite_message(allow_model_download=allow_model_download)
+
+
+def _read_failure(exc: Exception, *, allow_model_download: bool) -> str:
+    """What a failed read of a complete snapshot means."""
+    if isinstance(exc, FileNotFoundError):
+        # It went between the two looks.
+        return _absent_message(allow_model_download=allow_model_download)
+    return _UNREADABLE
 
 
 def _window(text: str) -> str:
@@ -312,7 +336,7 @@ def _availability(
         if spec is None or spec.origin is None:
             return (False, _INSTALL_HINT, AVAILABILITY_CAUSE_ABSENT)
     if not allow_model_download and not _snapshot_complete():
-        return (False, _prerequisite_message(allow_model_download=False), None)
+        return (False, _absent_message(allow_model_download=False), None)
     failure = _LOAD_ERROR
     if failure is not None and failure.signature is not None:
         if _snapshot_signature() == failure.signature:
@@ -320,10 +344,12 @@ def _availability(
             return (False, failure.message, None)
     elif failure is not None and (failure.retry_at is None or time.monotonic() < failure.retry_at):
         return (False, failure.message, AVAILABILITY_CAUSE_LOAD_FAILED)
-    if not _snapshot_complete() and (_offline() or not _has_token()):
+    if not _snapshot_complete():
         # Installed but unusable, not absent: the registry keeps the scanner
         # registered, so its failure reaches the fail mode instead of vanishing.
-        return (False, _prerequisite_message(), None)
+        reason = _absent_message()
+        if reason == _UNREADABLE or _offline() or not _has_token():
+            return (False, reason, None)
     return (True, None, None)
 
 
@@ -338,6 +364,13 @@ def extra_names(folder: Path, files: tuple[ModelFile, ...] | None = None) -> set
         return {entry.name for entry in entries} - expected - IGNORED_NAMES
 
 
+def _snapshot_matches(folder: Path) -> bool:
+    """Whether the snapshot holds exactly ``MODEL_FILES``. Raises ``OSError``."""
+    return not extra_names(folder) and all(
+        file_matches(folder / file.name, file) for file in MODEL_FILES
+    )
+
+
 def _check_snapshot(*, allow_model_download: bool) -> None:
     """Refuse a snapshot whose files differ from ``MODEL_FILES``, before it is read.
 
@@ -345,20 +378,20 @@ def _check_snapshot(*, allow_model_download: bool) -> None:
     snapshot's signature. A read error is not remembered. Caller holds
     ``_LOAD_LOCK``.
     """
-    global _LOAD_ERROR
+    global _LOAD_ERROR, _REPORTED
     folder = Path(_snapshot_dir())
     altered = _altered_message(allow_model_download=allow_model_download)
     try:
         current = _snapshot_signature()
-        matches = not extra_names(folder) and all(
-            file_matches(folder / file.name, file) for file in MODEL_FILES
-        )
-    except Exception:
-        missing = _prerequisite_message(allow_model_download=allow_model_download)
-        raise _ScanRefused(altered if folder.is_dir() else missing) from None
+        matches = _snapshot_matches(folder)
+    except Exception as exc:
+        reason = _read_failure(exc, allow_model_download=allow_model_download)
+        raise _ScanRefused(reason) from None
     if not matches:
         _LOAD_ERROR = _LoadFailure(altered, None, current)
         raise _ScanRefused(altered)
+    # So a report after the load asks only for sizes and times.
+    _REPORTED = (str(folder), current, True)
 
 
 def _ensure_model(*, allow_model_download: bool = True) -> None:
@@ -500,6 +533,39 @@ class PromptGuardScanner:
     def availability(self) -> tuple[bool, str | None, AvailabilityCause | None]:
         """Cheap backend-presence probe. Never imports the backend."""
         return _availability(allow_model_download=self._allow_model_download)
+
+    def model_loaded(self) -> bool:
+        """Whether this process holds the model, and so needs its files no more."""
+        return _MODEL is not None
+
+    def check_model(self) -> str | None:
+        """What is wrong with the downloaded model's files, or ``None``.
+
+        Reads every file, about a gigabyte, once per snapshot signature. ``None``
+        too when the model is not complete, which ``availability`` reports. A
+        snapshot checked before is answered for from memory, without opening a
+        file. Anything else can wait on a slow disk, so a report calls this with
+        a deadline.
+
+        With the model loaded, this is about the files the next start will read:
+        scans go on from memory, whatever this says.
+        """
+        global _REPORTED
+        if not _snapshot_complete():
+            if _MODEL is None:
+                return None
+            return _absent_message(allow_model_download=self._allow_model_download)
+        folder = _snapshot_dir()
+        altered = _altered_message(allow_model_download=self._allow_model_download)
+        current = _snapshot_signature()
+        if _REPORTED is not None and _REPORTED[:2] == (folder, current):
+            return None if _REPORTED[2] else altered
+        try:
+            matches = _snapshot_matches(Path(folder))
+        except OSError as exc:
+            return _read_failure(exc, allow_model_download=self._allow_model_download)
+        _REPORTED = (folder, current, matches)
+        return None if matches else altered
 
     async def scan(
         self,

@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from tests.parity.adapter import replay_corpus
 from tests.parity.load import (
     ALL_PROFILES,
     CORPUS_PATH,
+    DIFFERENCES_PATH,
     VERDICTS_PATH,
     compact_verdicts,
     dump,
@@ -20,7 +25,6 @@ from tests.parity.load import (
     expand_verdicts,
     load_json,
 )
-from tests.parity.record import replay
 
 _PINNED_RULES: frozenset[str] = frozenset(
     {
@@ -53,6 +57,9 @@ _PINNED_RULES: frozenset[str] = frozenset(
 )
 
 _MAX_DIFFS = 12
+
+# The record as it was made, before the redesign. It is never written again.
+_RECORD_SHA256 = "903928d3b7f5a36ca24119d4145ead8f29eb2efa5829f2f512bda1c4d05ca723"
 
 # Thirteen tool cases name the parity config file in free text as this path.
 # The record was made where ``/tmp`` is a link to ``/private/tmp``. There the
@@ -111,6 +118,28 @@ def _expected_on_this_platform(expected: dict[str, Any]) -> dict[str, Any]:
     return expected
 
 
+def _apply_differences(expected: dict[str, Any], document: dict[str, Any]) -> None:
+    """Change ``expected`` by every row of a ``differences.json`` document.
+
+    A tool case holds one verdict, so its changes name no step. A session holds
+    a list of them, and a text case holds one for each direction.
+
+    A row whose ``old`` value is not what the record holds fails here. A row
+    that no longer happens fails the comparison, since its ``new`` value is
+    what the replay is then compared with.
+    """
+    reasons = document["reasons"]
+    for row in document["differences"]:
+        where = f"{row['kind']} profile={row['profile']} id={row['case']}"
+        assert reasons.get(row["reason"]), f"{where} has no reason"
+        recorded = expected[row["kind"]][row["profile"]][row["case"]]
+        for change in row["changes"]:
+            verdict = recorded[change["step"]] if "step" in change else recorded
+            field = change["field"]
+            assert verdict[field] == change["old"], f"{where} step {change.get('step')} {field}"
+            verdict[field] = change["new"]
+
+
 def _walk_rules(node: object, found: set[str]) -> None:
     if isinstance(node, dict):
         for value in node.values():
@@ -166,21 +195,23 @@ def _collect_diffs(expected: dict[str, Any], actual: dict[str, Any]) -> list[str
 
 
 def test_verdicts_match_record() -> None:
-    """The live syntactic verdicts equal the committed record."""
+    """The live syntactic verdicts equal the record, but for the listed differences."""
     corpus = load_json(CORPUS_PATH)
     recorded = load_json(VERDICTS_PATH)
     assert recorded.get("profiles") == list(ALL_PROFILES)
-    expected = _expected_on_this_platform(expand_verdicts(recorded))
-    actual = replay(corpus)
+    # Profiles that share a verdict share one object, and a row changes one profile.
+    expected = json.loads(json.dumps(expand_verdicts(recorded)))
+    _apply_differences(expected, load_json(DIFFERENCES_PATH))
+    expected = _expected_on_this_platform(expected)
+    actual = replay_corpus(corpus)
     diffs = _collect_diffs(expected, actual)
     if diffs:
         extra = ""
         if len(diffs) >= _MAX_DIFFS:
             extra = f"\n(stopped after {_MAX_DIFFS} differing cases)"
         raise AssertionError(
-            "parity verdicts differ from tests/parity/verdicts.json\n\n"
-            + "\n\n".join(diffs)
-            + extra
+            "parity verdicts differ from tests/parity/verdicts.json "
+            "and are not listed in differences.json\n\n" + "\n\n".join(diffs) + extra
         )
 
 
@@ -191,6 +222,32 @@ def test_record_covers_every_syntactic_rule() -> None:
     _walk_rules(recorded, found)
     missing = sorted(_PINNED_RULES - found)
     assert not missing, "recorded verdicts never mention: " + ", ".join(missing)
+
+
+def test_the_record_was_not_rewritten() -> None:
+    """A deliberate change is a row in ``differences.json``, never an edit of the record."""
+    text = VERDICTS_PATH.read_text(encoding="utf-8")
+    assert hashlib.sha256(text.encode()).hexdigest() == _RECORD_SHA256
+
+
+@pytest.mark.parametrize(
+    ("kind", "place"), [("tool", {}), ("session", {"step": 1}), ("text", {"step": "inbound"})]
+)
+def test_a_change_to_any_kind_of_case_can_be_listed(kind: str, place: dict[str, Any]) -> None:
+    def cases(changed: bool) -> dict[str, Any]:
+        same, other = {"allowed": True}, {"allowed": not changed}
+        verdicts = {"tool": other, "session": [same, other], "text": {"inbound": other}}
+        return {kind: {"general": {"case": verdicts[kind]}}}
+
+    change = {**place, "field": "allowed", "old": True, "new": False}
+    row = {"kind": kind, "profile": "general", "case": "case", "reason": "r", "changes": [change]}
+    document = {"reasons": {"r": "Why."}, "differences": [row]}
+    expected = cases(changed=False)
+    _apply_differences(expected, document)
+    assert expected == cases(changed=True)
+    # The same row does not fit a record that already says otherwise.
+    with pytest.raises(AssertionError, match="allowed"):
+        _apply_differences(expected, document)
 
 
 def test_record_json_is_canonical() -> None:

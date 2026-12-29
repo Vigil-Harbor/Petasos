@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 from petasos.config.schema import ConfigError, from_mapping
@@ -438,13 +440,12 @@ async def test_override_can_upgrade_medium_to_critical() -> None:
         [MinimalScanner()],
         config=_with_overrides({"petasos.syntactic.encoding.base64-in-text": "critical"}),
     )
-    b64_payload = "A" * 50
+    b64_payload = base64.b64encode(b"The parcel left the depot on Monday.").decode()
     result = await pipe.inspect(b64_payload)
     b64_findings = [
         f for f in result.findings if f.rule_id == "petasos.syntactic.encoding.base64-in-text"
     ]
-    if b64_findings:
-        assert b64_findings[0].severity == Severity.CRITICAL
+    assert [f.severity for f in b64_findings] == [Severity.CRITICAL]
 
 
 async def test_override_same_severity_accepted() -> None:

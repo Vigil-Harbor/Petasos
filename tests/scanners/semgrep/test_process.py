@@ -577,7 +577,11 @@ async def test_descendant_memory_counts_against_the_budget(
     monkeypatch.setattr(process, "RSS_LIMIT", 96 * 1024 * 1024)
     python = str(vars(sys)["_base_executable"])
     helper = "import time;b=bytearray(192*1024*1024);time.sleep(30)"
-    leader = f"import subprocess,sys;subprocess.run([sys.executable,'-c',{helper!r}])"
+    # The leader has no console, so without this flag Windows opens a window for its child.
+    leader = (
+        f"import subprocess,sys;subprocess.run([sys.executable,'-c',{helper!r}],"
+        "creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))"
+    )
     start = time.monotonic()
     result = await run_process([python, "-c", leader], tmp_path, start + 20, threading.Event())
     assert result.error == "semgrep.memory_limit"

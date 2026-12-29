@@ -6,6 +6,7 @@ var OPERATING_TONE = {
   failed: "destructive",
   stopped: "destructive",
   not_installed: "neutral",
+  restart: "warning",
   off: "neutral",
   skipped: "neutral",
 };
@@ -32,6 +33,11 @@ function heldChecks(status) {
   return (coverage.missing || []).filter(function (row) {
     return row.held;
   });
+}
+
+// A pin is applied when the settings are read, so a pause does not lift it. One this account can write holds nothing.
+function pinHolds(status) {
+  return ["pinned", "partly_pinned"].indexOf((status.pin || {}).state) >= 0;
 }
 
 function verdictOf(status) {
@@ -75,7 +81,9 @@ function verdictOf(status) {
       tone: "warning",
       word: "Paused",
       title: "Protection is paused",
-      reason: "Actions run unchecked. Each one is recorded in Activity.",
+      reason: (pinHolds(status)
+        ? "Petasos does not check what the agent does. The administrator's pin still holds the settings it fixes. "
+        : "Petasos does not check what the agent does, including changes to Petasos's own settings. ") + "Activity notes this from time to time with a count, not once per action.",
     };
   }
   var failed = checks.filter(function (check) {
@@ -169,6 +177,31 @@ function CoverageRows(props) {
     ]);
   }
   return h(KeyValues, { className: "petasos-coverage", rows: rows });
+}
+
+// What doctor says about this Hermes's other profiles. "Covers" speaks for this profile only, so
+// an unchecked neighbour is named under it. A warning can already be the headline; it is not repeated.
+function OtherProfiles(props) {
+  var checks = ((props.status.doctor && props.status.doctor.checks) || []).filter(function (check) {
+    return (
+      (check.id === "other_profiles" || String(check.id).indexOf("profile_") === 0) &&
+      (check.status === "info" || check.status === "warn") &&
+      check.summary !== props.headline
+    );
+  });
+  if (!checks.length) return null;
+  return h(
+    "div",
+    { className: "petasos-profiles" },
+    checks.map(function (check) {
+      return h(
+        "div",
+        { key: check.id, className: "petasos-fixbox", "data-petasos-profile": check.status },
+        h("p", null, check.summary, check.meaning ? h("span", { className: "petasos-secondary" }, " " + check.meaning) : null),
+        check.next_step ? h(Command, { value: check.next_step, label: "Copy the command for this note" }) : null
+      );
+    })
+  );
 }
 
 function HeldFix(props) {
@@ -285,6 +318,7 @@ function VerdictPanel(props) {
     verdict.stepText ? h("p", { className: "petasos-verdict-reason" }, h("strong", null, "Next step: "), verdict.stepText) : null,
     verdict.held ? h(HeldFix, { row: verdict.held, status: status }) : null,
     showCoverage ? h(CoverageRows, { status: status, paused: paused, onShowChecks: props.onShowChecks }) : null,
+    showCoverage ? h(OtherProfiles, { status: status, headline: verdict.title }) : null,
     props.waiting
       ? h("p", { className: "petasos-secondary", role: "status" }, "What is running is shown again once Petasos confirms the change.")
       : null,
@@ -725,7 +759,8 @@ function ChecksPanel(props) {
         var basic = row.id === "syntactic";
         var name = basic ? row.label : row.purpose || sentenceCase(info.covers || row.label);
         var product = basic ? info.covers : row.label;
-        var fixable = info.command || ((info.recommended || info.held) && row.fix);
+        var added = (row.operating || {}).code === "restart";
+        var fixable = !added && (info.command || ((info.recommended || info.held) && row.fix));
         return h(
           "li",
           { key: row.id, className: "petasos-scanner" },
@@ -741,7 +776,11 @@ function ChecksPanel(props) {
             info.recommended ? h(Tag, { tone: "outline" }, "recommended") : null,
             h(CheckState, { operating: row.operating })
           ),
-          !basic && check ? h("p", { className: "petasos-secondary" }, check.summary) : null,
+          added
+            ? h("p", { className: "petasos-secondary" }, "Added. Restart Hermes with Restart Gateway in the sidebar, and restart this dashboard, to use it.")
+            : !basic && check
+              ? h("p", { className: "petasos-secondary" }, check.summary)
+              : null,
           fixable
             ? h(
                 Disclosure,
@@ -931,7 +970,7 @@ function GetStarted(props) {
         {
           n: 2,
           done: Boolean(start.tried),
-          title: "Try an example",
+          title: "Try it with your own text",
           action: h(
             Btn,
             {
@@ -943,7 +982,7 @@ function GetStarted(props) {
             start.tried ? "Open Try it again" : "Open Try it"
           ),
         },
-        "Try it runs a sample attack through the checks and shows what Petasos would do with it. Nothing is run or recorded. This step is done once a check has finished."
+        "Type or paste any text in Try it and see what Petasos would do with it. Nothing is run or recorded. This step is done once a check has finished."
       )
     )
   );

@@ -8,7 +8,25 @@ Pick the job whose description fits the work, then read the strictness descripti
 
 General and coding ask before risky commands. When Hermes will ask about the
 same terminal command, Petasos records the finding and leaves that prompt to
-Hermes. If Tirith is loaded too, Petasos leaves pipes to a shell, decoded
+Hermes. Hermes's default approval setting is `smart`: a model judges the command
+first, and a person is asked when that model does not settle it. Under `smart`,
+once a conversation's warning signs reach the first limit, Petasos asks a person
+itself. Hermes still makes its own check afterwards, so one command can bring
+two prompts. For a prompt on every command Hermes flags, set Hermes's
+`approvals.mode` to `manual`. Hermes then asks a person about each of them, and
+Petasos keeps leaving that prompt to Hermes. When Petasos itself has a finding on
+a command over 10,000 characters, counted as the agent wrote it, it asks a person
+itself, and Hermes may ask again.
+
+A command that sends a key or credential file is different under `smart`. When
+Hermes's model judges it, Petasos leaves it to that model however risky the
+conversation looks. The model can let `curl -d @.env` go without asking a
+person. Hermes's own `.env` gets a person from Petasos only in some forms:
+`curl -T`, `wget --post-file` and a file handed over with `<`. Hermes's own
+file sent with `curl -d @`, `curl -F` or `cat .env | curl` is left to the model.
+With `approvals.mode` set to `manual`, a person is asked about each of these.
+
+If Tirith is loaded too, Petasos leaves pipes to a shell, decoded
 execution and fetched scripts to Tirith. Activity names who checks the
 command. Try it shows Petasos's decision; it does not run Tirith.
 

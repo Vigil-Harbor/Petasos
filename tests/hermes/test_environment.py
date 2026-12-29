@@ -61,12 +61,22 @@ def _enabled(home: Path) -> None:
 def test_no_committed_environment_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A home with no environment record says so, and does not claim a failure."""
-    _enabled(tmp_path)
-    report = examine(tmp_path, home_reason="test")
+    """With Hermes in this Python, a home with no environment is not a failure.
+
+    From another Python nothing shows that Petasos runs, so doctor does not say so.
+    """
+    with monkeypatch.context() as hermes_here:
+        healthy_home(tmp_path, hermes_here)
+        report = examine(tmp_path, home_reason="test")
     check = next(item for item in report.checks if item.id == "hermes_environment")
     assert check.status == "info"
     assert "has not committed an environment" in check.summary
+
+    elsewhere = examine(tmp_path, home_reason="test")
+    check = next(item for item in elsewhere.checks if item.id == "hermes_environment")
+    assert check.status == "fail" and "may not be checking tool calls" in check.summary
+    assert elsewhere.verdict == "not_protected"
+    assert check.next_step.endswith("hermes plugins enable petasos")
 
 
 def test_a_profile_reads_the_environment_its_root_recorded(tmp_path: Path) -> None:
@@ -155,7 +165,7 @@ def test_doctor_compares_the_committed_build_to_the_plugin_source(
     source.parent.mkdir(parents=True)
     source.write_bytes(b"new")
     (target / "pyproject.toml").write_text(
-        render_project(source.relative_to(target / "wheels").as_posix()), encoding="utf-8"
+        render_project(source.relative_to(target).as_posix()), encoding="utf-8"
     )
     older = source.with_name("old.whl")
     older.write_bytes(b"old")
