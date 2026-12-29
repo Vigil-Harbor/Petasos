@@ -250,7 +250,7 @@ function groupEvents(events) {
     var last = groups[groups.length - 1];
     var key = [
       event.summary,
-      event.session_id || "",
+      event.conversation || "",
       event.tool || "",
       (event.outcome && event.outcome.code) || "",
       String(event.severity || "").toLowerCase(),

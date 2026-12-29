@@ -130,7 +130,8 @@ def _json_command_views(text: str) -> tuple[str, ...]:
             if not json_context or "\\" not in token:
                 continue
             try:
-                decoded = json.loads(token)
+                # A tool's structured argument comes with its line breaks already real.
+                decoded = json.loads(token, strict=False)
             except ValueError:
                 continue
             views.extend(_family_search_views(normalize(decoded)))

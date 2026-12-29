@@ -16,6 +16,8 @@ from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from petasos.model import ScanResult
 
 # Files an operating system's file browser may add to any folder. No model
@@ -29,7 +31,7 @@ _NOT_A_FILE = "not-a-file"
 _CHUNK = 1024 * 1024
 
 ModelCause = Literal["missing", "altered"]
-SignatureEntry = tuple[str, int | None, int | None, int | None]
+SignatureEntry = tuple[str, int | None, int | None, int | None, int | None]
 Signature = tuple[SignatureEntry, ...]
 
 _unlisted = itertools.count()
@@ -70,6 +72,21 @@ def file_matches(path: Path, file: ModelFile) -> bool:
                 blob.update(chunk)
             digest = blob.hexdigest()
     return digest == file.digest
+
+
+def out_of_reach(paths: Iterable[Path]) -> bool:
+    """Whether this account cannot even look at one of ``paths``.
+
+    ``Path.is_file`` says no for that too, which reads as "never downloaded".
+    """
+    for path in paths:
+        try:
+            path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return True
+    return False
 
 
 def _plain_name(name: str) -> bool:
@@ -118,7 +135,8 @@ def _walk(directory: Path) -> list[tuple[str, Path, bool]]:
 def readable(directory: Path) -> bool:
     """Whether every file ``tree_digest`` would hash can be opened now.
 
-    A signature needs no read access, so losing it does not change one.
+    A signature needs no read access, so losing it may not change one. A file
+    another Windows process has locked a part of opens and still cannot be read.
     """
     try:
         for relative, path, plain in _walk(directory):
@@ -186,12 +204,13 @@ def archive_tree_digest(archive: Path | IO[bytes], prefix: str) -> str:
 
 
 def signature(directory: Path, *, recursive: bool = True) -> Signature:
-    """Size, modification time and inode of each entry, links followed. Never raises.
+    """Size, modification time, inode and mode of each entry, links followed. Never raises.
 
-    Every entry is included, the ignored names too, so adding or removing
-    one changes the value. An entry that cannot be read contributes
-    ``None`` fields; a folder that cannot be listed gives a value no earlier
-    one can equal.
+    Opens no file, so a permission taken away shows only where the mode holds
+    it, which a Windows access list does not. Every entry is included, the
+    ignored names too, so adding or removing one changes the value. An entry
+    that cannot be read contributes ``None`` fields; a folder that cannot be
+    listed gives a value no earlier one can equal.
     """
     try:
         if recursive:
@@ -200,16 +219,32 @@ def signature(directory: Path, *, recursive: bool = True) -> Signature:
             with os.scandir(directory) as entries:
                 names = [(entry.name, Path(entry.path)) for entry in entries]
     except (OSError, ValueError):
-        return (("", next(_unlisted), None, None),)
+        return (("", next(_unlisted), None, None, None),)
     found: list[SignatureEntry] = []
     for relative, path in sorted(names, key=lambda item: item[0]):
         try:
             info = path.stat()
         except (OSError, ValueError):
-            found.append((relative, None, None, None))
+            found.append((relative, None, None, None, None))
             continue
-        found.append((relative, info.st_size, info.st_mtime_ns, info.st_ino))
+        found.append((relative, info.st_size, info.st_mtime_ns, info.st_ino, info.st_mode))
     return tuple(found)
+
+
+def is_unreadable(scanner_id: str, error: str | None) -> bool:
+    """Whether ``error`` is that scanner's text for a model this account may not read.
+
+    Not a ``ModelFault``: preparing the model again is not the repair.
+    """
+    if scanner_id == "presidio":
+        from petasos.scanners import presidio_model
+
+        return error == presidio_model.MODEL_UNREADABLE
+    if scanner_id == "prompt_guard":
+        from petasos.scanners import prompt_guard
+
+        return error == prompt_guard._UNREADABLE
+    return False
 
 
 def fault_of(result: ScanResult) -> ModelFault | None:
@@ -243,6 +278,8 @@ __all__ = [
     "archive_tree_digest",
     "fault_of",
     "file_matches",
+    "is_unreadable",
+    "out_of_reach",
     "readable",
     "signature",
     "tree_digest",

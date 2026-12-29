@@ -6,7 +6,6 @@ import ast
 import asyncio
 import importlib
 import importlib.util
-import inspect
 import pathlib
 import re
 import subprocess
@@ -422,11 +421,17 @@ def test_imports_follow_the_package_layers() -> None:
 
 
 def test_library_module_names_do_not_start_with_an_underscore() -> None:
-    """Only Python's package and script entry modules use underscore names."""
+    """Only Python's package and script entry modules use underscore names.
+
+    ``_types.py`` holds nothing. It is the first import of the 0.5 Hermes
+    plugin, and fails with the command that replaces that plugin.
+    """
     offenders = [
         str(path)
         for path in sorted(Path("petasos").rglob("*.py"))
-        if path.stem.startswith("_") and path.name not in {"__init__.py", "__main__.py"}
+        if path.stem.startswith("_")
+        and path.name not in {"__init__.py", "__main__.py"}
+        and path != Path("petasos/_types.py")
     ]
     assert offenders == []
 
@@ -548,6 +553,7 @@ def test_the_wheel_carries_the_tab_where_install_looks_for_it() -> None:
     """The build puts the tab's files at the path an installed copy reads them from."""
     import tomllib
 
+    from petasos.hermes import manifest as plugin
     from petasos.hermes.dashboard import manifest
 
     document = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -555,6 +561,8 @@ def test_the_wheel_carries_the_tab_where_install_looks_for_it() -> None:
     source = manifest.DASHBOARD_DIR.relative_to(_REPO_ROOT).as_posix()
     packaged = manifest._PACKAGED_TAB.relative_to(_REPO_ROOT).as_posix()
     assert carried[source] == packaged
+    entry = plugin.ENTRY_PATH.relative_to(_REPO_ROOT).as_posix()
+    assert carried[entry] == plugin._PACKAGED_ENTRY.relative_to(_REPO_ROOT).as_posix()
 
 
 _SCANNER_CLASSES = frozenset(
@@ -819,13 +827,10 @@ def test_no_async_test_is_unrun(request: pytest.FixtureRequest) -> None:
     """Pin that every collected async test binds to the anyio runner.
 
     See docs/architecture/rationale.md, "Test runner fixture binding"."""
-    unrun = sorted(
-        item.nodeid
-        for item in request.session.items
-        if isinstance(item, pytest.Function)
-        and inspect.iscoroutinefunction(item.obj)
-        and "anyio_backend" not in item.fixturenames
-    )
+    # tests/conftest.py looks at the whole collection, before ``-m`` drops part of it.
+    from tests.conftest import UNBOUND_ASYNC_TESTS
+
+    unrun = request.config.stash[UNBOUND_ASYNC_TESTS]
     assert not unrun, (
         "async test(s) not bound to the anyio runner - under anyio strict mode "
         "(no auto-mode) these never await, a green suite that exercises nothing. "
@@ -957,25 +962,40 @@ _PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 _PLUGIN = _PLUGIN_ROOT / "hermes-plugin" / "petasos"
 
 
-def test_plugin_directory_is_one_import() -> None:
-    """The directory shim imports register and has no executable plumbing of its own."""
-    tree = ast.parse((_PLUGIN / "__init__.py").read_text(encoding="utf-8"))
-    statements = [
-        node
-        for node in tree.body
-        if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))
-    ]
-    assert len(statements) == 2
-    imported, exported = statements
-    assert isinstance(imported, ast.ImportFrom)
-    assert imported.module == "petasos.hermes.plugin"
-    assert [(alias.name, alias.asname) for alias in imported.names] == [("register", None)]
-    assert imported.level == 0
-    assert isinstance(exported, ast.Assign)
-    assert [target.id for target in exported.targets if isinstance(target, ast.Name)] == [
-        "__all__"
-    ]
-    assert ast.literal_eval(exported.value) == ["register"]
+def test_plugin_directory_only_binds_the_package() -> None:
+    """The directory holds no policy: it binds the adapter, or says why the package cannot.
+
+    It must load when the package is missing or too old, so nothing from
+    ``petasos`` is imported at module level, and only the adapter is imported
+    from it at all. Hermes guesses a plugin's kind from this file's text, and
+    these words would take Petasos out of its general loader.
+    """
+    source = (_PLUGIN / "__init__.py").read_text(encoding="utf-8")
+    for word in ("MemoryProvider", "memory_provider", "CronScheduler", "cron_scheduler"):
+        assert word not in source
+    for word in ("ComputerUseProvider", "computer_use_provider", "register_provider"):
+        assert word not in source
+    tree = ast.parse(source)
+    at_top = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+    taken = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [(alias.name, "") for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            names = [(node.module or "", alias.name) for alias in node.names]
+        else:
+            continue
+        for module, name in names:
+            if module.partition(".")[0] == "petasos":
+                assert node not in at_top
+                taken.add((module, name))
+            else:
+                assert (
+                    module == "hermes_cli.managed_scope"
+                    or module.partition(".")[0] in sys.stdlib_module_names
+                )
+    assert taken == {("petasos.hermes.plugin", "register")}
 
 
 _BUNDLE_ROOT = Path(__file__).resolve().parents[1]
@@ -1038,3 +1058,80 @@ def test_the_installed_dashboard_folder_holds_only_what_hermes_loads() -> None:
         if path.name != "__pycache__" and not path.name.startswith(".")
     )
     assert shipped == ["index.js", "manifest.json", "plugin_api.py"]
+
+
+# --- No em dash in the words Petasos shows -----------------------------------
+
+_EM_DASH = "\u2014"
+# PowerShell reads each of these as the dash before an option.
+_DASH_DATA = {("petasos/guard/native_shell.py", "-/\u2013\u2014\u2015")}
+
+
+def _shown_em_dashes(source: str, path: str) -> list[int]:
+    """Lines of the string literals that hold an em dash. Docstrings do not count."""
+    tree = ast.parse(source)
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+    }
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _EM_DASH in node.value
+        and id(node) not in docstrings
+        and (path, node.value) not in _DASH_DATA
+    ]
+
+
+def test_no_em_dash_in_the_words_petasos_shows() -> None:
+    found: list[str] = []
+    for root in ("petasos", "hermes-plugin"):
+        for file in sorted((_REPO_ROOT / root).rglob("*.py")):
+            path = file.relative_to(_REPO_ROOT).as_posix()
+            text = file.read_text(encoding="utf-8")
+            found += [f"{path}:{line}" for line in _shown_em_dashes(text, path)]
+    scripts = sorted((_REPO_ROOT / "hermes-plugin" / "dashboard-src").glob("*.*"))
+    assert scripts, "the dashboard source was not found"
+    for file in scripts:
+        text = file.read_text(encoding="utf-8")
+        if any(form in text for form in (_EM_DASH, "\\u2014", "&mdash;")):
+            found.append(file.relative_to(_REPO_ROOT).as_posix())
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        ('x = "blocked \u2014 not sent"', [1]),
+        (r'x = "blocked — not sent"', [1]),
+        ('x = f"{y} \u2014 {z}"', [1]),
+        ('def f():\n    """Reads \u2014 once."""\n    # a \u2014 b\n    return "ok"', []),
+    ],
+)
+def test_the_em_dash_check_reads_literals_only(source: str, lines: list[int]) -> None:
+    assert _shown_em_dashes(source, "x.py") == lines
+
+
+def test_every_clock_entry_names_a_test() -> None:
+    """A renamed test would drop out of CI's clock step and nobody would notice."""
+    from tests.conftest import CLOCK_FILES, CLOCK_TESTS
+
+    root = Path(__file__).resolve().parents[1]
+    missing = sorted(file for file in CLOCK_FILES if not (root / file).is_file())
+    for file, names in CLOCK_TESTS.items():
+        path = root / file
+        tree = (
+            ast.parse(path.read_text(encoding="utf-8")) if path.is_file() else ast.Module([], [])
+        )
+        defined = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        }
+        missing += [f"{file}::{name}" for name in sorted(names - defined)]
+    assert not missing

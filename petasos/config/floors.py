@@ -24,6 +24,9 @@ STRUCTURAL_PREFIX: Final[str] = "petasos.syntactic.structural."
 INJECTION_PREFIX: Final[str] = "petasos.syntactic.injection."
 SELFMOD_PREFIX: Final[str] = "petasos.selfmod."
 
+# In ``rules.suppress`` this names every hidden-instruction rule, present and future.
+INJECTION_FAMILY: Final[str] = INJECTION_PREFIX + "*"
+
 # Self-modification rules have a minimum severity enforced by the guard and schema.
 # An override below this rank is a downgrade and is rejected. An id that is
 # not listed has no recorded base, so it cannot be retargeted at all.

@@ -108,6 +108,8 @@ petasos/
     surface.py       host surface types and library command rules
     paths.py         protected-path matching
     shell.py  shell_parse.py  mutations.py  program.py  bounds.py
+    uploads.py       a command that sends a key or credential file
+    pipelines.py  credentials.py
   enforce/
     enforcer.py      host-facing API
     core.py  calls.py  results.py  observe.py  engine.py  runtime.py  book.py
@@ -319,7 +321,7 @@ tools
   self_change (approve | never), self_change_minutes (1 to 1440, default 30)
   lineage            enabled, max_depth, max_edges, edge_ttl_seconds
   fanout             enabled, max_per_window, window_seconds
-egress               sink_tools, taint_namespaces, taint_min_span_length
+egress               sink_tools, recognise_tools, taint_namespaces, taint_min_span_length
 audit                enabled, verbosity, emit_findings
 alerting             enabled plus the fourteen existing thresholds, unprefixed
 sessions             max, ttl_seconds, max_new_per_minute, max_tombstones
@@ -349,7 +351,8 @@ Changes from the 0.5 flat config:
 - `profile_name` is replaced by `role` (section 4), which is not part of the
   tree.
 - A `rules` entry that reaches a floor is an error. `rules.suppress` may not name a structural or
-  self-modification rule, and may name an injection rule only when
+  self-modification rule, and may name an injection rule, or all of them as
+  `petasos.syntactic.injection.*`, only when
   `rules.injection_floor_scope` is `inbound`. `rules.severity_overrides` may
   not target a structural rule at all. A self-modification rule may not be set
   below the severity the guard or the console gives it (`config_write` and
@@ -487,7 +490,7 @@ Roles, replacing the five profiles:
 | Role | Was | Sets | Suggests |
 |---|---|---|---|
 | `general` | general | dangerous posture `approve` | balanced |
-| `coding` | code_generation | suppressions for code-shaped text, confidence floor 0.6, PromptGuard injection downgraded, injection floor scoped to inbound, dangerous posture `approve` | balanced |
+| `coding` | code_generation | suppressions for code-shaped text and for the hidden-instruction family, confidence floor 0.6, PromptGuard injection downgraded, injection floor scoped to inbound, dangerous posture `approve` | balanced |
 | `research` | research | encoding suppressions, confidence floor 0.7 | relaxed |
 | `support` | customer_service | injection openers raised to critical, extra PII entities | balanced |
 | `admin` | admin | extra PII entities PERSON, EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, IBAN_CODE | strict |
@@ -695,6 +698,7 @@ class Enforcer:
     def session_started(self, session_id: str = "") -> None
     def subagent_started(self, child: str, parent: str) -> None
     def subagent_stopped(self, child: str) -> None
+    def session_branched(self, child: str, parent: str) -> None  # a copy of a stopped one is stopped
     def approval_requested(self, notice: ApprovalNotice) -> None
     def approval_answered(self, notice: ApprovalNotice) -> None
     def refresh(self) -> None                        # apply the current snapshot now
@@ -710,7 +714,8 @@ change `token` compared with `==`, and an `error` when the observation is not
 usable. `SettingsSource` is a callable returning that snapshot. The enforcer
 reads it on each call. A new token is applied through `apply_live` and the
 pipeline and guard reconfigure paths. Restart-only fields are left as they are
-and logged. An error keeps the last good tree and logs `PETASOS_RELOAD_FAILED`.
+and logged. An error keeps the last good tree, logs `PETASOS_RELOAD_FAILED` and records a
+`settings_rejected` event.
 For the Hermes source a missing or malformed settings block is such an error
 once a block has loaded (section 7.2).
 Arming is the snapshot's switch, checked on every call.
@@ -761,15 +766,49 @@ No host-facing method raises. `tool_call` turns an internal failure into
 `open` a failure after the scan made a blocking finding still blocks on that
 finding (PET-299). A block always has a message. The event for a call that
 `open` let through this way is `passed_unchecked`. So is the event for a
-read-only call that runs with no scan, which every mode allows: on each failed
-check, and once per session while the scanners are starting or after they
-failed to. `cold_start_degraded` and `init_failed` mark only calls that had the
-syntactic scan. Settings that are read but not applied are a
-`settings_rejected` event, once per distinct failure, beside the rate-limited
-`PETASOS_RELOAD_FAILED` line. Settings that stop the pipeline from being built
-at startup are recorded the same way. `tool_result` returns `None` when the text is unchanged
-or the scan fails, which is the host's signal to keep the original string. A
-value that is not text is not scanned.
+read-only call whose arguments were not scanned, or not by every scanner; every
+mode allows such a call. It is written on each check that fails as a whole, and
+once per session when a scanner fails inside the check, while the scanners are
+starting, or after they failed to start. In the last two cases it is also
+written for an acting call that has no arguments to scan and is let through.
+There `cold_start_degraded` and `init_failed` mark only calls whose arguments
+went to the syntactic scan. An acting call that a failed scanner left partly
+checked and that still goes ahead, under `open` or on an earlier approval, is
+`passed_unchecked` as well, once per session and apart from the one for reads.
+It is written after every other check, so a call that something refused, or that
+a person is asked about, does not get one.
+
+Hidden-instruction text that does not stop a call or a result is still told to
+the agent and recorded. `noticed_in_call` is the event for text the agent sent
+in a call that was not blocked: a hidden-instruction rule matched and the
+settings turn it off for text going out, as the coding role does, or it matched
+at low or info severity. The agent is told in front of that call's own result,
+except where Petasos would otherwise leave the result of `write_file`, `patch` or
+`skill_manage` alone: there the record is the only notice. A read-only call is not
+noticed for its arguments, and a host without call ids can lose the notice of one
+of two overlapping calls to the same tool, though not its record.
+`noticed_in_result` is the event for a tool result whose only
+hidden-instruction findings are low or info; its notice goes where the one for
+`ingest_flagged` goes. It is given beside the warning that a scanner was
+unavailable or that part of a long result was not scanned, never instead of it.
+When notices about different results reach `frequency.rolling_threshold` within
+`frequency.rolling_window_seconds`, the agent is told that too, and
+`notices_added_up` is recorded once per window. None of the three adds risk, and
+no decision reads the count. They go by the rule family,
+`petasos.syntactic.injection.`, not by single rule ids.
+
+A finding of type `credential` writes the same two events. In a result the agent is
+told what kind it looks like and not to repeat it. In a call it is only recorded,
+unless the tool is one that sends data out: then the call is blocked and the event
+is `quarantine`.
+
+Settings that are read but not applied are a
+`settings_rejected` event beside the rate-limited `PETASOS_RELOAD_FAILED` line.
+It is not repeated while the reason stays the same. Settings that stop the
+pipeline from being built at startup are recorded the same way. `tool_result`
+returns `None` when the text is unchanged or the scan fails, which is the
+host's signal to keep the original string. A value that is not text is not
+scanned.
 
 Threading. `start` returns immediately. The methods above may run concurrently
 on the host's hook threads. Evaluation and result scans use two loops owned by
@@ -1344,7 +1383,9 @@ it, so "on" never reads as complete coverage, and names a missing check by
 what it adds before the product. `who_can_change` holds three sentences (`agent`, `you`,
 `switches`); the agent's says that an attempt is recorded and is not
 stopped by being recorded. `record_signing` is `signed`, the profile's
-`env_file`, and, when unsigned, the `steps` to start signing.
+`env_file`, when unsigned the `steps` to start signing, and
+`doctor_command`, the doctor for this profile as a command to paste. It names
+the home when a plain command would look at another one.
 
 `doctor.verdict` also requires the plugin files. `protection` does not: it
 is only the two switches and whether the settings resolve. A profile whose
@@ -1464,11 +1505,16 @@ tool result, which Petasos never withholds: it is `flag` when a finding
 that is not personal information would block, the same test the result
 hook uses, and `message` is the warning the agent would see above it.
 Text going out is what the agent writes into a tool call, and a call
-carrying it is `block`. The tool is not known for text, so messages name
-it `<tool>`. `outcome` is the decision in words (`code`, `label`,
-`sentence`), and `confidence_help` says what a finding's `confidence`
-measures. `message` is what the model would see, after redaction, or
-empty on allow. `span` is null when the
+carrying it is `block`. Text coming in is judged as what `read_file`
+returned and text going out as what `write_file` was given, so messages name
+those tools. `outcome` is the decision in words (`code`, `label`,
+`sentence`). `guardrail` is the kind of guardrail change the call would make,
+`unread` for a command Petasos could not read, or null, and the sentence then
+gives that reason, and `confidence_help` says what a finding's `confidence`
+measures. `message` is all of what the model would see, after redaction, or
+empty on allow. The page cannot know where the agent will be, so it answers
+as in a chat with nobody there to ask, and `sentence` says when the terminal
+or a person in the conversation changes the answer. `span` is null when the
 finding has no position. `normalized` is the normalised input when it
 differs, otherwise null. `scanners` lists the syntactic scanner and each
 registry entry that was considered. `participated` is false for `off`,
@@ -1574,12 +1620,17 @@ directly after it for the same conversation and tool. Nearness in time pairs
 nothing. The outcome is the decision's own (`attempt_blocked`,
 `attempt_asked`, `approved`, `declined`), or `outcome_unknown` when no
 decision can be tied to the attempt, with `outcome_note` and the `target`.
+A command that runs text the guard could not read is a question and not an attempt,
+so it is recorded as `unread_text`, with the rule `petasos.selfmod.unread`, and takes
+its outcome the same way, except that with no decision tied to it the outcome is
+`recorded`: nothing was attempted. Its `outcome_note` says why the text could not be
+read. Its guardrail decision has the kind `unread`.
 Recording an attempt does not stop the call. (Changed 2026-12-02: pairing
 was by time, and an unpaired attempt read `not_stopped`.) `risk_block` is true when the call was stopped by the
 conversation's risk score (a `block` or `tier3` event, or an attempt the
 enforcer then blocked that way), so the tab can lead to the earlier
 warnings that built it. `integrity.status`
-is `verified`, `failed` (with `reason`), or `off`. The page `integrity.mode`
+is `verified`, `failed` or `unsigned` (both with `reason`), or `off`. The page `integrity.mode`
 is `verified`, `mixed`, `failed`, or `off`. `label` is the badge: when
 `verified`, `{n} signatures verified`. `limit` and `limit_label`, only when
 every signature on the page matched, are the disclosure: a matching

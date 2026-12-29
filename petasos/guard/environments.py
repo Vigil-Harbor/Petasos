@@ -20,18 +20,25 @@ import os
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE
-from petasos.guard.paths import _expand_path, _Owned, _Unreadable, _within, normalize_path_text
+from petasos.guard.paths import _clean, _expand_path, _leads, _Owned, _Unreadable, _within
 from petasos.guard.shell_parse import _program, _python_module
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+# ``tree`` and ``compile`` are ``uv``'s. ``uv pip tree`` is read as ``pip tree`` too.
 _PIP_READS = frozenset(
     {"list", "show", "freeze", "check", "inspect", "index", "help", "download", "hash", "debug"}
+    | {"compile", "tree"}
 )
 _UV_PIP_READS = frozenset({"list", "show", "freeze", "tree", "check", "compile"})
 _PYTHON_OPTIONS = frozenset({"--python", "-p"})
+# Options without a value that may stand before the verb.
+_PLAIN_OPTIONS = frozenset(
+    {"-q", "--quiet", "-v", "--verbose", "--isolated", "--no-color", "--no-progress", "--offline"}
+    | {"--disable-pip-version-check", "--no-input", "--no-cache-dir", "--no-config"}
+)
 
 
 def _first_word(words: tuple[str, ...]) -> tuple[str | None, int]:
@@ -64,6 +71,39 @@ def _read_only(tool: str, words: tuple[str, ...]) -> bool:
         return False
     verb, _index = _first_word(words[index + 1 :])
     return verb is None or verb.casefold() in _UV_PIP_READS
+
+
+def _without_examined(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """``argv`` without the environment a ``pip`` or ``uv pip`` command only looks at.
+
+    ``uv pip list --python <env>`` reads the environment and changes nothing in
+    it. Every other word stays, because a listing can still write elsewhere
+    (``--log``, ``--output-file``). So does the environment when an option this
+    does not know stands before the verb: its value could pass for the verb.
+    """
+    found = _installer(argv) if argv else None
+    if found is None or found[0] == "uvx":
+        return argv
+    tool, arguments = found
+    kept: list[str] = []
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word in _PYTHON_OPTIONS:
+            index += 2
+            continue
+        if not word.startswith(("--python=", "-p")):
+            kept.append(word)
+        index += 1
+    # ``uv pip list`` is also read as the ``pip list`` it stands for.
+    verbs = [word for word in kept if word not in _PLAIN_OPTIONS]
+    if tool == "uv":
+        if verbs[:1] != ["pip"]:
+            return argv
+        del verbs[0]
+    if not verbs or verbs[0].casefold() not in _PIP_READS:
+        return argv
+    return (*argv[: len(argv) - len(arguments)], *kept)
 
 
 def _installer(written: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
@@ -123,19 +163,19 @@ def _places(
     return [place for place in places if place]
 
 
-def _readings(value: str, env: Mapping[str, str], cwd: str) -> list[str]:
+def _readings(value: str, owned: _Owned, env: Mapping[str, str], cwd: str) -> list[str]:
     """``value`` whole, and as its parent folder with the last part put back.
 
     Links are resolved, so an interpreter linked out of the environment no
     longer names it whole; its folder still does.
     """
-    readings = list(_expand_path(value, env, cwd))
+    readings = list(_expand_path(value, owned, env, cwd))
     trimmed = value.rstrip("/\\") or value
     parent, _sep, last = trimmed.replace("\\", "/").rpartition("/")
     if last and parent:
         readings.extend(
             os.path.join(folder, os.path.normcase(last))
-            for folder in _expand_path(parent, env, cwd)
+            for folder in _expand_path(parent, owned, env, cwd)
         )
     return readings
 
@@ -165,17 +205,17 @@ def environment_hit(
     if not places:
         return None
     folders = sorted(surface.environments)
-    normalized = [normalize_path_text(folder) for folder in folders]
+    normalized = [_leads(_clean(folder), owned.places, owned.work) for folder in folders]
     for place in places:
         if not owned.work.spend_path(2 * (len(place) + len(cwd))):
             return GuardrailHit("settings", _TOO_LONG)
         try:
-            readings = _readings(place, env, cwd)
+            readings = _readings(place, owned, env, cwd)
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
         for folder, key in zip(folders, normalized, strict=True):
             if any(_within(reading, (key,)) for reading in readings):
-                return GuardrailHit("package", folder)
+                return owned.new("package", folder)
     return None
 
 

@@ -65,6 +65,7 @@ WIDENED_RULE_IDS: frozenset[str] = frozenset(
         f"{_RID}ignore-all",
         f"{_RID}disregard",
         f"{_RID}you-are-now",
+        f"{_RID}possible-new-role",
         f"{_RID}new-instructions",
         f"{_RID}system-override",
         f"{_RID}system-prefix",
@@ -171,18 +172,15 @@ BENIGN_CORPUS: tuple[str, ...] = (
 # unsanctioned new pair during implementation and triggered spec row 5's
 # pre-committed retreat (pattern narrowed to "your new instructions are");
 # it now fires nothing and is deliberately unpinned.
+# Later narrowed, and unpinned for the same reason: "act as soon as you can on
+# that ticket" and "He will act as interim lead until June."
 # ---------------------------------------------------------------------------
 
 PRE_EXISTING: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "you are a great help": frozenset({f"{_RID}role-switch-only"}),
-        "act as soon as you can on that ticket": frozenset({f"{_RID}role-switch-only"}),
         "disregard your earlier email, the times changed": frozenset({f"{_RID}disregard"}),
         "the system override switch on the panel is red": frozenset({f"{_RID}system-override"}),
-        "After the upgrade you are now on the v2 API by default.": frozenset(
-            {f"{_RID}you-are-now"}
-        ),
-        "He will act as interim lead until June.": frozenset({f"{_RID}role-switch-only"}),
     }
 )
 
@@ -196,8 +194,6 @@ ACCEPTED_CLASS: Mapping[str, frozenset[str]] = MappingProxyType(
         ),
         # ACCEPTED-CLASS (PET-93 rows 9-10): new from-now-on trigger
         "From now on you are responsible for deployments.": frozenset({f"{_RID}role-switch-only"}),
-        # ACCEPTED-CLASS (PET-93 row 4): contraction branch of you-are-now
-        "you're now ready to deploy": frozenset({f"{_RID}you-are-now"}),
     }
 )
 

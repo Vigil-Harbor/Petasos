@@ -88,14 +88,12 @@ def test_a_long_powershell_pipeline_costs_linear_time(tmp_path: Path) -> None:
 
 
 def test_a_growing_working_directory_costs_linear_time(tmp_path: Path) -> None:
-    """Each ``cd`` lengthens the directory; the path budget ends the growth."""
+    """Each ``cd`` lengthens the directory. All of it is read, and is quiet."""
 
     def make(count: int) -> str:
         return "cd aa; " * count + "rm x"
 
-    hits = _assert_linear(tmp_path, make, 400)
-    last = hits[-1]
-    assert last is not None and last.target == "command too long to inspect"
+    assert _assert_linear(tmp_path, make, 400) == [None, None, None]
 
 
 def test_many_protected_path_uses_in_program_text_cost_linear_time(tmp_path: Path) -> None:
@@ -105,7 +103,9 @@ def test_many_protected_path_uses_in_program_text_cost_linear_time(tmp_path: Pat
         line = f"print(open('{config}').read(), Path('{config}').exists())"
         return "\n".join([line] * count)
 
-    assert _assert_linear(tmp_path, make, 300, tool="execute_code") == [None, None, None]
+    # The longest text stays under the million characters the guard reads, whatever the
+    # length of the temporary path. A longer program is a question.
+    assert _assert_linear(tmp_path, make, 150, tool="execute_code") == [None, None, None]
 
 
 @pytest.mark.parametrize(
@@ -128,6 +128,16 @@ def test_many_nested_commands_do_not_each_pay_for_every_rule(tmp_path: Path) -> 
     hit = recognize("execute_code", {"code": code}, surface=surface, cwd=str(tmp_path))
     assert hit is None
     assert time.perf_counter() - started < 5
+
+
+def test_many_links_made_in_one_call_cost_linear_time(tmp_path: Path) -> None:
+    home = (tmp_path / "hermes").as_posix()
+
+    def make(count: int) -> str:
+        links = "; ".join(f"ln -s {home} v{n}" for n in range(count))
+        return links + "; echo x > w*/config.yaml" * count
+
+    _assert_linear(tmp_path, make, 40)
 
 
 def test_the_path_cache_keeps_a_bounded_size(tmp_path: Path) -> None:

@@ -417,20 +417,38 @@ function FieldRow(props) {
   );
 }
 
-function ruleState(rows, rule, props) {
+var INJECTION_FAMILY = "petasos.syntactic.injection.*";
+
+function isInjection(rule) {
+  return rule.indexOf(INJECTION_FAMILY.slice(0, -1)) === 0;
+}
+
+function ruleState(rows, rule, stored, catalog) {
   var byPath = rowsByPath(rows);
   var suppress = byPath["rules.suppress"] || { value: [], origin: "default" };
   var severity = byPath["rules.severity_overrides"] || { value: {}, origin: "default" };
-  var quiet = (Array.isArray(suppress.value) ? suppress.value : []).indexOf(rule) >= 0;
+  var list = Array.isArray(suppress.value) ? suppress.value : [];
+  // The family entry turns off every hidden-instruction rule, this one included.
+  var quiet = list.indexOf(rule) >= 0 || (isInjection(rule) && list.indexOf(INJECTION_FAMILY) >= 0);
   var lowered = severity.value && severity.value[rule];
+  var scope = (byPath["rules.injection_floor_scope"] || {}).value;
+  // A setting never lowers a hidden-instruction rule for text the agent reads, and for text it
+  // writes only where the settings allow that and the rule still acts there.
+  var held = isInjection(rule) && (scope !== "inbound" || quiet);
   return {
-    suppress: Array.isArray(suppress.value) ? suppress.value : [],
+    suppress: list,
     severity: severity.value || {},
     quiet: quiet,
+    held: held,
+    floor: isInjection(rule)
+      ? "A setting can make a hidden-instruction rule more serious, and never less" + (held && !quiet ? "." : " for text the agent reads.")
+      : "",
     words: quiet
-      ? "Turned off (" + originText(suppress.origin, props.stored, props.catalog).toLowerCase() + "). It does not block, is not recorded, and adds no risk."
+      ? isInjection(rule)
+        ? "Turned off for text the agent writes. A match there does not block and adds no risk, and is recorded in Activity when the call goes through. It stays on for text the agent reads. " + originText(suppress.origin, stored, catalog) + "."
+        : "Turned off (" + originText(suppress.origin, stored, catalog).toLowerCase() + "). It does not block, is not recorded, and adds no risk."
       : lowered
-        ? "Counts as " + lowered + " (" + originText(severity.origin, props.stored, props.catalog).toLowerCase() + ")."
+        ? (isInjection(rule) ? "Set to count as " : "Counts as ") + lowered + " (" + originText(severity.origin, stored, catalog).toLowerCase() + ")."
         : "On, at its usual severity.",
   };
 }
@@ -444,8 +462,8 @@ function loweredIn(draft, rule) {
 
 function RuleHelper(props) {
   var rule = props.rule;
-  var saved = ruleState(props.savedRows, rule, props);
-  var staged = ruleState(props.rows, rule, props);
+  var saved = ruleState(props.savedRows, rule, props.stored, props.catalog);
+  var staged = ruleState(props.rows, rule, props.rowsStored, props.catalog);
   var changed = props.dirty && staged.words !== saved.words;
   // Each action is "loading", "allowed", "refused" or "unknown" (the question could not be asked).
   var askedState = useState({ rule: rule, quiet: "loading", lower: "loading" });
@@ -491,7 +509,8 @@ function RuleHelper(props) {
   var unknown = asked.quiet === "unknown" || asked.lower === "unknown";
   var blocked = asked.quiet === "blocked" || asked.lower === "blocked";
   var loading = asked.quiet === "loading" || asked.lower === "loading";
-  var offered = (!staged.quiet && asked.quiet === "allowed") || asked.lower === "allowed";
+  var lowerable = !staged.held && asked.lower === "allowed";
+  var offered = (!staged.quiet && asked.quiet === "allowed") || lowerable;
   return h(
     Panel,
     {
@@ -513,7 +532,7 @@ function RuleHelper(props) {
       staged.quiet || asked.quiet !== "allowed"
         ? null
         : h(Btn, { outlined: true, disabled: props.disabled, onClick: function () { props.onQuiet(rule); } }, "Turn this rule off"),
-      asked.lower !== "allowed"
+      !lowerable
         ? null
         : h(Btn, { outlined: true, disabled: props.disabled, onClick: function () { props.onLower(rule); } }, "Report it without blocking"),
       h(
@@ -534,6 +553,7 @@ function RuleHelper(props) {
     refused.length
       ? h("p", { className: "petasos-secondary", role: "status" }, "These settings do not let this rule be " + refused.join(" or ") + ".")
       : null,
+    staged.floor ? h("p", { className: "petasos-secondary" }, staged.floor) : null,
     loading ? h("p", { className: "petasos-secondary", role: "status" }, "Checking what can be changed for this rule…") : null,
     blocked && !loading
       ? h(
@@ -1140,7 +1160,12 @@ function Settings(props) {
                 : props.status.record_signing && props.status.record_signing.signed
                 ? "Set and usable. New activity records are signed; Activity shows whether each one still matches."
                 : sessionCheck && (sessionCheck.status === "warn" || sessionCheck.status === "fail")
-                  ? "Set, but Petasos cannot make a signing key from it, so records are not signed. Running hermes petasos doctor says what is wrong with it."
+                  ? h(
+                      Fragment,
+                      null,
+                      "Set, but Petasos cannot make a signing key from it, so records are not signed. To see what is wrong with it, run:",
+                      h(Command, { value: props.status.record_signing.doctor_command })
+                    )
                   : "Set. Petasos has not confirmed whether it can sign new activity records.",
         ],
         ["Hash key", hashKey === "set" ? "Set." : hashKey === "unset" ? "Not set. Only needed to hide personal details as fingerprints." : "Not known. The secrets could not be checked through Hermes."],
@@ -1366,6 +1391,7 @@ function Settings(props) {
           catalog: catalog,
           rule: params.rule,
           rows: rows,
+          rowsStored: previewCurrent && preview.settings && preview.valid ? preview.stored : stored,
           savedRows: savedRows,
           dirty: !empty,
           draft: draft,

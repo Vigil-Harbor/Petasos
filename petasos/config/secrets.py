@@ -40,6 +40,12 @@ class Secrets:
     hash_key: str | None = None
 
     def __post_init__(self) -> None:
+        # A string would fail much later, when the first session token is made.
+        if not isinstance(self.session_secret, bytes | None):
+            raise TypeError(
+                "session_secret must be bytes. For a stored base64 string, "
+                "pass base64.b64decode(...) of it."
+            )
         if self.session_secret == b"":
             raise ValueError("session_secret must be non-empty when provided")
 

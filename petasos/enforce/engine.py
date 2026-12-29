@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 from petasos.config.schema import apply_live
 from petasos.config.secrets import require_hash_key
 from petasos.config.sections import PetasosConfig
+from petasos.enforce.sending import SendingTools, canonical_names, sending_tools
 from petasos.guard.guard import ToolCallGuard
-from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline import Pipeline
 from petasos.scanners.registry import REGISTRY, BuildContext, ScannerSpec, compose
 from petasos.session.frequency import FrequencyTracker
@@ -33,11 +33,11 @@ if TYPE_CHECKING:
     from petasos.model import Scanner
 
 _SEMGREP_PREFIX = "scanners.semgrep."
-_SECRET_UNSET = "PETASOS_SESSION_SECRET not set — HMAC session binding disabled"
-_SECRET_BAD = "PETASOS_SESSION_SECRET is not valid base64 — HMAC session binding disabled"
+_SECRET_UNSET = "PETASOS_SESSION_SECRET not set - HMAC session binding disabled"
+_SECRET_BAD = "PETASOS_SESSION_SECRET is not valid base64 - HMAC session binding disabled"
 _HASH_MISSING = (
     "PETASOS_HASH_KEY not set but redaction_mode=hash "
-    "— PII anonymization will fail. Set PETASOS_HASH_KEY "
+    "- PII anonymization will fail. Set PETASOS_HASH_KEY "
     "or change redaction_mode."
 )
 _SECRET_KEPT = (
@@ -56,10 +56,6 @@ def syntactic_scanner() -> Scanner:
     return composed.scanners[0]
 
 
-def _names(values: Sequence[str]) -> frozenset[str]:
-    return frozenset(canon for canon in (canonicalize_tool_name(item) for item in values) if canon)
-
-
 @dataclass
 class Engine:
     """The live pipeline and the state that sits beside it."""
@@ -69,7 +65,7 @@ class Engine:
     tracker: FrequencyTracker
     lineage: LineageRegistry | None
     taint: SessionTaintStore
-    egress: frozenset[str]
+    egress: SendingTools
     namespaces: frozenset[str]
     config: PetasosConfig
     secrets: Secrets
@@ -81,6 +77,19 @@ class Engine:
         if mode in ("open", "degraded", "closed"):
             return mode
         return "degraded"
+
+
+def link_helper(engine: Engine, child: str, parent: str | None) -> None:
+    """Link ``child`` to ``parent``, or end its link when there is no parent."""
+    if engine.lineage is None:
+        return
+    if parent is None:
+        engine.lineage.unregister(child)
+        engine.tracker.helper_finished(child)
+        return
+    # In this order, a parent stopped at the same moment is seen by one of the two.
+    engine.lineage.register(child, parent)
+    engine.tracker.helper_started(child, parent)
 
 
 def _audit(logger: logging.Logger) -> Callable[..., None]:
@@ -180,7 +189,8 @@ def build_engine(
             config,
             secrets=secrets,
             is_pinned=registry_live.is_pinned,
-            on_terminate=registry_live.unregister,
+            on_terminate=registry_live.let_go,
+            helpers_of=registry_live.descendants,
             monotonic=clock.monotonic,
         )
         logger.info("Petasos sub-agent lineage active")
@@ -208,17 +218,17 @@ def build_engine(
         guardrail_surface=host.guardrail_surface,
         check_failures=check_failures,
     )
-    egress = _names(config.egress.sink_tools)
-    namespaces = _names(config.egress.taint_namespaces)
-    if not egress:
+    egress = sending_tools(config.egress, host.sends)
+    namespaces = canonical_names(config.egress.taint_namespaces)
+    if not egress.names:
         logger.warning(
-            "egress_sink_tools is empty (or all names canonicalized away) — "
+            "egress_sink_tools is empty (or all names canonicalized away). "
             "PII will not be blocked on any egress tool"
         )
     if config.egress.taint_namespaces and not namespaces:
         logger.warning(
-            "source_taint_namespaces is set but all names canonicalized away — "
-            "the source-taint egress fence will match no producing tool"
+            "source_taint_namespaces is set but all names canonicalized away. "
+            "The source-taint egress fence will match no producing tool"
         )
     names = [scanner.name for scanner in chosen]
     unavailable = [status.id for status in composition.statuses if status.state == "unavailable"]
@@ -267,11 +277,11 @@ def apply_snapshot(
     """
     validate_snapshot(engine, proposed)
     live, result = apply_live(engine.config, proposed)
-    egress = _names(live.egress.sink_tools)
-    namespaces = _names(live.egress.taint_namespaces)
+    egress = sending_tools(live.egress, engine.egress.host_sends)
+    namespaces = canonical_names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
-    # one collection it trims in place, so even a failure after validation can
+    # tombstones it trims in place, so even a failure after validation can
     # restore the exact state (including alert buffers and guard tripwires).
     # The caller holds the inspect lock; the tracker lock also protects against
     # concurrent session bookkeeping while its tombstone cap changes.

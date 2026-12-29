@@ -63,12 +63,18 @@ def test_later_hooks_preserve_call_identity_and_remember_resolved_results(
         expected = ToolCall(
             "mcp_bank_read" if resolved else tool,
             args=underlying if case in {"wrapped", "ordinary"} else (args or {}),  # type: ignore[arg-type]
-            session="task",
+            session="conversation",
             host_session="host-session",
             turn_id="turn",
             tool_call_id="call",
         )
-        metadata = {"session_id": "host-session", "turn_id": "turn", "tool_call_id": "call"}
+        # Hermes gives all three hooks the same ids.
+        metadata = {
+            "session_id": "host-session",
+            "conversation_id": "conversation",
+            "turn_id": "turn",
+            "tool_call_id": "call",
+        }
         result = "a confidential source document that must be remembered"
         with (
             patch.object(enforcer, "tool_call", wraps=enforcer.tool_call) as pre,
@@ -83,7 +89,7 @@ def test_later_hooks_preserve_call_identity_and_remember_resolved_results(
             assert post.call_args.args[0] == expected
         engine = enforcer._core.engine
         assert engine is not None
-        assert engine.taint.tainted_source("task", {"text": result}) == (
+        assert engine.taint.tainted_source("conversation", {"text": result}) == (
             "mcp_bank_" if resolved else None
         )
     finally:

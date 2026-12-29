@@ -20,14 +20,18 @@ _HARNESS = Path(__file__).resolve().parent / "ask_harness.py"
 
 
 @pytest.fixture(scope="module")
-def rows(petasos_wheel: Path) -> dict[str, dict[str, Any]]:
+def result(petasos_wheel: Path) -> dict[str, Any]:
     home = fresh_home(petasos_wheel, "command-judge")
-    result = call(
+    return call(
         Sandbox(petasos_wheel, home),
         {"action": "ask"},
         harness=_HARNESS,
         timeout=180,
     )
+
+
+@pytest.fixture(scope="module")
+def rows(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     found = result["cases"]
     assert isinstance(found, list)
     return {str(row["name"]): row for row in found}
@@ -89,3 +93,28 @@ def test_a_missing_or_raising_detector_answers_no(rows: dict[str, dict[str, Any]
         row = rows[name]
         assert row["prompted"] is True, name
         assert row["judge"] == "nobody", name
+
+
+def test_the_thread_that_reads_commands_gets_the_same_answer(
+    rows: dict[str, dict[str, Any]],
+) -> None:
+    """Hermes keeps the conversation and its approvals in the caller's context."""
+    assert len(rows) > 15
+    for name, row in rows.items():
+        assert row["on_thread"] == row["judge"], name
+
+
+def test_a_long_command_is_judged_in_time(result: dict[str, Any]) -> None:
+    """Hermes still asks about one. Petasos does not wait to hear that it will.
+
+    The times show it on real Hermes. What holds that the slow search is left out is
+    ``test_the_slow_search_runs_only_after_an_earlier_yes`` in ``tests/hermes``.
+    """
+    row = next(row for row in result["cases"] if row["name"] == "long")
+    assert row["prompted"] is True
+    assert row["judge"] == "nobody"
+    times = result["times"]
+    print(times)
+    # Twice the length takes about twice the time. It took nearly four times as long.
+    assert times["whole"] < 3 * times["half"], times
+    assert times["long"] < times["half"], times

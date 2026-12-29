@@ -12,8 +12,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from petasos.hermes.doctor_support import install_command
 from petasos.hermes.file_write import atomic_write
-from petasos.hermes.invocation import command
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,9 +35,7 @@ class DependencyEdit:
     summary: str
 
 
-def set_extra(
-    project: Path, extra: str, *, label: str, present: bool, home: Path | None = None
-) -> DependencyEdit:
+def set_extra(project: Path, extra: str, *, label: str, present: bool) -> DependencyEdit:
     """Add or remove ``extra`` on the petasos requirement in ``project``.
 
     Raises ``ValueError`` when the file has no one-line dependency list, or
@@ -51,7 +49,7 @@ def set_extra(
     if len(matches) != 1:
         raise ValueError(
             "The plugin's dependency list is not on one line, so it was left unchanged. "
-            f"Run {command('hermes install', home=home)} to write it again."
+            f"Run {install_command(project.parents[2])} to write it again."
         )
     line = matches[0].group(0)
     specs = _specs(line)
@@ -59,7 +57,7 @@ def set_extra(
     if index is None:
         raise ValueError(
             "The plugin's dependency list does not name Petasos, so nothing was added. "
-            f"Run {command('hermes install', home=home)}, then this command."
+            f"Run {install_command(project.parents[2])}, then this command."
         )
     name, extras, specifier = _split(specs[index])
     wanted = list(extras)

@@ -123,11 +123,15 @@ class ApprovalGrant:
     person: approvals are off, yolo is on, or this process is a single-query,
     cron, or unattended session whose matching mode grants the call. A rule
     that is permanently approved is a separate question.
+
+    ``nobody`` is not a grant. It says this turn is such a session, whatever
+    its mode does with a question, so nobody will see one.
     """
 
     mode_off: bool = False
     yolo: bool = False
     context: bool = False
+    nobody: bool = False
 
     @property
     def unattended(self) -> bool:
@@ -177,6 +181,14 @@ def library_retry_command(scanner_id: str) -> str:
     return f"petasos scanner prepare {scanner_id}"
 
 
+def _nothing_ahead() -> str:
+    return ""
+
+
+def _sends_nothing(_tool: str, _args: Mapping[str, object]) -> bool:
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class HostInfo:
     """What the host can do, and how the enforcer should ask it.
@@ -193,6 +205,12 @@ class HostInfo:
     ``protected_paths`` is the set of filesystem paths the agent must not
     modify. ``retry_command`` takes a scanner id and returns the command that
     repairs that scanner's model; the default is the library's.
+    ``sends`` takes a tool's name and its arguments, and says whether that call to
+    one of the host's own tools reaches a person or another agent.
+    ``question_hidden_by`` says in words whose question a person could see instead of
+    Petasos's own, and is empty when there is none. When that cannot be told, answer
+    ``another plugin``: a guardrail change or an upload is then refused. The record for
+    the person has the answer as it is; the agent reads only a plain plugin name of it.
     """
 
     host_id: str = "petasos"
@@ -211,15 +229,18 @@ class HostInfo:
     protected_paths: Callable[[], frozenset[str]] = _no_paths
     guardrail_surface: Callable[[], GuardrailSurface] = _no_surface
     retry_command: Callable[[str], str] = library_retry_command
+    sends: Callable[[str, Mapping[str, object]], bool] = _sends_nothing
+    question_hidden_by: Callable[[], str] = _nothing_ahead
 
 
 @dataclass(frozen=True, slots=True)
 class ToolCall:
     """One tool call the host is about to run, or has just finished.
 
-    ``session`` is the host's task id. An empty session with no ``agent``
-    cannot be correlated across calls. ``host_session`` is the host's own
-    session id when it is distinct from the task id.
+    ``session`` is the conversation: risk, a stop and approvals are kept under
+    it, so it must not change while the conversation lasts. An empty session
+    with no ``agent`` cannot be correlated across calls. ``host_session`` is
+    the host's own session id, which its approval notices carry.
     """
 
     tool: str
@@ -233,7 +254,11 @@ class ToolCall:
 
 @dataclass(frozen=True, slots=True)
 class ApprovalNotice:
-    """The fields of one approval request or answer. Missing text is empty."""
+    """The fields of one approval request or answer. Missing text is empty.
+
+    ``session_id`` is the host's own, which ties an answer to its call.
+    ``conversation`` is the ``ToolCall.session`` of that call, for the record.
+    """
 
     command: str = ""
     description: str = ""
@@ -247,6 +272,7 @@ class ApprovalNotice:
     choice: str | None = None
     decided_by: str | None = None
     coalesced: bool = False
+    conversation: str = ""
 
 
 LifecycleState = Literal["disarmed", "starting", "ready", "failed"]
