@@ -638,7 +638,7 @@ def _try_register(ctx: PluginContext, name: str, handler: object) -> None:
     try:
         ctx.register_hook(name, handler)
     except Exception as exc:
-        logger.warning("register_hook(%s) rejected by host — skipping: %s", name, exc)
+        logger.warning("register_hook(%s) rejected by host, skipping: %s", name, exc)
 
 
 def _log_resolution() -> None:

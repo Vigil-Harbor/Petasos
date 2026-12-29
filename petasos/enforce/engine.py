@@ -33,11 +33,11 @@ if TYPE_CHECKING:
     from petasos.model import Scanner
 
 _SEMGREP_PREFIX = "scanners.semgrep."
-_SECRET_UNSET = "PETASOS_SESSION_SECRET not set — HMAC session binding disabled"
-_SECRET_BAD = "PETASOS_SESSION_SECRET is not valid base64 — HMAC session binding disabled"
+_SECRET_UNSET = "PETASOS_SESSION_SECRET not set - HMAC session binding disabled"
+_SECRET_BAD = "PETASOS_SESSION_SECRET is not valid base64 - HMAC session binding disabled"
 _HASH_MISSING = (
     "PETASOS_HASH_KEY not set but redaction_mode=hash "
-    "— PII anonymization will fail. Set PETASOS_HASH_KEY "
+    "- PII anonymization will fail. Set PETASOS_HASH_KEY "
     "or change redaction_mode."
 )
 _SECRET_KEPT = (
@@ -222,13 +222,13 @@ def build_engine(
     namespaces = canonical_names(config.egress.taint_namespaces)
     if not egress.names:
         logger.warning(
-            "egress_sink_tools is empty (or all names canonicalized away) — "
+            "egress_sink_tools is empty (or all names canonicalized away). "
             "PII will not be blocked on any egress tool"
         )
     if config.egress.taint_namespaces and not namespaces:
         logger.warning(
-            "source_taint_namespaces is set but all names canonicalized away — "
-            "the source-taint egress fence will match no producing tool"
+            "source_taint_namespaces is set but all names canonicalized away. "
+            "The source-taint egress fence will match no producing tool"
         )
     names = [scanner.name for scanner in chosen]
     unavailable = [status.id for status in composition.statuses if status.state == "unavailable"]

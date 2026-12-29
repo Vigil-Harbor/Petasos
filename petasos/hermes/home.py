@@ -88,24 +88,26 @@ def resolve_active_profile_dir(
         candidate = (root_profiles / name).resolve(strict=False)
     except (OSError, RuntimeError, ValueError):
         return None, (
-            f"active_profile {name!r} could not be resolved — falling back to root config"
+            f"active_profile {name!r} could not be resolved. "
+            "Petasos is using the root configuration."
         )
     if not candidate.is_relative_to(root_profiles):
         return None, (
             f"active_profile {name!r} resolves to {candidate} which "
-            f"escapes {root_profiles} — falling back to root config"
+            f"escapes {root_profiles}. Petasos is using the root configuration."
         )
     try:
         if candidate.is_dir():
             return candidate, None
     except (OSError, RuntimeError, ValueError):
         return None, (
-            f"active_profile {name!r} could not be inspected — falling back to root config"
+            f"active_profile {name!r} could not be inspected. "
+            "Petasos is using the root configuration."
         )
     return None, (
         f"active_profile points to {name!r} but "
-        f"{candidate} is not an existing directory — "
-        f"falling back to root config"
+        f"{candidate} is not an existing directory. "
+        "Petasos is using the root configuration."
     )
 
 
