@@ -226,7 +226,12 @@ def test_the_hosts_own_list_counts_toward_the_limit(
     build: Callable[..., tuple[Enforcer, _Sink]], reader: _Reader, phase: str
 ) -> None:
     def surface() -> GuardrailSurface:
+        # The end of the call was set before this, so it is past at ``over``. The refusal
+        # can come a moment early: a wait may end before the clock says so.
+        over = time.monotonic() + _LIMIT
         reader.let_go.wait(60)
+        while time.monotonic() <= over:
+            time.sleep(0.01)
         return GuardrailSurface()
 
     enforcer, _sink = build(phase, "open", guardrail_surface=surface)

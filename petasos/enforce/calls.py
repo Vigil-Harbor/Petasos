@@ -173,7 +173,7 @@ def only_checked(core: Core, call: ToolCall, checked: Checked, decision: Decisio
     session_id = core.book.session_id(call.session, call.agent)
     why = KEY_IN_CALL if checked.found else KEYS_NOT_CHECKED
     logger.warning(
-        "PETASOS_QUARANTINE tool=%s session=%s — it sends; %s", call.tool, session_id, why
+        "PETASOS_QUARANTINE tool=%s session=%s - it sends; %s", call.tool, session_id, why
     )
     _emit_for(core, call, checked)(
         session_id=session_id,
@@ -405,7 +405,7 @@ def _scan(core: Core, call: ToolCall, until: float, checked: Checked) -> Fallbac
             emit=_emit_for(core, call, checked),
         )
     except Exception as exc:
-        logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r — %s", call.tool, exc)
+        logger.warning("PETASOS_FALLBACK_DISPATCH_FAILED tool=%r - %s", call.tool, exc)
         return FallbackScan("errored", None)
     checked.uploads = scanned.uploads
     checked.found = bool(scanned.credentials)
@@ -484,7 +484,7 @@ def _terminated(core: Core, session_id: str) -> bool:
     tracker = None if engine is None else engine.tracker
     if tracker is None:
         logger.error(
-            "terminated-floor check failed for session=%s — returning tier3 fail-secure",
+            "terminated-floor check failed for session=%s - returning tier3 fail-secure",
             session_id,
         )
         return True
@@ -499,7 +499,7 @@ def _terminated(core: Core, session_id: str) -> bool:
         return False
     except Exception:
         logger.exception(
-            "terminated-floor check failed for session=%s — returning tier3 fail-secure",
+            "terminated-floor check failed for session=%s - returning tier3 fail-secure",
             session_id,
         )
         return True
@@ -509,7 +509,7 @@ def _note_eval(
     core: Core, call: ToolCall, session_id: str, exc: BaseException, cause: str
 ) -> None:
     key: str | None = None if (not call.session and call.agent is None) else session_id
-    message = "Petasos guard evaluation failed: %s — guard evaluation unavailable: %s"
+    message = "Petasos could not evaluate the tool call (%r). Failure code: %s"
     if core.book.note_eval(key):
         logger.error(message, exc, cause)
     else:
@@ -586,7 +586,7 @@ def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
         count = core.book.bump_bypass(session_id)
         if core.book.disarm.due():
             logger.warning(
-                "PETASOS_DISARMED tool=%s — enforcement bypassed by operator (Unequipped)",
+                "PETASOS_DISARMED tool=%s - enforcement bypassed by operator (Unequipped)",
                 call.tool,
             )
             core.emit(
@@ -607,7 +607,7 @@ def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
     if not ready:
         latch = _latch_key(call, session_id)
         if core.phase is Phase.FAILED or core.init_error is not None:
-            logger.debug("Petasos init failed — running syntactic fallback")
+            logger.debug("Petasos init failed, running syntactic fallback")
             detail = (core.init_error or "")[:_MAX_INIT_ERROR]
             if _basic_checked(core, call):
                 _marker(
