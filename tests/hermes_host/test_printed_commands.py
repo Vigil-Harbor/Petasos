@@ -34,8 +34,12 @@ def root(petasos_wheel: Path) -> Path:
 
 
 def _written(config: Path) -> str:
-    """The config as written, without the record Hermes 1.x adds of its own default plugins."""
-    return config.read_text(encoding="utf-8").split("_default_plugins_installed:", 1)[0]
+    """The config as written, without the record Hermes 1.x adds of its own default plugins.
+
+    Only that entry and its indented lines are left out. The rest is compared whole.
+    """
+    record = r"(?m)^_default_plugins_installed:[^\n]*\n(?:[ \t]+[^\n]*\n)*"
+    return re.sub(record, "", config.read_text(encoding="utf-8"))
 
 
 def _paste(sandbox: Path, root: Path, line: str) -> subprocess.CompletedProcess[str]:

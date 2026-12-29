@@ -8,12 +8,11 @@ from typing import Any
 import pytest
 
 from tests.hermes_host.client import Sandbox, call
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import compacts_in_place, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
 _HARNESS = Path(__file__).resolve().parent / "helper_harness.py"
-# Seen on Hermes v1.1.2, where ``compression.in_place: false`` only warns.
 _IN_PLACE = "The stop held, but this Hermes compacts in place, so no session changed."
 
 
@@ -48,8 +47,9 @@ def test_a_stop_after_a_compaction_reaches_a_running_helper(installed: Sandbox) 
     assert report["finished"], report
     for agent in ("parent", "nested", "helper"):
         assert "BLOCKED by Petasos" in report["reads"][agent], report
-    if report["next_session"] == report["parent_session"]:
+    if compacts_in_place() and report["next_session"] == report["parent_session"]:
         pytest.skip(_IN_PLACE)
+    assert report["next_session"] != report["parent_session"], report
 
 
 def test_a_stopped_helper_that_compacts_stays_stopped(installed: Sandbox) -> None:
@@ -58,5 +58,6 @@ def test_a_stopped_helper_that_compacts_stays_stopped(installed: Sandbox) -> Non
     assert report["finished"], report
     assert "BLOCKED by Petasos" in report["reads"]["helper"], report
     assert not report["reads"]["parent"], report
-    if report["sessions"]["next_helper"] == report["sessions"]["helper"]:
+    if compacts_in_place() and report["sessions"]["next_helper"] == report["sessions"]["helper"]:
         pytest.skip(_IN_PLACE)
+    assert report["sessions"]["next_helper"] != report["sessions"]["helper"], report

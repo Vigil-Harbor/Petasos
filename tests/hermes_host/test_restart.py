@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.hermes_host.client import Sandbox, call
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import compacts_in_place, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
@@ -25,8 +25,7 @@ def test_a_conversation_keeps_its_key_across_a_restart(
     assert len(first["keys"]) == (2 if compact else 1), first
     if compact:
         rotated = len(set(first["sessions"])) == 2
-        if compact == "rotate" and not rotated:
-            # Seen on Hermes v1.1.2, where ``compression.in_place: false`` only warns.
+        if compact == "rotate" and not rotated and compacts_in_place():
             pytest.skip("This Hermes compacts in place whatever the setting.")
         assert rotated == (compact == "rotate"), first
     # A person can pick the conversation by its first id or by its newest one.

@@ -1851,9 +1851,10 @@ loads first and asks, and one that loads after.
 ## 25. Hermes v1.1.2, 2026-12-29
 
 Tag `v1.1.2`, commit `d8778557`, run in a sandbox with the harness on macOS,
-against the tree that became Petasos 0.6.0. Not compared with v1.1.0 or
-v1.1.1, so "first seen" is not known for either row. Neither stopped Petasos
-from working.
+against the tree that became Petasos 0.6.0. Neither row stopped Petasos from
+working. The first is new in v1.1.2: by **reading** `hermes_cli/config_defaults.py`
+at v1.1.1, `in_place: false` still chose the path that makes a new session.
+The second was not compared with earlier versions.
 
 | What Hermes does | How it is known | Effect |
 |---|---|---|
