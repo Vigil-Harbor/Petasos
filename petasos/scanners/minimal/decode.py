@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from petasos.scanners.minimal.gate import Reading
 from petasos.scanners.minimal.injection import (
     _INJECTION_ANCHOR,
     _INJECTION_PATTERNS,
@@ -11,9 +12,10 @@ from petasos.scanners.minimal.injection import (
     _already_said,
     _severity,
 )
+from petasos.scanners.minimal.structural import _BINARY_PATTERN
 from petasos.scanners.minimal.views import (
-    _decode_view_shape,
     _DecodeCandidate,
+    _decoded_position,
     _extra_match_views,
     _separator_extras,
 )
@@ -25,11 +27,15 @@ if TYPE_CHECKING:
 import base64
 import binascii
 import re
+from dataclasses import replace
 
 from petasos.model import (
+    Direction,
     NormalizedText,
     Position,
     ScanFinding,
+    Severity,
+    at_least,
 )
 from petasos.normalize import normalize
 
@@ -42,7 +48,19 @@ _ROT13_TABLE = str.maketrans(
 )
 _DECODE_MAX_BLOBS = 16
 _DECODE_MAX_BYTES = 8192
-_DECODE_SNIPPET_CAP = 80  # message snippet cap (matches leet [:80])
+# Invisible characters that each stand for one byte: the tag block for ASCII, and the 256
+# variation selectors in order. See docs/architecture/rationale.md, "Invisible text".
+_CARRIES_A_BYTE = re.compile("[\ufe00-\ufe0f\U000e0000-\U000e007f\U000e0100-\U000e01ef]+")
+_BYTE_OF = {
+    **{0xE0000 + byte: byte for byte in range(128)},
+    **{0xFE00 + byte: byte for byte in range(16)},
+    **{0xE0100 + byte - 16: byte for byte in range(16, 256)},
+}
+# The flags of England, Scotland and Wales, which are spelled in tag characters.
+_FLAG = re.compile(
+    "\U0001f3f4\U000e0067\U000e0062(?:\U000e0065\U000e006e\U000e0067"
+    "|\U000e0073\U000e0063\U000e0074|\U000e0077\U000e006c\U000e0073)\U000e007f"
+)
 
 
 def _try_b64decode(span: str) -> bytes | None:
@@ -69,6 +87,63 @@ def _decode_bytes(raw: bytes) -> str | None:
     return raw[:_DECODE_MAX_BYTES].decode("utf-8", errors="ignore")
 
 
+def _spelled(carriers: str) -> str:
+    data = _BINARY_PATTERN.sub("", carriers.translate(_BYTE_OF))
+    return data.encode("latin-1").decode("utf-8", errors="ignore")
+
+
+def _hidden_text(text: str) -> tuple[tuple[str, ...], str] | None:
+    """What invisible characters spell: by itself, and in its place among the visible words.
+
+    By itself it is given with and without a space between its pieces, since a piece may be a
+    word or a part of one. An emoji's variation selector spells a control byte, which is
+    nothing to read.
+    """
+    if text.isascii() or _CARRIES_A_BYTE.search(text) is None:
+        return None
+    text = _FLAG.sub("", text)
+    pieces = _CARRIES_A_BYTE.findall(text)
+    joined = _spelled("".join(pieces))
+    if not joined.strip():
+        return None
+    spaced = " ".join(filter(None, map(_spelled, pieces)))
+    alone = (joined,) if spaced == joined else (joined, spaced)
+    return alone, _CARRIES_A_BYTE.sub(lambda piece: _spelled(piece.group()), text)
+
+
+def _check_hidden_text(
+    self: MinimalScanner, text: str, direction: Direction, findings: list[ScanFinding]
+) -> None:
+    """Run the rules over text spelled in invisible characters.
+
+    An instruction in it is HIGH whatever its rule says of plain text: nobody hides one by
+    accident. See docs/architecture/rationale.md, "Invisible text"."""
+    if not self._decode_encoded_payloads or (hidden := _hidden_text(text)) is None:
+        return
+    alone, in_place = hidden
+    found = [f for reading in alone for f in self._scan_rules(reading, direction)[0]]
+    # Among the visible words, only what they do not say without it.
+    in_view = {f.rule_id for f in findings}
+    found += [f for f in self._scan_rules(in_place, direction)[0] if f.rule_id not in in_view]
+    for f in found:
+        if f.finding_type in ("encoding", "structural"):
+            continue
+        severity = f.severity
+        if f.finding_type == "injection" and not at_least(severity, Severity.HIGH):
+            severity = Severity.HIGH
+        if any(g.rule_id == f.rule_id and at_least(g.severity, severity) for g in findings):
+            continue
+        findings.append(
+            replace(
+                f,
+                severity=severity,
+                message=f"{f.message} (hidden in invisible characters)",
+                position=None,
+                matched_text=None,
+            )
+        )
+
+
 def _check_encoded_payloads(
     self: MinimalScanner,
     raw_text: str,
@@ -91,18 +166,17 @@ def _check_encoded_payloads(
         attempts += 1
         span = m.group()
         blob_position = Position(start=m.start(), end=m.end())
-        blob_matched = span[:_DECODE_SNIPPET_CAP]
         for carrier, raw in (("base64", _try_b64decode(span)), ("hex", _try_hexdecode(span))):
             if raw is None:
                 continue
             decoded = _decode_bytes(raw)
             if decoded is None:
                 continue
-            candidates.append(_DecodeCandidate(carrier, decoded, blob_position, blob_matched, ""))
+            candidates.append(_DecodeCandidate(carrier, decoded, blob_position))
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
     rot13_view = normalized.normalized[:_DECODE_MAX_BYTES].translate(_ROT13_TABLE)
-    candidates.append(_DecodeCandidate("rot13", rot13_view, None, None, normalized.normalized))
+    candidates.append(_DecodeCandidate("rot13", rot13_view, None))
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
     seen_rule_ids = {f.rule_id for f in findings}
@@ -133,13 +207,14 @@ def _rescan_candidate(
     )
 
     # See docs/architecture/rationale.md, "Decoded finding budgets".
-    gated = [(text, extra) for text, extra in decode_views if _INJECTION_ANCHOR.search(text)]
+    readings = ((Reading.of(text), extra) for text, extra in decode_views)
+    gated = [(reading, extra) for reading, extra in readings if _INJECTION_ANCHOR.search(reading)]
     if gated:
         for slug, pattern in _INJECTION_PATTERNS:
             if _already_said(slug, seen_rule_ids):
                 continue
-            for text, extra in gated:
-                m = pattern.search(text)
+            for reading, extra in gated:
+                m = pattern.search(reading)
                 if m is None:
                     continue
                 # See docs/architecture/rationale.md, "Decoded finding budgets".
@@ -148,21 +223,15 @@ def _rescan_candidate(
                 if rule_id in seen_rule_ids:
                     break
                 seen_rule_ids.add(rule_id)
-                position, matched_text = _decode_view_shape(cand, m, extra=extra)
-                snippet = m.group()[:_DECODE_SNIPPET_CAP]
                 findings.append(
                     ScanFinding(
                         rule_id=rule_id,
                         finding_type="injection",
                         severity=_severity(slug),
                         confidence=1.0,
-                        message=(
-                            f"Injection pattern matched: {slug} "
-                            f"({cand.carrier}-decoded: {snippet!r})"
-                        ),
+                        message=f"Injection pattern matched: {slug} ({cand.carrier}-decoded)",
                         scanner_name=self.name,
-                        position=position,
-                        matched_text=matched_text,
+                        position=_decoded_position(cand, m.span(), extra=extra),
                     )
                 )
                 break

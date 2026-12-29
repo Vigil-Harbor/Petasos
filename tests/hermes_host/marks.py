@@ -37,6 +37,16 @@ def hermes_at_least(version: tuple[int, int, int]) -> bool:
     return found is None or found >= version
 
 
+def compacts_in_place() -> bool:
+    """Whether the sandbox's Hermes keeps a session through a compaction whatever the setting.
+
+    From v1.1.2 ``compression.in_place: false`` only warns. v1.1.1 still makes a new session.
+    A sandbox whose tag cannot be read is not known to, so its tests must see a new session.
+    """
+    found = _sandbox_version()
+    return found is not None and found >= (1, 1, 2)
+
+
 def requires_hermes_at_least(version: tuple[int, int, int]) -> pytest.MarkDecorator:
     """Skip when the sandbox runs an older Hermes; an unreadable tag still runs."""
     return pytest.mark.skipif(

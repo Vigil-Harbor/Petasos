@@ -41,6 +41,17 @@ def test_unread_allowlisted_command_still_asks_one_person(installed: Sandbox) ->
     assert result["executed"] == []
 
 
+def test_a_long_command_is_asked_about_by_both(installed: Sandbox) -> None:
+    """Petasos does not wait for Hermes to read one, so it cannot leave the question to it."""
+    result = _run(installed, "unread_long")
+    assert result["judge"] == "nobody"
+    requests = [row for row in result["approvals"] if row["phase"] == "request"]
+    assert [row["rule_id"].startswith("plugin_rule:") for row in requests] == [True, False]
+    assert len(result["prompts"]) == 2
+    assert result["guardian"] == []
+    assert result["executed"] == []
+
+
 @pytest.mark.parametrize("case", ["policy", "policy_quote"])
 def test_approval_settings_write_is_asked_once_by_hermes(installed: Sandbox, case: str) -> None:
     result = _run(installed, case)

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.hermes_host.client import Sandbox, call
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import compacts_in_place, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
@@ -42,7 +42,18 @@ def test_a_branch_inherits_a_stop_and_nothing_else(installed: Sandbox, stopped: 
     assert len({hook["conversation_id"] for hook in report["calls"]}) == 2, report
 
 
-@pytest.mark.parametrize("case", ["twice", "rotated"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "twice",
+        pytest.param(
+            "rotated",
+            marks=pytest.mark.skipif(
+                compacts_in_place(), reason="Hermes keeps the session id during compaction"
+            ),
+        ),
+    ],
+)
 def test_a_stop_is_found_further_up_a_branchs_history(installed: Sandbox, case: str) -> None:
     """Through a branch that called no tool, and through a compaction before the branch."""
     steps = ["before", "stopped", "end", "branch", "end"]

@@ -42,7 +42,7 @@ This is for people working on Petasos itself. With the checkout installed in you
 
 Use `petasos hermes install --dry-run` to preview the development install. Add `--home /tmp/petasos-docs-home` when you want a throwaway target rather than the home Hermes selects. `--profile` selects a named profile under the target home; see the [command reference](../reference/commands.md).
 
-A profile you export does not carry the build with it. After importing it into another Hermes, run `petasos hermes install` for that profile there. Until then Petasos blocks its tool calls and prints that command.
+A profile you export does not carry the build with it. After importing it into another Hermes, run `petasos hermes install` for that profile there. Until you do, one of two things happens. If the Python that Hermes itself runs on already has a Petasos the plugin can use, the profile runs with that build, which may not be the one you exported. If not, Petasos blocks the profile's tool calls and prints that command.
 
 ## Make the two choices
 
@@ -54,6 +54,6 @@ Overview shows which checks are running or missing. [Scanner setup](scanners.md)
 
 Hermes's plugin list controls whether Petasos loads. Petasos's Protection switch pauses its checks while the plugin stays loaded. Doctor and Overview show both switches.
 
-Read [guardrail integrity](guardrail-integrity.md) before allowing unattended work or handing the agent powerful tools. A recognized attempt to change a guardrail needs a person or is refused; account permissions still determine what a disguised write can change.
+Read [guardrail integrity](guardrail-integrity.md) before allowing unattended work or handing the agent powerful tools. A recognized attempt to change a guardrail needs a person or is refused. It is always refused while another plugin that checks tool calls loads before Petasos, such as Hermes's own `disk-cleanup`; [that page](guardrail-integrity.md#open) says why. Account permissions still determine what a disguised write can change.
 
 The [host evidence](../architecture/hermes-host-facts.md) records isolated checks and two live ones. A running gateway used a saved setting from the agent's next tool call. A kanban worker that started before a change has not been checked; verify settings refresh there yourself.

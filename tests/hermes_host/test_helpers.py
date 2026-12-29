@@ -8,11 +8,12 @@ from typing import Any
 import pytest
 
 from tests.hermes_host.client import Sandbox, call
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import compacts_in_place, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
 _HARNESS = Path(__file__).resolve().parent / "helper_harness.py"
+_IN_PLACE = "The stop held, but this Hermes compacts in place, so no session changed."
 
 
 @pytest.mark.parametrize("stop_parent", [False, True])
@@ -44,9 +45,11 @@ def test_a_stop_after_a_compaction_reaches_a_running_helper(installed: Sandbox) 
     """With ``compression.in_place: false`` the parent has a new session when it is stopped."""
     report = call(installed, {"stop": "parent", "rotate": True}, harness=_HARNESS)
     assert report["finished"], report
-    assert report["next_session"] != report["parent_session"], report
     for agent in ("parent", "nested", "helper"):
         assert "BLOCKED by Petasos" in report["reads"][agent], report
+    if compacts_in_place() and report["next_session"] == report["parent_session"]:
+        pytest.skip(_IN_PLACE)
+    assert report["next_session"] != report["parent_session"], report
 
 
 @pytest.mark.parametrize("stop", ["parent", ""])
@@ -63,6 +66,8 @@ def test_a_stopped_helper_that_compacts_stays_stopped(installed: Sandbox) -> Non
     """Its next call has a new session and its parent's conversation, which is not stopped."""
     report = call(installed, {"stop": "helper", "rotate": True}, harness=_HARNESS)
     assert report["finished"], report
-    assert report["sessions"]["next_helper"] != report["sessions"]["helper"], report
     assert "BLOCKED by Petasos" in report["reads"]["helper"], report
     assert not report["reads"]["parent"], report
+    if compacts_in_place() and report["sessions"]["next_helper"] == report["sessions"]["helper"]:
+        pytest.skip(_IN_PLACE)
+    assert report["sessions"]["next_helper"] != report["sessions"]["helper"], report

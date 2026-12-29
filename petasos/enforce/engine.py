@@ -33,11 +33,11 @@ if TYPE_CHECKING:
     from petasos.model import Scanner
 
 _SEMGREP_PREFIX = "scanners.semgrep."
-_SECRET_UNSET = "PETASOS_SESSION_SECRET not set — HMAC session binding disabled"
-_SECRET_BAD = "PETASOS_SESSION_SECRET is not valid base64 — HMAC session binding disabled"
+_SECRET_UNSET = "PETASOS_SESSION_SECRET not set - HMAC session binding disabled"
+_SECRET_BAD = "PETASOS_SESSION_SECRET is not valid base64 - HMAC session binding disabled"
 _HASH_MISSING = (
     "PETASOS_HASH_KEY not set but redaction_mode=hash "
-    "— PII anonymization will fail. Set PETASOS_HASH_KEY "
+    "- PII anonymization will fail. Set PETASOS_HASH_KEY "
     "or change redaction_mode."
 )
 _SECRET_KEPT = (
@@ -85,6 +85,7 @@ def link_helper(engine: Engine, child: str, parent: str | None) -> None:
         return
     if parent is None:
         engine.lineage.unregister(child)
+        engine.tracker.helper_finished(child)
         return
     # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)
@@ -221,13 +222,13 @@ def build_engine(
     namespaces = canonical_names(config.egress.taint_namespaces)
     if not egress.names:
         logger.warning(
-            "egress_sink_tools is empty (or all names canonicalized away) — "
+            "egress_sink_tools is empty (or all names canonicalized away). "
             "PII will not be blocked on any egress tool"
         )
     if config.egress.taint_namespaces and not namespaces:
         logger.warning(
-            "source_taint_namespaces is set but all names canonicalized away — "
-            "the source-taint egress fence will match no producing tool"
+            "source_taint_namespaces is set but all names canonicalized away. "
+            "The source-taint egress fence will match no producing tool"
         )
     names = [scanner.name for scanner in chosen]
     unavailable = [status.id for status in composition.statuses if status.state == "unavailable"]
@@ -280,7 +281,7 @@ def apply_snapshot(
     namespaces = canonical_names(live.egress.taint_namespaces)
 
     # Reconfigure mostly replaces cached fields. Retain those fields, plus the
-    # two collections it trims in place, so even a failure after validation can
+    # tombstones it trims in place, so even a failure after validation can
     # restore the exact state (including alert buffers and guard tripwires).
     # The caller holds the inspect lock; the tracker lock also protects against
     # concurrent session bookkeeping while its tombstone cap changes.
@@ -299,8 +300,7 @@ def apply_snapshot(
         if engine.lineage is not None:
             owners.append(engine.lineage)
         saved = [(owner, vars(owner).copy()) for owner in owners]
-        records = (engine.tracker._terminated_ids, engine.tracker._stopped_helpers)
-        remembered = [record.copy() for record in records]
+        tombstones = engine.tracker._terminated_ids.copy()
         try:
             engine.pipeline.reconfigure(proposed)
             engine.guard.apply_config(live, origin=origin)
@@ -311,9 +311,8 @@ def apply_snapshot(
         except Exception:
             for owner, state in saved:
                 vars(owner).update(state)
-            for record, kept in zip(records, remembered, strict=True):
-                record.clear()
-                record.update(kept)
+            engine.tracker._terminated_ids.clear()
+            engine.tracker._terminated_ids.update(tombstones)
             raise
     engine.egress = egress
     engine.namespaces = namespaces

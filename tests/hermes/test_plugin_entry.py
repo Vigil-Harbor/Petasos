@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import importlib.util
 import json
+import runpy
 import shutil
 import sys
 import types
@@ -242,3 +244,57 @@ def test_a_package_with_the_adapter_is_bound(
     entry.register(ctx)
     assert bound == [ctx]
     assert ctx.hooks == {}
+
+
+def _hermes_cli(monkeypatch: pytest.MonkeyPatch, *, typed: str | None) -> None:
+    """Hermes running a command with ``-p typed``."""
+    main = types.ModuleType("hermes_cli.main")
+    main.explicit_cli_profile = lambda: typed  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.main", main)
+
+
+@pytest.mark.parametrize(
+    ("folder", "typed", "names"),
+    [
+        ("profiles/coder", None, "hermes -p coder"),
+        ("root", None, "hermes -p default"),
+        # Hermes's plugin doctor checks a copy in a temporary home.
+        ("hermes-plugin-doctor-x", "coder", "hermes -p coder"),
+        ("hermes-plugin-doctor-x", None, "hermes"),
+    ],
+)
+def test_the_plugin_from_0_5_is_told_how_to_replace_itself(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    folder: str,
+    typed: str | None,
+    names: str,
+) -> None:
+    """Its first import still fails, now with a sentence Hermes logs and a person sees."""
+    _hermes_cli(monkeypatch, typed=typed)
+    # Hermes also checks a plugin with this set to a scratch folder.
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes-validate-x"))
+    entry = tmp_path / folder / "plugins" / "petasos" / "__init__.py"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("from petasos._types import Severity\n", encoding="utf-8")
+    with pytest.raises(ModuleNotFoundError, match="nothing is checking tool calls") as caught:
+        runpy.run_path(str(entry))
+    # The command is for the profile whose plugin failed.
+    fix = RELEASED_COMMAND.replace("hermes", names, 1)
+    assert f"Run {fix} --force and restart Hermes" in str(caught.value)
+    assert str(caught.value) in capsys.readouterr().err
+
+
+def test_a_copy_hermes_checks_names_the_profile_that_was_typed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entry = _load(tmp_path / "hermes-plugin-doctor-x")
+    _package(monkeypatch, version="0.5.0")
+    _hermes_cli(monkeypatch, typed="coder")
+    ctx = _Ctx()
+    entry.register(ctx)
+    message = ctx.hooks["pre_tool_call"]()["message"]
+    assert "Run hermes -p coder plugins install" in message
+    assert "hermes-plugin-doctor" not in message and "default" not in message

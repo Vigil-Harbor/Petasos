@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 def _enable_hint(home: Path) -> str:
     """The command that turns the plugin on, as the product words it on this system."""
     if os.name == "nt":
-        return f"hermes plugins enable petasos, with HERMES_HOME set to {home}"
+        return f"$env:HERMES_HOME = '{home}'; hermes plugins enable petasos"
     return f"HERMES_HOME={home} hermes plugins enable petasos"
 
 
@@ -63,7 +63,7 @@ def test_dry_run_writes_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert "Dry run. Nothing was written." in out
     assert "development install" in out
     assert "published package" in out
-    assert "petasos hermes install --released" in out
+    assert RELEASED_COMMAND in out
     assert not (tmp_path / "plugins" / "petasos").exists()
     assert not (tmp_path / "config.yaml").exists()
 

@@ -21,12 +21,14 @@ from petasos.hermes.doctor_support import (
     enable_advice,
     plugin_lists,
     read_config,
+    reader_available,
+    rebuild_command,
     refresh_command,
     use_home,
 )
-from petasos.hermes.environment import probe_petasos, republish, runtime_python
+from petasos.hermes.environment import Probe, probe_petasos, republish, runtime_python
 from petasos.hermes.file_write import atomic_write
-from petasos.hermes.home import profile_directories
+from petasos.hermes.home import leads_outside, profile_directories
 from petasos.hermes.invocation import RELEASED_SPEC, command, released_command
 from petasos.hermes.manifest import entry_source, render_manifest
 from petasos.hermes.settings import PLUGIN_ID
@@ -40,6 +42,7 @@ from petasos.hermes.wheel import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 _NAME_LINE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
@@ -69,10 +72,17 @@ def install_plugin(
     released: bool,
     run: bool,
     color: bool,
+    tell: Callable[[str], None] | None = None,
 ) -> InstallResult:
-    """Install or refresh Petasos for ``home`` and return the text to print."""
+    """Install or refresh Petasos for ``home`` and return the text to print.
+
+    ``tell`` is given the home and what will be written to it before the first
+    write. The returned text then leaves that part out.
+    """
     if released:
-        return _released(home, home_reason=home_reason, dry_run=dry_run, run=run, color=color)
+        return _released(
+            home, home_reason=home_reason, dry_run=dry_run, run=run, color=color, tell=tell
+        )
     try:
         return _development(
             home,
@@ -80,6 +90,7 @@ def install_plugin(
             dry_run=dry_run,
             force=force,
             color=color,
+            tell=tell,
         )
     except (OSError, UnicodeError) as exc:
         detail = " ".join(str(exc).splitlines())
@@ -121,6 +132,14 @@ def plugin_dir(home: Path) -> Path:
     return home / "plugins" / PLUGIN_ID
 
 
+def _told(lines: list[str], tell: Callable[[str], None] | None) -> list[str]:
+    """Hand ``lines`` to ``tell`` now, and return the lines still to be printed."""
+    if tell is None:
+        return lines
+    tell("\n".join(lines) + "\n")
+    return []
+
+
 def _sharing_plugins(home: Path) -> list[Path]:
     """The plugin directories of the other profiles that run a local Petasos wheel."""
     base = profile_home(home, "default")
@@ -157,8 +176,16 @@ def _development(
     dry_run: bool,
     force: bool,
     color: bool,
+    tell: Callable[[str], None] | None,
 ) -> InstallResult:
     target = plugin_dir(home)
+    if leads_outside(profile_home(home, "default"), home):
+        return InstallResult(
+            f"Nothing was written. {home} is a link to {home.resolve()}, which can belong to "
+            "another Hermes. If you mean that folder, run: "
+            f"{command('hermes install', home=home.resolve())}\n",
+            2,
+        )
     if target.is_symlink() or not target.resolve().is_relative_to(home.resolve()):
         return InstallResult(
             f"Nothing was written. The plugin directory {target} is a symlink "
@@ -195,7 +222,7 @@ def _development(
         "This is the development install, for a copy of Petasos that is not the "
         "published package. It writes the plugin files and this copy's wheel, and "
         "Hermes installs that wheel into the environment a new Hermes process runs.",
-        f"For a published release, run: {command('hermes install --released', home=home)}",
+        f"For the published release, run: {released_command(home)}",
         "",
         "It will write:",
         f"  {target / 'plugin.yaml'}",
@@ -229,6 +256,7 @@ def _development(
         text += "\nCurrent check, before any change:\n\n"
         text += render_text(report, verbose=False, color=color)
         return InstallResult(text=text, exit_code=0, report=report)
+    lines = _told(lines, tell)
     try:
         wheel, problem = place_wheel(wheels)
     except OSError as exc:
@@ -252,7 +280,10 @@ def _development(
     else:
         lines.append("")
         lines.append("The plugin files already match this version of Petasos.")
+    from petasos.hermes.host import load_module
+
     pending = False
+    finish = ""
     with use_home(home):
         enabled, enable_message = enable_plugin()
         lines.append(enable_message)
@@ -270,6 +301,9 @@ def _development(
             if selection_problem is not None:
                 pending = True
                 lines.append(f"The files are saved. {selection_problem}")
+                if not reader_available():
+                    # Whether the plugin is on is not known, so the step is right either way.
+                    finish = rebuild_command(home)
             elif PLUGIN_ID in on and PLUGIN_ID not in off:
                 runtime = runtime_python(home)
                 probe = probe_petasos(runtime.python) if runtime is not None else None
@@ -291,17 +325,35 @@ def _development(
                             "The new files are saved and the plugin is already turned on. "
                             "This command could not confirm that Hermes runs them."
                         )
-                    lines.append(f"Next: {refresh_command(home)}")
+                    finish = _build_command(home, probe)
             else:
                 lines.append(
                     "The files are in place. Hermes did not turn the plugin on, "
                     "so tool calls are not checked yet."
                 )
-                lines.append(f"Next: {enable_advice(home, document)}")
+                finish = enable_advice(home, document)
     text = "\n".join(lines) + "\n\n"
     report = examine(home, home_reason=home_reason)
     text += render_text(report, verbose=False, color=color)
+    if finish:
+        # Last, because it is the one step left, and the report has steps of its own.
+        why = (
+            ", because this Python cannot see Hermes and so cannot ask it to build "
+            "the environment that holds Petasos"
+            if load_module("hermes_cli.plugins_cmd") is None
+            else ""
+        )
+        text += f"\nThe files are in place. One step is left{why}.\nNext: {finish}\n"
     return InstallResult(text=text, exit_code=max(report.exit_code, int(pending)), report=report)
+
+
+def _build_command(home: Path, probe: Probe | None) -> str:
+    """What makes Hermes build its environment, when this Python cannot ask it to."""
+    from petasos.hermes.host import load_module
+
+    if load_module("hermes_cli.plugins_cmd") is None and (probe is None or not probe.ok):
+        return rebuild_command(home)
+    return refresh_command(home)
 
 
 def _save_failure(home: Path, exc: OSError) -> InstallResult:
@@ -373,7 +425,9 @@ def _effective_selection(home: Path) -> tuple[object, str | None]:
 
     document, problem = read_config(home / "config.yaml")
     if problem is not None:
-        return None, "The profile config could not be read."
+        if problem == "no-reader":
+            return None, "This Python cannot read Hermes's config file."
+        return None, f"{home / 'config.yaml'} is damaged. Repair it, then run this command again."
     try:
         with use_home(home):
             return managed_overlay(document if isinstance(document, dict) else {}), None
@@ -410,9 +464,11 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
         )
     with use_home(home):
         if load_module("hermes_cli.plugins_cmd") is None:
+            runtime = runtime_python(home)
+            probe = probe_petasos(runtime.python) if runtime is not None else None
             return InstallResult(
                 "Nothing was changed. Hermes is not importable in this Python.\n"
-                f"Next: {refresh_command(home)}\n",
+                f"Next: {_build_command(home, probe)}\n",
                 2,
             )
         ok, lines = _refresh_build(home, wheel)
@@ -429,6 +485,7 @@ def _released(
     dry_run: bool,
     run: bool,
     color: bool,
+    tell: Callable[[str], None] | None,
 ) -> InstallResult:
     lines = [
         f"Profile: {home} ({home_reason}).",
@@ -449,6 +506,7 @@ def _released(
         )
         text = "\n".join(lines) + "\n"
         return InstallResult(text=text, exit_code=0, report=None)
+    lines = _told(lines, tell)
     with use_home(home):
         ok, message = run_released_install(home=home)
     if ok:

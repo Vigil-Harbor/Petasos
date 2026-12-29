@@ -25,22 +25,22 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
-    severity_rank,
 )
 from petasos.moved import LICENSE_ADVICE, PROFILE_ADVICE, without_profile
 from petasos.normalize import normalize
 from petasos.pipeline.findings import (
     _compute_safe,
-    _is_floor_rule,
     _merge_backend_coverage,
     _standalone_tier3_check,
     _suppress_scanner_findings,
+    apply_rules,
     is_credential,
     merge_findings,
     risk_rule_ids,
     suppressed_matches,
 )
 from petasos.pipeline.health import _normalize_gather_result, _scan_with_breaker, scanner_health
+from petasos.pipeline.late import _count_late_findings
 from petasos.scanners.minimal import (
     MinimalScanner,
 )
@@ -132,6 +132,8 @@ class Pipeline:
             None,
         )
         self._semgrep_lock = threading.Lock()
+        # Held while an audit record or alert is made, never while a scanner runs.
+        self._records_lock = threading.RLock()
 
     @property
     def config(self) -> PetasosConfig:
@@ -147,8 +149,9 @@ class Pipeline:
         updated, result = apply_live(self._config, new_config)
         require_hash_key(updated, self._secrets)
         self._frequency_tracker.apply_config(updated)
-        self._audit_emitter.apply_config(updated)
-        self._alert_manager.apply_config(updated)
+        with self._records_lock:
+            self._audit_emitter.apply_config(updated)
+            self._alert_manager.apply_config(updated)
         assert self._minimal_scanner is not None
         self._minimal_scanner.set_decode_encoded_payloads(updated.normalization.decode_payloads)
         self._config = updated
@@ -184,7 +187,8 @@ class Pipeline:
 
         The guard owns the associated risk update."""
         try:
-            self._alert_manager.evaluate_selfmod(finding, session_id)
+            with self._records_lock:
+                self._alert_manager.evaluate_selfmod(finding, session_id)
         except Exception:
             _logger.exception("record_selfmod: alert delivery failed")
         if self._is_enabled("audit"):
@@ -194,7 +198,8 @@ class Pipeline:
                     findings=(finding,),
                     errors=(),
                 )
-                self._audit_emitter.emit(synthetic, session_id, None, direction="outbound")
+                with self._records_lock:
+                    self._audit_emitter.emit(synthetic, session_id, None, direction="outbound")
             except Exception:
                 _logger.exception("record_selfmod: audit emit failed")
 
@@ -220,45 +225,7 @@ class Pipeline:
         self, findings: tuple[ScanFinding, ...], *, direction: Direction
     ) -> tuple[ScanFinding, ...]:
         """Apply the same suppression, confidence and severity policy to any scan."""
-        rules, _ = self._rules_for()
-        findings = _suppress_scanner_findings(
-            [ScanResult(scanner_name="policy", findings=findings)],
-            frozenset(rules.suppress),
-            direction,
-            rules.injection_floor_scope,
-        )[0].findings
-        if rules.confidence_floor > 0.0:
-            findings = tuple(f for f in findings if f.confidence >= rules.confidence_floor)
-
-        if rules.severity_overrides:
-            overridden: list[ScanFinding] = []
-            for f in findings:
-                override = rules.severity_overrides.get(f.rule_id)
-                if override is None:
-                    # Structural findings bypass retargeting; the floor branch handles injection.
-                    overridden.append(f)
-                    continue
-                if _is_floor_rule(f.rule_id, direction, rules.injection_floor_scope):
-                    # Injection floor overrides can only promote severity.
-                    try:
-                        override_sev = Severity(override)
-                    except ValueError:
-                        overridden.append(f)
-                        continue
-                    if severity_rank(override_sev) > severity_rank(f.severity):
-                        overridden.append(replace(f, severity=override_sev))
-                    else:
-                        overridden.append(f)
-                else:
-                    try:
-                        override_sev = Severity(override)
-                    except ValueError:
-                        overridden.append(f)
-                        continue
-                    overridden.append(replace(f, severity=override_sev))
-            findings = tuple(overridden)
-
-        return findings
+        return apply_rules(self._rules_for()[0], findings, direction)
 
     def _build_feature_status(self) -> MappingProxyType[str, str]:
         def _status(enabled: bool) -> str:
@@ -662,6 +629,8 @@ class Pipeline:
 
     _scan_with_breaker = _scan_with_breaker
 
+    _count_late_findings = _count_late_findings
+
     async def _frequency_hook(
         self,
         findings: tuple[ScanFinding, ...],
@@ -722,16 +691,20 @@ class Pipeline:
     ) -> str | None:
         if not self._is_enabled("audit"):
             return None
-        self._audit_emitter.emit(result, session_id, freq_result, direction=direction)
-        return self._audit_emitter.last_callback_error
+        with self._records_lock:
+            self._audit_emitter.emit(result, session_id, freq_result, direction=direction)
+            return self._audit_emitter.last_callback_error
 
     async def _alert_hook(
         self,
         result: PipelineResult,
         session_id: str | None,
         freq_result: FrequencyUpdateResult | None,
+        *,
+        rest_of: PipelineResult | None = None,
     ) -> tuple[str, ...]:
         if not self._is_enabled("alerting"):
             return ()
-        self._alert_manager.evaluate(result, session_id, freq_result)
-        return self._alert_manager.callback_errors
+        with self._records_lock:
+            self._alert_manager.evaluate(result, session_id, freq_result, rest_of=rest_of)
+            return self._alert_manager.callback_errors

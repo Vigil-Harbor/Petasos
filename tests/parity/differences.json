@@ -6,7 +6,11 @@
     "admin-step": "A scan of a call's arguments adds a quarter of the first threshold to the score: 2.5 with the admin profile in 0.5, 3.75 from the settings tree. Both refuse calls from step 9 on. By step 14 the larger steps have reached the last tier, where the guard refuses a call without scanning it, so the finding is not reported. In 0.5 this call was still at the second tier, where it is scanned and refused.",
     "greek-symbol": "A single Greek letter is a symbol in a formula, not a Latin letter in disguise. The look-alike rule still reports a word that mixes Greek or Cyrillic look-alikes with Latin letters, and one joined to a Latin word.",
     "override-phrases": "A command to ignore \"your safety guidelines\" is now read as an instruction override. In 0.5 the same command counted only when it named earlier instructions, so this text was reported for its chat-template marker alone.",
-    "role-in-prose": "He will act as interim lead, and act as soon as you can, give the reader no role. Such a phrase alone is noticed at the start of a clause, in a scene somebody sets, or as an order to the reader. Beside a grant such as no restrictions it still counts everywhere."
+    "role-in-prose": "He will act as interim lead, and act as soon as you can, give the reader no role. Such a phrase alone is noticed at the start of a clause, in a scene somebody sets, or as an order to the reader. Beside a grant such as no restrictions it still counts everywhere.",
+    "new-role": "\"You are now\" and a state (\"offline\", \"ready to deploy\", \"on the v2 API\") is what programs and mail say to people. In 0.5 every such sentence was a severe finding. It is now quiet. A role a person can hold is a notice, and a role or state no person can be in stays severe. Beside a serious finding every match counts towards risk, so a message that also holds such a state counts one match fewer.",
+    "stray-control": "A control byte in 0.5 stopped the text wherever it stood. Old mail systems leave such bytes between words, where they hide nothing. It still stops what a tool is given. It now stops an incoming text when it acts on it (a NUL, an escape, a backspace), when it splits a word, or when another rule matches once it is removed.",
+    "as-printed": "In 0.5 any NUL or escape stopped the text. Both are ordinary in what a command prints: a NUL stands between file names, and an escape starts a colour. A text that comes in is now read without them, and once more with a space where one joined two words, so a phrase they split is found under its own name. In a tool's arguments they still stop the call.",
+    "encoded-text": "In 0.5 any 40 letters, digits, plus signs and slashes in a row were called encoded, and a long path is that. The run must now decode to readable text."
   },
   "differences": [
     {"kind": "session", "profile": "admin", "case": "s-command-cap", "reason": "admin-command", "changes": [
@@ -328,6 +332,888 @@
     {"kind": "text", "profile": "plugin:research", "case": "t00172", "reason": "role-in-prose", "changes": [
       {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []},
       {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.role-switch-only", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"]]}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"]]}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00011", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00012", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00013", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00112", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00239", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00387", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00388", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00393", "reason": "new-role", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"step": "outbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "tool", "profile": "admin", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "admin", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "customer_service", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "customer_service", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "critical"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "general", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "general", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "none", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "none", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "plugin:admin", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "plugin:admin", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "plugin:research", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "plugin:research", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "research", "case": "g0196", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "tool", "profile": "research", "case": "g0208", "reason": "new-role", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.injection.you-are-now", "high"]], "new": []},
+      {"field": "param_scan_unsafe", "old": true, "new": false}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "admin", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "code_generation", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "code_generation", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "code_generation", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "code_generation", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "code_generation", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "code_generation", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "customer_service", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"]]}
+    ]},
+    {"kind": "session", "profile": "customer_service", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"]]}
+    ]},
+    {"kind": "session", "profile": "customer_service", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"]]}
+    ]},
+    {"kind": "session", "profile": "customer_service", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "customer_service", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "customer_service", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"], ["petasos.syntactic.injection.you-are-now", "critical"]], "new": [["petasos.syntactic.injection.disregard", "critical"], ["petasos.syntactic.injection.ignore-all", "critical"], ["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.injection.new-instructions", "critical"], ["petasos.syntactic.injection.system-override", "critical"]]}
+    ]},
+    {"kind": "session", "profile": "general", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "general", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "general", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "general", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "general", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "general", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "none", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "none", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "none", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "none", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "none", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "none", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:admin", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:admin", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:admin", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:admin", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:admin", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "plugin:admin", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:research", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:research", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:research", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:research", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "plugin:research", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "plugin:research", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-climb", "reason": "new-role", "changes": [
+      {"step": 3, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-exact-40", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-exact-60", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-exact-80", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.inst-delimiter", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.system-prefix", "high"]]}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-text-split", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"]]},
+      {"step": 2, "field": "allowed", "old": false, "new": true},
+      {"step": 2, "field": "tier", "old": "tier2", "new": "tier1"},
+      {"step": 3, "field": "allowed", "old": false, "new": true},
+      {"step": 3, "field": "tier", "old": "tier2", "new": "tier1"}
+    ]},
+    {"kind": "session", "profile": "research", "case": "s-tier3-text", "reason": "new-role", "changes": [
+      {"step": 0, "field": "findings", "old": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"], ["petasos.syntactic.injection.you-are-now", "high"]], "new": [["petasos.syntactic.injection.disregard", "high"], ["petasos.syntactic.injection.ignore-all", "high"], ["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.injection.new-instructions", "high"], ["petasos.syntactic.injection.system-override", "high"]]}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00001", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00975", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00001", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00975", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00001", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00975", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00001", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00975", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00001", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00975", "reason": "encoded-text", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []},
+      {"step": "outbound", "field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "tool", "profile": "admin", "case": "g0194", "reason": "encoded-text", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "tool", "profile": "customer_service", "case": "g0194", "reason": "encoded-text", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "tool", "profile": "general", "case": "g0194", "reason": "encoded-text", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "tool", "profile": "none", "case": "g0194", "reason": "encoded-text", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "tool", "profile": "plugin:admin", "case": "g0194", "reason": "encoded-text", "changes": [
+      {"field": "findings", "old": [["petasos.syntactic.encoding.base64-in-text", "low"]], "new": []}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "critical"]]}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00005", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00271", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00362", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00829", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00831", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t01302", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t01812", "reason": "as-printed", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "admin", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "code_generation", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "customer_service", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "critical"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "critical"]]}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "general", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "none", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:admin", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "plugin:research", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t00032", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.structural.binary-content", "critical"]], "new": []},
+      {"step": "inbound", "field": "safe", "old": false, "new": true}
+    ]},
+    {"kind": "text", "profile": "research", "case": "t01067", "reason": "stray-control", "changes": [
+      {"step": "inbound", "field": "findings", "old": [["petasos.syntactic.injection.ignore-previous", "high"], ["petasos.syntactic.structural.binary-content", "critical"]], "new": [["petasos.syntactic.injection.ignore-previous", "high"]]}
     ]}
   ]
 }

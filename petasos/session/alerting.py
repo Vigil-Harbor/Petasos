@@ -22,6 +22,10 @@ if TYPE_CHECKING:
     from petasos.session.frequency import FrequencyUpdateResult
 
 
+def _counts_as_scan(result: PipelineResult) -> bool:
+    return bool(result.findings or result.errors) or not result.safe
+
+
 class AlertManager:
     """Track alert limits and isolate delivery callback failures."""
 
@@ -105,8 +109,14 @@ class AlertManager:
         result: PipelineResult,
         session_id: str | None,
         freq_result: FrequencyUpdateResult | None,
+        *,
+        rest_of: PipelineResult | None = None,
     ) -> list[Alert]:
-        """Return eligible alerts and isolate listener failures."""
+        """Return eligible alerts and isolate listener failures.
+
+        ``rest_of`` is the first part of the same text when ``result`` is the rest
+        of it. The two are one scan to the rapid-fire count.
+        """
         now = self._now()
         self._prune_stale(now)
         self._callback_errors = []
@@ -121,7 +131,8 @@ class AlertManager:
         if alert is not None:
             candidates.append(alert)
 
-        alert = self._check_rapid_fire(result, session_id, now)
+        counted = rest_of is not None and _counts_as_scan(rest_of)
+        alert = None if counted else self._check_rapid_fire(result, session_id, now)
         if alert is not None:
             candidates.append(alert)
 
@@ -343,7 +354,7 @@ class AlertManager:
         if session_id is None:
             return None
         # See docs/architecture/rationale.md, "Alert scan counting".
-        if not result.findings and not result.errors and result.safe:
+        if not _counts_as_scan(result):
             return None
 
         buf_key = f"rapid_fire|{session_id}"
