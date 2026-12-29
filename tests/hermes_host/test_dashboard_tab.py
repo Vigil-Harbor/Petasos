@@ -505,6 +505,8 @@ def test_the_design_loops_findings_stay_fixed(petasos_wheel: Path) -> None:
     assert report["after_undo"] == ["review_tool", "terminal"]
     assert 0 <= report["switch_gap"] <= 24
     assert report["state_first"] is True
+
+
 def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> None:
     """Regression: a Coding agent's rule read "On", and a notice about reading opened Outbound."""
     home = Path(prepare(petasos_wheel, "notices", populate=False)["home"])
