@@ -177,7 +177,7 @@ def test_a_profile_linked_from_another_home_stops_a_development_install(
     done = _run(petasos_wheel, home, ["bash", "-c", there.group(1)])
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     link.unlink()
-    again = f"petasos hermes install --home {home}"
+    again = f"petasos hermes install --home {shlex.quote(home.as_posix())}"
     done = _run(petasos_wheel, home, ["bash", "-c", again])
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     assert _process(petasos_wheel, home, _REBUILD)["ok"] is True

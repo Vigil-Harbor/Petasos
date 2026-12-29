@@ -113,6 +113,8 @@ def test_the_named_command_upgrades_and_the_old_settings_can_be_carried_over(
     refused = _run(petasos_wheel, old_home, ["bash", "-c", f"{migrate} --write"])
     assert refused.returncode == 2 and "Nothing was written" in refused.stdout, _said(refused)
     assert "set PETASOS_HASH_KEY" in refused.stdout, _said(refused)
+    # Doctor says so too, until Hermes has the key.
+    assert "old_secrets" in {row["id"] for row in _doctor(petasos_wheel, old_home)["checks"]}
     with (old_home / ".env").open("a", encoding="utf-8") as secrets:
         secrets.write("\nPETASOS_HASH_KEY=synthetic-never-sent\n")
     stored = _run(petasos_wheel, old_home, ["bash", "-c", f"{migrate} --write"])
@@ -121,7 +123,7 @@ def test_the_named_command_upgrades_and_the_old_settings_can_be_carried_over(
     # What has no place in the new settings is named, not dropped in silence.
     assert "host_id" in stored.stdout
     after = _doctor(petasos_wheel, old_home)
-    assert all(row["id"] != "old_settings" for row in after["checks"])
+    assert not {"old_settings", "old_secrets"} & {row["id"] for row in after["checks"]}
     resolved = {row["path"]: row["value"] for row in after["detail"]["resolved"]}
     assert resolved["fail_mode"] == "closed"
     assert resolved["scanners.prompt_guard.enabled"] in (False, "off")

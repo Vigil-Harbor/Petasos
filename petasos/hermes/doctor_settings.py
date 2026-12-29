@@ -32,6 +32,7 @@ from petasos.hermes.settings import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 _LEVEL_PLAIN = {
@@ -215,15 +216,54 @@ def settings_check(
     )
 
 
-def old_settings_check(document: object, home: Path) -> Check | None:
+def old_secrets_check(document: object, state: Mapping[str, str]) -> Check | None:
+    """The secrets a person would lose by deleting the old section, or None.
+
+    ``state`` is what ``secret_checks`` found. The value is never shown.
+    """
+    section = document.get("petasos") if isinstance(document, dict) else None
+    if not isinstance(section, dict):
+        return None
+    names = {
+        "session_secret": ("session secret", SESSION_ENV),
+        "hash_key": ("hash key", HASH_ENV),
+    }
+    lost = [names[key] for key in names if section.get(key) and state[key] != "set"]
+    if not lost:
+        return None
+    what = " and the ".join(name for name, _env in lost)
+    asked = (
+        "Hermes could not be asked whether it has a copy."
+        if "unknown" in state.values()
+        else "Hermes has no copy, so this can be the only one."
+    )
+    return Check(
+        id="old_secrets",
+        status="warn",
+        summary=f"Do not delete the old petasos: section yet. It holds the {what}.",
+        meaning=(
+            f"{asked} Values are not shown. If you do not need it any more, delete the section."
+        ),
+        next_step=(
+            f"Set {' and '.join(env for _name, env in lost)} in Hermes's settings form for "
+            "Petasos before you delete the section."
+        ),
+    )
+
+
+def old_settings_check(
+    document: object, home: Path, *, holds_secret: bool = False
+) -> Check | None:
     """The 0.5 settings nobody converted. None when there are none left to convert.
 
     One is left while the settings under the plugin hold nothing in its place.
     Once they do, the conversion ran or the person has chosen since, and the
-    old section is only clutter.
+    old section is only clutter. With ``holds_secret`` this does not offer to
+    delete the section.
     """
     if not legacy_present(document) or pinned_settings() is not None:
         return None
+    or_delete = "" if holds_secret else " If you do not want the old ones, delete that section."
     stored = settings_mapping(document, PLUGIN_ID)
     left = not_carried(document["petasos"], stored) if isinstance(document, dict) else ()
     if stored and left:
@@ -235,7 +275,7 @@ def old_settings_check(document: object, home: Path) -> Check | None:
                 f"The old petasos: section of the config still holds {join_reasons(list(left))}, "
                 "and the new settings have nothing in its place. The command below shows the "
                 "result of adding them, and stores that when you add --write. What you have "
-                "chosen since is kept. If you do not want the old ones, delete that section."
+                f"chosen since is kept.{or_delete}"
             ),
             next_step=migrate_command(home),
         )

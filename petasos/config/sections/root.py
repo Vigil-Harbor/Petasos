@@ -48,7 +48,8 @@ class NormalizationConfig:
         default=True,
         label="Decode hidden text",
         help=(
-            "Decode text hidden in base64, hex or ROT13 and check what it says for instructions."
+            "Decode text hidden in base64, hex, ROT13 or characters that cannot be seen, and "
+            "check what it says for instructions."
         ),
     )
 

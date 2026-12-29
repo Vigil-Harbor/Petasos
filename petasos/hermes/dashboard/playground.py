@@ -28,9 +28,10 @@ from petasos.enforce.decisions import COMMAND_RULE_PREFIX, Approve, Block
 from petasos.enforce.sending import sending_tools
 from petasos.enforce.types import CommandJudge, HostInfo, Limits, ToolCall
 from petasos.guard.params import PARAM_SCAN_DIRECTION
+from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.hermes.dashboard.catalog import combine
 from petasos.hermes.dashboard.errors import ApiError, envelope
-from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, rehearse
+from petasos.hermes.dashboard.rehearsal import SESSION, CannotStart, Rehearsed, rehearse
 from petasos.hermes.dashboard.words import (
     CHECK_NOTE,
     RISK_NOTE,
@@ -42,6 +43,7 @@ from petasos.hermes.dashboard.words import (
 )
 from petasos.hermes.home import display_path
 from petasos.hermes.host import (
+    _ASKED_CHARS,
     GUARDIAN_NAME,
     approval_grant,
     approval_policy_command,
@@ -85,8 +87,6 @@ MAX_CHARS = 200_000
 # and the caller is told to ask again.
 START_WAIT_S = 5.0
 _KEEP_EACH = 2
-# Hermes takes under a second to judge a command this long, and time grows with the square.
-_JUDGED_CHARS = 10_000
 
 # What each decision means, in words. ``sentence`` is said of a tool call, and
 # ``text_in`` of text the agent reads.
@@ -504,6 +504,8 @@ def _host(
     Nothing is counted as already allowed for good: the page answers for a first call.
     The page cannot know where the agent will be. It answers as in a chat with nobody
     there to ask, the stricter reading of each, and says where another place differs.
+    It cannot see which plugins the agent loaded before Petasos either, so
+    ``question_hidden_by`` is left out: it answers as when there is none.
     """
     return HostInfo(
         approve_directive=True,
@@ -573,9 +575,14 @@ def _judge_with_a_person(
         return None
 
 
-_TOO_LONG_TO_ASK = (
-    " This command is too long for the page to ask Hermes what it does with a person in the "
-    "conversation, which can be something else."
+_PETASOS_ASKS = (
+    " Petasos asks about a command this long itself. Hermes may then ask about it again."
+)
+
+
+_ANOTHER_PLUGIN_FIRST = (
+    " If another plugin that checks tool calls loads before Petasos, the agent is refused "
+    "instead and told why."
 )
 
 
@@ -597,6 +604,20 @@ def _with_a_person(refused: bool, judge: CommandJudge | None) -> str:
             "run without asking."
         )
     return ""
+
+
+def _another_plugin_matters(host: HostInfo, call: ToolCall, kind: object, seen: Rehearsed) -> bool:
+    """Whether Petasos would refuse this call if another plugin's question could hide its own.
+
+    That holds for a guardrail change, and for an upload unless Hermes asks about it.
+    """
+    uploads = any(finding.rule_id == UPLOAD_RULE for finding in seen.findings)
+    if not kind and not uploads:
+        return False
+    command = str(call.args.get("command") or "")
+    if kind and kind != "upload" and not host.approval_policy_command(command):
+        return True
+    return _judge_with_a_person(host.command_judge, command) is CommandJudge.NOBODY
 
 
 def _answer(
@@ -705,9 +726,11 @@ def _answer(
             command = str(call.args.get("command") or "")
             body["outcome"]["sentence"] += (
                 _with_a_person(refused, _judge_with_a_person(host.command_judge, command))
-                if len(command) <= _JUDGED_CHARS
-                else _TOO_LONG_TO_ASK
+                if len(command) <= _ASKED_CHARS
+                else _PETASOS_ASKS
             )
+    if decision == "approve" and _another_plugin_matters(host, call, body["guardrail"], seen):
+        body["outcome"]["sentence"] += _ANOTHER_PLUGIN_FIRST
     body.update(_hidden_text(config, seen.result, statuses, seen.timed_out, redactor, head=cut))
     body["risk"] = _risk(config, seen.tracker, seen.timed_out)
     return body
