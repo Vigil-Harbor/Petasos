@@ -4,6 +4,21 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+Petasos is now a plugin that Hermes installs and configures. One command
+installs it. Its settings live in Hermes's own plugin settings as a job, a
+strictness and your overrides, and a Petasos tab in the Hermes dashboard shows
+what was checked and lets you try a text. The library underneath was rebuilt
+around one settings tree and one path from settings to scanners.
+
+Coming from 0.5, follow [upgrading](docs/usage/upgrading.md) first. Hermes will
+not install over a hand-copied 0.5 plugin, and 0.6 does not read the old
+`petasos:` section of `config.yaml` until you convert it. The entries marked
+**Breaking** say what changed or went: the LLM Guard and LlamaFirewall
+backends, the license machinery, the reference plugin, the standalone console,
+the flat configuration and the old import paths. Needs Hermes 0.23.1 or newer.
+
 ### Added
 
 - PromptGuard now has explicit, verified model preparation through
@@ -141,6 +156,30 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - For library users: `ApprovalNotice.conversation` names the conversation an
   approval belongs to. An approval row in the event record has a `conversation`
   field when that differs from its `session_id`.
+
+- PET-267: flagged tool results record the conversation risk score and its tier;
+  Activity shows both. Signed older records remain readable and verifiable.
+
+- PET-265: development installs keep each wheel under its content digest, so a
+  newer build with the same version reaches new Hermes processes through normal
+  admission. Old wheels remain until Hermes accepts the new build, then are
+  removed. Doctor warns when the committed environment still runs an older
+  build and gives `hermes petasos refresh` for that home. Refresh rebuilds
+  Hermes's environment from the saved wheel without turning the plugin off
+  or rewriting its files. Install now says when the earlier build still checks
+  tool calls and exits 1 when the new build is saved but not yet running.
+  Builds predating refresh need disable-then-enable one last time to make the
+  command available; the operator decides when to do that transition.
+
+- Beside a loaded Tirith plugin, asking roles leave terminal pipes to a shell,
+  decoded execution and fetched execution to Tirith. Petasos still blocks in
+  blocking roles and when approvals would run unattended, and retains all
+  other protection. Mixed findings need an owner for each rule. Activity,
+  Try it and doctor explain who checks the command; result notes are unchanged.
+
+- Reference pages generated from the settings schema, layer tables, scanner registry and command parsers; rewritten Hermes and library guides with executable examples and relative-link checks.
+
+- Try it shows what a text looks like with the personal information your settings select taken out. In Hermes the agent still gets the text as it is. It also shows this input's conversation risk with the tried thresholds. Each trial stays private and disposable. The Petasos tab shows its version beside Checked and Refresh.
 
 ### Security
 
@@ -769,32 +808,6 @@ Found by an outside review of the redesign before release.
   without every check is listed as "Not fully checked". While protection is
   paused, the tab says that Activity gets a note from time to time with a
   count.
-
-### Added
-
-- PET-267: flagged tool results record the conversation risk score and its tier;
-  Activity shows both. Signed older records remain readable and verifiable.
-
-- PET-265: development installs keep each wheel under its content digest, so a
-  newer build with the same version reaches new Hermes processes through normal
-  admission. Old wheels remain until Hermes accepts the new build, then are
-  removed. Doctor warns when the committed environment still runs an older
-  build and gives `hermes petasos refresh` for that home. Refresh rebuilds
-  Hermes's environment from the saved wheel without turning the plugin off
-  or rewriting its files. Install now says when the earlier build still checks
-  tool calls and exits 1 when the new build is saved but not yet running.
-  Builds predating refresh need disable-then-enable one last time to make the
-  command available; the operator decides when to do that transition.
-
-- Beside a loaded Tirith plugin, asking roles leave terminal pipes to a shell,
-  decoded execution and fetched execution to Tirith. Petasos still blocks in
-  blocking roles and when approvals would run unattended, and retains all
-  other protection. Mixed findings need an owner for each rule. Activity,
-  Try it and doctor explain who checks the command; result notes are unchanged.
-
-- Reference pages generated from the settings schema, layer tables, scanner registry and command parsers; rewritten Hermes and library guides with executable examples and relative-link checks.
-
-- Try it shows what a text looks like with the personal information your settings select taken out. In Hermes the agent still gets the text as it is. It also shows this input's conversation risk with the tried thresholds. Each trial stays private and disposable. The Petasos tab shows its version beside Checked and Refresh.
 
 ### Changed
 
@@ -2370,7 +2383,8 @@ First public release. Every feature ships free and keyless: no license key, no t
 - **Tool-name canonicalization parity**: enforcement and classification share one canonical primitive, closing case / homoglyph / namespace / CamelCase / `_tool`-suffix variant-named egress bypasses
 - **PII-egress hardening**: egress-scoped guard blocking, corrected ordinal severity ranking (a lone CRITICAL now blocks), and a parse-time PII-entity vocabulary guard
 
-[Unreleased]: https://github.com/Vigil-Harbor/Petasos/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Vigil-Harbor/Petasos/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Vigil-Harbor/Petasos/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Vigil-Harbor/Petasos/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Vigil-Harbor/Petasos/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Vigil-Harbor/Petasos/compare/v0.2.0...v0.3.0
