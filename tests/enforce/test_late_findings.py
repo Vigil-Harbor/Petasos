@@ -122,9 +122,9 @@ def test_the_warning_stays_when_the_count_fails(
     def broken(_rule_ids: object) -> float:
         raise RuntimeError("no count")
 
-    monkeypatch.setattr(engine.tracker, "weight_of", broken)
-    told = _read(enforcer, _PROSE + _BAD)
-    monkeypatch.undo()
+    with monkeypatch.context() as failing:
+        failing.setattr(engine.tracker, "weight_of", broken)
+        told = _read(enforcer, _PROSE + _BAD)
     assert told == _read(enforcer, _PROSE + _BAD)
     assert "could not scan" not in told
 

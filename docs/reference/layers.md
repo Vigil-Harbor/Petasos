@@ -79,7 +79,7 @@ Fewer interruptions, less protection: a conversation's warning signs must add up
 
 ### Balanced (`balanced`)
 
-The default. Blocks a clear attack at once, and blocks a conversation's tool calls once its warning signs add up.
+The default. Stops or asks about a risky tool call at once, flags risky text the agent reads, and blocks a conversation's tool calls once its warning signs add up.
 
 | Setting | Value set by this layer |
 |---|---|

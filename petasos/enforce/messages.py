@@ -132,7 +132,7 @@ def _top_finding_clause(findings: tuple[ScanFinding, ...]) -> str:
     if len(message) > _MAX_MESSAGE_LEN:
         message = message[:_MAX_MESSAGE_LEN] + "…"
 
-    clause = f'Top finding: {short_id} ({severity}) — "{message}".'
+    clause = f'Top finding: {short_id} ({severity}). The scanner reported "{message}".'
 
     extra = len(findings) - 1
     if extra == 1:
@@ -148,7 +148,7 @@ def format_block_message(result: GuardResult, tool_name: str) -> str:
     if result.tier == "tier3":
         return (
             f"{_PREFIX} Tool '{tool_name}' was NOT executed. "
-            "Session terminated (tier3) — escalation threshold exceeded. "
+            "Session terminated (tier3): escalation threshold exceeded. "
             "All tool calls are blocked for this session."
         )
 
@@ -167,7 +167,7 @@ def format_block_message(result: GuardResult, tool_name: str) -> str:
 
     if not result.allowed and "invalid tool name" in result.reason:
         return (
-            f"{_PREFIX} Tool call rejected — tool name invalid "
+            f"{_PREFIX} Tool call rejected: tool name invalid "
             "after normalization. Call was NOT executed."
         )
 
@@ -197,7 +197,7 @@ def format_pipeline_block_message(result: PipelineResult) -> str:
         return ""
 
     clause = _top_finding_clause(result.findings)
-    msg = f"{_PREFIX} Message blocked — content not forwarded."
+    msg = f"{_PREFIX} Message blocked: content not forwarded."
     if clause:
         msg += " " + clause
     return msg
