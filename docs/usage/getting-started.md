@@ -54,6 +54,6 @@ Overview shows which checks are running or missing. [Scanner setup](scanners.md)
 
 Hermes's plugin list controls whether Petasos loads. Petasos's Protection switch pauses its checks while the plugin stays loaded. Doctor and Overview show both switches.
 
-Read [guardrail integrity](guardrail-integrity.md) before allowing unattended work or handing the agent powerful tools. A recognized attempt to change a guardrail needs a person or is refused; account permissions still determine what a disguised write can change.
+Read [guardrail integrity](guardrail-integrity.md) before allowing unattended work or handing the agent powerful tools. A recognized attempt to change a guardrail needs a person or is refused. It is always refused while another plugin that checks tool calls loads before Petasos, such as Hermes's own `disk-cleanup`; [that page](guardrail-integrity.md#open) says why. Account permissions still determine what a disguised write can change.
 
 The [host evidence](../architecture/hermes-host-facts.md) records isolated checks and two live ones. A running gateway used a saved setting from the agent's next tool call. A kanban worker that started before a change has not been checked; verify settings refresh there yourself.

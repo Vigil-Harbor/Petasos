@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,13 @@ _LIST_KEYS = (
     "never_control_flagged",
     "hermes_flagged",
 )
+
+_PLATFORMS = ("windows", "posix", "darwin")
+
+
+def platform_name() -> str:
+    """The record column for this platform; ``posix`` keeps the Linux records."""
+    return "windows" if os.name == "nt" else "darwin" if sys.platform == "darwin" else "posix"
 
 
 _SHARED = {
@@ -284,7 +292,9 @@ def _rows_for(
 
 def _full_part(payload: dict[str, object], platform: str, key: str) -> dict[str, dict[str, str]]:
     common = payload.get("common", payload)
-    extra = payload.get(platform, {})
+    # Older records grouped macOS with Linux. Keep that baseline until macOS
+    # is recorded separately, without changing either other platform's rows.
+    extra = payload.get(platform, payload.get("posix", {}) if platform == "darwin" else {})
     found: dict[str, dict[str, str]] = {}
     for source in (common, extra):
         if not isinstance(source, dict):
@@ -305,9 +315,8 @@ def _full_part(payload: dict[str, object], platform: str, key: str) -> dict[str,
 
 
 def record_expected(path: Path, layout: Layout, readings: Sequence[Reading]) -> None:
-    """Write this platform's part of expected.json, keeping the other platform."""
-    platform = "windows" if os.name == "nt" else "posix"
-    other = "posix" if platform == "windows" else "windows"
+    """Write this platform's record, preserving the other platforms' expectations."""
+    platform = platform_name()
     if path.exists():
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
@@ -328,26 +337,20 @@ def record_expected(path: Path, layout: Layout, readings: Sequence[Reading]) -> 
         "hermes_flagged": _rows_for(readings, layout, lambda row: row.hermes_flagged),
     }
     common: dict[str, list[dict[str, str]]] = {}
-    this_part: dict[str, list[dict[str, str]]] = {}
-    other_part: dict[str, list[dict[str, str]]] = {}
+    parts: dict[str, dict[str, list[dict[str, str]]]] = {name: {} for name in _PLATFORMS}
     for key in _LIST_KEYS:
         mine = {row["id"]: row for row in this[key]}
-        theirs = _full_part(payload, other, key)
+        rows = {
+            name: mine if name == platform else _full_part(payload, name, key)
+            for name in _PLATFORMS
+        }
         shared = sorted(
             item
-            for item in set(mine) & set(theirs)
-            if mine[item]["digest"] == theirs[item]["digest"]
+            for item in set.intersection(*(set(held) for held in rows.values()))
+            if len({held[item]["digest"] for held in rows.values()}) == 1
         )
         common[key] = [mine[item] for item in shared]
-        this_part[key] = [
-            mine[item]
-            for item in sorted(mine)
-            if item not in theirs or mine[item]["digest"] != theirs[item]["digest"]
-        ]
-        other_part[key] = [
-            theirs[item]
-            for item in sorted(theirs)
-            if item not in mine or mine[item]["digest"] != theirs[item]["digest"]
-        ]
-    written = {"common": common, platform: this_part, other: other_part}
+        for name, held in rows.items():
+            parts[name][key] = [held[item] for item in sorted(held) if item not in shared]
+    written = {"common": common, **parts}
     path.write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8")

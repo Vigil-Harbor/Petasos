@@ -101,12 +101,55 @@ def test_each_host_fact_that_means_nobody_is_asked_answers_no(
         ("yolo", {"yolo": lambda: True}),
         ("allowlist", {"allow": lambda _command: True}),
         ("headless", {"presence": lambda _callback=None: (None, False, False, False)}),
-        ("already approved", {"pending": lambda _findings, _approved: None}),
+        (
+            "already approved",
+            {"scope": lambda _session, _key: "session", "pending": lambda _findings, _ok: None},
+        ),
         ("backend moved", {"config": _raise}),
     ]
     for name, overrides in cases:
         _install(monkeypatch, **({"mode": lambda: mode} | overrides))
         assert command_judge(_COMMAND) is CommandJudge.NOBODY, name
+
+
+def test_a_long_command_is_not_put_to_hermes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What Hermes takes for a command grows faster than its length."""
+    from petasos.hermes.host import approval_policy_command
+
+    read: list[int] = []
+
+    def detect(command: str) -> tuple[bool, str, str]:
+        read.append(len(command))
+        return True, "delete", "hermes config set approval settings"
+
+    _install(monkeypatch, detect=detect)
+    longest = _COMMAND.ljust(10_000, "x")
+    assert command_judge(longest) is CommandJudge.PERSON
+    assert approval_policy_command(longest)
+    assert command_judge(longest + "x") is CommandJudge.NOBODY
+    assert not approval_policy_command(longest + "x")
+    assert read == [10_000, 10_000]
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_the_slow_search_runs_only_after_an_earlier_yes(
+    monkeypatch: pytest.MonkeyPatch, answered: bool
+) -> None:
+    searched: list[str] = []
+
+    def findings(command: str) -> list[tuple[str, str]]:
+        searched.append(command)
+        return [("delete", "delete"), ("upload", "upload")]
+
+    _install(
+        monkeypatch,
+        findings=findings,
+        scope=lambda _session, key: "session" if answered and key == "delete" else None,
+        pending=lambda found, approved: ([key for key, _ in found if not approved(key)], ""),
+    )
+    # A yes to the first finding does not cover an upload in the same command.
+    assert command_judge(_COMMAND) is CommandJudge.PERSON
+    assert searched == ([_COMMAND] if answered else [])
 
 
 def test_a_missing_hermes_answers_no(monkeypatch: pytest.MonkeyPatch) -> None:

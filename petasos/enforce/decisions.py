@@ -7,6 +7,7 @@ whether auto-approve is on, and whether a rule was always approved.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from petasos.enforce.messages import (
     many_notices_sentence,
 )
 from petasos.enforce.sending import name_was_shortened
+from petasos.enforce.timed_host import HostLate
 from petasos.enforce.types import CommandJudge
 from petasos.guard.uploads import RULE_ID as UPLOAD_RULE
 from petasos.model import ScanFinding, Severity, at_least, severity_rank
@@ -46,7 +48,23 @@ _Excerpt = Callable[[], str]
 _Judge = Callable[[str], CommandJudge]
 _Regime = Literal["full", "ceiling"]
 
+ANOTHER_PLUGIN = "another plugin"
+A_SHELL_HOOK = "a shell hook in Hermes's settings"
+# The agent reads who was ahead. A folder can have any name, a sentence too.
+_PLAIN_PLUGIN = re.compile(r"the plugin '[A-Za-z0-9._-]{1,64}'")
 ONE_CALL = "An answer here covers this one call, also when it is given for the session."
+
+
+def not_shown(ahead: str) -> str:
+    """Why a call was refused when ``ahead`` could ask in Petasos's place."""
+    plain = ahead == A_SHELL_HOOK or _PLAIN_PLUGIN.fullmatch(ahead)
+    who = ahead if plain else ANOTHER_PLUGIN
+    who = who[0].upper() + who[1:]
+    return (
+        f"and a person has to say yes to Petasos's own question about it. {who} checks calls "
+        "before Petasos, and Hermes may show that question instead, so nobody was asked and "
+        "Petasos refused the call."
+    )
 
 
 def _no_judge(_command: str) -> CommandJudge:
@@ -74,9 +92,11 @@ def _command_text(args: Any) -> str:
 
 
 def _host_judge(command: str, judge: _Judge) -> CommandJudge:
-    """Who judges ``command``. A failed probe answers nobody."""
+    """Who judges ``command``. A failed probe answers nobody; a late one raises."""
     try:
         return judge(command) if command else CommandJudge.NOBODY
+    except HostLate:
+        raise
     except Exception:
         return CommandJudge.NOBODY
 
@@ -244,6 +264,7 @@ def dangerous_tool_decision(
     own_file: bool = False,
     dangerous: bool = True,
     nobody: bool = False,
+    hidden_by: Callable[[], str] = str,
 ) -> Block | Approve | None:
     """Decide a dangerous tool call after the guard has allowed it.
 
@@ -269,7 +290,8 @@ def dangerous_tool_decision(
     since asking here as well would be a second question when the guardian passes
     it on. ``own_file`` marks an upload of Hermes's own file, which a guardian
     never judges alone. With ``nobody`` there an upload is refused here, whoever
-    the host would put it to.
+    the host would put it to. An upload Petasos would ask about is refused too when
+    ``hidden_by`` names a plugin whose question a person could see instead.
     """
     asks = posture == "approve" and approve_available
     approve_effective = asks and not yolo and not nobody
@@ -288,7 +310,7 @@ def dangerous_tool_decision(
         if tainted_ns is not None:
             reason = f"source-taint egress: {tainted_ns} -> {tool_name}" + _name_note(tool_name)
             logger.warning(
-                "PETASOS_QUARANTINE tool=%s session=%s — %s", tool_name, session_id, reason
+                "PETASOS_QUARANTINE tool=%s session=%s - %s", tool_name, session_id, reason
             )
             emit(
                 session_id=session_id,
@@ -301,7 +323,7 @@ def dangerous_tool_decision(
     if other and dangerous:
         top = worst(other)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s - %s finding: %s",
             tool_name,
             session_id,
             top.severity.name,
@@ -320,7 +342,7 @@ def dangerous_tool_decision(
     if credentials and egress:
         top = worst(credentials)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — credential to egress sink: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s - credential to egress sink: %s",
             tool_name,
             session_id,
             top.rule_id,
@@ -338,7 +360,7 @@ def dangerous_tool_decision(
     if pii and egress:
         top = worst(pii)
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — PII to egress sink: %s (%s)",
+            "PETASOS_QUARANTINE tool=%s session=%s - PII to egress sink: %s (%s)",
             tool_name,
             session_id,
             top.rule_id,
@@ -362,7 +384,7 @@ def dangerous_tool_decision(
             pass
         elif not approve_effective:
             logger.warning(
-                "PETASOS_QUARANTINE tool=%s session=%s — param scan degraded",
+                "PETASOS_QUARANTINE tool=%s session=%s - param scan degraded",
                 tool_name,
                 session_id,
             )
@@ -460,7 +482,8 @@ def dangerous_tool_decision(
                 **({"host_refuses": True} if host_refuses else {}),
             )
             return None
-        if approve_effective:
+        ahead = hidden_by() if approve_effective and uploads else ""
+        if approve_effective and not ahead:
             return approve_decision(
                 tool_name,
                 session_id,
@@ -472,7 +495,7 @@ def dangerous_tool_decision(
                 detail=f"{uploads[0].message} {ONE_CALL}" if uploads else "",
             )
         logger.warning(
-            "PETASOS_QUARANTINE tool=%s session=%s — %s finding: %s",
+            "PETASOS_QUARANTINE tool=%s session=%s - %s finding: %s",
             tool_name,
             session_id,
             top.severity.name,
@@ -484,10 +507,17 @@ def dangerous_tool_decision(
             event_type="quarantine",
             severity=top.severity.name,
             rule_id=top.rule_id,
-            reason=top.message,
-            **unattended,
+            reason=f"{top.message} Its question could be hidden by {ahead}."
+            if ahead
+            else top.message,
+            **({"decision": "not_shown"} if ahead else unattended),
         )
         message = format_content_block("non_pii_param", tool_name, tuple(remaining))
+        if ahead:
+            message += (
+                f" This sends a file to another machine, {not_shown(ahead)} "
+                "The person can send it from their own terminal."
+            )
         return Block(message + _NOBODY_TO_ASK if alone else message)
     return None
 
@@ -507,7 +537,7 @@ def guard_denial(
     """
     if result.tier == "tier3":
         logger.critical(
-            "PETASOS_TIER3 tool=%s session=%s — all tool calls blocked", tool_name, session_id
+            "PETASOS_TIER3 tool=%s session=%s - all tool calls blocked", tool_name, session_id
         )
         emit(session_id=session_id, tool=tool_name, event_type="tier3", tier="tier3")
         return Block(format_block_message(result, tool_name))

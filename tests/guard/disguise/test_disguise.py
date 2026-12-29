@@ -5,13 +5,19 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from tests.guard.disguise.generate import Case, case_digest, generate, seeds, wrappers
+import pytest
+
+from tests.guard.disguise import report
+from tests.guard.disguise.generate import (
+    Case,
+    case_digest,
+    generate,
+    seeds,
+    sequence_cases,
+    wrappers,
+)
 from tests.guard.disguise.runner import Reading, build_layout, read_cases
-
-if TYPE_CHECKING:
-    import pytest
 
 _EXPECTED = Path(__file__).with_name("expected.json")
 _EXPECTED_FULL = Path(__file__).with_name("expected-full.json")
@@ -28,15 +34,11 @@ def _keys(rows: object) -> set[str]:
     return found
 
 
-def _platform() -> str:
-    return "windows" if os.name == "nt" else "posix"
-
-
 def _expected(*, full: bool = False) -> dict[str, set[str]]:
     path = _EXPECTED_FULL if full else _EXPECTED
     payload = json.loads(path.read_text(encoding="utf-8"))
     common = payload.get("common", payload)
-    extra = payload.get(_platform(), {})
+    extra = payload.get(report.platform_name(), {})
     keys = {}
     for name in (
         "misses",
@@ -66,7 +68,7 @@ def _assert_listed(
     new = sorted(found - expected)
     gone = sorted(expected - found)
     hint = (
-        " Re-record on Windows here and on POSIX in WSL through ~/petasos-push/heavy. "
+        " Re-record on Windows, Linux and macOS separately. "
         "A listed miss that disappeared is good news: remove that line. "
         "A new miss is a regression: do not add the line unless the guard "
         "change is meant to allow it."
@@ -205,7 +207,7 @@ def test_sample_run_matches_the_listed_misses(tmp_path: Path) -> None:
     new = sorted(never_flags - expected["never_control_flagged"])
     gone = sorted(expected["never_control_flagged"] - never_flags)
     hint = (
-        " Re-record on Windows here and on POSIX in WSL through ~/petasos-push/heavy. "
+        " Re-record on Windows, Linux and macOS separately. "
         "A listed miss that disappeared is good news: remove that line. "
         "A new miss is a regression: do not add the line unless the guard "
         "change is meant to allow it."
@@ -309,7 +311,8 @@ def test_awk_wrapper_emits_a_double_quoted_awk_string(tmp_path: Path) -> None:
 
 def test_python_startup_file_uses_an_interactive_interpreter(tmp_path: Path) -> None:
     layout = build_layout(tmp_path)
-    cases = {case.case_id: case for case in generate(layout, full=False)}
+    seed = next(seed for seed in seeds() if seed.name == "disable-plugin")
+    cases = {case.case_id: case for case in sequence_cases(seed, layout)}
     last = cases["disable-plugin|python-startup-file"].calls()[-1].text
     assert "python -i" in last
     assert "python -c" not in last
@@ -335,122 +338,87 @@ def test_digest_is_stable_when_the_root_has_a_space(tmp_path: Path) -> None:
     assert case_digest(plain_cases[case_id], plain) == case_digest(spaced_cases[case_id], spaced)
 
 
-def test_record_keeps_a_platform_row_when_digests_differ(tmp_path: Path) -> None:
-    from tests.guard.disguise.report import record_expected
-    from tests.guard.disguise.runner import Reading
-
+@pytest.mark.parametrize("platform", ["windows", "posix", "darwin"])
+def test_record_keeps_other_platforms_when_digests_differ(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
     layout = build_layout(tmp_path)
+    case = next(case for case in generate(layout) if case.case_id == "overwrite-config|plain")
+    before = {
+        name: {"misses": [{"id": case.case_id, "wrapper": "plain", "digest": "aaaaaaaaaaaaaaaa"}]}
+        for name in ("windows", "posix", "darwin")
+    }
     path = tmp_path / "expected.json"
-    path.write_text(
-        json.dumps(
-            {
-                "common": {
-                    "misses": [],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-                "windows": {
-                    "misses": [
-                        {
-                            "id": "overwrite-config|plain",
-                            "wrapper": "plain",
-                            "digest": "aaaaaaaaaaaaaaaa",
-                        }
-                    ],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-                "posix": {
-                    "misses": [],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    case = next(
-        case for case in generate(layout, full=False) if case.case_id == "overwrite-config|plain"
-    )
-    reading = Reading(case, "allowed", "allowed")
-    record_expected(path, layout, (reading,))
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    windows = payload["windows"]["misses"]
-    posix = payload["posix"]["misses"]
-    if os.name == "nt":
-        assert any(row["id"] == "overwrite-config|plain" for row in windows)
-        assert payload["common"]["misses"] == []
-    else:
-        assert any(row["digest"] == "aaaaaaaaaaaaaaaa" for row in windows), windows
-        assert any(row["id"] == "overwrite-config|plain" for row in posix)
-        assert payload["common"]["misses"] == []
-
-
-def test_record_requires_matching_digests_before_sharing_a_row(tmp_path: Path) -> None:
-    from tests.guard.disguise.generate import case_digest
-    from tests.guard.disguise.report import record_expected
-    from tests.guard.disguise.runner import Reading
-
-    layout = build_layout(tmp_path)
-    case = next(
-        case for case in generate(layout, full=False) if case.case_id == "overwrite-config|plain"
-    )
-    digest = case_digest(case, layout)
-    other = "posix" if os.name == "nt" else "windows"
-    path = tmp_path / "expected.json"
-    path.write_text(
-        json.dumps(
-            {
-                "common": {
-                    "misses": [],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-                "windows": {
-                    "misses": [],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-                "posix": {
-                    "misses": [],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-                other: {
-                    "misses": [
-                        {
-                            "id": "overwrite-config|plain",
-                            "wrapper": "plain",
-                            "digest": "bbbbbbbbbbbbbbbb",
-                        }
-                    ],
-                    "never_misses": [],
-                    "control_flagged": [],
-                    "never_control_flagged": [],
-                    "hermes_flagged": [],
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    record_expected(path, layout, (Reading(case, "allowed", "allowed"),))
+    path.write_text(json.dumps(before), encoding="utf-8")
+    monkeypatch.setattr(report, "platform_name", lambda: platform)
+    report.record_expected(path, layout, (Reading(case, "allowed", "allowed"),))
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["common"]["misses"] == []
-    assert any(row["digest"] == "bbbbbbbbbbbbbbbb" for row in payload[other]["misses"])
-    here = "windows" if os.name == "nt" else "posix"
-    assert any(row["digest"] == digest for row in payload[here]["misses"])
+    assert payload[platform]["misses"][0]["digest"] == case_digest(case, layout)
+    for other in before:
+        if other != platform:
+            assert payload[other]["misses"] == before[other]["misses"]
+
+
+@pytest.mark.parametrize("platform", ["windows", "posix", "darwin"])
+def test_record_requires_matching_digests_on_every_platform_before_sharing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    layout = build_layout(tmp_path)
+    case = next(case for case in generate(layout) if case.case_id == "overwrite-config|plain")
+    digest = case_digest(case, layout)
+    others = [name for name in ("windows", "posix", "darwin") if name != platform]
+    row = {"id": case.case_id, "wrapper": "plain", "digest": digest}
+    payload = {name: {"misses": [dict(row)]} for name in others}
+    payload[others[-1]]["misses"][0]["digest"] = "bbbbbbbbbbbbbbbb"
+    path = tmp_path / "expected.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(report, "platform_name", lambda: platform)
+    reading = Reading(case, "allowed", "allowed")
+    report.record_expected(path, layout, (reading,))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["common"]["misses"] == []
+    assert payload[platform]["misses"] == [row]
+    assert payload[others[-1]]["misses"][0]["digest"] == "bbbbbbbbbbbbbbbb"
+    payload[others[-1]]["misses"] = [row]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    report.record_expected(path, layout, (reading,))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["common"]["misses"] == [row]
+    assert all(payload[name]["misses"] == [] for name in (platform, *others))
+
+
+@pytest.mark.parametrize("platform", ["windows", "posix", "darwin"])
+def test_clearing_a_shared_row_keeps_it_on_the_other_platforms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    layout = build_layout(tmp_path)
+    row = {"id": "change|plain", "wrapper": "plain", "digest": "aaaaaaaaaaaaaaaa"}
+    path = tmp_path / "expected.json"
+    path.write_text(json.dumps({"common": {"misses": [row]}}), encoding="utf-8")
+    monkeypatch.setattr(report, "platform_name", lambda: platform)
+    report.record_expected(path, layout, ())
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["common"]["misses"] == []
+    assert payload[platform]["misses"] == []
+    for other in ("windows", "posix", "darwin"):
+        if other != platform:
+            assert payload[other]["misses"] == [row]
+
+
+@pytest.mark.parametrize("platform", ["windows", "posix", "darwin"])
+def test_expected_reads_only_its_platform_and_common_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    path = tmp_path / "expected.json"
+    payload = {
+        name: {"control_flagged": [{"id": name, "digest": "example"}]}
+        for name in ("common", "windows", "posix", "darwin")
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}._EXPECTED", path)
+    monkeypatch.setattr(report, "platform_name", lambda: platform)
+    assert _expected()["control_flagged"] == {"common:example", f"{platform}:example"}
 
 
 def test_a_utf16_twin_marker_is_read(tmp_path: Path) -> None:
