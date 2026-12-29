@@ -1848,6 +1848,21 @@ refuses. With `security-guidance` on it asks as before: **ran** on all four vers
 `tests/hermes_host/test_own_question.py` runs `disk-cleanup` on and off, a plugin that
 loads first and asks, and one that loads after.
 
+## 25. Hermes v1.1.2, 2026-12-29
+
+Tag `v1.1.2`, commit `d8778557`, run in a sandbox with the harness on macOS,
+against the tree that became Petasos 0.6.0. Not compared with v1.1.0 or
+v1.1.1, so "first seen" is not known for either row. Neither stopped Petasos
+from working.
+
+| What Hermes does | How it is known | Effect |
+|---|---|---|
+| Compaction stays in place. `compression.in_place: false` only warns. | **Read** in `hermes_cli/config_defaults.py`. **Ran**: with the setting false, a parent and a helper each kept their session id through a compaction. | A conversation keeps one session id through a compaction. The tests that need a new session after one skip here and run on v0.23.4, where the setting still makes one. |
+| The record of Hermes's own default plugins, `_default_plugins_installed`, was appended to a named profile's `config.yaml` during a test that had just written that file. | **Ran**, twice. | A test that compares the file with what it wrote leaves that record out. |
+
+A stop still reached a running helper, and a stopped helper stayed stopped,
+after an in-place compaction.
+
 ## What was not run
 
 These apply to the sandbox passes; sections 17 and 21 are the live ones.

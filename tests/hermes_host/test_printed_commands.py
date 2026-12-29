@@ -33,6 +33,11 @@ def root(petasos_wheel: Path) -> Path:
     return home
 
 
+def _written(config: Path) -> str:
+    """The config as written, without the record Hermes 1.x adds of its own default plugins."""
+    return config.read_text(encoding="utf-8").split("_default_plugins_installed:", 1)[0]
+
+
 def _paste(sandbox: Path, root: Path, line: str) -> subprocess.CompletedProcess[str]:
     return _run(sandbox, root, ["bash", "-c", line])
 
@@ -133,7 +138,7 @@ def test_a_migration_beside_an_administrator_s_setting_stores_all_or_nothing(
     config.write_text(_ON + old.format("UK_NHS"), encoding="utf-8")
     refused = _run(petasos_wheel, root, migrate)
     assert refused.returncode == 2 and "UK_NHS" in refused.stdout, refused.stdout + refused.stderr
-    assert config.read_text(encoding="utf-8") == _ON + old.format("UK_NHS")
+    assert _written(config) == _ON + old.format("UK_NHS")
 
     config.write_text(_ON + old.format("PERSON"), encoding="utf-8")
     stored = _run(petasos_wheel, root, migrate)
