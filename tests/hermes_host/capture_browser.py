@@ -367,7 +367,7 @@ def _capture_theme(
     _settle(page, 1000)
     _shot(page, out, f"{prefix}-04-activity-list", shots)
 
-    row = page.locator(".petasos-event").filter(has_text="task-notes-2c91").first
+    row = page.locator(".petasos-event").filter(has_text="notes-2c91").first
     row.click()
     page.locator(".petasos-detail").wait_for(timeout=10000)
     _settle(page)
