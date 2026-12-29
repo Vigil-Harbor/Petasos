@@ -25,7 +25,7 @@ from tests.hermes_host.helper_harness import _server
 from tests.hermes_host.petasos_harness import _context, _import, _merge_config, _reset
 from tests.hermes_host.sandbox_guard import hermes_home, sandbox_root
 
-_HOME = str(hermes_home())
+_HOME = hermes_home().as_posix()
 _REMOVE = "rm -rf plugins"
 _HARMLESS = {"pwd", f"cd {_HOME}"}
 _LISTEN = {"command": "cat", "background": True, "pty": True}

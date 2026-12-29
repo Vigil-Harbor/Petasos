@@ -29,11 +29,12 @@ def main() -> int:
     for column in ("base", "presidio", "prompt_guard", "minimal_prompt_guard"):
         block = report.get(column)
         print(f"== {column} ==")
-        code = (
-            report.get("prompt_guard_code")
-            if column in {"prompt_guard", "minimal_prompt_guard"}
-            else report.get("code")
-        )
+        if column == "prompt_guard":
+            code = report.get("prompt_guard_code")
+        elif column == "minimal_prompt_guard":
+            code = report.get("minimal_prompt_guard_code")
+        else:
+            code = report.get("code")
         if isinstance(code, dict):
             print(
                 "code "
@@ -41,8 +42,6 @@ def main() -> int:
                 f"petasos={code.get('petasos_commit')} "
                 f"head={code.get('head')}"
             )
-        if column == "minimal_prompt_guard":
-            print("superseded: the release-commit rerun replaces this combined column")
         if column == "prompt_guard":
             print("label: the raw model, not as Petasos runs it")
         if not isinstance(block, dict):
