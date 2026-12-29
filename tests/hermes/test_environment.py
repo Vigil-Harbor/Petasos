@@ -65,13 +65,13 @@ def test_no_committed_environment_is_reported(
 
     From another Python nothing shows that Petasos runs, so doctor does not say so.
     """
-    healthy_home(tmp_path, monkeypatch)
-    report = examine(tmp_path, home_reason="test")
+    with monkeypatch.context() as hermes_here:
+        healthy_home(tmp_path, hermes_here)
+        report = examine(tmp_path, home_reason="test")
     check = next(item for item in report.checks if item.id == "hermes_environment")
     assert check.status == "info"
     assert "has not committed an environment" in check.summary
 
-    monkeypatch.undo()
     elsewhere = examine(tmp_path, home_reason="test")
     check = next(item for item in elsewhere.checks if item.id == "hermes_environment")
     assert check.status == "fail" and "may not be checking tool calls" in check.summary

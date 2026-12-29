@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 from petasos.config.schema import to_mapping
 from petasos.enforce.approvals import redact_display_text
-from petasos.enforce.decisions import ONE_CALL, Approve, Block, Decision
+from petasos.enforce.decisions import ANOTHER_PLUGIN, ONE_CALL, Approve, Block, Decision, not_shown
+from petasos.enforce.timed_host import HostLate, timed_host
 from petasos.enforce.types import CommandJudge
 from petasos.guard.bounds import UNREAD_KIND, start_step
 from petasos.guard.guardrail import CheckFailure, recognize
@@ -221,8 +222,19 @@ def host_asks_person(host: HostInfo, call: ToolCall) -> bool:
             host.approval_policy_command(command) is True
             and host.command_judge(command) is CommandJudge.PERSON
         )
+    except HostLate:
+        raise
     except Exception:
         return False
+
+
+def hidden_by(host: HostInfo) -> str:
+    """Whose question could be shown instead of Petasos's. Any doubt names a plugin."""
+    try:
+        name = host.question_hidden_by()
+    except Exception:
+        return ANOTHER_PLUGIN
+    return name if isinstance(name, str) else ANOTHER_PLUGIN
 
 
 def _person_judges(host: HostInfo, call: ToolCall) -> bool:
@@ -233,6 +245,8 @@ def _person_judges(host: HostInfo, call: ToolCall) -> bool:
             and isinstance(command, str)
             and host.command_judge(command) is CommandJudge.PERSON
         )
+    except HostLate:
+        raise
     except Exception:
         return False
 
@@ -244,10 +258,13 @@ def ruling_for(
     *,
     kind: str,
     target: str,
+    until: float,
     sent: bool = False,
     also: tuple[tuple[str, str], ...] = (),
 ) -> Ruling:
     """Decide one recognised change. Emits the decision event except a covered one.
+
+    The host says by ``until`` whether it asks about the command, or ``HostLate`` is raised.
 
     ``sent`` is a file that only leaves the machine, in a call that changes nothing.
     Hermes's own question to a person is then the one question; its guardian's
@@ -314,16 +331,17 @@ def ruling_for(
             target=shown,
             redaction=redaction,
         )
-    if host_asks_person(core.host, call) or (sent and _person_judges(core.host, call)):
+    host = timed_host(core, until)
+    if host_asks_person(host, call) or (sent and _person_judges(host, call)):
         return Ruling(None, "deferred", kind=kind, target=shown, redaction=redaction)
     lasting: list[float] = []
     asking: list[tuple[str, str]] = []
     for change in changes:
-        until = core.grants.live(session_id, change[0], now)
-        if until is None:
+        granted = core.grants.live(session_id, change[0], now)
+        if granted is None:
             asking.append(change)
         else:
-            lasting.append(until)
+            lasting.append(granted)
     if not asking:
         return Ruling(
             None, "covered", until=min(lasting), kind=kind, target=shown, redaction=redaction
@@ -333,6 +351,32 @@ def ruling_for(
     texts = [_shown(core, text) for _name, text in asking]
     shown = "; ".join(text for text, _redaction in texts)
     redaction = next((state for _text, state in texts if state != "unchanged"), "unchanged")
+    ahead = hidden_by(core.host)
+    if ahead:
+        _emit(
+            core,
+            call,
+            session_id,
+            name="not_shown",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+            ahead=ahead,
+        )
+        logger.info(
+            "PETASOS_GUARDRAIL decision=not_shown tool=%s session=%s kind=%s ahead=%r",
+            call.tool,
+            session_id,
+            kind,
+            ahead,
+        )
+        return Ruling(
+            Block(_not_shown(call, shown, kinds, ahead)),
+            "not_shown",
+            kind=kind,
+            target=shown,
+            redaction=redaction,
+        )
     key = core.grants.issue(session_id, kinds, lambda rule: _always(core, rule))
     if key is None:
         _emit(
@@ -698,6 +742,27 @@ def _unattended(tool: str, kind: str, *, earlier: bool = False) -> str:
     )
 
 
+def _not_shown(call: ToolCall, target: str, kinds: tuple[str, ...], ahead: str) -> str:
+    """The refusal when another plugin's question could hide Petasos's own."""
+    runs = any(isinstance(call.args.get(name), str) for name in ("command", "code"))
+    if kinds == ("upload",):
+        what = "This would send a file of Hermes or Petasos to another machine"
+        how = f"The person can send it from their own terminal. File: {target}."
+    elif kinds == (UNREAD_KIND,):
+        what = "Petasos could not read part of this command"
+        how = "Write the command out in full, or let the person run it in their own terminal."
+    elif runs:
+        what = "This would change Petasos or Hermes guardrails"
+        how = f"The person can run the command in their own terminal. It changes: {target}."
+    else:
+        what = "This would change Petasos or Hermes guardrails"
+        how = (
+            f"The person can change it outside the agent. File: {target}. For one Petasos "
+            "setting they can run `hermes petasos config set` in their own terminal."
+        )
+    return f"{_PREFIX} Tool '{call.tool}' was NOT executed. {what}, {not_shown(ahead)} {how}"
+
+
 def _ask(tool: str, target: str, kinds: tuple[str, ...]) -> str:
     changes = [kind for kind in kinds if kind not in _ONE_CALL_KINDS]
     if kinds == ("upload",):
@@ -740,6 +805,7 @@ def _emit(
     rule_id: str | None = None,
     tool: str | None = None,
     redaction: str = "unchanged",
+    ahead: str = "",
 ) -> None:
     _emit_raw(
         core,
@@ -756,7 +822,7 @@ def _emit(
             "rule_id": rule_id,
             "severity": _severity(name),
             "tier": None,
-            "reason": _reason(name, kind, target, until, scope),
+            "reason": _reason(name, kind, target, until, scope, ahead),
             "direction": "tool_call",
             "param_scan_degraded": False,
             "bypassed_count": None,
@@ -777,12 +843,14 @@ def _call_ids(call: ToolCall | None) -> dict[str, str]:
 
 
 def _severity(name: str) -> str | None:
-    if name in {"refused", "unattended", "held", "covered", "blocked", "deferred"}:
+    if name in {"refused", "unattended", "not_shown", "held", "covered", "blocked", "deferred"}:
         return "critical"
     return None
 
 
-def _reason(name: str, kind: str, target: str, until: float | None, scope: str | None) -> str:
+def _reason(
+    name: str, kind: str, target: str, until: float | None, scope: str | None, ahead: str
+) -> str:
     if name == "blocked":
         what = "unread command" if kind == UNREAD_KIND else "guardrail change"
         return f"{what} stopped by content or session policy ({kind}): {target}".strip()
@@ -790,6 +858,8 @@ def _reason(name: str, kind: str, target: str, until: float | None, scope: str |
         return f"guardrail refused ({kind}): {target}".strip()
     if name == "unattended":
         return f"guardrail unattended ({kind}): {target}".strip()
+    if name == "not_shown":
+        return f"guardrail question could be hidden by {ahead} ({kind}): {target}".strip()
     if name == "held":
         return f"guardrail held ({kind}): {target}".strip()
     if name == "deferred":

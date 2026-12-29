@@ -24,6 +24,10 @@ _MODES = frozenset({"off", "smart", "manual"})
 
 #: How Hermes's guardian model is named to an operator.
 GUARDIAN_NAME = "Hermes's smart approval"
+# Hermes's search for uploads takes four times as long for twice the length: with it a
+# command of one unbroken word took 0.8 s at 8,000 characters and 7 to 9 s at 32,000.
+# A longer command than this is not put to Hermes. Petasos asks the person itself.
+_ASKED_CHARS = 10_000
 # Platforms and private approval probes checked against v0.23.3 (caafe538).
 _UNATTENDED_PLATFORMS = frozenset({"api_server", "webhook"})
 
@@ -261,10 +265,11 @@ def command_judge(command: str) -> CommandJudge:
 
     Manual mode uses a person; smart uses the guardian except human-only
     findings. Unread commands require a person or are refused.
-    A missing or raising helper, a command Hermes does not flag, or
-    a gate that would settle without a person available answers nobody.
+    A missing or raising helper, a command Hermes does not flag, one too long
+    to put to it, or a gate that would settle without a person available
+    answers nobody.
     """
-    if not isinstance(command, str) or command == "":
+    if not isinstance(command, str) or not 0 < len(command) <= _ASKED_CHARS:
         return CommandJudge.NOBODY
     try:
         return _command_judge(command)
@@ -319,7 +324,7 @@ def _command_judge(command: str) -> CommandJudge:
         return CommandJudge.REFUSED if unread else CommandJudge.NOBODY
     if unread:
         return CommandJudge.PERSON
-    pending_keys = _pending_command_keys(approval, command)
+    pending_keys = _pending_command_keys(approval, command, flagged[1])
     if not pending_keys:
         return CommandJudge.NOBODY
     manual_only = getattr(detection, "SMART_MANUAL_ONLY_DESCRIPTIONS", None)
@@ -330,6 +335,8 @@ def _command_judge(command: str) -> CommandJudge:
 
 def approval_policy_command(command: str) -> bool:
     """Hermes itself flags an approval-settings write, on hosts that know it."""
+    if len(command) > _ASKED_CHARS:
+        return False
     try:
         detection = load_module("tools.approval_detection")
         detect = getattr(detection, "detect_dangerous_command", None)
@@ -391,9 +398,12 @@ def _terminal_backend() -> tuple[str, bool]:
     return env_type, bool(access_fn(config))
 
 
-def _pending_command_keys(approval: object, command: str) -> tuple[str, ...]:
+def _pending_command_keys(approval: object, command: str, first: object) -> tuple[str, ...]:
     """Findings Hermes still needs consent for, from one scope snapshot.
 
+    ``first`` is the finding Hermes named. While nobody has agreed to it, it settles
+    who is asked, and the slow search for the other findings is left out: none of
+    those is one that only a person may judge.
     Missing or malformed helpers answer empty, keeping the decision here.
     """
     findings_fn = getattr(approval, "_command_findings", None)
@@ -404,10 +414,12 @@ def _pending_command_keys(approval: object, command: str) -> tuple[str, ...]:
         return ()
     if not callable(scope_fn) or not callable(session_fn):
         return ()
+    session_key = session_fn()
+    if isinstance(first, str) and scope_fn(session_key, first) is None:
+        return (first,)
     findings = findings_fn(command)
     if not isinstance(findings, list):
         return ()
-    session_key = session_fn()
     scopes: dict[str, object] = {}
     for item in findings:
         if not isinstance(item, tuple) or not item or not isinstance(item[0], str):
