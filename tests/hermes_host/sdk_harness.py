@@ -145,12 +145,19 @@ def missing_package(*, enabled: bool) -> dict[str, Any]:
     }
 
 
+def doctor() -> dict[str, Any]:
+    """The real registered SDK command reports its installed directory."""
+    _import("hermes_cli.plugins").get_plugin_manager().discover_and_load()
+    status, printed = _petasos("doctor", "--json")
+    return {"status": status, "report": json.loads(printed)}
+
+
 def main() -> None:
     request = json.load(sys.stdin)
     if request["action"] == "missing_package":
         answer = missing_package(enabled=request["enabled"])
     else:
-        cases = (two_profiles, unpaused_after_a_reload, beside_tirith)
+        cases = (two_profiles, unpaused_after_a_reload, beside_tirith, doctor)
         answer = {case.__name__: case for case in cases}[request["action"]]()
     json.dump(answer, sys.stdout)
 

@@ -8,9 +8,19 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from petasos.guard import disk
+from petasos.guard.bounds import (
+    _QUESTIONS,
+    _TOO_LONG,
+    _UNREADABLE,
+    UNREAD_KIND,
+    OutOfTime,
+    _Work,
+    start_step,
+)
 from petasos.guard.guardrail import CheckFailure, recognize
-from petasos.guard.paths import normalize_path_text
-from petasos.guard.surface import GuardrailSurface
+from petasos.guard.paths import _clean, _leads
+from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
 
 _logger = logging.getLogger("petasos.session.guard")
@@ -26,8 +36,14 @@ class _SelfmodMatch(NamedTuple):
     rule_id: str
     target: str
     kind: str | None = None
+    sent: bool = False
+    # The kind and the target of each other change the call makes.
+    also: tuple[tuple[str, str], ...] = ()
 
 
+# A call the guard could not read whole, for any reason in ``_QUESTIONS``. It asks,
+# and has no weight in a session's score: it is a question, not a sign of an attempt.
+UNREAD_RULE = "petasos.selfmod.unread"
 # See docs/architecture/rationale.md, "Guard overflow attribution".
 SELFMOD_DEPTH_OVERFLOW_TARGET = "<argument-depth-overflow>"
 # The parameters of Hermes's write and patch tools that carry file content,
@@ -39,6 +55,11 @@ _CONTENT_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
         "patch": frozenset({"old_string", "new_string", "patch"}),
     }
 )
+
+
+def rule_of(hit: GuardrailHit) -> str:
+    """The rule id a recognised change is recorded under."""
+    return UNREAD_RULE if hit.target in _QUESTIONS else "petasos.selfmod.config_write"
 
 
 def _owned_paths(raw_entries: list[str]) -> frozenset[str]:
@@ -60,6 +81,7 @@ def _owned_paths(raw_entries: list[str]) -> frozenset[str]:
 
 def _surface(self: ToolCallGuard) -> GuardrailSurface:
     """The host's command patterns, or an empty surface when none was supplied."""
+    start_step()
     supplier = self._guardrail_surface
     if supplier is None:
         return GuardrailSurface()
@@ -76,6 +98,7 @@ def selfmod_target_paths(self: ToolCallGuard) -> frozenset[str]:
     set is discovered from the host layout, which is what existing callers
     still get.
     """
+    start_step()
     cached = self._selfmod_owned_cache
     try:
         # Suppliers may change profiles without a settings reload; unchanged
@@ -144,17 +167,24 @@ def _classify_selfmod(
     try:
         if canon_pre_alias in _READ_ONLY_CANON:
             return None
+        others: list[GuardrailHit] = []
+        protected = self.selfmod_target_paths()
+        surface = self._surface()
+        start_step()
         hit = recognize(
             canon_pre_alias,
             tool_params,
-            protected=self.selfmod_target_paths(),
-            surface=self._surface(),
+            protected=protected,
+            surface=surface,
+            also=others,
         )
         if hit is not None:
             return _SelfmodMatch(
-                rule_id="petasos.selfmod.config_write",
+                rule_id=rule_of(hit),
                 target=hit.target,
                 kind=hit.kind,
+                sent=hit.sent,
+                also=tuple((other.kind, other.target) for other in others),
             )
         owned = self.selfmod_target_paths()
         if not owned:
@@ -166,15 +196,16 @@ def _classify_selfmod(
         content_keys = _CONTENT_KEYS.get(canon_pre_alias, frozenset())
         top_level_strs: list[str] = []
         all_parts: list[str] = []
+        not_content: list[str] = []
         for key, value in tool_params.items():
             if value is None:
                 continue
-            if isinstance(value, str):
-                if key not in content_keys:
+            parts = [value] if isinstance(value, str) else self._extract_leaf_strings(value)
+            all_parts.extend(parts)
+            if key not in content_keys:
+                not_content.extend(parts)
+                if isinstance(value, str):
                     top_level_strs.append(value)
-                all_parts.append(value)
-            else:
-                all_parts.extend(self._extract_leaf_strings(value))
 
         overflow = self._EXTRACT_OVERFLOW in all_parts
         if overflow:
@@ -187,8 +218,11 @@ def _classify_selfmod(
         if not any_sep:
             return None
 
+        work = _Work()
+        places: dict[str, str | None] = {}
+
         def _normalize_for_compare(s: str) -> str:
-            return normalize_path_text(s)
+            return _leads(_clean(s), places, work)
 
         for tls in top_level_strs:
             normed = _normalize_for_compare(tls)
@@ -202,6 +236,12 @@ def _classify_selfmod(
                 if entry in normed:
                     return _SelfmodMatch(rule_id="petasos.selfmod.config_ref", target=entry)
 
+        if work.spent:
+            return _SelfmodMatch(rule_id=UNREAD_RULE, target=_TOO_LONG, kind=UNREAD_KIND)
+        if any(map(disk._unplaced, not_content)):
+            return _SelfmodMatch(rule_id=UNREAD_RULE, target=_UNREADABLE, kind=UNREAD_KIND)
         return None
+    except OutOfTime:
+        raise
     except Exception as exc:
         return CheckFailure(f"{type(exc).__name__}: {exc}")

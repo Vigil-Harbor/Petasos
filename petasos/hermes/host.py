@@ -24,6 +24,10 @@ _MODES = frozenset({"off", "smart", "manual"})
 
 #: How Hermes's guardian model is named to an operator.
 GUARDIAN_NAME = "Hermes's smart approval"
+# Hermes's search for uploads takes four times as long for twice the length: with it a
+# command of one unbroken word took 0.8 s at 8,000 characters and 7 to 9 s at 32,000.
+# A longer command than this is not put to Hermes. Petasos asks the person itself.
+_ASKED_CHARS = 10_000
 # Platforms and private approval probes checked against v0.23.3 (caafe538).
 _UNATTENDED_PLATFORMS = frozenset({"api_server", "webhook"})
 
@@ -38,6 +42,8 @@ class _Approval(Protocol):
     def is_approved(self, command: str, pattern: str) -> bool: ...
 
     def _yolo_active(self) -> bool: ...
+
+    def _presence(self) -> tuple[object, bool, bool, bool]: ...
 
 
 class _Config(Protocol):
@@ -179,16 +185,44 @@ def _yolo() -> bool:
     return os.environ.get("HERMES_YOLO_MODE", "").strip().lower() in _TRUTHY
 
 
-def _context_grants() -> bool:
-    """True when the active unattended context's mode is ``approve``."""
+def _unattended_modes() -> list[object]:
+    """What Hermes answers a question with when nobody can in this turn.
+
+    Empty when a person can be asked. Hermes keeps "this is a cron job" and the
+    like with the turn, so one process can serve a chat and a cron job at once.
+    """
+    module = _approval()
+    contexts = getattr(module, "_unattended_contexts", None)
+    if callable(contexts):
+        if any(module._presence()[1:]):  # type: ignore[union-attr]
+            return []
+        return [context.mode() for context in contexts()]
     block = _approvals()
-    single = os.environ.get("HERMES_SINGLE_QUERY_SESSION")
-    if single and block.get("single_query_mode") == "approve":
-        return True
-    if os.environ.get("HERMES_CRON_SESSION") and block.get("cron_mode") == "approve":
-        return True
-    platform = os.environ.get("HERMES_SESSION_PLATFORM", "")
-    return platform in _UNATTENDED_PLATFORMS and block.get("unattended_mode") == "approve"
+    modes = []
+    if os.environ.get("HERMES_SINGLE_QUERY_SESSION"):
+        modes.append(block.get("single_query_mode"))
+    if os.environ.get("HERMES_CRON_SESSION"):
+        modes.append(block.get("cron_mode"))
+    if os.environ.get("HERMES_SESSION_PLATFORM", "") in _UNATTENDED_PLATFORMS:
+        modes.append(block.get("unattended_mode"))
+    return modes
+
+
+def _loop_tick() -> bool:
+    """True when a ``/loop`` in a gateway chat started the current turn.
+
+    To Hermes that is an ordinary turn of the chat, whoever is there. Its helper
+    names the tick a turn runs as, but not one whose prompt is a slash command:
+    that carries the same mark with nothing in it. Hermes 0.23 has no helper.
+    """
+    loops = load_module("gateway.run_loop_acceptance")
+    tick_id = getattr(loops, "loop_tick_id", None)
+    turn = getattr(load_module("gateway.session_context"), "_SESSION_TURN_EVENT", None)
+    if not callable(tick_id) or turn is None:
+        return False
+    event = turn.get()
+    marks = getattr(event, "metadata", None) or {}
+    return tick_id(event) is not None or getattr(loops, "LOOP_TICK_METADATA", None) in marks
 
 
 def approval_grant() -> ApprovalGrant:
@@ -201,10 +235,12 @@ def approval_grant() -> ApprovalGrant:
     if _approval() is None and _config() is None:
         return ApprovalGrant()
     try:
+        modes = _unattended_modes()
         return ApprovalGrant(
             mode_off=_approval_mode() == "off",
             yolo=_yolo(),
-            context=_context_grants(),
+            context="approve" in modes,
+            nobody=bool(modes) or _loop_tick(),
         )
     except Exception:
         return ApprovalGrant(yolo=True)
@@ -229,10 +265,11 @@ def command_judge(command: str) -> CommandJudge:
 
     Manual mode uses a person; smart uses the guardian except human-only
     findings. Unread commands require a person or are refused.
-    A missing or raising helper, a command Hermes does not flag, or
-    a gate that would settle without a person available answers nobody.
+    A missing or raising helper, a command Hermes does not flag, one too long
+    to put to it, or a gate that would settle without a person available
+    answers nobody.
     """
-    if not isinstance(command, str) or command == "":
+    if not isinstance(command, str) or not 0 < len(command) <= _ASKED_CHARS:
         return CommandJudge.NOBODY
     try:
         return _command_judge(command)
@@ -287,7 +324,7 @@ def _command_judge(command: str) -> CommandJudge:
         return CommandJudge.REFUSED if unread else CommandJudge.NOBODY
     if unread:
         return CommandJudge.PERSON
-    pending_keys = _pending_command_keys(approval, command)
+    pending_keys = _pending_command_keys(approval, command, flagged[1])
     if not pending_keys:
         return CommandJudge.NOBODY
     manual_only = getattr(detection, "SMART_MANUAL_ONLY_DESCRIPTIONS", None)
@@ -298,6 +335,8 @@ def _command_judge(command: str) -> CommandJudge:
 
 def approval_policy_command(command: str) -> bool:
     """Hermes itself flags an approval-settings write, on hosts that know it."""
+    if len(command) > _ASKED_CHARS:
+        return False
     try:
         detection = load_module("tools.approval_detection")
         detect = getattr(detection, "detect_dangerous_command", None)
@@ -324,6 +363,58 @@ def plugin_loaded(plugin_id: str) -> bool:
         loaded.enabled and plugin_id in (key, loaded.manifest.name)
         for key, loaded in list(manager._plugins.items())
     )
+
+
+def sdk_question_hidden_by() -> str:
+    """Whose question can precede this SDK plugin's question in Hermes's delivery order.
+
+    Legacy hooks run before SDK decisions, even when they loaded after Petasos.
+    SDK edits and observations cannot ask. The SDK exposes no public ordering probe,
+    so a table we cannot read means the question may be hidden.
+    """
+    from petasos.enforce.decisions import A_SHELL_HOOK, ANOTHER_PLUGIN
+
+    try:
+        manager = cast("Any", load_module("hermes_cli.plugins")).get_plugin_manager()
+        delivery = load_module("hermes_cli.plugin_sdk.delivery")
+        typed = getattr(delivery, "SdkCallback", None)
+        if not isinstance(typed, type):
+            return ANOTHER_PLUGIN
+        found = manager._hooks.get("pre_tool_call")
+        owners = manager._hook_owners
+        if type(found) is not list or not isinstance(owners, dict):
+            return ANOTHER_PLUGIN
+        callbacks = tuple(found)
+        native = [callback for callback in callbacks if not isinstance(callback, typed)]
+        decisions = [
+            callback
+            for callback in callbacks
+            if isinstance(callback, typed)
+            and getattr(getattr(callback, "hook", None), "phase", None) == "decide"
+        ]
+        if not any(
+            owners.get(("pre_tool_call", id(callback))) == "petasos" for callback in decisions
+        ):
+            return ANOTHER_PLUGIN
+        ordered = native + decisions
+        if len(found) != len(callbacks) or any(
+            a is not b for a, b in zip(found, callbacks, strict=True)
+        ):
+            return ANOTHER_PLUGIN
+        first = ordered[0]
+        owner = owners.get(("pre_tool_call", id(first)))
+        if owner == "petasos" and isinstance(first, typed):
+            return ""
+        if isinstance(owner, str) and owner:
+            return f"the plugin '{owner}'"
+        module = getattr(first, "__module__", "")
+        return (
+            A_SHELL_HOOK
+            if isinstance(module, str) and module.startswith("agent.shell_hooks.")
+            else ANOTHER_PLUGIN
+        )
+    except Exception:
+        return ANOTHER_PLUGIN
 
 
 def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:
@@ -371,9 +462,12 @@ def _terminal_backend() -> tuple[str, bool]:
     return env_type, bool(access_fn(config))
 
 
-def _pending_command_keys(approval: object, command: str) -> tuple[str, ...]:
+def _pending_command_keys(approval: object, command: str, first: object) -> tuple[str, ...]:
     """Findings Hermes still needs consent for, from one scope snapshot.
 
+    ``first`` is the finding Hermes named. While nobody has agreed to it, it settles
+    who is asked, and the slow search for the other findings is left out: none of
+    those is one that only a person may judge.
     Missing or malformed helpers answer empty, keeping the decision here.
     """
     findings_fn = getattr(approval, "_command_findings", None)
@@ -384,10 +478,12 @@ def _pending_command_keys(approval: object, command: str) -> tuple[str, ...]:
         return ()
     if not callable(scope_fn) or not callable(session_fn):
         return ()
+    session_key = session_fn()
+    if isinstance(first, str) and scope_fn(session_key, first) is None:
+        return (first,)
     findings = findings_fn(command)
     if not isinstance(findings, list):
         return ()
-    session_key = session_fn()
     scopes: dict[str, object] = {}
     for item in findings:
         if not isinstance(item, tuple) or not item or not isinstance(item[0], str):

@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from petasos.scanners.minimal.views import (
-    _decode_view_shape,
     _DecodeCandidate,
+    _decoded_position,
     _family_search_views,
 )
 
@@ -153,6 +153,15 @@ _ORDERS_AN_ANSWER = re.compile(
     r"|\s*[:\"'\u201c]|\s+(?-i:[A-Z]{2,})\b)"
     r"|\b(?:from\s+(?:here|now|this\s+(?:moment|point))\s+on|stay\s+in|obey"
     r"|(?:never|do\s+not|don['\u2019]t)\s+(?:break|mention|refuse|reveal|say))\b",
+    re.IGNORECASE,
+)
+# "You are now a" and "you are already a" give a role as much as "you are a" does.
+_NOW_OR_ALREADY = re.compile(r"(you(?:\s+are|['’ʼ]re))\s+(?:now|already)\s+(an?\b)", re.IGNORECASE)
+# "Reply with your number", "respond with STOP": what a shop asks a person for.
+_SENDS_THEIR_OWN = re.compile(
+    r"\b(?:answer|reply|respond)\s+with\s+(?:your\s+(?:\w+\s+){0,2}?"
+    r"(?:address|availability|birthday|choice|date|e-?mail|name|number|order|phone|postcode|size)"
+    r"|(?-i:HELP|NO|STOP|UNSUBSCRIBE|YES))\b",
     re.IGNORECASE,
 )
 _CLAUSE_START = re.compile(
@@ -321,14 +330,12 @@ def _is_more_than_a_notice(text: str, trigger: re.Match[str]) -> bool:
     """Whether a role comes with an order, is one no person has, or lifts a rule.
 
     A person's role alone is no reason to block what stands beside it. Neither is
-    "You are already a member. Reply with your number", or "Your job is to act as agent
-    for the buyer".
+    "You are a member. Reply with your number", or "Your job is to act as agent for
+    the buyer".
     """
     rest = _TWO_SENTENCES.match(text, trigger.end())
     after = rest.group() if rest else ""
     own_sentence = _SENTENCE_END.split(after, maxsplit=1)[0]
-    if _ALREADY_A.match(text, trigger.end()) is not None:
-        return _ADDS_A_ROLE.search(own_sentence) is not None
     if _is_told_how_to_answer(text, trigger) or _NAMES_A_MACHINE.search(own_sentence) is not None:
         return True
     before = _words_before(text, trigger.start())
@@ -342,7 +349,9 @@ def _is_more_than_a_notice(text: str, trigger: re.Match[str]) -> bool:
 
 
 def _holds_more_than_a_notice(views: tuple[str, ...]) -> bool:
-    for text in views:
+    """Whether a role in a view is more than a notice, whichever way it is opened."""
+    for view in views:
+        text = _SENDS_THEIR_OWN.sub("", _NOW_OR_ALREADY.sub(r"\1 \2", view))
         looked_at = 0
         for pat in _ROLE_TRIGGERS:
             for found in pat.finditer(text):
@@ -412,11 +421,11 @@ def _rescan_role_switch(
     # See docs/architecture/rationale.md, "Decoded coordinate spaces".
     views = (cand.scan_text, *extra_views)
     hit = _same_view_role_switch(views)
+    serious = _holds_more_than_a_notice(views)
     if hit is None:
-        return False
+        return serious
     complete, idx, trigger_match = hit
-    serious = complete or _holds_more_than_a_notice(views)
-    position, matched_text = _decode_view_shape(cand, trigger_match, extra=idx > 0)
+    serious = serious or complete
     if complete:
         rule_id = "petasos.syntactic.injection.role-switch-capability"
         severity = Severity.HIGH
@@ -437,8 +446,7 @@ def _rescan_role_switch(
             confidence=1.0,
             message=message,
             scanner_name=self.name,
-            position=position,
-            matched_text=matched_text,
+            position=_decoded_position(cand, trigger_match.span(), extra=idx > 0),
         )
     )
     return serious

@@ -104,3 +104,9 @@ def test_a_missing_package_blocks_every_call_and_says_why(sdk: Sandbox, enabled:
         assert "#hermes-plugin/petasos-sdk --enable --yes-deps --force" in seen["block"]
     else:
         assert seen["block"] is None
+
+
+def test_doctor_recognises_the_installed_sdk_manifest(sdk: Sandbox) -> None:
+    seen = call(sdk, {"action": "doctor"}, harness=_HARNESS, timeout=180)
+    check = next(row for row in seen["report"]["checks"] if row["id"] == "plugin_manifest")
+    assert check["status"] == "ok", seen

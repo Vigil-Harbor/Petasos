@@ -46,7 +46,7 @@ def _spec(build: Any) -> ScannerSpec:
     )
 
 
-async def test_cancelled_tool_scan_has_no_verdict() -> None:
+async def test_a_read_that_runs_out_of_time_still_runs_and_says_so() -> None:
     class Slow(MinimalScanner):
         name = "presidio"
 
@@ -64,7 +64,9 @@ async def test_cancelled_tool_scan_has_no_verdict() -> None:
         time_budget=0.02,
     )
     assert body["timed_out"] is True
-    assert body["outcome"]["code"] == "none"
+    assert body["outcome"]["code"] == "allow"
+    assert "did not finish" in body["outcome"]["sentence"]
+    assert "would run anyway" in body["outcome"]["sentence"]
     assert body["checks_incomplete"] is True
     assert not any(row["participated"] for row in body["scanners"])
 

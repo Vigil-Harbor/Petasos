@@ -1,5 +1,5 @@
 name: petasos
-version: "0.5.0"
+version: "0.6.0"
 description: "Content security for Hermes agent tool calls and tool results."
 requires_hermes: ">=1.1.0"
 provides_hooks:

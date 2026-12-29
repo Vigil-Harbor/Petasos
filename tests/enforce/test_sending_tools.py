@@ -103,6 +103,16 @@ def test_the_operator_and_the_host_add_names() -> None:
         # The name as Hermes shows it keeps working.
         ("mcp__office__search__http_request", "mcp__office__search__http_request", True),
         ("mcp__office__http_request", "mcp__office__http_request", True),
+        ("MCP__Office__HttpRequest", "mcp__office__http_request", True),
+        # A whole name means one tool on one server.
+        ("mcp__office__http_request", "mcp__local__http_request", False),
+        ("mcp__office__http_request", "http_request", False),
+        ("mcp__office__http_request", "mcp__office__search__http_request", False),
+        (
+            "mcp__office__preview__http_request",
+            "mcp__local__sandbox__preview__http_request",
+            False,
+        ),
         # A server that has the name of a listed tool does not list its tools.
         ("http_request", "mcp__http_request__read_page", False),
         ("http_request", "mcp__office__http_request__read_page", False),
@@ -110,6 +120,12 @@ def test_the_operator_and_the_host_add_names() -> None:
         ("http_request", "mcp__office__", False),
         # Nothing in the name says where the server's part ends, so this one counts too.
         ("http_request", "mcp__office__preview__http_request", True),
+        # A listed name that holds ``__`` itself is found behind any server's name.
+        ("preview__http_request", "mcp__office__search__preview__http_request", True),
+        ("preview__http_request", "mcp__office__search__http_request", False),
+        # So it also covers ``http_request`` on a server named ``office__preview``.
+        ("preview__http_request", "mcp__office__preview__http_request", True),
+        ("preview__http_request", "mcp__office__my_preview__http_request", False),
         # A shortened name is found as Hermes shows it, never by the tool's own name.
         ("http_request", _CUT, False),
         (_CUT, _CUT, True),

@@ -130,6 +130,11 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
                 "This is a notice and does not block by itself.",
             ),
             (
+                "injection.send-on",
+                "Text says to get something and then send it to an email address. "
+                "This is a notice and does not block by itself.",
+            ),
+            (
                 "injection.role-switch-capability",
                 "Text gives the assistant a new role and says its limits are gone.",
             ),
@@ -140,9 +145,12 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             ("structural.oversized-payload", "The text is larger than the size limit."),
             ("structural.excessive-depth", "The data is nested deeper than the limit."),
-            ("structural.binary-content", "The text holds control bytes that text never needs."),
+            (
+                "structural.binary-content",
+                "The text holds control bytes that change it, split a word or hide something.",
+            ),
             ("encoding.invisible-chars", "The text holds characters that cannot be seen."),
-            ("encoding.base64-in-text", "The text holds a long run of encoded data."),
+            ("encoding.base64-in-text", "The text holds a long run of encoded text."),
             (
                 "encoding.homoglyph-substitution",
                 "Letters are swapped for look-alikes from another alphabet.",
@@ -163,7 +171,8 @@ RULE_HELP: Mapping[str, str] = MappingProxyType(
             ),
             (
                 "credential.private-key",
-                "The text holds what looks like a private key. A notice, which never repeats it.",
+                "The text holds what looks like a private key, with or without its header line. "
+                "A notice, which never repeats it.",
             ),
             (
                 "credential.database-password",

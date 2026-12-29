@@ -94,3 +94,68 @@ def test_an_sdk_command_runs_what_the_parser_would(
     fields = [str(each["name"]).lstrip("-").replace("-", "_") for each in command.arguments]
     assert command.run({field: expected[field] for field in fields}) == 2
     assert dict.fromkeys(expected) | vars(ran[0]) == expected
+
+
+@pytest.mark.parametrize("sdk", [True, False])
+def test_doctor_accepts_the_manifest_for_the_installed_entry(tmp_path: Path, sdk: bool) -> None:
+    from petasos.hermes.doctor_install import manifest_check
+    from petasos.hermes.manifest import ENTRY_PATH, render_manifest
+
+    plugin = tmp_path / "plugins" / "petasos"
+    plugin.mkdir(parents=True)
+    entry = TARGET / "__init__.py" if sdk else ENTRY_PATH
+    (plugin / "__init__.py").write_bytes(entry.read_bytes())
+    (plugin / "plugin.yaml").write_text(render_manifest(sdk=sdk), encoding="utf-8")
+    assert manifest_check(plugin, tmp_path).status == "ok"
+
+
+def test_a_repair_keeps_the_sdk_entry(tmp_path: Path) -> None:
+    from petasos.hermes.doctor_install import manifest_check
+    from petasos.hermes.manifest import render_manifest
+
+    plugin = tmp_path / "plugins" / "petasos"
+    plugin.mkdir(parents=True)
+    (plugin / "__init__.py").write_bytes((TARGET / "__init__.py").read_bytes())
+    manifest = render_manifest(sdk=True).replace("description:", "# edited\ndescription:", 1)
+    (plugin / "plugin.yaml").write_text(manifest, encoding="utf-8")
+    check = manifest_check(plugin, tmp_path)
+    assert check.status == "warn"
+    assert "#hermes-plugin/petasos-sdk --enable --yes-deps --force" in check.next_step
+
+
+@pytest.mark.parametrize("native_first", [True, False])
+def test_sdk_approval_order_includes_legacy_plugins(
+    monkeypatch: pytest.MonkeyPatch, native_first: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from petasos.hermes.host import sdk_question_hidden_by
+
+    class Callback:
+        def __init__(self, phase: str) -> None:
+            self.hook = SimpleNamespace(phase=phase)
+
+    ours = Callback("decide")
+
+    def other() -> None:
+        pass
+
+    observer = Callback("observe")
+    callbacks = [other, ours] if native_first else [ours, other]
+    manager = SimpleNamespace(
+        _hooks={"pre_tool_call": [observer, *callbacks]},
+        _hook_owners={
+            ("pre_tool_call", id(ours)): "petasos",
+            ("pre_tool_call", id(other)): "z-asks",
+        },
+    )
+    modules = {
+        "hermes_cli.plugins": SimpleNamespace(get_plugin_manager=lambda: manager),
+        "hermes_cli.plugin_sdk.delivery": SimpleNamespace(SdkCallback=Callback),
+    }
+    monkeypatch.setattr("petasos.hermes.host.load_module", modules.get)
+    assert sdk_question_hidden_by() == "the plugin 'z-asks'"
+    manager._hooks["pre_tool_call"] = [observer, ours]
+    assert sdk_question_hidden_by() == ""
+    manager._hook_owners.clear()
+    assert sdk_question_hidden_by() == "another plugin"

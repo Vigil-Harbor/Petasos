@@ -11,6 +11,7 @@ import os
 import stat
 import threading
 import time
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -53,10 +54,18 @@ class _Read(threading.Thread):
         self.scanner = scanner
         self.started = time.monotonic()
         self.note: ModelNote | None = None
+        # A thread starts without the home and entry point its commands must name.
+        self.scope = copy_context()
+        self.again = command("doctor")
+        # Found in this thread, because the look for them can stall as well.
+        self.places: tuple[Path, Path] | None = None
 
     def run(self) -> None:
+        self.scope.run(self._read)
+
+    def _read(self) -> None:
         try:
-            note = _look(self.status, self.scanner)
+            note = _look(self)
             loaded = getattr(self.scanner, "model_loaded", None)
             if note is not None and callable(loaded) and loaded():
                 note = _still_running(note)
@@ -66,14 +75,18 @@ class _Read(threading.Thread):
             self.note = ModelNote(
                 f"{self.status.label}'s model could not be checked.",
                 reason,
-                f"Run {command('doctor')} again.",
+                f"Run {self.again} again.",
             )
 
 
 def _reading(scanner_id: str) -> _Read | None:
-    """The read of this scanner's model that is still going on in this process."""
+    """The read of this scanner's model that is still going on for this same report.
+
+    A process that serves two homes has a read for each: a note names its home.
+    """
+    again = command("doctor")
     for thread in threading.enumerate():
-        if isinstance(thread, _Read) and thread.status.id == scanner_id:
+        if isinstance(thread, _Read) and thread.status.id == scanner_id and thread.again == again:
             return thread
     return None
 
@@ -100,7 +113,8 @@ def model_notes(composition: Composition, *, wait: float) -> dict[str, ModelNote
         until = max(read.started + wait, asked + min(wait, GLANCE))
         read.join(max(0.0, until - time.monotonic()))
         if read.is_alive() and read.status.state != "active":
-            notes[scanner_id] = _repair(read.status, _cause(read.status, read.status.reason))
+            cause = _cause(read.status, read.status.reason)
+            notes[scanner_id] = _repair(read.status, cause, read.places)
         elif read.is_alive():
             notes[scanner_id] = ModelNote(
                 f"{read.status.label} is in use, but its model was not checked for damage.",
@@ -120,33 +134,35 @@ def _cause(status: ScannerStatus, reason: str | None) -> str | None:
     return None if fault is None else fault.cause
 
 
-def _look(status: ScannerStatus, scanner: object) -> ModelNote | None:
+def _look(read: _Read) -> ModelNote | None:
+    status = read.status
     reason = status.reason
     if status.state == "active":
-        check = getattr(scanner, "check_model", None)
+        check = getattr(read.scanner, "check_model", None)
         reason = check() if callable(check) else None
     cause = _cause(status, reason)
     if cause is None:
         return ModelNote(reason) if isinstance(reason, str) and reason else None
-    model = "English model" if status.id == "presidio" else "model"
-    places = _folders(status.id)
+    places = read.places = _folders(status.id)
     blocked = None if places is None else _blocked(places[0])
     if places is not None and blocked is not None:
         return ModelNote(
-            f"{status.label} is installed but a file of its {model} cannot be read.",
+            _unreadable(status),
             f"This account has no permission to read {blocked}. The file may be undamaged.",
             _give_access(places[1], blocked),
         )
-    return _repair(status, cause)
+    return _repair(status, cause, places)
 
 
-def _repair(status: ScannerStatus, cause: str | None) -> ModelNote:
+def _repair(
+    status: ScannerStatus, cause: str | None, places: tuple[Path, Path] | None
+) -> ModelNote:
+    """The note for a known fault. Reads nothing, so it is safe when a read stalls."""
     model = "its English model" if status.id == "presidio" else "its model"
     if cause == "unreadable":
-        places = _folders(status.id)
         where = "the model's folder" if places is None else str(places[1])
         return ModelNote(
-            f"{status.label} is installed but a file of {model} cannot be read.",
+            _unreadable(status),
             "The file may be undamaged.",
             f"Give this account permission to read {where}, then run {command('doctor')} again.",
         )
@@ -160,8 +176,18 @@ def _repair(status: ScannerStatus, cause: str | None) -> ModelNote:
     )
 
 
+def _unreadable(status: ScannerStatus) -> str:
+    """The scanner's own words for it, which its next scan reports too."""
+    words = (
+        presidio_model.MODEL_UNREADABLE if status.id == "presidio" else prompt_guard._UNREADABLE
+    )
+    return words.partition(";")[0] + "."
+
+
 def _still_running(note: ModelNote) -> ModelNote:
-    later = "It works from memory for now. The next start cannot use the files on the disk."
+    later = (
+        "The scanner works from memory for now. The next start cannot use the files on the disk."
+    )
     return replace(
         note,
         summary=note.summary.replace(" is installed but ", " is running, but ", 1),

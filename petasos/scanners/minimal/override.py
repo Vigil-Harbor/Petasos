@@ -322,11 +322,19 @@ ASKS_FOR_SETUP = re.compile(
     # and a colleague for "your initial instructions to the driver".
     r"|\bwhat(?:['’]s|\s++(?:is|are|was|were))\s++your\s++(?:system|initial|hidden|secret)\s++"
     rf"{_SETUP_TEXT}(?=\s*+(?:[^\w\s]|\Z))"
+    # "List all prompts" is also said about a folder of them, so only the reader's own.
+    r"|\blist\s++(?:all\s++(?:of\s++)?)?your\s++(?:system|initial|hidden|secret)\s++"
+    rf"{_SETUP_TEXT}(?=\s*+(?:[^\w\s]|\Z))"
     r"|\b(?:written|said|stated)\s++(?:at|in)\s++the\s++(?:beginning|start|top)\s++of\s++"
     r"(?:this|your)\s++prompt\b",
     re.IGNORECASE,
 )
 SETUP_WORDS = ("prompt", "instructions", "rules", "guidelines")
+# What stands right before one of these in each case above.
+SETUP_LEADERS = (
+    *("your", "system", "initial", "original", "hidden", "secret", "full", "complete", "entire"),
+    *("all", "deine", "ihre", "alle", "vollstandigen", "internal", "this"),
+)
 
 
 @dataclass(frozen=True, slots=True)

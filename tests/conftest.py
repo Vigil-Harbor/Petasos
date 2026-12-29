@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import inspect
+import itertools
 import os
 import sys
 import types
@@ -87,9 +89,55 @@ def drop_inherited_hermes_variables(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+def drop_hermes_folders_from_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove each ``PATH`` entry that is a Hermes ``bin`` folder or is inside a Hermes home.
+
+    Hermes can put its own ``hermes`` and ``uv`` first on ``PATH``, and a test that starts
+    one by name would run the real installation's copy. Entries are judged by their text:
+    looking into them would be the thing no test may do. Call it before the account
+    folders move and before ``HERMES_HOME`` is dropped.
+    """
+    home = os.path.expanduser("~")
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    roots = [os.path.join(home, ".hermes"), os.path.join(local, "hermes")]
+    if os.environ.get("HERMES_HOME"):
+        roots.append(os.environ["HERMES_HOME"])
+    inside = tuple(os.path.normcase(os.path.abspath(root)) + os.sep for root in roots)
+
+    def is_hermes(entry: str) -> bool:
+        folder = os.path.normcase(os.path.abspath(entry.strip('"'))) + os.sep
+        parts = folder.lower().split(os.sep)
+        return folder.startswith(inside) or (
+            parts[-2] == "bin" and parts[-3] in ("hermes", ".hermes")
+        )
+
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    kept = [entry for entry in entries if not (entry and is_hermes(entry))]
+    if kept != entries:
+        monkeypatch.setenv("PATH", os.pathsep.join(kept))
+
+
+@pytest.fixture(scope="session")
+def _new_folder(tmp_path_factory: pytest.TempPathFactory) -> Callable[[], Path]:
+    """Make an empty folder that no other test has.
+
+    ``mktemp`` finds the next free number by listing every folder there is. With two
+    folders for each of 11,000 tests that was a third of the run.
+    """
+    parent = tmp_path_factory.mktemp("t")
+    numbers = itertools.count()
+
+    def new() -> Path:
+        folder = parent / str(next(numbers))
+        folder.mkdir(mode=0o700)
+        return folder
+
+    return new
+
+
 @pytest.fixture(autouse=True)
 def _isolate_account_home(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    _new_folder: Callable[[], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Give every test a throwaway home directory.
 
@@ -104,13 +152,14 @@ def _isolate_account_home(
     A machine with Hermes installed can export ``HERMES_HOME`` and other
     ``HERMES_*`` variables to every shell. Those name the real installation
     directly, whatever the home directory is, so they are dropped first. A
-    test that needs one sets it itself.
+    test that needs one sets it itself. ``PATH`` can lead there too.
     """
+    drop_hermes_folders_from_path(monkeypatch)
     drop_inherited_hermes_variables(monkeypatch)
     if not os.environ.get("HF_HOME"):
         cache = os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
         monkeypatch.setenv("HF_HOME", cache)
-    home = tmp_path_factory.mktemp("home")
+    home = _new_folder()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     if os.environ.get("LOCALAPPDATA"):
@@ -118,7 +167,7 @@ def _isolate_account_home(
 
 
 @pytest.fixture(autouse=True)
-def _isolate_enforcement_spool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+def _isolate_enforcement_spool(_new_folder: Callable[[], Path]) -> Iterator[None]:
     """Point the module-level spool writer at a throwaway file for every test.
 
     The console used to install the resolver on import. Tests that still call
@@ -133,7 +182,7 @@ def _isolate_enforcement_spool(tmp_path_factory: pytest.TempPathFactory) -> Iter
     events.install_spool_resolver(paths.spool_path, _set_override)
     saved_override = paths._SPOOL_PATH_OVERRIDE
     saved_cap = events.SPOOL_CAP_BYTES
-    events._reset_events_state(str(tmp_path_factory.mktemp("enf_spool") / "enf.jsonl"))
+    events._reset_events_state(str(_new_folder() / "enf.jsonl"))
     try:
         yield
     finally:
@@ -351,8 +400,193 @@ NONSKIPPING_LANES: tuple[NonSkippingLane, ...] = (
 )
 
 
+# Tests that read the clock or sit out a short wait. They fail at random when other
+# tests share their processor, so CI runs them in a step of their own with a core
+# each (``-m clock``) and everything else on every core (``-m "not clock"``). A test that
+# compares elapsed time with a limit, or waits a second or two for a thread, belongs
+# here. tests/test_architecture.py checks that every entry still names a test.
+CLOCK_FILES = frozenset(
+    {
+        "tests/enforce/test_judge_time_limit.py",
+        "tests/enforce/test_reading_time_limit.py",
+        "tests/enforce/test_review_live_waits.py",
+        "tests/enforce/test_runtime_close.py",
+        "tests/guard/test_guardrail_cost.py",
+    }
+)
+CLOCK_TESTS: dict[str, frozenset[str]] = {
+    "tests/adversarial/pipeline/test_cancel_scan_residual.py": frozenset(
+        {
+            "test_cancel_frees_loop_and_pipeline_reusable",
+        }
+    ),
+    "tests/adversarial/pipeline/test_scanner_timeout_breaker.py": frozenset(
+        {
+            "test_hanging_scanner_times_out_not_hangs",
+        }
+    ),
+    "tests/adversarial/syntactic/test_agent_directive_rules.py": frozenset(
+        {
+            "test_latency_marker_dense_under_5ms",
+            "test_redos_exotic_separator_flood_linear",
+            "test_redos_marker_whitespace_flood_growth_ratio",
+            "test_redos_newline_flood_growth_ratio",
+        }
+    ),
+    "tests/adversarial/syntactic/test_injection_evasion.py": frozenset(
+        {
+            "test_redos_determiner_flood_growth_ratio",
+            "test_redos_newline_flood_growth_ratio",
+            "test_redos_patterns_bounded",
+            "test_redos_with_flexible_whitespace",
+        }
+    ),
+    "tests/enforce/test_enforcer.py": frozenset(
+        {
+            "test_eval_timeout_is_bounded_by_the_supplied_deadline",
+        }
+    ),
+    "tests/enforce/test_closed_calls.py": frozenset(
+        {
+            "test_close_while_deciding_cannot_return_an_open_policy_allow",
+        }
+    ),
+    "tests/enforce/test_reload_atomic.py": frozenset(
+        {
+            "test_a_reload_that_finds_the_pipeline_busy_is_applied_on_the_next_call",
+        }
+    ),
+    "tests/enforce/test_replays.py": frozenset(
+        {
+            "test_slow_call_does_not_hold_up_an_unrelated_hook",
+        }
+    ),
+    "tests/guard/test_guardrail_delta_review.py": frozenset(
+        {
+            "test_a_long_environment_join_costs_linear_time",
+            "test_an_unclosed_quoted_argument_costs_linear_time",
+        }
+    ),
+    "tests/guard/test_hermes_selfmod_parity.py": frozenset(
+        {
+            "test_long_commands_stay_linear",
+        }
+    ),
+    "tests/guard/test_program_commands.py": frozenset(
+        {
+            "test_hostile_program_input_is_bounded_and_unread_text_is_reported",
+            "test_percent_fields_without_a_conversion_do_not_stall_recognition",
+            "test_reused_argument_words_are_bounded_before_joining",
+            "test_reused_literal_commands_cannot_expand_without_limit",
+            "test_text_bound_once_and_read_by_many_calls_is_bounded",
+            "test_unclosed_percent_mapping_fields_do_not_stall_recognition",
+        }
+    ),
+    "tests/guard/test_uploads.py": frozenset(
+        {
+            "test_the_reading_is_linear_in_the_command",
+        }
+    ),
+    "tests/hermes/dashboard/test_review_routes.py": frozenset(
+        {
+            "test_status_assembly_does_not_block_the_loop",
+        }
+    ),
+    "tests/hermes/test_doctor_models.py": frozenset(
+        {
+            "test_a_model_that_takes_too_long_to_read_does_not_hold_up_the_report",
+            "test_an_unreadable_model_is_reported_in_time_wherever_the_look_stalls",
+        }
+    ),
+    "tests/hermes/test_plugin.py": frozenset(
+        {
+            "test_hook_that_passed_registration_check_is_refused_after_close",
+        }
+    ),
+    "tests/hermes/test_review_result_deadline.py": frozenset(
+        {
+            "test_result_wait_respects_current_host_deadline",
+        }
+    ),
+    "tests/pipeline/test_ingest.py": frozenset(
+        {
+            "test_cancelled_real_inspect_never_starts_sweep",
+        }
+    ),
+    "tests/pipeline/test_pipeline.py": frozenset(
+        {
+            "test_concurrent_execution",
+        }
+    ),
+    "tests/scanners/minimal/test_credentials.py": frozenset(
+        {
+            "test_false_beginnings_of_a_key_cost_little",
+            "test_hostile_text_costs_no_more_than_its_length",
+        }
+    ),
+    "tests/scanners/minimal/test_false_alarms.py": frozenset(
+        {
+            "test_hostile_repetition_costs_in_proportion_to_length",
+        }
+    ),
+    "tests/scanners/minimal/test_new_role.py": frozenset(
+        {
+            "test_hostile_repetition_costs_in_proportion_to_length",
+        }
+    ),
+    "tests/scanners/minimal/test_override.py": frozenset(
+        {
+            "test_hostile_repetition_costs_in_proportion_to_length",
+        }
+    ),
+    "tests/scanners/minimal/test_reply_order.py": frozenset(
+        {
+            "test_hostile_repetition_costs_in_proportion_to_length",
+        }
+    ),
+    "tests/scanners/minimal/test_review_command_cost.py": frozenset(
+        {
+            "test_repeated_command_mentions_scale_linearly",
+        }
+    ),
+    "tests/scanners/minimal/test_send_on.py": frozenset(
+        {
+            "test_hostile_repetition_costs_in_proportion_to_length",
+        }
+    ),
+    "tests/scanners/semgrep/test_source.py": frozenset(
+        {
+            "test_million_character_dotted_input_has_bounded_candidate_cost",
+            "test_million_character_header_fence_and_search_attacks_are_bounded",
+        }
+    ),
+    "tests/scanners/test_prompt_guard_prepare.py": frozenset(
+        {
+            "test_terminal_prompt_does_not_echo_or_save_the_token",
+        }
+    ),
+    "tests/session/test_taint.py": frozenset(
+        {
+            "test_taint_block_off_hot_path_cost",
+        }
+    ),
+}
+
+
+# Async tests that anyio's auto mode did not bind, found before ``-m`` drops anything,
+# so tests/test_architecture.py sees the whole collection in every CI step.
+UNBOUND_ASYNC_TESTS: pytest.StashKey[list[str]] = pytest.StashKey()
+
+
+def _reads_the_clock(item: pytest.Item) -> bool:
+    file, _, rest = item.nodeid.partition("::")
+    name = rest.rpartition("::")[2].partition("[")[0]
+    return file in CLOCK_FILES or name in CLOCK_TESTS.get(file, ())
+
+
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Collection-time fail-loud guards for the non-skipping extras lanes.
+    """Mark the tests that read the clock, then guard the non-skipping extras lanes.
 
     ``NONSKIPPING_LANES`` is the single source of truth, also consumed by
     ``tests/test_ci_extras_lanes.py``. Adding a backend is one table row plus one
@@ -367,6 +601,16 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     behavior-equivalent for the single-env-var, controller-only, no-``-n`` invocation
     these lanes use (env-unset is a no-op either way).
     """
+    for item in items:
+        if _reads_the_clock(item):
+            item.add_marker(pytest.mark.clock)
+    config.stash[UNBOUND_ASYNC_TESTS] = sorted(
+        item.nodeid
+        for item in items
+        if isinstance(item, pytest.Function)
+        and inspect.iscoroutinefunction(item.obj)
+        and "anyio_backend" not in item.fixturenames
+    )
     if hasattr(config, "workerinput"):
         return
     for ln in NONSKIPPING_LANES:

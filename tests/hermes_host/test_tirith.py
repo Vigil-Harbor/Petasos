@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,8 @@ def test_loaded_tirith_owns_fetch_execution_and_doctor_explains(facts: dict[str,
 
 def test_first_result_string_wins_but_early_output_note_can_survive(facts: dict[str, Any]) -> None:
     assert facts["both"].startswith("[Petasos]")
-    assert "[stand-in Tirith warning]" not in facts["both"]
+    sdk = os.environ.get("PETASOS_HERMES_PLUGIN") == "petasos-sdk"
+    assert ("[stand-in Tirith warning]" in facts["both"]) is sdk
     assert "[early output note]" in facts["both"]
     assert not facts["clean"].startswith("[Petasos]")
     assert "[stand-in Tirith warning]" in facts["clean"]

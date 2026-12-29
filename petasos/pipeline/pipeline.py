@@ -25,16 +25,15 @@ from petasos.model import (
     ScanResult,
     Severity,
     _validate_scanner,
-    severity_rank,
 )
 from petasos.moved import LICENSE_ADVICE, PROFILE_ADVICE, without_profile
 from petasos.normalize import normalize
 from petasos.pipeline.findings import (
     _compute_safe,
-    _is_floor_rule,
     _merge_backend_coverage,
     _standalone_tier3_check,
     _suppress_scanner_findings,
+    apply_rules,
     is_credential,
     merge_findings,
     risk_rule_ids,
@@ -226,45 +225,7 @@ class Pipeline:
         self, findings: tuple[ScanFinding, ...], *, direction: Direction
     ) -> tuple[ScanFinding, ...]:
         """Apply the same suppression, confidence and severity policy to any scan."""
-        rules, _ = self._rules_for()
-        findings = _suppress_scanner_findings(
-            [ScanResult(scanner_name="policy", findings=findings)],
-            frozenset(rules.suppress),
-            direction,
-            rules.injection_floor_scope,
-        )[0].findings
-        if rules.confidence_floor > 0.0:
-            findings = tuple(f for f in findings if f.confidence >= rules.confidence_floor)
-
-        if rules.severity_overrides:
-            overridden: list[ScanFinding] = []
-            for f in findings:
-                override = rules.severity_overrides.get(f.rule_id)
-                if override is None:
-                    # Structural findings bypass retargeting; the floor branch handles injection.
-                    overridden.append(f)
-                    continue
-                if _is_floor_rule(f.rule_id, direction, rules.injection_floor_scope):
-                    # Injection floor overrides can only promote severity.
-                    try:
-                        override_sev = Severity(override)
-                    except ValueError:
-                        overridden.append(f)
-                        continue
-                    if severity_rank(override_sev) > severity_rank(f.severity):
-                        overridden.append(replace(f, severity=override_sev))
-                    else:
-                        overridden.append(f)
-                else:
-                    try:
-                        override_sev = Severity(override)
-                    except ValueError:
-                        overridden.append(f)
-                        continue
-                    overridden.append(replace(f, severity=override_sev))
-            findings = tuple(overridden)
-
-        return findings
+        return apply_rules(self._rules_for()[0], findings, direction)
 
     def _build_feature_status(self) -> MappingProxyType[str, str]:
         def _status(enabled: bool) -> str:

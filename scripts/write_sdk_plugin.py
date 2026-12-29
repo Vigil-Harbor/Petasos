@@ -10,14 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from petasos.hermes.manifest import MIN_HERMES
-from petasos.hermes.plugin import HOOKS
+from petasos.hermes.manifest import render_manifest
 
 ROOT = Path(__file__).resolve().parents[1] / "hermes-plugin"
 SOURCE = ROOT / "petasos"
 TARGET = ROOT / "petasos-sdk"
-# The first Hermes with the public plugin SDK.
-SDK_HERMES = ">=1.1.0"
 _OWN = "__init__.py"
 
 
@@ -33,15 +30,10 @@ def present(directory: Path) -> dict[str, bytes]:
 def files() -> dict[str, bytes]:
     """The contents each shared file should have."""
     shared = present(SOURCE)
-    manifest = shared["plugin.yaml"].decode().replace("\r\n", "\n")
-    # Hermes compares the hooks of an SDK plugin with its own sorted list.
-    hooks, ordered = (
-        "".join(f"  - {name}\n" for name in names) for names in (HOOKS, sorted(HOOKS))
-    )
     readme = shared["README.md"].decode().replace("\r\n", "\n")
     return {
         **shared,
-        "plugin.yaml": manifest.replace(MIN_HERMES, SDK_HERMES).replace(hooks, ordered).encode(),
+        "plugin.yaml": render_manifest(sdk=True).encode(),
         "README.md": readme.replace("hermes-plugin/petasos", "hermes-plugin/petasos-sdk").encode(),
     }
 

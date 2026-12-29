@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 def _hint(home: Path, command: str) -> str:
     """A command for ``home`` as the product words it on this system."""
     if os.name == "nt":
-        return f"{command}, with HERMES_HOME set to {home}"
+        return f"$env:HERMES_HOME = '{home}'; {command}"
     return f"HERMES_HOME='{home}' {command}"
 
 
@@ -79,7 +79,7 @@ def test_refresh_never_enables_a_plugin(
     result = _run(tmp_path)
     assert result.exit_code != 0
     assert "hermes plugins enable petasos" in result.text
-    home_named = f"HERMES_HOME set to {tmp_path}" if os.name == "nt" else f"HERMES_HOME={tmp_path}"
+    home_named = f"HERMES_HOME = '{tmp_path}'" if os.name == "nt" else f"HERMES_HOME={tmp_path}"
     assert home_named in result.text
     assert _snapshot(tmp_path) == before
 
@@ -108,7 +108,9 @@ def test_refresh_preflight_changes_nothing(
     assert code != 0
     output = capsys.readouterr().out
     if problem == "no-hermes":
-        assert "not importable" in output and "hermes petasos refresh" in output
+        assert "not importable" in output and "hermes plugins disable petasos; " in output
+        # With no Petasos in Hermes, its stand-in could only name the install again.
+        assert "hermes petasos refresh" not in output
     assert _snapshot(tmp_path) == before
 
 

@@ -18,7 +18,7 @@ Defaults below belong to the tree before jobs, strictness and overrides are appl
 
 ### `fail_mode` — If a check breaks
 
-What happens when an optional check crashes or times out. The basic checks always run either way.
+What happens when an optional check crashes or times out. The basic checks always run either way. Whatever you choose, a call that sends data out is refused, and nobody is asked, when its check for keys did not finish. When Petasos itself fails, the first choice lets any other call go and records it; a stopped conversation stays stopped.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -75,7 +75,7 @@ Swap look-alike letters, such as a Cyrillic a, for the ordinary letter before th
 
 ### `normalization.decode_payloads` — Decode hidden text
 
-Decode text hidden in base64, hex or ROT13 and check what it says for instructions.
+Decode text hidden in base64, hex, ROT13 or characters that cannot be seen, and check what it says for instructions.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -419,7 +419,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `tools.enabled` — Check tool calls
 
-Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. Off skips the check of what a tool call passes in, the warning and blocking steps as risk rises, and the limit on starting sub-agents. Off never lets a conversation Petasos has ended call tools again, and never lets the agent change Petasos's or Hermes's settings or plugins unchecked: those changes are still refused or held for a person, as 'When the agent tries to change its own guardrails' says.
+Check each tool call before it runs, and block tool calls once a conversation's risk score is too high. When this is off, what a tool call passes in is not checked, rising risk does not warn or block, and there is no limit on how many helper agents are started. Keys and passwords in a call that sends data out are not looked for either. Two things stay on: a conversation Petasos has stopped cannot call tools, and a change to Petasos's or Hermes's settings or plugins, or sending one of their files to another machine, is refused or needs a person.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -438,9 +438,9 @@ What happens when a tool call that can change things, such as a shell command or
 | `"block"` | Block it |
 | `"approve"` | Ask a person for approval |
 
-### `tools.exempt` — Tools allowed while the conversation is blocked
+### `tools.exempt` — Tools still allowed while tool calls are blocked
 
-Tools that keep working after a conversation's tool calls are blocked. One tool name per line, such as web_search.
+Tools that keep working after a conversation's tool calls are blocked, but not once the conversation is stopped. One tool name per line, such as search_files.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -534,7 +534,7 @@ The length of time the helper limit is counted over.
 
 ### `tools.self_change` — When the agent tries to change its own guardrails
 
-The agent may change Petasos or Hermes guardrails only after a person approves that change, or those changes may be refused in the conversation. A session approval lasts only for the time below, and it does not carry into another conversation. Refusing a change does not make one impossible: an agent with a shell can still try a form Petasos does not recognise. You can always change these settings from outside the agent.
+The agent may change Petasos or Hermes guardrails only after a person approves that change, or those changes may be refused in the conversation. A session approval covers later changes of the same kind, which the question names, lasts only for the time below, and does not carry into another conversation. A command Petasos cannot read is asked about too, and an answer to that covers one call. Refusing a change does not make one impossible: an agent with a shell can still try a form Petasos does not recognise. You can always change these settings from outside the agent.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -547,7 +547,7 @@ The agent may change Petasos or Hermes guardrails only after a person approves t
 
 ### `tools.self_change_minutes` — How long a session approval lasts (minutes)
 
-After a person allows guardrail changes for this conversation, further changes are allowed only until this many minutes have passed. Then a person has to approve again, even if the conversation is still open. The longest is 24 hours (1440 minutes), so an approval cannot stand indefinitely.
+After a person allows a guardrail change for this conversation, further changes of that kind are allowed only until this many minutes have passed. Then a person has to approve again, even if the conversation is still open. The longest is 24 hours (1440 minutes), so an approval cannot stand indefinitely.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -561,7 +561,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `egress.sink_tools` — Tools that send data out
 
-Tools that send content off the machine, such as email or a web request. One per line. A call to one is stopped when a check finds what looks like a key, token or password in it, or a personal detail rated high or critical, such as an email address, phone number, card number or ID number. A name, place or date is rated medium and does not stop it. In a call to any other tool a key is only recorded in Activity. That includes a key in an address given to a browser or web tool, unless you add that tool here. An empty list turns this protection off.
+Tools that send content off the machine, such as email or a web request. One per line. A tool's own name, such as http_request, covers an MCP tool on any server whose name ends in it after a double underscore. A whole name, such as mcp__office__http_request, covers that tool alone. A call to one is stopped when a check finds what looks like a key, token or password in it, or a personal detail rated high or critical, such as an email address, phone number, card number or ID number. A name, place or date is rated medium and does not stop it. In a call to any other tool a key is only recorded in Activity. That includes a key in an address given to a browser or web tool, unless you add that tool here. An empty list turns this protection off.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|
@@ -815,7 +815,7 @@ Section. Audience: advanced. Restart: No.
 
 ### `startup.wait_seconds` — Startup wait (seconds)
 
-How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, with every rule on and at its own severity.
+How long a tool call waits for the checks to finish starting. After that, the basic checks decide alone, by the same rule settings. A settings file that cannot be read turns every rule back on until it can.
 
 | Type | Default | Nullable | Restart | Audience | Bounds |
 |---|---|---|---|---|---|

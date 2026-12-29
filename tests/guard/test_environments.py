@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from petasos.guard.bounds import _PATH_BUDGET, _TOO_LONG
+from petasos.guard.bounds import _PATH_BUDGET, _TOO_LONG, UNREAD_KIND
 from petasos.guard.guardrail import recognize
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 
@@ -183,7 +183,7 @@ def test_a_listing_that_writes_into_the_environment_is_a_change(layout: Layout) 
 def test_a_path_list_beyond_the_budget_is_too_long(layout: Layout) -> None:
     value = "/" + "x" * (_PATH_BUDGET + 1)
     hit = _hit(layout, f"PATH={value}:{layout.env.as_posix()}/bin pip install x")
-    assert hit == GuardrailHit("settings", _TOO_LONG)
+    assert hit == GuardrailHit(UNREAD_KIND, _TOO_LONG)
 
 
 def test_no_environments_means_no_rule(layout: Layout) -> None:

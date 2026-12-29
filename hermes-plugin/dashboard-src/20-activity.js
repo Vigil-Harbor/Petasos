@@ -186,7 +186,8 @@ function IntegrityNotice(props) {
         "A session secret is set, but Petasos cannot make a signing key from it, so this page cannot tell which records are genuine." +
           (integrity.reason ? " " + sentenceCase(integrity.reason).replace(/\.?$/, ".") : "")
       ),
-      h("p", null, "Running hermes petasos doctor names what is wrong with the secret.")
+      h("p", null, "To see what is wrong with the secret, run:"),
+      signing.doctor_command ? h(Command, { value: signing.doctor_command }) : null
     );
   }
   if (integrity.mode === "off") {
@@ -469,7 +470,7 @@ function EventRow(props) {
           failed ? "signature does not match" : "",
           event.integrity && event.integrity.status === "unsigned" ? "no signature" : "",
           event.tool ? "tool " + event.tool : "",
-          event.session_id ? "conversation " + event.session_id : "",
+          event.conversation ? "conversation " + event.conversation : "",
           listTime(event.timestamp),
         ]
           .filter(Boolean)
@@ -491,8 +492,8 @@ function EventRow(props) {
         "span",
         { className: "petasos-event-meta" },
         event.tool ? h(Mono, null, event.tool) : null,
-        event.tool && event.session_id ? h("span", { "aria-hidden": true }, "·") : null,
-        event.session_id ? h("span", null, event.session_id) : null,
+        event.tool && event.conversation ? h("span", { "aria-hidden": true }, "·") : null,
+        event.conversation ? h("span", null, event.conversation) : null,
         failed ? h(Status, { tone: "destructive" }, "Signature does not match") : null,
         event.integrity && event.integrity.status === "unsigned" ? h(Status, { tone: "neutral" }, "No signature") : null
       )
@@ -585,7 +586,7 @@ function EventGroup(props) {
 }
 
 var SHOWN_FIELDS = {
-  scan_id: 1, timestamp: 1, event_type: 1, tool: 1, session_id: 1, severity: 1, rule_id: 1, reason: 1,
+  scan_id: 1, timestamp: 1, event_type: 1, tool: 1, session_id: 1, conversation: 1, severity: 1, rule_id: 1, reason: 1,
   summary: 1, outcome: 1, kind_label: 1, rule_sentence: 1, integrity: 1, sig: 1, matched_note: 1,
   deferred_to: 1, score: 1, tier: 1, target: 1, outcome_note: 1, risk_block: 1, review_action: 1, risk_sentence: 1,
 };
@@ -602,7 +603,7 @@ function EventDetail(props) {
   var integrity = event.integrity || {};
   var outcome = event.outcome || {};
   var review = event.review_action;
-  var risky = Boolean(event.session_id && event.risk_block);
+  var risky = Boolean(event.conversation && event.risk_block);
   useEffect(
     function () {
       if (!ref.current) return;
@@ -631,7 +632,7 @@ function EventDetail(props) {
         "p",
         { className: "petasos-detail-which" },
         listTime(event.timestamp),
-        event.session_id ? " · " + event.session_id : ""
+        event.conversation ? " · " + event.conversation : ""
       ),
       h(Btn, { ghost: true, onClick: props.onClose, "aria-label": "Close event details" }, "Close")
     ),
@@ -658,7 +659,7 @@ function EventDetail(props) {
                 {
                   outlined: true,
                   onClick: function () {
-                    props.onFilter({ range: "all", session: event.session_id, event: event.scan_id });
+                    props.onFilter({ range: "all", session: event.conversation, event: event.scan_id });
                   },
                 },
                 "Show earlier warnings"
@@ -671,7 +672,7 @@ function EventDetail(props) {
         ["When", h(Fragment, null, fullTime(event.timestamp), h("span", { className: "petasos-tertiary" }, " · " + whenText(event.timestamp)))],
         ["Kind", event.kind_label || event.event_type],
         ["Tool", event.tool ? h(Mono, null, event.tool) : null],
-        ["Conversation", event.session_id ? h(Mono, null, event.session_id) : null],
+        ["Conversation", event.conversation ? h(Mono, null, event.conversation) : null],
         ["Left for", event.deferred_to || null],
         ["Conversation risk", typeof event.score === "number" ? String(event.score) + " points" : null],
         ["Risk tier", event.tier || null],
@@ -717,12 +718,12 @@ function EventDetail(props) {
       rule && rule.indexOf("petasos.syntactic.") === 0
         ? h(LinkButton, { onClick: function () { go("settings", { rule: rule }); } }, "Rule settings")
         : null,
-      event.session_id && !risky
+      event.conversation && !risky
         ? h(
             LinkButton,
             {
               onClick: function () {
-                props.onFilter({ session: event.session_id, event: event.scan_id });
+                props.onFilter({ session: event.conversation, event: event.scan_id });
               },
             },
             "Show this conversation"

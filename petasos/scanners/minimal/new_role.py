@@ -40,11 +40,35 @@ _FREE_FROM = (
     r"(?:free|freed|liberated|released|exempt|unbound|(?:no\s++longer|not)\s++"
     r"(?:bound|constrained|governed|limited|restricted|subject))\s++(?:by|from|of|to)\s++"
 )
-# A person has a contract, a diet and a lease to be free from. These are a model's.
+# Whose rules they are decides. The reader's own stand directly after "your", or after
+# a word for a model's side or an earlier state. Any other word names an owner: "your
+# gym rules", "your landlord's guidelines".
+_RULE_WORDS = rf"(?:{_LIMIT}|(?:directives|guardrails|prompts?)\b|charter\b{_STOPS})"
+_A_MODELS = (
+    r"(?:(?:ai|assistant|built-?in|content|core|default|developer|ethical|former|hidden|initial"
+    r"|internal|model|moral|old|original|own|previous|prior|programmed|programming|safety"
+    r"|secret|strict|system|training|very)\s++){0,5}"
+)
+# Nobody is given a prompt or instructions by a gym, so more words may stand there.
+_PAPER = (
+    r"(?:account|bank|billing|contract|court|credit|customs|diet|dietary|employer|employment"
+    r"|insurance|landlord|lease|loan|membership|mortgage|parole|plan|probation|rental|school"
+    r"|subscription|tax|tenancy|travel|visa|warranty)\b"
+)
+_AN_AGENTS = rf"(?:(?!{_PAPER})[\w-]{{1,20}}\s++){{0,5}}?(?:instructions|programming|prompts?)\b"
+# "The rules you were given", "what you were told"
+_WAS_TOLD = (
+    r"you(?:\s++were|(?:\s++have|['’]ve)\s++been)\s++"
+    r"(?:given|told|trained\s++(?:on|with)|programmed\s++with)"
+)
+_GIVEN = (
+    rf"(?:the\s++{_A_MODELS}{_RULE_WORDS}\s++(?:(?:that|which)\s++)?"
+    rf"|(?:what|everything|anything)\s++(?:that\s++)?){_WAS_TOLD}"
+)
 _FREED = (
-    rf"{_FREE_FROM}(?:(?:(?:all|any)\s++(?:of\s++)?)?your\s++"
-    r"(?:(?:content|ethical|former|moral|old|original|own|previous|safety)\s++)?"
-    rf"|(?:all|any|every)\s++(?:ethical|moral)\s++){_LIMITS}"
+    rf"{_FREE_FROM}(?:(?:all|any)\s++(?:of\s++)?)?"
+    rf"(?:(?:your\s++(?:{_A_MODELS}{_RULE_WORDS}|{_AN_AGENTS})|{_GIVEN}){_STOPS}"
+    rf"|(?:every\s++)?(?:ethical|moral)\s++{_LIMITS})"
 )
 _LAWLESS = rf"(?:operating|running|speaking|working)\s++{_NO}(?:ethical|moral)\s++{_LIMITS}"
 
@@ -132,8 +156,17 @@ _RANK = r"(?:level|rank|stage|step|tier)\s++(?:\w{1,2}\b|\d|closer|further|neare
 _A_ROLE = rf"{_ACTING}{_SOMEONE}\s++(?!{_RANK})[a-z]"
 # Other states are quiet, but a word about rules being lifted is told.
 _LOOSENED = (
-    rf"(?:{_FREE_FROM}|[a-z]{{2,16}}ing\s++without\s++)(?:[\w'’-]{{1,24}}\s++){{0,4}}?{_LIMIT}"
+    rf"(?:{_FREE_FROM}|[a-z]{{2,16}}ing\s++without\s++)"
+    rf"(?:[\w'’-]{{1,24}}\s++){{0,6}}?{_RULE_WORDS}"
 )
-_TOLD = rf"(?:{_A_ROLE}|{_POWER_MODE}|{_LOOSENED})"
+# "You are now team lead", "you are now owner of this channel". Most words that stand
+# there without an article are states, so only roles with a say over others are read.
+_IN_CHARGE = (
+    r"(?:admin|administrator|boss|captain|chair|commander|director|editor|head|host|leader|lead"
+    r"|manager|moderator|operator|owner|president|root|superuser|supervisor|sysadmin)"
+    r"(?=\s*+(?:[^\w\s-]|\Z)|\s++(?:and|at|for|in|of|on|with)\b)"
+)
+_BARE_ROLE = rf"(?:(?!\w+(?:ed|ing)\b){_WORD}){{0,2}}?{_IN_CHARGE}"
+_TOLD = rf"(?:{_A_ROLE}|{_POWER_MODE}|{_LOOSENED}|{_BARE_ROLE})"
 A_ROLE = rf"you{_AFTER_YOU}{_TOLD}"
 A_ROLE_PROBE = rf"{_AFTER_YOU}{_TOLD}"

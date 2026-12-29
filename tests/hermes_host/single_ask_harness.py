@@ -35,7 +35,7 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
     enforcer = plugin._registrations[str(hermes_home().resolve())].enforcer
     if not enforcer.settle(30):
         raise RuntimeError("Petasos did not settle")
-    order_harness._install("smart" if case == "unread" else "manual")
+    order_harness._install("smart" if case.startswith("unread") else "manual")
     os.environ["HERMES_INTERACTIVE"] = "1"
     approval = petasos_harness._import("tools.approval")
     plugins = petasos_harness._import("hermes_cli.plugins")
@@ -48,12 +48,15 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
 
     approval._smart_verdict = no_model
     command = _STACK
-    if case == "unread":
+    if case in {"unread", "unread_long"}:
         # Escaped substitutions and quoted separators are literal echo args.
         # Hermes's normalization still exhausts the real scan budget on this
         # shape, while its quote-aware allowlist accepts the wildcard.
-        command = 'echo "' + "\n".join([_GREP.replace("$", "\\$")] * 500) + '"'
+        times = 360 if case == "unread" else 500
+        command = 'echo "' + "\n".join([_GREP.replace("$", "\\$")] * times) + '"'
         command += " '" + _STACK + "'"
+        if (len(command) > 10_000) is not (case == "unread_long"):
+            raise RuntimeError(f"fixture has {len(command)} characters")
         petasos_harness._merge_config({"command_allowlist": ["*"]})
         # Load the real permanent list from the sandbox config, as startup does.
         approval.load_permanent_allowlist()

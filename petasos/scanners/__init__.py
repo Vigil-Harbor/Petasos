@@ -55,8 +55,9 @@ _GONE = {
         f"{_PROMPT_GUARD} LlamaFirewall's alignment check and CodeShield have no replacement."
     ),
     "LlmGuardScanner": (
-        f"{_PROMPT_GUARD} The built-in scanner reports invisible characters. LLM Guard's "
-        "toxicity, topic and secret checks have no replacement."
+        f"{_PROMPT_GUARD} The built-in scanner reports invisible characters, access tokens of "
+        "known kinds, private keys and passwords in database addresses. LLM Guard's toxicity "
+        "and banned topic checks have no replacement."
     ),
     "ScannerBuildStatus": (
         "Use ScannerStatus from petasos.scanners.registry. Its scanner_id is now id, "
