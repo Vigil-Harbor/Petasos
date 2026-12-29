@@ -23,6 +23,7 @@ from petasos.enforce.events import classify_integrity_failure, verify_event
 from petasos.hermes.dashboard.errors import ApiError, envelope
 from petasos.hermes.dashboard.words import (
     MATCHED_TEXT_NOTE,
+    RECOGNISED_KINDS,
     REVIEW_CURRENT_SETTINGS,
     SIGNATURE_LIMIT_LABEL,
     SIGNATURE_MEANING,
@@ -59,13 +60,14 @@ _FIGURES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("stopped", "Conversation stopped", ("stopped",)),
     ("asked", "Asked a person", ("asked", "attempt_asked")),
     ("flagged", "Flagged to the agent", ("flagged",)),
+    ("noticed", "Noticed, not stopped", ("noticed",)),
     ("allowed", "Let through while paused", ("allowed",)),
     ("declined", "Not approved", ("declined",)),
     ("approved", "Person said yes", ("approved",)),
     ("deferred", "Left for another check", ("deferred",)),
     ("answered", "Answered", ("answered",)),
-    ("unchecked", "Not checked", ("unchecked",)),
-    ("degraded", "Basic checks only", ("degraded",)),
+    ("unchecked", "Not fully checked", ("unchecked",)),
+    ("degraded", "Extra checks not ready", ("degraded",)),
     ("recorded", "Recorded", ("recorded",)),
 )
 _FIGURED = frozenset(code for _key, _label, members in _FIGURES for code in members)
@@ -74,6 +76,7 @@ _KEEP = frozenset(
     {
         "armed",
         "choice",
+        "conversation",
         "credential_redaction",
         "decided_by",
         "direction",
@@ -175,6 +178,8 @@ def read_page(
         max_bytes = MAX_SUMMARY_BYTES if parsed is None else MAX_PAGE_BYTES
     try:
         located, complete = _collect(spool, rotated, max_bytes, position, boundary)
+        # An answer is written after the row it belongs to, so it can be on a newer page.
+        newer = [] if position is None else _newer(spool, rotated, position, boundary)
         if not _boundary_valid(spool, rotated, boundary):
             raise _BoundaryChanged
         if parsed is not None and not any(
@@ -190,9 +195,7 @@ def read_page(
         ) from exc
 
     located = _guard_rows(located, key, redactor)
-    followers = _followers(located)
-    # Include the preceding page's last line only as context for an attempt
-    # whose outcome is in that immediately newer event.
+    followers = _followers([*_guard_rows(newer, key, redactor), *located])
     eligible = [
         item
         for item in located
@@ -310,7 +313,7 @@ def _summarize(
             folded = severity.lower()
             severities[folded] = severities.get(folded, 0) + 1
         _count(tools, item.record.get("tool"))
-        _count(sessions, item.record.get("session_id"))
+        _count(sessions, _conversation(item.record))
         code = outcome(item.record, follower)["code"]
         _count(outcomes, code)
         if code in _BLOCKED_OUTCOMES and not (
@@ -437,6 +440,33 @@ def _collect(
     return rot_rows, rot_done
 
 
+def _newer(
+    spool: Path, rotated: Path, position: tuple[str, int], boundary: _Boundary
+) -> list[_Located]:
+    """The records right after ``position``, newest first, in at most ``MAX_PAGE_BYTES``."""
+    source, at = position
+    spans = (
+        [(spool, "live", 0, at)]
+        if source == "live"
+        else [
+            (rotated, "rot", 1, at),
+            (spool, "live", 0, 0),
+        ]
+    )
+    rows: list[_Located] = []
+    left = MAX_PAGE_BYTES
+    for path, name, index, start in spans:
+        end = min(_end(boundary[index]), start + left)
+        if end <= start:
+            continue
+        left -= end - start
+        # One byte more: the line break before the first record, which is dropped.
+        budget = end - start + (1 if start else 0)
+        found, _done, _used = _window(path, name, end, budget, boundary=boundary, index=index)
+        rows = found + rows
+    return rows
+
+
 def _window(
     path: Path,
     source: str,
@@ -508,6 +538,17 @@ def _window(
     return rows, start == 0 and closed, take
 
 
+_TEXT_FIELDS = (
+    "event_type",
+    "tool",
+    "session_id",
+    "conversation",
+    "rule_id",
+    "decision",
+    "scope",
+)
+
+
 def _guard_rows(
     located: list[_Located], key: bytes | None, redactor: _Redactor | None
 ) -> list[_Located]:
@@ -517,7 +558,7 @@ def _guard_rows(
         try:
             if not item.corrupt:
                 record = item.record
-                for name in ("event_type", "tool", "session_id", "rule_id", "decision", "scope"):
+                for name in _TEXT_FIELDS:
                     if (
                         name in record
                         and (name == "event_type" or record[name] is not None)
@@ -548,8 +589,17 @@ def _rule(record: Mapping[str, Any]) -> str:
     return raw.removeprefix("plugin_rule:") if isinstance(raw, str) else ""
 
 
+def _conversation(record: Mapping[str, Any]) -> object:
+    """The conversation a record belongs to.
+
+    Hermes gives a long conversation a new transcript id when it shortens it. An
+    approval made after that names its conversation separately.
+    """
+    return record.get("conversation") or record.get("session_id")
+
+
 def _call_key(record: Mapping[str, Any]) -> tuple[str, str, str] | None:
-    parts = tuple(record.get(name) for name in ("session_id", "tool", "tool_call_id"))
+    parts = (_conversation(record), record.get("tool"), record.get("tool_call_id"))
     if all(isinstance(part, str) and part for part in parts):
         return str(parts[0]), str(parts[1]), str(parts[2])
     return None
@@ -563,7 +613,14 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
     """
     found: dict[int, dict[str, Any]] = {}
     calls: dict[tuple[str, str, str], dict[str, Any]] = {}
-    answers: dict[tuple[str, str], dict[str, Any]] = {}
+    # One answer can allow several kinds of change, with a record for each.
+    answers: dict[tuple[str, str], dict[object, dict[str, Any]]] = {}
+
+    def answered(session: str, held: dict[str, Any]) -> dict[str, Any]:
+        """The answer to ``held``, about the kind it names where there is one, or ``held``."""
+        given = answers.get((session, _rule(held)), {})
+        return given.get(held.get("kind")) or next(iter(given.values()), held)
+
     for index, item in enumerate(located):
         if item.corrupt:
             continue
@@ -582,22 +639,22 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
                         and neighbor.source == item.source
                         and other.get("event_type") == "approval"
                         and other.get("phase") == "response"
-                        and other.get("session_id") == record.get("session_id")
+                        and _conversation(other) == _conversation(record)
                     ):
                         rule = _rule(other)
                         if rule:
                             break
-            session = record.get("session_id")
+            session = _conversation(record)
             if (
                 record.get("decision") in {"once", "session", "denied"}
                 and rule
                 and isinstance(session, str)
             ):
-                answers.setdefault((session, rule), record)
+                answers.setdefault((session, rule), {}).setdefault(record.get("kind"), record)
             if record.get("decision") == "held" and isinstance(session, str):
-                record = answers.get((session, rule), record)
+                record = answered(session, record)
         key = _call_key(item.record)
-        if kind == "selfmod_attempt":
+        if kind in RECOGNISED_KINDS:
             follower = calls.get(key) if key is not None else None
             if key is None and index > 0:
                 newer = located[index - 1]
@@ -612,14 +669,14 @@ def _followers(located: list[_Located]) -> dict[int, dict[str, Any]]:
                     and not other.get("tool_call_id")
                     and not item.record.get("tool_call_id")
                     and other.get("event_type") == "guardrail"
-                    and other.get("session_id") == item.record.get("session_id")
+                    and _conversation(other) == _conversation(item.record)
                     and other.get("tool") == item.record.get("tool")
                     and not (target and other_target and target != other_target)
                 ):
                     follower = other
-                    session = other.get("session_id")
+                    session = _conversation(other)
                     if isinstance(session, str) and other.get("decision") == "held":
-                        follower = answers.get((session, _rule(other)), other)
+                        follower = answered(session, other)
             if follower is not None:
                 found[id(item)] = follower
         elif key is not None and kind in {
@@ -652,7 +709,7 @@ def _matches(
         return False
     if query.tool and record.get("tool") != query.tool:
         return False
-    if query.session and record.get("session_id") != query.session:
+    if query.session and _conversation(record) != query.session:
         return False
     if query.severity:
         severity = record.get("severity")
@@ -681,7 +738,15 @@ def _text_matches(
         describe_event(record, follower),
         kind_label(kind) if isinstance(kind, str) else "",
     ]
-    for name in ("tool", "session_id", "rule_id", "reason", "event_type", "severity"):
+    for name in (
+        "tool",
+        "conversation",
+        "session_id",
+        "rule_id",
+        "reason",
+        "event_type",
+        "severity",
+    ):
         value = record.get(name)
         if isinstance(value, str):
             words.append(value)
@@ -696,6 +761,7 @@ def _event(
     follower: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     shown = _redact_record(record, redactor)
+    shown["conversation"] = _conversation(record)
     shown["summary"] = describe_event(record, follower)
     shown["headline"], shown["explanation"] = headline_of(shown["summary"])
     if record.get("event_type") == "ingest_flagged":
@@ -712,12 +778,11 @@ def _event(
     # True when the call was stopped by the conversation's risk score, which
     # earlier warnings in the same conversation built up, not by one rule.
     then = follower.get("event_type") if follower is not None else None
-    shown["risk_block"] = kind in _RISK_KINDS or (
-        kind == "selfmod_attempt" and then in _RISK_KINDS
-    )
+    shown["risk_block"] = kind in _RISK_KINDS or (kind in RECOGNISED_KINDS and then in _RISK_KINDS)
     if kind == "selfmod_attempt":
         target = selfmod_target(record)
         shown["target"] = _redact(target, redactor) if target else ""
+    if kind in RECOGNISED_KINDS:
         shown["outcome_note"] = selfmod_note(record, follower)
     shown["integrity"] = _one(record, key)
     return shown

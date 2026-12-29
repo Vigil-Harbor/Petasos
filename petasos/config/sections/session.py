@@ -319,6 +319,17 @@ class SessionsConfig:
             "score."
         ),
     )
+    max_stopped_helpers: int = setting(
+        default=50_000,
+        gt=0,
+        audience="expert",
+        label="Stopped helpers remembered",
+        help=(
+            "How many helpers, and copies of a conversation, stay stopped with the conversation "
+            "they came from. Above this, the helper that finished first is forgotten, or the "
+            "oldest one when none has finished, and it could run again."
+        ),
+    )
 
 
 @section
@@ -332,6 +343,7 @@ class StartupConfig:
         label="Startup wait (seconds)",
         help=(
             "How long a tool call waits for the checks to finish starting. After that, the basic "
-            "checks decide alone."
+            "checks decide alone, by the same rule settings. A settings file that cannot be read "
+            "turns every rule back on until it can."
         ),
     )

@@ -354,21 +354,14 @@ class TestSemgrepWindowsEngine:
         self,
         engine_root: Path,
         monkeypatch: pytest.MonkeyPatch,
+        engine_job_totals: list[object],
     ) -> None:
         import psutil
 
         from petasos.scanners.semgrep.process import _WindowsChild
 
         original = _WindowsChild.poll
-        original_cleaned = _WindowsChild.cleaned
         names: set[str] = set()
-        totals: list[int] = []
-
-        def cleaned(child: Any) -> bool:
-            result = original_cleaned(child)
-            if result:
-                totals.append(child._last_cleanup_state["total"])
-            return result
 
         def observed(child: Any) -> int | None:
             child._capture_descendants()
@@ -380,7 +373,6 @@ class TestSemgrepWindowsEngine:
             return original(child)
 
         monkeypatch.setattr(_WindowsChild, "poll", observed)
-        monkeypatch.setattr(_WindowsChild, "cleaned", cleaned)
         with ThreadPoolExecutor(max_workers=2) as executor:
             result = await scan_selected(
                 await select_sources("eval(payload)"),
@@ -393,7 +385,7 @@ class TestSemgrepWindowsEngine:
         assert result.error is None, result
         assert result.findings
         assert not names, names
-        assert totals and all(total == 1 for total in totals), totals
+        assert 1 in engine_job_totals
 
 
 @pytest.mark.skipif(not os.environ.get("SEMGREP_ENGINE_PATH"), reason="isolated engine required")

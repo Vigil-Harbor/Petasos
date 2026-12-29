@@ -260,7 +260,6 @@ def replay(
         closing(open_store(path)) as store,
         quiet_library(),
         patch("petasos.session.frequency.time", clock),
-        patch("petasos.guard.guard.time", clock),
         patch("petasos.enforce.results.scan_ingestion_result", report.ingestion),
     ):
         enforcer = Enforcer(

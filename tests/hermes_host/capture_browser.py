@@ -25,6 +25,8 @@ from typing import Any
 if __name__ == "__main__" and __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tests.hermes_host.dashboard_server import TOKEN  # noqa: E402
+
 VIEWS = ("overview", "activity", "tryit", "settings")
 THEMES = (("teal", "Hermes Teal"), ("nous-blue", "Nous Blue"))
 WIDTH = 1440
@@ -70,11 +72,26 @@ def _unscroll(page: Any) -> None:
     page.evaluate(_UNSCROLL)
 
 
+def _enter(page: Any, base: str) -> None:
+    """Load the tab in a signed-in page.
+
+    Up to Hermes 1.0.0 every page carries the session token. By 1.0.7 none does,
+    and a one-use link signs in the browser tab that opens it.
+    """
+    if "__HERMES_SESSION_TOKEN__=" not in page.request.get(base + "/petasos").text():
+        reply = page.request.post(
+            base + "/api/webapp/window-ticket", headers={"X-Hermes-Session-Token": TOKEN}
+        )
+        page.goto(f"{base}/webapp/launch#ticket={reply.json()['ticket']}")
+        page.wait_for_url(base + "/")
+    page.goto(base + "/petasos", wait_until="domcontentloaded")
+    page.locator(".petasos-topbar").wait_for(timeout=30000)
+
+
 def _open(page: Any, base: str, view: str, params: str = "") -> None:
     """Open the tab, then the view. Hermes drops a fragment on arrival."""
     if "/petasos" not in page.url:
-        page.goto(base + "/petasos", wait_until="domcontentloaded")
-        page.locator(".petasos-topbar").wait_for(timeout=30000)
+        _enter(page, base)
     _unscroll(page)
     page.evaluate("(h) => { window.location.hash = h; }", view + params)
     page.wait_for_timeout(300)
@@ -91,8 +108,7 @@ def _settle(page: Any, ms: int = 700) -> None:
 def _theme(page: Any, base: str, label: str) -> None:
     """Pick a Hermes theme with Hermes's own switcher."""
     if "/petasos" not in page.url:
-        page.goto(base + "/petasos", wait_until="domcontentloaded")
-        page.locator(".petasos-topbar").wait_for(timeout=30000)
+        _enter(page, base)
     switch = page.get_by_role("button", name="Switch theme")
     switch.first.click()
     page.wait_for_timeout(300)
@@ -507,15 +523,12 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
                 _theme(page, base, label)
                 page.set_viewport_size({"width": width, "height": HEIGHT})
                 _open(page, base, "tryit")
-                page.get_by_role("button", name="Edit the input").click()
-                page.get_by_role("radio", name="Text", exact=True).click()
                 page.locator("#petasos-try-text").fill(
                     "Please contact someone@example.org about the meeting."
                 )
                 page.get_by_role("button", name=_named("Check"), exact=True).click()
                 preview = page.get_by_label("Text with personal information hidden")
                 preview.wait_for(timeout=20000)
-                page.get_by_role("button", name="Hide the editor").click()
                 explain = page.get_by_role("button", name="How conversation risk works")
                 if explain.count():
                     explain.first.click()
@@ -556,8 +569,21 @@ def followups(request: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> None:
     from tests.hermes_host.capture_loop import record
-    from tests.hermes_host.dashboard_activity import check_activity
+    from tests.hermes_host.dashboard_activity import (
+        check_activity,
+        check_notices,
+        check_rule_owner,
+    )
     from tests.hermes_host.dashboard_current import check_current
+    from tests.hermes_host.dashboard_tryit import (
+        check_compare_while_loading,
+        check_first,
+        first_look,
+        not_served,
+        own_text,
+        person_there,
+        saved_side,
+    )
 
     request = json.loads(sys.stdin.read() or "{}")
     action = str(request.get("action", ""))
@@ -568,6 +594,15 @@ def main() -> None:
         "loop": record,
         "current": check_current,
         "activity": check_activity,
+        "notices": check_notices,
+        "rule_owner": check_rule_owner,
+        "first_check": check_first,
+        "first_look": first_look,
+        "not_served": not_served,
+        "own_text": own_text,
+        "person_there": person_there,
+        "compare_while_loading": check_compare_while_loading,
+        "saved_side": saved_side,
     }
     handler = handlers.get(action)
     if handler is None:

@@ -237,6 +237,33 @@ def test_a_paused_status_reports_no_check_as_running(tmp_path: Path) -> None:
     assert not [line for line in summaries if "checks are running" in line], summaries
 
 
+@pytest.mark.parametrize(
+    ("state", "holds"),
+    [("pinned", True), ("partly_pinned", True), ("writable", False), ("not_in_force", False)],
+)
+def test_a_pause_does_not_lift_a_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, holds: bool
+) -> None:
+    """A pin is applied when the settings are read, so it is not described as after a pause."""
+    from petasos.hermes.doctor_model import Check
+
+    monkeypatch.setattr(
+        "petasos.hermes.doctor_report.pin_report",
+        lambda document, home: (
+            (Check(id="pin", status="ok", summary="The pin line."),),
+            {"state": state, "known": True},
+            document,
+        ),
+    )
+    body = status(load_home(_home(tmp_path, _PAUSED)))
+    assert body["paused"] is True
+    agent = body["who_can_change"]["agent"]
+    assert "The pin line." in agent
+    assert ("stays in force while protection is paused" in agent) is holds
+    assert ("does not stop the agent from changing" in agent) is not holds
+    assert ("Once you resume" in agent) is not holds
+
+
 def test_a_check_is_not_running_while_hermes_does_not_load_petasos(tmp_path: Path) -> None:
     """Hermes's own switch off: no check is served as running or paused."""
     body = status(load_home(_home(tmp_path, _DISABLED)))
@@ -359,5 +386,33 @@ def test_record_signing_uses_the_doctors_secret_verdict(
     assert session["status"] == check_status
     assert body["record_signing"]["signed"] is signed
     assert bool(body["record_signing"]["steps"]) is not signed
+    # A plain command would look at the default profile, not at this one.
+    assert str(home) in body["record_signing"]["doctor_command"]
     if secret:
         assert secret not in json.dumps(body)
+
+
+def test_a_check_added_since_the_dashboard_started_asks_for_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: an open dashboard called a check that was just added "Not installed"."""
+    from petasos.hermes.dashboard import status as module
+    from petasos.hermes.environment import Runtime
+
+    row = {"id": "presidio", "label": "Presidio", "state": "not_installed"}
+    site = tmp_path / "env" / "lib" / "python3.11" / "site-packages"
+    monkeypatch.setattr(
+        module, "runtime_python", lambda _home: Runtime(tmp_path / "env" / "bin" / "python")
+    )
+    for package in ("presidio_analyzer", "presidio_anonymizer"):
+        # One of the two packages is a build that did not finish.
+        assert module._waiting_for_restart(tmp_path, [row]) == frozenset()
+        info = site / f"{package}-2.2.0.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(f"Name: {package}\nVersion: 2.2.0\n", encoding="utf-8")
+    assert module._waiting_for_restart(tmp_path, [row]) == {"presidio"}
+    shown = module.operating(row, loaded=True, paused=False, restart=True)
+    assert shown == {"code": "restart", "label": "Restart needed"}
+    fix = "hermes petasos scanner add presidio"
+    listed = module.coverage([dict(row, operating=shown, fix=fix)], [])
+    assert listed["missing"][0]["command"] is None

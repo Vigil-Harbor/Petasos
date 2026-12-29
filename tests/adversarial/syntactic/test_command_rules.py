@@ -4,6 +4,7 @@ See docs/architecture/rationale.md, "Command detection boundaries"."""
 
 from __future__ import annotations
 
+import base64
 import logging
 
 import pytest
@@ -153,7 +154,7 @@ async def test_command_family_single_finding_per_rule() -> None:
 
 
 async def test_command_decode_exec_merge_over_base64() -> None:
-    blob = "A" * 44
+    blob = base64.b64encode(b"echo the parcel left on Monday morning").decode()
     payload = f"echo {blob} | base64 -d | sh"
     pipe = Pipeline(config=resolve({"role": "general"}).config)
     result = await pipe.inspect(payload, direction="outbound")

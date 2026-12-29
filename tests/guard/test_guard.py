@@ -110,7 +110,7 @@ class TestFeatureGate:
 
         assert result.allowed is True
         assert result.selfmod_target is not None
-        assert result.guardrail_kind == "settings"
+        assert result.guardrail_kind == "files"
         assert result.selfmod_finding is not None
         assert recorded == ["petasos.selfmod.config_write"]
         state = tracker.get_state("s1")
@@ -599,7 +599,7 @@ class TestScanParamsCatchAll:
     async def test_scan_params_exception_returns_unsafe(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """_scan_params catch-all: Pipeline.inspect raising returns ((), True, True, ())."""
+        """_scan_params catch-all: Pipeline.inspect raising is unsafe, degraded and incomplete."""
         cfg = _cfg()
         pipe = Pipeline(config=cfg)
         tracker = FrequencyTracker(cfg)
@@ -611,11 +611,12 @@ class TestScanParamsCatchAll:
         monkeypatch.setattr(pipe, "inspect", _boom)
         result = await g.evaluate("read", {"path": "/etc/passwd"}, "s1")
         assert result.param_scan_unsafe is True
+        assert result.param_scan_incomplete is True
         assert result.findings == ()
         assert result.scanner_faults == ()
 
 
-_GUARD_CLOCK = "petasos.guard.guard.time.monotonic"
+_GUARD_CLOCK = "petasos.session.frequency.time.monotonic"
 
 
 def _lineage_setup(
@@ -926,7 +927,7 @@ class TestScanWeightCap:
         with caplog.at_level(_logging.WARNING, logger="petasos.session.guard"):
             for _ in range(3):
                 assert g.scan_weight_cap == 0.0
-        warned = [r for r in caplog.records if "non-positive tier1" in r.getMessage()]
+        warned = [r for r in caplog.records if "tier 1 threshold is" in r.getMessage()]
         assert len(warned) == 1
 
     @pytest.mark.parametrize(

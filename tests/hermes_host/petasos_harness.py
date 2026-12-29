@@ -343,23 +343,33 @@ def tool_result(_request: dict[str, Any]) -> dict[str, Any]:
 
 
 def secrets(_request: dict[str, Any]) -> dict[str, Any]:
-    """Secrets written by Hermes's writer are read through Hermes, not plugin settings."""
-    raw = base64.b64encode(b"sandbox-session").decode("ascii")
-    config = _import("hermes_cli.config")
-    config.save_env_value("PETASOS_SESSION_SECRET", raw)
-    config.save_env_value("PETASOS_HASH_KEY", "sandbox-hash")
-    os.environ.pop("PETASOS_SESSION_SECRET", None)
-    os.environ.pop("PETASOS_HASH_KEY", None)
-    ctx = _context()
-    from petasos.hermes.settings import HermesSettings
+    """Hermes refreshes its profile scope before Petasos reads the newly saved secrets."""
+    scope = _import("agent.secret_scope")
+    token = scope.set_secret_scope({}, profile_home=str(_home()))
+    try:
+        ctx = _context()
+        from petasos.hermes.settings import HermesSettings
 
-    snap = HermesSettings(ctx)()
-    return {
-        "session_set": snap.secrets.session_secret == b"sandbox-session",
-        "hash_key": snap.secrets.hash_key,
-        "config_secret": ctx.get_config("session_secret", "SENTINEL"),
-        "env_absent": "PETASOS_SESSION_SECRET" not in os.environ,
-    }
+        source = HermesSettings(ctx)
+        before = source()
+        raw = base64.b64encode(b"sandbox-session").decode("ascii")
+        config = _import("hermes_cli.config")
+        config.save_env_value("PETASOS_SESSION_SECRET", raw)
+        config.save_env_value("PETASOS_HASH_KEY", "sandbox-hash")
+        os.environ.pop("PETASOS_SESSION_SECRET", None)
+        os.environ.pop("PETASOS_HASH_KEY", None)
+        refreshed = scope.refresh_installed_secret_scope(_home())
+        snap = source()
+        return {
+            "before_set": before.secrets.session_secret is not None,
+            "refreshed": refreshed,
+            "session_set": snap.secrets.session_secret == b"sandbox-session",
+            "hash_key": snap.secrets.hash_key,
+            "config_secret": ctx.get_config("session_secret", "SENTINEL"),
+            "env_absent": "PETASOS_SESSION_SECRET" not in os.environ,
+        }
+    finally:
+        scope.reset_secret_scope(token)
 
 
 def _merge_config(patch: dict[str, Any]) -> None:
@@ -462,7 +472,7 @@ def registration(_request: dict[str, Any]) -> dict[str, Any]:
         reg = plugin_mod._registrations[key]
         enforcer = reg.enforcer
         engine = enforcer._core.engine
-        tier_before = enforcer.session_tier("task-1")
+        tier_before = enforcer.session_tier("conv-1")
         before_ids = [id(callback) for callback in _ours(root)]
         root.discover_and_load()
         quiet_ids = [id(callback) for callback in _ours(root)]
@@ -480,7 +490,7 @@ def registration(_request: dict[str, Any]) -> dict[str, Any]:
             "same_manager": id(plugins.get_plugin_manager()) == id(root),
             "same_enforcer": reloaded.enforcer is enforcer,
             "same_engine": reloaded.enforcer._core.engine is engine and engine is not None,
-            "tier_after": reloaded.enforcer.session_tier("task-1"),
+            "tier_after": reloaded.enforcer.session_tier("conv-1"),
             "after_callbacks": len(_ours(root)),
             "after_block": injected_after["block"],
         }

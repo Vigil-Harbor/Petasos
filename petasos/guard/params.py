@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
+from petasos.guard.bounds import OutOfTime, start_step
 from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.scanners.model_check import fault_of
-from petasos.session.safe_json import safe_json_dumps
+from petasos.session.safe_json import safe_json_dumps, sent_json
 
 _logger = logging.getLogger("petasos.session.guard")
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from petasos.guard.guard import ToolCallGuard
-    from petasos.model import Direction, ScanFinding
+    from petasos.model import Direction, ScanFinding, SuppressedMatch
     from petasos.scanners.model_check import ModelFault
 
 
@@ -43,17 +44,22 @@ def render_param_text(tool_params: Mapping[str, Any]) -> RenderedParams:
     """Render a bounded parameter prefix shared by normal and fallback scans.
 
     Falsy input is empty; None values are omitted and strings stay unescaped.
-    Other values use safe JSON. Non-mappings raise into the caller guard."""
+    Other values are written as JSON whose escapes are turned back, so a character
+    hidden inside a structure is scanned as one in plain text is. Past the cap only
+    the length counts. Non-mappings raise into the caller guard."""
     if not tool_params:
         return RenderedParams("", 0, ())
     parts: list[str] = []
+    length = 0
     for value in tool_params.values():
         if value is None:
             continue
         if isinstance(value, str):
             parts.append(value)
         else:
-            parts.append(safe_json_dumps(value))
+            write = sent_json if length <= _MAX_PARAM_TEXT_LEN else safe_json_dumps
+            parts.append(write(value))
+        length += len(parts[-1])
     text = "\n".join(parts)
     original_len = len(text)
     if original_len > _MAX_PARAM_TEXT_LEN:
@@ -68,20 +74,34 @@ def render_param_text(tool_params: Mapping[str, Any]) -> RenderedParams:
     return RenderedParams(text, original_len, tuple(segments))
 
 
+class ParamScan(NamedTuple):
+    """What the parameter scan found, and what stopped it from finding more."""
+
+    findings: tuple[ScanFinding, ...] = ()
+    unsafe: bool = False
+    degraded: bool = False
+    faults: tuple[ModelFault, ...] = ()
+    incomplete: bool = False
+    suppressed: tuple[SuppressedMatch, ...] = ()
+    failed: tuple[str, ...] = ()
+    # The built-in check read all of the parameters, or there was no text in them.
+    checked: bool = False
+
+
 async def _scan_params(
     self: ToolCallGuard,
     tool_params: dict[str, Any],
     session_id: str,
-) -> tuple[tuple[ScanFinding, ...], bool, bool, tuple[ModelFault, ...]]:
-    """Findings, unsafe, degraded, and the model faults the scan results report."""
+) -> ParamScan:
     # See docs/architecture/rationale.md, "Parameter scan degradation".
     try:
         if not tool_params:
-            return (), False, False, ()
+            return ParamScan(checked=True)
 
+        start_step()
         rendered = render_param_text(tool_params)
         if not rendered.text:
-            return (), False, False, ()
+            return ParamScan(checked=True)
         if rendered.truncated:
             _logger.warning(
                 "param text exceeds length cap (%d > %d chars), truncating; session=%s",
@@ -102,6 +122,7 @@ async def _scan_params(
             )
         )
         try:
+            start_step()
             if prepared is None:
                 result = await self._pipeline.inspect(
                     param_text,
@@ -126,18 +147,34 @@ async def _scan_params(
             for fault in (fault_of(scan) for scan in result.scanner_results)
             if fault is not None
         )
+        failed = tuple(
+            scan.scanner_name for scan in result.scanner_results if scan.error is not None
+        )
         if result.errors and not result.findings:
             _logger.warning(
                 "param scan errored without findings, marking unsafe; error_count=%d",
                 len(result.errors),
             )
-            return (), True, True, faults
+            return ParamScan((), True, True, faults, True, result.suppressed, failed)
 
         param_scan_unsafe = not result.safe
-        scanner_errored = any(r.error is not None for r in result.scanner_results)
-        param_scan_degraded = param_scan_unsafe and scanner_errored
-        findings = result.findings
-        return findings, param_scan_unsafe, param_scan_degraded, faults
+        param_scan_degraded = param_scan_unsafe and bool(failed)
+        return ParamScan(
+            result.findings,
+            param_scan_unsafe,
+            param_scan_degraded,
+            faults,
+            bool(failed),
+            result.suppressed,
+            failed,
+            not rendered.truncated
+            and any(
+                scan.scanner_name == "minimal" and scan.error is None
+                for scan in result.scanner_results
+            ),
+        )
+    except OutOfTime:
+        raise
     except Exception:
         _logger.exception("_scan_params failed unexpectedly, marking unsafe")
-        return (), True, True, ()
+        return ParamScan(unsafe=True, degraded=True, incomplete=True)

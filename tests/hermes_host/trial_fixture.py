@@ -7,6 +7,7 @@ stood in, so the harness needs neither optional packages nor a model download.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 from petasos.hermes.dashboard import playground
@@ -18,9 +19,15 @@ class PersonalInformation:
     """Provide Personal Information test data."""
 
     name = "presidio"
+    loaded = False
 
     def availability(self) -> tuple[bool, str | None, str | None]:
         return True, None, None
+
+    def _ensure_loaded(self) -> None:
+        if not self.loaded:
+            time.sleep(float(Path(__file__).with_name("load-seconds").read_text("utf-8")))
+            self.loaded = True
 
     async def scan(
         self, text: str, *, direction: Direction = "inbound", session_id: str | None = None

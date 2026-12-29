@@ -117,7 +117,8 @@ def test_unavailable_route_warns_in_doctor(tmp_path: Path, secret_scope: Any) ->
     secret_scope.build_profile_secret_scope = broken
     session, hashed, states = secret_checks(tmp_path, None)
     assert session.status == hashed.status == "warn"
-    assert "could not run" in session.summary
+    assert "was not checked" in session.summary and "was not checked" in hashed.summary
+    assert session.summary != hashed.summary
     assert states == {"session_secret": "unknown", "hash_key": "unknown"}
 
 

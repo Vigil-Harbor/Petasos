@@ -16,9 +16,11 @@ _WALKED = (_ROOT / "petasos", _ROOT / "hermes-plugin")
 
 # (file, enclosing function or module-level assignment): why it is not a read.
 _ALLOWED = {
+    # Compared with a file's name. A file it matches is not opened, which
+    # tests/guard/test_uploads.py checks.
+    ("petasos/guard/credentials.py", "VALUE_NAMES"),
     ("petasos/hermes/plugin.py", "protected_paths"),  # paths the agent must not modify
-    ("petasos/guard/paths.py", "_infer_kind"),  # path-kind check
-    ("petasos/hermes/guardrail.py", "_kind"),  # path-kind check
+    ("petasos/guard/surface.py", "path_kind"),  # compares the parts of a name, opens nothing
     ("petasos/hermes/host.py", "_unreadable"),  # permission check, never opened
     ("petasos/hermes/home.py", "_PROFILE_MARKERS"),  # profile marker
     ("petasos/hermes/doctor_report.py", "_detail"),  # display path

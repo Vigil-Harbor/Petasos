@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -144,6 +146,38 @@ def test_an_unavailable_secret_route_is_unknown_not_unset(
         assert "through Hermes" in checks[key]["summary"]
     settings = client.get("/settings").json()
     assert settings["secrets"] == {"session_secret": "unknown", "hash_key": "unknown"}
+
+
+def test_a_command_in_the_tab_names_the_home_the_tab_shows(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = {"operating": {"code": "off"}, "purpose": "", "consequence": None}
+    from petasos.hermes.doctor import examine
+    from petasos.hermes.invocation import command
+
+    def report(home: Path, **_options: Any) -> Any:
+        add = command("scanner add presidio")
+        row = {"id": "presidio", "label": "Presidio", "state": "unavailable", "fix": add}
+        found = examine(home, home_reason="test", probe_plugin=False)
+        return replace(found, detail={**found.detail, "scanners": [{**ready, **row}]})
+
+    monkeypatch.setattr("petasos.hermes.dashboard.status.examine", report)
+    answer = client.get("/status").json()
+    named = [
+        text
+        for text in _strings(answer)
+        if re.search(r"(hermes )?petasos (doctor|scanner|config|install)", text)
+    ]
+    assert any("scanner add presidio" in text for text in named), answer
+    assert [text for text in named if str(tmp_path) not in text] == []
+
+
+def _strings(value: object) -> list[str]:
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return [value] if isinstance(value, str) else []
 
 
 @pytest.mark.parametrize("after_write", [False, True])
