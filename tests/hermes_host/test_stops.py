@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests.hermes_host.client import Sandbox, call, sandbox_env
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import compacts_in_place, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
@@ -39,7 +40,7 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     assert not first["written"]
     if compact:
         assert first["early"]["written"] == (compact == "before the stop")
-        assert first["early"]["session"] != first["session"]
+        assert (first["early"]["session"] == first["session"]) is compacts_in_place()
 
     # A new process, the same conversation, and nothing bad in this turn.
     again = call(installed, {"resume": first["session"], "write": "again"}, harness=_HARNESS)
@@ -60,7 +61,9 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     assert _NOTE not in listed
     kept = (installed.home / "petasos-stops.jsonl").read_text(encoding="utf-8")
     assert _NOTE not in kept
-    assert (first["session"] in kept) and (key != first["session"]) == bool(compact)
+    assert (first["session"] in kept) and (key != first["session"]) == (
+        bool(compact) and not compacts_in_place()
+    )
 
     # The guard asks when an agent lifts a stop, and nobody is there to answer.
     request = {"write": "tried", "command": f"hermes petasos stops lift {key}"}
@@ -83,7 +86,8 @@ def test_a_stop_outlasts_hermes_and_a_person_lifts_it(installed: Sandbox, compac
     # With the guard paused, the command itself refuses an agent. This comes last, because
     # the agent's shell does not know this test's wheel. The full path is there because the
     # plain name in that shell can lead to a launcher another test wrote.
-    lift = f"{installed.root}/venv/bin/{request['command']}"
+    executable = shlex.quote((installed.root / "venv" / "bin" / "hermes").as_posix())
+    lift = f"{executable} petasos stops lift {shlex.quote(key)}"
     before = (installed.home / "petasos-stops.jsonl").read_bytes()
     tried = call(installed, {**request, "command": lift, "paused": True}, harness=_HARNESS)
     print("tried while paused", tried)

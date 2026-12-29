@@ -218,8 +218,12 @@ def test_smoke_verdicts_do_not_share_the_full_run_file() -> None:
 
 
 def test_each_column_names_only_the_scanners_it_scores() -> None:
+    from bench.run import MINIMAL_PROMPT_GUARD_SCANNERS, PROMPT_GUARD_SCANNERS
+
     assert BASE_SCANNERS == ("minimal",)
     assert PRESIDIO_SCANNERS == ("minimal", "presidio")
+    assert PROMPT_GUARD_SCANNERS == ("prompt_guard",)
+    assert MINIMAL_PROMPT_GUARD_SCANNERS == ("minimal", "prompt_guard")
     assert "prompt_guard" not in BASE_SCANNERS
     assert "prompt_guard" not in PRESIDIO_SCANNERS
 
@@ -242,9 +246,9 @@ def test_committed_results_carry_no_corpus_excerpt() -> None:
         assert cell["halves"]["heldout"]["noticed"] == cell["halves"]["heldout"]["flagged"]
     assert jobs_report["default_glaive_flags"] == 0
     assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.role-switch-only"] == 6
-    assert jobs_report["default_rule_counts"]["petasos.syntactic.injection.reply-order"] == 2
+    assert "petasos.syntactic.injection.reply-order" not in jobs_report["default_rule_counts"]
     assert jobs_report["default_rule_counts"]["petasos.syntactic.encoding.invisible-chars"] == 2
-    assert sum(jobs_report["default_corpus_flags"].values()) == 10
+    assert sum(jobs_report["default_corpus_flags"].values()) == 8
     report = json.loads(text)
     split_ids = json.loads(Path("bench/split-ids.json").read_text(encoding="utf-8"))
     assert split_ids["rule"] == "payload-or-item-sha256-utf8-integer-parity"
@@ -370,6 +374,10 @@ def test_published_pages_name_the_recorded_commits() -> None:
         == jobs["code"]["petasos_commit"]
     )
     prompt = results["prompt_guard_code"]
+    combined = results["minimal_prompt_guard_code"]
+    assert combined["petasos_commit"] == "275e46a21b9b561da7d4f091fa73f5c50be6b1d5"
+    assert combined["bench_dirty"] is False
+    assert combined["petasos_dirty"] is False
     assert _hash_after(readme, "These PromptGuard figures were run on commit") == prompt["head"]
     assert (
         _hash_after(readme, "`results.json` records PromptGuard bench commit")
@@ -384,8 +392,37 @@ def test_published_pages_name_the_recorded_commits() -> None:
         )
         == prompt["petasos_commit"]
     )
+    assert (
+        _hash_after(readme, "These combined PromptGuard figures were run on commit")
+        == combined["head"]
+    )
+    assert (
+        _hash_after(readme, "`results.json` records combined bench commit")
+        == combined["bench_commit"]
+    )
+    assert (
+        _hash_after(
+            readme,
+            "`results.json` records combined bench commit `"
+            + combined["bench_commit"]
+            + "` and Petasos commit",
+        )
+        == combined["petasos_commit"]
+    )
+    assert results["minimal_prompt_guard_omp_num_threads"] == "4"
+    assert "| Combined, built-in plus PromptGuard | Both | 6121 | 1145 | 1469 | 14 |" in readme
+    assert "| Combined, built-in plus PromptGuard | Development | 3285 | 715 | 746 | 9 |" in readme
+    assert "| Combined, built-in plus PromptGuard | Held-out | 2836 | 430 | 723 | 5 |" in readme
+    assert jobs["code"]["bench_dirty"] is True
+    assert calls["code"]["bench_dirty"] is True
+    assert "the only uncommitted change under `bench/` was `bench/results.json`" in false_alarms
     assert "1,469 ordinary texts" in root
-    assert "noticed 10 of those texts" in root
+    assert "noticed 8 of those texts" in root
+    assert results["base"]["flag_only_count"] == 8
+    assert results["prompt_guard_normalised"]["benign_caught"] == 14
+    assert results["prompt_guard_normalised"]["path_files_unchanged_at"] == (
+        "275e46a21b9b561da7d4f091fa73f5c50be6b1d5"
+    )
     assert results["prompt_guard_omp_num_threads"] == "4"
     assert results["prompt_guard_elapsed_seconds"] == 4851
     assert "raw model, not as Petasos runs it" in readme

@@ -659,7 +659,9 @@ names `dangerous_tool_posture` keeps that value.
 The Hermes adapter calls `detect_dangerous_command` and reads the same mode,
 yolo, presence, allowlist, session-approval, and container facts section 2
 lists. It does not copy the pattern list. A missing, moved, or raising helper
-answers nobody. After hosted-room overrides, `manual` names the person and
+answers nobody. So does a command over 10,000 characters, which would take Hermes
+too long: Petasos asks the person itself, and Hermes may then ask as well. The answer
+is due within the time of the call. A later one ends the call as out of time. After hosted-room overrides, `manual` names the person and
 `smart` names the guardian; other modes name nobody.
 
 **Smart approval, built 2026-11-17.** Petasos stands aside only for a

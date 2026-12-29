@@ -33,13 +33,13 @@ _DESCRIPTION_MAX = 400
 def session_started(core: Core, session_id: str) -> None:
     """Note that a session started. The id is the host's; the line is fixed."""
     del core, session_id
-    logger.info("PETASOS_SESSION_START — Petasos content security active")
+    logger.info("PETASOS_SESSION_START - Petasos content security active")
 
 
 def subagent_started(core: Core, child: str, parent: str) -> None:
     """Record that ``parent`` spawned ``child``."""
     if not child or not parent:
-        logger.debug("subagent_start missing parent/child id — ignoring edge")
+        logger.debug("subagent_start missing parent/child id, ignoring edge")
         return
     core.link_helper(child, parent)
 

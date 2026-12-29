@@ -26,7 +26,7 @@ Settings belong to one Hermes profile. Without `-p`, a command changes the profi
    hermes -p NAME petasos config set level strict
    ```
 
-4. Decide what happens to the terminal commands Hermes flags. In a chat you started and walked away from, Hermes's default `smart` setting lets a model approve one. `manual` leaves it to a person, and nobody answering means no.
+4. Decide what happens to the terminal commands Hermes flags. In a chat you started and walked away from, Hermes's default `smart` setting lets a model approve one. That includes a command that sends a key file, such as `curl -d @.env`, even Hermes's own `.env`. `manual` leaves it to a person, and nobody answering means no.
 
    ```bash
    hermes -p NAME config set approvals.mode manual

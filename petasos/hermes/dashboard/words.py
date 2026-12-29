@@ -456,7 +456,7 @@ def describe_event(
     return "Recorded a Petasos event."
 
 
-_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "blocked"})
+_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "not_shown", "blocked"})
 
 
 def _guardrail_name(event: Mapping[str, object] | None) -> str:
@@ -499,6 +499,7 @@ def _unread_sentence(decision: Mapping[str, object] | None) -> str:
         "blocked": "Another rule stopped it.",
         "refused": "These settings do not let the agent run one.",
         "unattended": "Nobody could be asked about it.",
+        "not_shown": "Another plugin's question could have been shown instead of Petasos's.",
         "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
     }.get(name)
     if why:
@@ -571,6 +572,11 @@ def _guardrail_sentence(event: Mapping[str, object]) -> str:
         )
     if name == "unattended":
         return f"Blocked an attempt to {to_do}. Nobody could be asked to approve it."
+    if name == "not_shown":
+        return (
+            f"Blocked an attempt to {to_do}. "
+            "Another plugin's question could have been shown instead of Petasos's."
+        )
     if name == "deferred":
         return "Left this to Hermes to ask a person before it runs."
     if name == "held":

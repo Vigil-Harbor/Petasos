@@ -243,6 +243,13 @@ rules, so a rule without a row fails the suite.
 | A folder or a pattern that holds paths of more than one kind | All of them | `whole` |
 | Any protected file in a command that only sends it (`petasos.syntactic.command.credential-upload`) | Nothing here: the file leaves the machine | `upload` |
 
+A command of Petasos or Hermes counts however its options are written: shortened,
+joined with `=`, or before, between or after the other words. So does a `--` before any
+word. Of the supported Python versions, 3.12, 3.13 and 3.14 accept `--` before a command
+word, as in `petasos config -- set`, and 3.11 refuses it. Petasos cannot tell which one
+will run a command, so it reads all of these as the plain form. A test takes the
+spellings from the parsers themselves.
+
 The protection switches are the single settings one value of which can end a
 protection by itself:
 
@@ -600,6 +607,8 @@ last name, however the path to it is spelled.
     not strings in the same text, or with that language's own interpolation
     (`"#{x} plugins disable petasos"`).
   - A command run on another machine with `ssh`.
+  - A link that is already on this computer and leads to another machine is
+    still followed when a call names the link.
   - A directory above a protected path, named to a program not known to take
     the whole directory. A directory at or inside the Hermes home that holds a
     protected path is a change for any program that is not a plain reader
@@ -620,6 +629,19 @@ last name, however the path to it is spelled.
     where its paths count from. A relative name is also tried against
     `HERMES_HOME` and `HOME`, so writing a relative `config.yaml` or `.env` asks
     wherever it is.
+  - A command typed into a running process in pieces, over several calls. What
+    one `process_manage` call types (`write` and `submit`) is read. Typed input
+    is judged as the same text in a terminal call whose folder is unknown, so a
+    relative path that starts with the name of a protected folder
+    (`rm -rf plugins`) asks wherever it is typed. Typed text is also asked about
+    where a terminal call would be quiet in one case: it names Hermes, Petasos
+    or something protected, and it has keys that edit the line (Tab, the arrows)
+    or is Python that changes a protected path. A typed line that starts with a
+    variable (`$CMD`) asks as it does in a terminal call, also when it is an
+    answer or a password.
+  - A command typed to a program that was started inside that shell and takes
+    commands of its own: a Python prompt, `ssh`, a database client. Python that
+    changes a protected path asks as text the guard cannot read.
   - Nested braces (`{a,{b,c}}`), and a wildcard after `shopt -s dotglob`.
   - In a script handed to PowerShell or cmd (`powershell -Command "..."`,
     `cmd /c "..."`), which is read with that shell's rules: `-File`, and a path
@@ -807,6 +829,13 @@ last name, however the path to it is spelled.
 
 A path is compared by where it leads and by the links it crosses:
 
+- On Windows, a path that names another machine is judged as it is written and
+  not looked up on the disk, unless that machine holds the home folder, the
+  working folder or the Hermes home. A device path (`\\?\...`, `\\.\...`) is
+  looked up when it names a drive or a volume of this machine. For any other
+  the guard cannot tell where it leads, so a command that changes one is
+  treated as a command the guard cannot read: it asks under `approve`, and is
+  refused under `never`.
 - A link that stands inside a protected folder is part of that folder,
   wherever it leads. Writing through it, removing it and replacing it are
   changes.
