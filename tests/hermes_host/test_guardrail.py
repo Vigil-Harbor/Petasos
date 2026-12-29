@@ -332,7 +332,7 @@ def look(mode):
     return {
         "summary": line.summary,
         "meaning": line.meaning or "",
-        "text": render_text(report, verbose=False, color=False),
+        "text": render_text(report, verbose=True, color=False),
         "agent": body["who_can_change"]["agent"],
     }
 
