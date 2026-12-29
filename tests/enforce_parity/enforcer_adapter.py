@@ -503,7 +503,7 @@ class _Runner:
             fault = step.get("kind")
             if fault not in ("error", "timeout"):
                 raise ValueError("evaluation_fault kind must be error or timeout")
-            timeout = 0.05 if fault == "timeout" else None
+            timeout = 0.5 if fault == "timeout" else None
             self._fault.arm(str(fault), timeout_s=timeout)
             return None
         if kind == "open_log_window":

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,7 @@ from petasos.enforce.engine import (
     Engine,
     apply_snapshot,
     build_engine,
+    link_helper,
     syntactic_scanner,
     validate_snapshot,
 )
@@ -28,6 +30,7 @@ from petasos.enforce.events import EventSpool
 from petasos.enforce.guardrail import Grants, record_applied_settings
 from petasos.enforce.replays import Replays
 from petasos.enforce.runtime import AsyncBridge
+from petasos.enforce.sending import sending_tools
 from petasos.enforce.types import (
     Clock,
     EvaluationFault,
@@ -45,14 +48,16 @@ from petasos.limits import MAX_PARAM_TEXT_LEN
 from petasos.scanners.registry import REGISTRY, ScannerSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
+    from petasos.config.sections import RulesConfig
     from petasos.model import Scanner
 
 logger = logging.getLogger("petasos.enforce")
 
 _UNSET = object()
 _DEFAULT_FAIL = "degraded"
+_MAX_EARLY_LINKS = 10_000
 
 
 class Phase(Enum):
@@ -105,6 +110,9 @@ class Core:
         self.phase = Phase.STARTING
         self.init_error: str | None = None
         self.engine: Engine | None = None
+        # Helpers that started, or stopped (no parent), before there was an engine.
+        self._early_links: deque[tuple[str, str | None]] = deque(maxlen=_MAX_EARLY_LINKS)
+        self._links_lock = threading.Lock()
         self.armed = True
         self._applied_armed = True
         self.fail_mode = _DEFAULT_FAIL
@@ -113,6 +121,8 @@ class Core:
         self._pending: SettingsSnapshot | None = None
         self._secret_invalid = False
         self._rejection: str | None = None
+        # Whether the last look at the settings failed. The good tree before it stays.
+        self._unread = False
         self._init_done = threading.Event()
         self._init_lock = threading.Lock()
         self._deadline: float | None = None
@@ -236,6 +246,8 @@ class Core:
                 event["score"] = kwargs.get("score")
             if kwargs.get("event_type") == "deferred" and "deferred_to" in kwargs:
                 event["deferred_to"] = kwargs["deferred_to"]
+            if "decision" in kwargs:
+                event["decision"] = kwargs["decision"]
             if kwargs.get("host_refuses") is True:
                 event["host_refuses"] = True
             # The host's ids for the call, when it supplied them, tie an attempt
@@ -257,6 +269,7 @@ class Core:
         The log line repeats on its interval while the settings stay wrong. The
         event does not, until usable settings have been read again.
         """
+        self._unread = True
         self.book.log_reload_failure(detail)
         self._record_rejection(detail)
 
@@ -268,6 +281,15 @@ class Core:
         ):
             self._rejection = detail
 
+    def is_sending(self, tool_name: str, args: Mapping[str, object]) -> bool:
+        """True for a call that sends data out, before the pipeline exists too."""
+        if self.engine is not None:
+            return self.engine.egress.covers(tool_name, args)
+        snap = self._pending
+        config = snap.config if snap is not None else None
+        egress = (config or PetasosConfig()).egress
+        return sending_tools(egress, self.host.sends).covers(tool_name, args)
+
     def fallback_scanner(self) -> Scanner:
         """The syntactic scanner used before the pipeline exists."""
         with self._fallback_lock:
@@ -275,10 +297,15 @@ class Core:
                 self._fallback = syntactic_scanner()
             return self._fallback
 
-    def run(self, coro: Any, timeout: float | None = None) -> Any:
-        """Run ``coro`` on the evaluation loop."""
-        limit = self.limits.eval_timeout_s if timeout is None else timeout
-        return self.runtime.run(coro, limit)
+    def rules(self) -> RulesConfig | None:
+        """The rule settings in use. Before there is an engine, those last read, or
+        ``None`` when the last look at the settings failed."""
+        if self.engine is not None:
+            return self.engine.config.rules
+        snap = self._pending
+        if self._unread or snap is None or snap.config is None:
+            return None
+        return snap.config.rules
 
     def _budget(self) -> float:
         value = self._init_wait_override
@@ -315,6 +342,8 @@ class Core:
             if snap is not None:
                 self._secret_invalid = snap.secret_invalid
             config, secrets = self._materialise(snap)
+            # Before the build, so the record of a build that fails is signed too.
+            self._install_secret(secrets)
             if snap is not None and snap.error is None:
                 self._token = snap.token
                 self.armed = snap.armed
@@ -331,8 +360,11 @@ class Core:
                 origin=snap.origin if snap is not None and snap.error is None else None,
                 check_failures=self.check_failures,
             )
-            self._install_secret(secrets)
-            self.engine = engine
+            with self._links_lock:
+                for child, parent in self._early_links:
+                    link_helper(engine, child, parent)
+                self._early_links.clear()
+                self.engine = engine
             self.fail_mode = engine.fail_mode()
             self.phase = Phase.READY
         except Exception as exc:
@@ -345,6 +377,15 @@ class Core:
         finally:
             if owns_build:
                 self._init_done.set()
+
+    def link_helper(self, child: str, parent: str | None) -> None:
+        """Link ``child`` to ``parent``, or end its link. Held until there is an engine."""
+        with self._links_lock:
+            if self.engine is None:
+                self._early_links.append((child, parent))
+                return
+            engine = self.engine
+        link_helper(engine, child, parent)
 
     def _observe(self, *, announce: bool) -> None:
         if self._closed:
@@ -377,6 +418,7 @@ class Core:
         self.fail_mode = snap.config.fail_mode
         self._pending = snap
         self._rejection = None
+        self._unread = False
         if engine is not None and self.phase is Phase.READY and before_armed != snap.armed:
             record_applied_settings(self, engine.config, before_armed=before_armed)
         if announce:
@@ -438,7 +480,7 @@ class Core:
         if snap is None or snap.error or snap.config is None:
             detail = None if snap is None or snap.error is None else snap.error
             if detail:
-                logger.error("PetasosConfig validation failed: %s — using defaults", detail)
+                logger.error("PetasosConfig validation failed: %s. Using defaults", detail)
             return PetasosConfig(), Secrets()
         return snap.config, snap.secrets
 
@@ -449,5 +491,5 @@ class Core:
                 self._spool.set_secret(secret if isinstance(secret, bytes) else None)
             except Exception as exc:
                 logger.warning(
-                    "PETASOS_INTEGRITY spool-key install failed: %s — integrity off", exc
+                    "PETASOS_INTEGRITY spool-key install failed: %s - integrity off", exc
                 )

@@ -8,15 +8,17 @@ failed; this module owns the deletion. It deletes only a direct child of
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
 KEEP_ENV = "PETASOS_HERMES_KEEP_HOMES"
 # Homes from earlier runs (failures, interruptions, demo_home.py) a new run leaves in place.
@@ -29,6 +31,8 @@ _IN_USE = "a running process still uses it"
 owner = ""
 failed: set[str] = set()
 notes: list[str] = []
+# Every home of this run, the removed and the kept ones too.
+made: list[Path] = []
 _created: list[tuple[str, Path, Path]] = []
 _busy: list[tuple[str, Path, Path]] = []
 _locks: dict[Path, IO[str]] = {}
@@ -46,6 +50,7 @@ def directory(sandbox: Path) -> Path:
 def record(sandbox: Path, home: Path) -> None:
     """Remember who made ``home``, and hold the sandbox against pruning."""
     _hold(sandbox)
+    made.append(home)
     _created.append((owner, sandbox, home))
 
 
@@ -151,26 +156,81 @@ def _in_use(sandbox: Path, home: Path) -> bool:
     return any(os.fsencode(home) in process for process in processes(sandbox))
 
 
+def stop_gateways(sandbox: Path, homes: Iterable[Path], *, wait: float = 10) -> list[int]:
+    """Stop, by process id, each gateway serving one of ``homes``. Returns every one found.
+
+    No test may start one. From Hermes 1.0 a dashboard does unless told not to, in
+    a session of its own, so stopping the dashboard leaves it running.
+    """
+    served = tuple(os.fsencode(home) + b"/" for home in homes)
+    found: dict[int, None] = {}
+
+    def running() -> list[int]:
+        pids = [pid for pid, text in scan(sandbox) if _gateway_home(text).startswith(served)]
+        found.update(dict.fromkeys(pids))
+        return pids
+
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        for pid in running():
+            # The id may belong to another process by now, so look again first.
+            if _gateway_home(_text(sandbox, pid)).startswith(served):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, sent)
+        deadline = time.monotonic() + wait
+        while running() and time.monotonic() < deadline:
+            time.sleep(0.2)
+    return list(found)
+
+
+def _gateway_home(text: bytes) -> bytes:
+    """The ``HERMES_HOME`` of a ``gateway run`` process, ending in ``/``, or nothing."""
+    # ``ps`` on macOS separates with spaces.
+    fields = text.split(b"\0") if b"\0" in text else text.split()
+    if (b"gateway", b"run") not in zip(fields, fields[1:], strict=False):
+        return b""
+    name = b"HERMES_HOME="
+    values = (field.removeprefix(name) for field in fields if field.startswith(name))
+    return next(values, b"").rstrip(b"/") + b"/"
+
+
 def processes(sandbox: Path) -> Iterator[bytes]:
-    """The arguments and environment of each process whose program is in ``sandbox``.
+    """The arguments and environment of each process whose program is in ``sandbox``."""
+    return (text for _pid, text in scan(sandbox))
+
+
+def scan(sandbox: Path) -> Iterator[tuple[int, bytes]]:
+    """The id, and the arguments and environment, of each process of ``sandbox``."""
+    if _PROC.is_dir():
+        pids = [int(entry.name) for entry in _PROC.glob("[0-9]*")]
+    else:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,comm="], capture_output=True, check=True)
+        inside = os.fsencode(sandbox.resolve()) + b"/"
+        lines = (line.split(maxsplit=1) for line in listing.stdout.splitlines())
+        pids = [int(line[0]) for line in lines if line[-1].startswith(inside)]
+    for pid in pids:
+        if text := _text(sandbox, pid):
+            yield pid, text
+
+
+def _text(sandbox: Path, pid: int) -> bytes:
+    """The arguments and environment of ``pid``, or nothing when it is not of ``sandbox``.
 
     Of any other process, a live Hermes included, only enough of the program's
     path is read to tell that it is somewhere else.
     """
     inside = os.fsencode(sandbox.resolve()) + b"/"
     if not _PROC.is_dir():  # macOS, where ``comm`` is the program's path
-        listing = subprocess.run(["ps", "-A", "-o", "pid=,comm="], capture_output=True, check=True)
-        for line in listing.stdout.splitlines():
-            pid, _, program = line.strip().partition(b" ")
-            if program.strip().startswith(inside):
-                shown = ["ps", "eww", "-o", "command=", "-p", pid.decode()]
-                yield subprocess.run(shown, capture_output=True, check=False).stdout
-        return
-    for entry in _PROC.glob("[0-9]*"):
-        try:
-            with (entry / "cmdline").open("rb", buffering=0) as command:
-                if command.read(len(inside)) != inside:
-                    continue
-            yield (entry / "cmdline").read_bytes() + (entry / "environ").read_bytes()
-        except OSError:  # it ended, or it is another user's
-            continue
+        shown = ["ps", "-p", str(pid), "-o"]
+        program = subprocess.run([*shown, "comm="], capture_output=True, check=False).stdout
+        if not program.strip().startswith(inside):
+            return b""
+        shown = ["ps", "eww", "-o", "command=", "-p", str(pid)]
+        return subprocess.run(shown, capture_output=True, check=False).stdout
+    entry = _PROC / str(pid)
+    try:
+        with (entry / "cmdline").open("rb", buffering=0) as command:
+            if command.read(len(inside)) != inside:
+                return b""
+        return (entry / "cmdline").read_bytes() + (entry / "environ").read_bytes()
+    except OSError:  # it ended, or it is another user's
+        return b""

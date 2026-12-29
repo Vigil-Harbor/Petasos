@@ -2,14 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import re
-
-    pass
-
-
 from dataclasses import dataclass
 
 from petasos.model import (
@@ -22,32 +14,15 @@ from petasos.model import (
 class _DecodeCandidate:
     """A decoded plaintext to rescan through the injection/role-switch batteries.
 
-    ``scan_text`` is what the patterns search. For a base64/hex blob,
-    ``position``/``matched_text`` are the fixed raw-space blob span (consistent
-    with base64-in-text / binary-content raw-space positions). For the ROT13
-    view they are ``None`` and resolved per-match against ``origin_text`` (=
-    ``normalized.normalized``) in normalized-space coordinates — consistent with
-    the _check_injection leet path, which reports the original attack bytes in
-    matched_text and names the decoded form in the message.
+    ``scan_text`` is what the patterns search. ``position`` is the span of a
+    base64 or hex blob in the raw text. It is ``None`` for the ROT13 view, whose
+    offsets are those of the normalized text. A finding from here quotes neither the
+    carrier nor what it decodes to, because a credential can stand in both.
     """
 
     carrier: str
     scan_text: str
     position: Position | None
-    matched_text: str | None
-    origin_text: str
-
-
-def _resolve_finding_shape(cand: _DecodeCandidate, m: re.Match[str]) -> tuple[Position, str]:
-    """Resolve (position, matched_text) for a match on a decoded candidate.
-
-    Blob candidates carry a fixed raw-space span; the ROT13 view resolves per
-    match against its origin text in normalized-space coordinates.
-    """
-    if cand.position is not None:
-        assert cand.matched_text is not None
-        return cand.position, cand.matched_text
-    return Position(start=m.start(), end=m.end()), cand.origin_text[m.start() : m.end()]
 
 
 def _family_search_views(normalized: NormalizedText) -> tuple[str, ...]:
@@ -83,13 +58,10 @@ def _separator_extras(scan_text: str, nt: NormalizedText) -> tuple[str, ...]:
     return tuple(extras)
 
 
-def _decode_view_shape(
-    cand: _DecodeCandidate,
-    m: re.Match[str],
-    *,
-    extra: bool,
-) -> tuple[Position | None, str | None]:
-    """Return a carrier span or omit offsets for a non-length-preserving view."""
-    if extra and cand.position is None:
-        return None, None
-    return _resolve_finding_shape(cand, m)
+def _decoded_position(
+    cand: _DecodeCandidate, span: tuple[int, int], *, extra: bool
+) -> Position | None:
+    """Where the carrier stands. A view of another length has no offsets of its own."""
+    if cand.position is not None or extra:
+        return cand.position
+    return Position(start=span[0], end=span[1])

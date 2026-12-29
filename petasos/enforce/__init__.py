@@ -19,7 +19,6 @@ from petasos.enforce.decisions import (
     dangerous_tool_decision,
     guard_denial,
     is_dangerous,
-    is_egress_sink,
     is_ingestion,
     match_source_namespace,
     normalize_posture,
@@ -52,6 +51,7 @@ from petasos.enforce.messages import (
     format_result_notice,
     shorten_rule_id,
 )
+from petasos.enforce.sending import is_egress_sink
 from petasos.enforce.types import (
     ApprovalGrant,
     ApprovalNotice,

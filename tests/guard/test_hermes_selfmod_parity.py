@@ -311,7 +311,8 @@ async def test_long_commands_stay_linear(tmp_path: Path) -> None:
     started = time.monotonic()
     result = await _evaluate(tmp_path, "echo " + "config " * 20000)
     assert time.monotonic() - started < 30.0
-    _assert_write(result, "config words")
+    assert result.selfmod_finding is not None
+    assert result.selfmod_finding.rule_id == "petasos.selfmod.unread"
     assert result.selfmod_target == "command too long to inspect"
     # Four times the commands may cost about four times the work. Measured as a
     # ratio, with a loose ceiling, so a slow machine does not read as a regression.

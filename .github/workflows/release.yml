@@ -12,7 +12,20 @@ permissions:
   contents: read
 
 jobs:
+  # Apart from the job that may publish, because it installs test tools.
+  versions-agree:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check that the plugin asks for the version being published
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q tests/hermes/test_manifest.py
   build-and-publish:
+    needs: versions-agree
     runs-on: ubuntu-latest
     environment:
       name: pypi

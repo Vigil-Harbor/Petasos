@@ -26,7 +26,7 @@ Settings belong to one Hermes profile. Without `-p`, a command changes the profi
    hermes -p NAME petasos config set level strict
    ```
 
-4. Decide what happens to the terminal commands Hermes flags. In a chat you started and walked away from, Hermes's default `smart` setting lets a model approve one. `manual` leaves it to a person, and nobody answering means no.
+4. Decide what happens to the terminal commands Hermes flags. In a chat you started and walked away from, Hermes's default `smart` setting lets a model approve one. That includes a command that sends a key file, such as `curl -d @.env`, even Hermes's own `.env`. `manual` leaves it to a person, and nobody answering means no.
 
    ```bash
    hermes -p NAME config set approvals.mode manual
@@ -41,10 +41,18 @@ Settings belong to one Hermes profile. Without `-p`, a command changes the profi
    ```
 
    `cron_mode` is for scheduled jobs, `single_query_mode` for `hermes chat -q`, and `unattended_mode` for webhooks, the API server and turns Hermes starts by itself.
+
+   A "yes, for this session" you gave to a change of the agent's protection covers turns you are there for. Petasos cannot always tell. Until your answer runs out, it also covers:
+
+   - on Hermes 0.23.x, a turn Hermes starts by itself in that chat, for example when a background command ends, and a turn of a `/loop` running in a messaging chat. On Hermes 1.0.7 and 1.1.0 Petasos refuses the change in both.
+   - on every version, a turn of a `/loop` you started in the terminal, the desktop app or the dashboard, and a turn in which the agent goes on with a `/goal` by itself. Hermes does not tell Petasos that you did not type these. (We read this in the source of Hermes 1.1.0 and have not run it.)
+
+   Step 2 closes this on every version.
 5. Restart anything already running, then run doctor for the profile again. A report describes the install and the current check, and does not prove what a running process has loaded.
 
-Then limit what the agent can reach:
+Then limit who can reach the agent and what it can reach:
 
+- Let only people you trust message the agent. Petasos does not check chat messages, so an attack sent to the agent in a conversation reaches it unchecked.
 - Review [jobs and strictness](../usage/jobs-and-strictness.md), overrides and [scanner setup](../usage/scanners.md). Verify model availability instead of assuming installed packages provide working checks.
 - Review [guardrail integrity](../usage/guardrail-integrity.md). It says which changes Petasos can miss, and what a pin fixes and leaves open.
 - Keep every profile's settings, secrets, plugin files and Python environment out of the agent's writable scope. A relaxed setting staged in another profile can take effect when that profile is used.

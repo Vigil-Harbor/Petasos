@@ -71,7 +71,7 @@ def call(path, session):
             tool_call_id=session + "-call",
             turn_id=session + "-turn",
             api_request_id="api-1",
-            conversation_id="conv-1",
+            conversation_id=session,
         )
         return block
     finally:
@@ -237,7 +237,7 @@ block, _modified = _dispatch_pre_tool_call_hooks(
     tool_call_id="signed-call",
     turn_id="signed-turn",
     api_request_id="api-1",
-    conversation_id="conv-1",
+    conversation_id="signed-session",
 )
 print(json.dumps({"blocked": isinstance(block, str) and bool(block.strip())}))
 """

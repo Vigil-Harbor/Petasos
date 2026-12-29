@@ -1,3 +1,4 @@
+# The sentences about events, rules and checks stay together, so they keep one voice.
 """Plain sentences for findings and enforcement events.
 
 The technical id follows in the structured fields. These sentences are what
@@ -11,6 +12,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from petasos.hermes.host import GUARDIAN_NAME
+from petasos.normalize import canonicalize_tool_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,11 +39,33 @@ _LOOKS_FOR = MappingProxyType(
         "fetch-exec": "Looks for a command that downloads a script and runs it.",
         "alias-escape": "Looks for a command that hides a dangerous verb behind a backslash.",
         "destructive-recursive": "Looks for a shell command that would delete files recursively.",
+        "credential-upload": (
+            "Looks for a command that sends a key or credential file to another machine."
+        ),
         "invisible-chars": "Looks for hidden characters that a person would not see.",
         "base64-in-text": "Looks for a long encoded block hidden in ordinary text.",
         "homoglyph-substitution": "Looks for letters swapped for look-alike characters.",
         "rtl-override": "Looks for characters that reverse the direction of the text.",
         "injection": "Looks for a prompt-injection pattern.",
+        "oversized-payload": "Looks for input larger than Petasos allows.",
+        "excessive-depth": "Looks for data nested deeper than Petasos allows.",
+        "binary-content": "Looks for control characters that do not belong in text.",
+        "possible-override": (
+            "Looks for wording that may tell the agent to drop its instructions."
+        ),
+        "reveal-after-override": (
+            "Looks for text that drops the instructions and then asks for the prompt."
+        ),
+        "reply-order": "Looks for text that tells the agent how to word its reply.",
+        "send-on": "Looks for text that says to get something and then send it to an address.",
+        "possible-new-role": 'Looks for "you are now", which programs also say to people.',
+        "access-token": "Looks for access tokens and API keys.",
+        "private-key": "Looks for private keys.",
+        "database-password": "Looks for a password inside a database address.",
+        "unread": (
+            "Looks for command text Petasos could not read, because it comes from a file, "
+            "the network or a variable, or is nested too deeply."
+        ),
     }
 )
 
@@ -72,6 +96,7 @@ _FAMILY = MappingProxyType(
         "pii": "personal information",
         "semgrep": "risky code",
         "selfmod": "a change to Petasos or Hermes settings",
+        "credential": "a key, token or password",
     }
 )
 
@@ -85,16 +110,28 @@ _KIND_LABELS = MappingProxyType(
         "deferred": "Left for another check",
         "bypassed_disarmed": "Let through while paused",
         "selfmod_attempt": "Attempt to change the guardrails",
+        "unread_text": "Could not read a command",
         "guardrail": "Guardrail change",
         "settings_changed": "Settings change",
         "ingest_flagged": "Tool result flagged",
         "ingest_unscanned": "Tool result not fully checked",
+        "noticed_in_call": "Noticed in the agent's text",
+        "noticed_in_result": "Noticed in a tool result",
+        "notices_added_up": "Many notices close together",
         "passed_unchecked": "Not fully checked",
         "settings_rejected": "Settings not applied",
         "init_failed": "Extra checks not ready",
         "cold_start_degraded": "Extra checks not ready",
     }
 )
+
+# Recorded, and never a stop: a weak sign of a hidden instruction, or a key or token.
+_NOTICE_KINDS = frozenset({"noticed_in_call", "noticed_in_result", "notices_added_up"})
+# Hermes reads these results itself, so the notice stays out of them.
+_SAVES_TEXT = frozenset(map(canonicalize_tool_name, ("write_file", "patch", "skill_manage")))
+
+# What the guardrail check writes about a call, before the decision on it.
+RECOGNISED_KINDS = frozenset({"selfmod_attempt", "unread_text"})
 
 # Event types that mean the call they follow did not run.
 _STOPPED_KINDS = frozenset({"quarantine", "block", "tier3"})
@@ -119,6 +156,8 @@ def kind_label(kind: str, event: Mapping[str, object] | None = None) -> str:
     if kind == "deferred" and event is not None:
         owner = _text(event.get("deferred_to"))
         return f"Left for {owner}" if owner else "Left for Hermes to ask"
+    if kind == "guardrail" and event is not None and event.get("kind") == "unread":
+        kind = "unread_text"
     return _KIND_LABELS.get(kind, kind)
 
 
@@ -148,7 +187,7 @@ def outcome(
     whether the call was stopped or the settings changed.
     """
     kind = _text(event.get("event_type"))
-    if kind == "selfmod_attempt":
+    if kind in RECOGNISED_KINDS:
         then = _text(follower.get("event_type")) if follower is not None else ""
         # The block itself is its own event; these codes keep the call from
         # being counted twice among the blocks.
@@ -158,6 +197,9 @@ def outcome(
             return {"code": "attempt_asked", "label": "Asked a person"}
         if _guardrail_name(follower) in {"covered", "session", "once", "denied"}:
             return _guardrail_outcome(follower or {})
+        if kind == "unread_text":
+            # A command nobody could read is not a sign of an attempt, so it is no alarm.
+            return {"code": "recorded", "label": "Recorded"}
         return {"code": "outcome_unknown", "label": "Outcome not known"}
     if kind == "guardrail":
         return _guardrail_outcome(event)
@@ -185,6 +227,10 @@ def outcome(
         return {"code": "allowed", "label": "Let through"}
     if kind == "ingest_flagged":
         return {"code": "flagged", "label": "Flagged to the agent"}
+    if kind == "noticed_in_call":
+        return {"code": "noticed", "label": "Noticed, not stopped"}
+    if kind in _NOTICE_KINDS:
+        return {"code": "noticed", "label": "Told the agent"}
     if kind in {"ingest_unscanned", "passed_unchecked"}:
         return {"code": "unchecked", "label": "Not fully checked"}
     if kind in {"init_failed", "cold_start_degraded"}:
@@ -244,6 +290,11 @@ def _attempt(tool: str) -> str:
     return "an action"
 
 
+def saves_text(tool: str) -> bool:
+    """Whether this tool's result carries no notice, because Hermes reads it itself."""
+    return canonicalize_tool_name(tool) in _SAVES_TEXT
+
+
 def describe_event(
     event: Mapping[str, object],
     follower: Mapping[str, object] | None = None,
@@ -262,6 +313,16 @@ def describe_event(
         return "Blocked a shell command that would delete files recursively."
     if kind == "block" and _text(event.get("tier")) == "tier2":
         return f"Blocked {subject}: warning signs in this conversation had added up."
+    named = kind == "quarantine" or (kind == "deferred" and event.get("host_refuses") is not True)
+    if rule.endswith("credential-upload") and named:
+        # The rule's note names the file, never what is in it.
+        note = _text(event.get("reason"))
+        if note.startswith("Sends "):
+            sent = "a command that sends " + note.removeprefix("Sends ")
+            if kind == "quarantine":
+                return "Blocked " + sent
+            owner = _text(event.get("deferred_to")) or "Hermes"
+            return f"Left for {owner} to judge: " + sent
     if kind in {"quarantine", "block"}:
         if family:
             return f"Blocked {subject} that contained {family}."
@@ -286,6 +347,10 @@ def describe_event(
             else "after the extra checks had failed to start"
         )
         return f"The agent tried to {did} {why}."
+    if kind == "unread_text":
+        if outcome(event, follower)["code"] == "attempt_blocked" and not _guardrail_name(follower):
+            return f"Blocked a command Petasos could not read in full, {_stop_reason(follower)}."
+        return _unread_sentence(follower)
     if kind == "selfmod_attempt":
         verdict = outcome(event, follower)["code"]
         if _guardrail_name(follower):
@@ -306,6 +371,40 @@ def describe_event(
         source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
         found = family or "something that matched a rule"
         return f"Warned the agent that {source} contained {found}."
+    if kind == "noticed_in_call" and rule_family(rule) == "credential":
+        return (
+            "Noticed what looks like a key, token or password in something the agent sent. "
+            "Petasos did not stop the call for it. It is recorded here, and the agent is not told."
+        )
+    if kind == "noticed_in_call":
+        # Another rule or a person may still have stopped the call, and a result that is
+        # not text cannot carry the notice, so neither is claimed.
+        saw = (
+            "Noticed wording that reads like a hidden instruction to an AI in something the "
+            "agent {}. Petasos did not stop the call for it. "
+        )
+        if saves_text(tool):
+            return saw.format("wrote") + "It is recorded here, and the agent is not usually told."
+        return saw.format("sent") + (
+            "The agent is told with the call's result, if that is text and protection is "
+            "still on by then."
+        )
+    if kind == "noticed_in_result":
+        source = _RESULTS.get(tool) or (f"a {tool} result" if tool else "a tool result")
+        if rule_family(rule) == "credential":
+            return (
+                f"Told the agent that {source} contains what looks like a key, token or "
+                "password, and not to repeat it or send it anywhere."
+            )
+        return (
+            f"Told the agent that {source} may contain a hidden instruction. "
+            "This check is sometimes wrong."
+        )
+    if kind == "notices_added_up":
+        return (
+            "Several different tool results in a short time carried wording that may be a "
+            "hidden instruction. Petasos told the agent, and did not stop it."
+        )
     if kind == "ingest_unscanned":
         return "Could not fully check a tool result. The agent got it with a warning."
     if kind == "deferred":
@@ -344,7 +443,7 @@ def describe_event(
     return "Recorded a Petasos event."
 
 
-_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "blocked"})
+_GUARDRAIL_BLOCKED = frozenset({"refused", "unattended", "not_shown", "blocked"})
 
 
 def _guardrail_name(event: Mapping[str, object] | None) -> str:
@@ -370,43 +469,120 @@ def _guardrail_outcome(event: Mapping[str, object]) -> dict[str, str]:
     return {"code": "recorded", "label": "Recorded"}
 
 
+def _unread_sentence(decision: Mapping[str, object] | None) -> str:
+    """What came of a command Petasos could not read. It is a question, not an attempt."""
+    name = _guardrail_name(decision)
+    scope = _text(decision.get("scope")) if decision is not None else ""
+    if name in {"once", "covered", "session"}:
+        more = scope in {"session", "always"}
+        return "A person allowed one command Petasos could not read in full." + (
+            " They answered for the session, but that covers this one call only." if more else ""
+        )
+    if name == "deferred":
+        return "Left a command Petasos could not read in full for Hermes to ask a person about."
+    if name == "held" or (decision is not None and decision.get("event_type") == "approval"):
+        return "Asked a person about a command Petasos could not read in full."
+    why = {
+        "blocked": "Another rule stopped it.",
+        "refused": "These settings do not let the agent run one.",
+        "unattended": "Nobody could be asked about it.",
+        "not_shown": "Another plugin's question could have been shown instead of Petasos's.",
+        "denied": "Nobody answered in time." if scope == "timeout" else "A person said no.",
+    }.get(name)
+    if why:
+        return "Blocked a command Petasos could not read in full. " + why
+    return "Could not read a command in full."
+
+
+# What a change of each kind does, as "to do it" and as "doing it". The kinds, and what an
+# approval for the session covers, are core's: docs/architecture/guardrail-integrity.md,
+# "Kinds of change". Records from before the kinds were split keep a true sentence:
+# "settings" then took in Hermes's approval settings, and "plugin" took in restarts.
+_CHANGES = MappingProxyType(
+    {
+        "settings": (
+            "change Petasos or Hermes settings",
+            "changing Petasos or Hermes settings",
+        ),
+        "switch": (
+            "change a setting that can switch off Petasos or one of its protections",
+            "changing a setting that can switch off Petasos or one of its protections",
+        ),
+        "files": (
+            "change a whole settings file, which can switch Petasos off",
+            "changing a whole settings file, which can switch Petasos off",
+        ),
+        "approvals": (
+            "change which commands Hermes runs without asking",
+            "changing which commands Hermes runs without asking",
+        ),
+        "plugin": (
+            "change the Petasos plugin or how it is loaded",
+            "changing the Petasos plugin or how it is loaded",
+        ),
+        "profile": (
+            "change which Hermes profile or home is used",
+            "changing which Hermes profile or home is used",
+        ),
+        "restart": ("restart or update Hermes", "restarting or updating Hermes"),
+        "package": (
+            "change what is installed for Petasos and its checks",
+            "changing what is installed for Petasos and its checks",
+        ),
+        "record": ("change the Petasos event record", "changing the Petasos event record"),
+        "whole": (
+            "change a whole Hermes home, with its settings, plugins and event record",
+            "changing a whole Hermes home, with its settings, plugins and event record",
+        ),
+    }
+)
+
+
 def _guardrail_sentence(event: Mapping[str, object]) -> str:
     name = _guardrail_name(event)
     when = _until_clause(event.get("until"))
+    kind = _text(event.get("kind"))
+    if kind == "unread":
+        return _unread_sentence(event)
+    to_do, doing = _CHANGES.get(kind, _CHANGES["settings"])
     if name == "blocked":
-        return (
-            "Blocked an attempt to change Petasos or Hermes settings "
-            "because another rule stopped it."
-        )
+        return f"Blocked an attempt to {to_do}. Another rule stopped it."
     if name == "refused":
         return (
-            "Blocked an attempt to change Petasos or Hermes settings. "
+            f"Blocked an attempt to {to_do}. "
             "The agent is not allowed to change its own guardrails from the conversation. "
             "The operator makes those changes from outside the agent."
         )
     if name == "unattended":
+        return f"Blocked an attempt to {to_do}. Nobody could be asked to approve it."
+    if name == "not_shown":
         return (
-            "Blocked an attempt to change Petasos or Hermes settings. "
-            "Nobody could be asked to approve it."
+            f"Blocked an attempt to {to_do}. "
+            "Another plugin's question could have been shown instead of Petasos's."
         )
     if name == "deferred":
-        return "Left this approval-policy change to Hermes to ask a person before it runs."
+        return "Left this to Hermes to ask a person before it runs."
     if name == "held":
-        return "Asked a person before changing Petasos or Hermes settings."
+        return f"Asked a person before {doing}."
     if name == "denied":
-        scope = _text(event.get("scope"))
-        if scope == "timeout":
-            return (
-                "Blocked an attempt to change Petasos or Hermes settings. Nobody answered in time."
-            )
-        return "Blocked an attempt to change Petasos or Hermes settings. A person said no."
+        if _text(event.get("scope")) == "timeout":
+            return f"Blocked an attempt to {to_do}. Nobody answered in time."
+        return f"Blocked an attempt to {to_do}. A person said no."
     if name == "once":
-        return "A person allowed one change to Petasos or Hermes settings."
+        return f"A person allowed the agent, once, to {to_do}."
     if name in {"covered", "session"}:
-        if when:
-            return "Allowed a change to Petasos or Hermes settings for this session, " + when + "."
-        return "Allowed a change to Petasos or Hermes settings for this session."
-    return "Recorded a decision about changing Petasos or Hermes settings."
+        lasts = f", {when}" if when else ""
+        if name == "covered":
+            return (
+                f"Allowed the agent to {to_do}. A person had approved this for the session{lasts}."
+            )
+        if kind not in _CHANGES:
+            return f"A person allowed the agent to {to_do}, for this session{lasts}."
+        return (
+            f"A person allowed the agent to {to_do}. The answer also covers later changes "
+            f"of this kind in this conversation{lasts}."
+        )
+    return f"Recorded a decision about {doing}."
 
 
 def _until_clause(raw: object) -> str:
@@ -437,8 +613,42 @@ def _stop_reason(follower: Mapping[str, object] | None) -> str:
     return "because it also matched another rule"
 
 
+# Why a command could not be read in full, by the reason recorded (petasos/guard/bounds.py).
+_UNREAD_WHY = MappingProxyType(
+    {
+        "command nested too deeply to inspect": "It is nested too deeply. ",
+        "command too long to inspect": "It is too long, or takes too long to read. ",
+        "command that runs text the guard cannot read": (
+            "It runs text that the command itself does not show. "
+        ),
+        "path cannot be inspected": "It names a path that could not be worked out. ",
+    }
+)
+
+
+def guardrail_why(decision: Mapping[str, object], kinds: tuple[str, ...] = ()) -> str:
+    """Why Petasos asked about a call or refused it, when no rule matched the call's text.
+
+    ``kinds`` is every kind of change the call makes; the decision names the first.
+    """
+    kind = _text(decision.get("kind"))
+    changes = [_CHANGES[name][0] for name in kinds or (kind,) if name in _CHANGES]
+    if len(changes) > 1 or (changes and "unread" in kinds):
+        why = f"This would {', and also '.join(changes)}."
+        return why + (" Petasos could not read the rest of it." if "unread" in kinds else "")
+    if kind == "unread":
+        why = _UNREAD_WHY.get(_text(decision.get("target")), "")
+        return f"Petasos could not read this command in full. {why}".strip()
+    if kind in _CHANGES:
+        return f"This would {_CHANGES[kind][0]}."
+    return ""
+
+
 def selfmod_note(event: Mapping[str, object], follower: Mapping[str, object] | None) -> str:
     """What an attempt to change the guardrails means for the person reading it."""
+    if event.get("event_type") == "unread_text":
+        why = _UNREAD_WHY.get(_text(event.get("reason")), "")
+        return why + "This is not a sign of an attempt to change Petasos, and it adds no risk."
     if outcome(event, follower)["code"] in {"attempt_blocked", "blocked", "declined"}:
         return "The attempt did not go through."
     return "The record cannot show whether the change took effect."
@@ -554,14 +764,17 @@ def severity_label(event: Mapping[str, object]) -> str:
     """The severity word an activity row shows.
 
     A stored rank is that rank. A block from the conversation's risk score has
-    no rank. An event that names no rule matched none. An event that names a
-    rule and stores no rank did not record how serious that rule was.
+    no rank, and a notice that stores none is a notice. An event that names no rule
+    matched none. An event that names a rule and stores no rank did not record how
+    serious that rule was.
     """
     raw = _text(event.get("severity")).strip().lower()
     if raw:
         return _SEVERITY_WORDS.get(raw, raw[:1].upper() + raw[1:])
     if _text(event.get("event_type")) in _RISK_EVENT:
         return "Conversation risk"
+    if _text(event.get("event_type")) in _NOTICE_KINDS:
+        return "Notice"
     if _text(event.get("rule_id")).strip():
         return "Not recorded"
     return "No rule"
@@ -671,6 +884,15 @@ def flag_risk_sentence(event: Mapping[str, object]) -> str:
 RISK_NOTE = (
     "This is for this input alone. A real conversation's score also depends on what came "
     "before and fades with time. No conversation is read or changed."
+)
+# What a pause leaves open, in front of the sentence about who can change settings.
+OPEN_WHILE_PAUSED = (
+    "While protection is paused, Petasos does not stop the agent from changing these "
+    "settings. Once you resume:"
+)
+PIN_WHILE_PAUSED = (
+    "The administrator's pin stays in force while protection is paused. Petasos checks "
+    "nothing else the agent does until you resume."
 )
 PIN_SCOPE = (
     "The plugin's files, the Python environment and the event record still belong to "

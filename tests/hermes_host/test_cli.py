@@ -168,7 +168,11 @@ def test_doctor_names_each_break(cli_sandbox: Path, profile: Path) -> None:
 
 
 def test_migrate_write_is_what_hermes_reads(cli_sandbox: Path, profile: Path) -> None:
-    """An old section stored with --write is what Hermes's reader returns. The section stays."""
+    """An old section stored with --write is what Hermes's reader returns. The section stays.
+
+    The section holds a secret Hermes has no value for, so nothing is stored
+    until the person adds --proceed.
+    """
     _clear_petasos(profile)
     installed = _run(cli_sandbox, profile, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:]
@@ -180,7 +184,10 @@ def test_migrate_write_is_what_hermes_reads(cli_sandbox: Path, profile: Path) ->
         + "  session_secret: hidden-secret\n",
         encoding="utf-8",
     )
-    migrated = _run(cli_sandbox, profile, ["config", "migrate", "--write"])
+    held = _run(cli_sandbox, profile, ["config", "migrate", "--write"])
+    assert held.returncode == 2, held.stdout + held.stderr
+    assert "hidden-secret" not in held.stdout
+    migrated = _run(cli_sandbox, profile, ["config", "migrate", "--write", "--proceed"])
     assert migrated.returncode == 0, migrated.stdout + migrated.stderr
     assert "hidden-secret" not in migrated.stdout
     assert "delete the petasos: block" in migrated.stdout

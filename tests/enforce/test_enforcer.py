@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,7 @@ from petasos.enforce import (
 from petasos.enforce.decisions import Approve
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 
@@ -204,10 +206,13 @@ def test_eval_timeout_is_bounded_by_the_supplied_deadline(tmp_path: Path) -> Non
     enforcer = _enforcer(tmp_path, _Source(_snapshot()), fault=fault)
     enforcer.start()
     assert enforcer.settle(10)
-    fault.arm("timeout", timeout_s=0.05)
+    limit = 0.5
+    fault.arm("timeout", timeout_s=limit)
+    started = time.monotonic()
     decision = enforcer.tool_call(_call())
+    assert time.monotonic() - started < limit + 0.5
     assert isinstance(decision, Block)
-    assert "evaluation_timeout" in decision.message or "unavailable" in decision.message
+    assert "Petasos ran out of time checking this call" in decision.message
     fault.arm("error")
     again = enforcer.tool_call(_call("read_file", "hello"))
     assert isinstance(again, Allow)
@@ -250,6 +255,29 @@ def test_host_methods_do_not_raise_when_a_boundary_fails(tmp_path: Path) -> None
     enforcer.status()
     enforcer.session_tier("s")
     enforcer.close()
+
+
+def test_an_approval_row_names_the_conversation_its_call_was_recorded_under(
+    tmp_path: Path,
+) -> None:
+    """``session_id`` stays the host's own, and is the conversation unless the row says so."""
+    from petasos.enforce import ApprovalNotice
+
+    rows: list[dict[str, object]] = []
+
+    class _Sink:
+        def emit(self, event: Mapping[str, object]) -> bool:
+            rows.append(dict(event))
+            return True
+
+    enforcer = _enforcer(tmp_path, _Source(_snapshot()), events=_Sink())
+    enforcer.approval_requested(ApprovalNotice(session_id="host", conversation="kept"))
+    enforcer.approval_answered(ApprovalNotice(session_id="host", choice="once"))
+    enforcer.approval_requested(ApprovalNotice(session_id="host", conversation="host"))
+    enforcer.close()
+    approvals = [row for row in rows if row["event_type"] == "approval"]
+    assert [row["session_id"] for row in approvals] == ["host"] * 3
+    assert [row.get("conversation") for row in approvals] == ["kept", None, None]
 
 
 def test_two_enforcers_do_not_share_decisions(tmp_path: Path) -> None:

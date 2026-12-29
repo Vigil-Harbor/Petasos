@@ -28,7 +28,8 @@ def test_pinned_guardrail_summary_printed_once(
     report = examine(scope.home, home_reason="test")
     pin = next(check for check in report.checks if check.id == "pin")
     text = render_text(report, verbose=verbose, color=False)
-    assert text.count(pin.summary) == 1
-    assert text.count(report.paths_summary) == 1
+    # A warned pin is a step as well as a line of the full report.
+    assert text.count(pin.summary) == (2 if verbose and pin.status == "warn" else 1)
+    assert text.count(report.paths_summary) == int(verbose)
     if verbose:
         assert "Paths protected today:" in text

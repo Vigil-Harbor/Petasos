@@ -2,13 +2,13 @@
 
 Petasos is a safety check for a Hermes agent. The install below does three things:
 
-- Before a tool call runs, it looks for commands such as deleting your home folder, overwriting a disk, or running a downloaded or encoded script. A match needs approval first or is blocked.
+- Before a tool call runs, it looks for commands such as deleting your home folder, overwriting a disk, running a downloaded or encoded script, or sending a well-known key or credential file, such as `.env`, to another machine. A match needs approval first or is blocked.
 - It looks for the agent changing its own protection. A change it recognises needs approval or is refused.
 - It looks for well-known attack phrases in the web pages and files that tools return, and puts a warning above the text before the agent reads it.
 
 Warning signs add up, and past a limit the conversation's tool calls stop.
 
-It misses attacks worded as ordinary requests, and a harmful call that matches no rule runs. Give the agent only the access its work needs.
+It does not check chat messages: an attack pasted or sent into a conversation reaches the agent unchecked. Petasos checks the tool calls that follow and the text those tools return. It also misses attacks worded as ordinary requests, and a harmful call that matches no rule runs. Give the agent only the access its work needs. The [benchmark](https://github.com/Vigil-Harbor/Petasos/blob/master/bench/README.md) shows what it catches and what gets past.
 
 ## Install
 
@@ -21,11 +21,20 @@ hermes plugins install https://github.com/Vigil-Harbor/Petasos.git#hermes-plugin
 Then:
 
 1. Run `hermes petasos doctor`. The first line should say "Protected." If it does not, the report gives the next step. If Hermes does not know the command, run `hermes plugins doctor petasos`; it says why Hermes could not load Petasos.
-2. Open the Petasos tab in Hermes's dashboard and choose the agent's job and the strictness. Until you do, Petasos runs with the general job at balanced strictness.
+2. Open the Petasos tab in the Hermes web dashboard (`hermes dashboard`) and choose the agent's job and the strictness. Until you do, Petasos runs with the general job at balanced strictness.
+
+Hermes plans to remove that dashboard. Petasos protects your agent without it: `hermes petasos doctor` says whether you are protected, and these two commands set the job and the strictness:
+
+```bash
+hermes petasos config set role coding
+hermes petasos config set level strict
+```
+
+The jobs are `general`, `coding`, `research`, `support` and `admin`. The strictness is `relaxed`, `balanced` or `strict`.
 
 Two more checks are optional. `hermes petasos scanner add presidio` looks for personal information. `hermes petasos scanner add prompt_guard` looks for reworded attacks with a model from Meta, which will miss some, and needs a Hugging Face account. The scanner setup guide, `docs/usage/scanners.md` in the Petasos repository, covers both.
 
-For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are not asked twice.
+For terminal commands that Hermes will judge itself, Petasos records what it found and leaves the decision to Hermes, so you are usually not asked twice. Petasos still asks you itself about a command of more than 10,000 characters and, under Hermes's default `smart` approval setting, about some that send Hermes's own `.env`, such as with `curl -T`. Hermes may then ask again. Under `smart` a model judges first, and it can let a command send a key file without asking you. That covers some ways of sending Hermes's own `.env` too. Set Hermes's `approvals.mode` to `manual` to be asked.
 
 ## What Petasos does on your machine
 
@@ -56,7 +65,7 @@ For terminal commands that Hermes will judge itself, Petasos records what it fou
 ### Long-running background processes
 
 - Inside the Hermes process the plugin starts one thread that loads the checks (`petasos-init`), one that checks tool calls (`petasos-async`) and, the first time a tool result is scanned, one that scans results (`petasos-ingest`). The last two stay until Hermes stops.
-- In the dashboard, the first Try it check starts one more thread (`petasos-trial`), which stays until the dashboard stops.
+- In the dashboard, opening Try it starts one more thread (`petasos-trial`), which loads the extra checks and stays until the dashboard stops.
 - Semgrep's engine runs only outside Hermes. Under Hermes, Petasos refuses to turn Semgrep on.
 
 ### Stored credentials

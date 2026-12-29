@@ -851,6 +851,10 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
     # not load again, so the next load is a new instance's.
     with (model / "meta.json").open("ab") as stream:
         stream.write(b" ")
+
+    report = PresidioScanner(allow_model_download=False)
+    assert report.availability() == (True, None, None)
+    assert report.check_model() == MODEL_ALTERED
     scanner = PresidioScanner(allow_model_download=False)
     refused = _scan(scanner)
     assert refused.error == MODEL_ALTERED
@@ -863,6 +867,7 @@ def test_an_altered_model_is_refused_at_load_and_repaired_without_a_restart(
 
     repaired = prepare_presidio(PrepareContext(retry_command="petasos scanner prepare presidio"))
     assert repaired.ready, repaired.sentence
+    assert report.check_model() is None
     # The report clears with the repair, before any scan has loaded the model.
     assert scanner.availability() == (True, None, None)
     after = _scan(scanner)
@@ -1003,6 +1008,8 @@ def test_a_loaded_engine_does_not_hide_an_altered_or_removed_model(
 def test_an_unreadable_model_file_is_refused_until_access_returns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: bool
 ) -> None:
+    from petasos.scanners.presidio_model import MODEL_UNREADABLE
+
     model = _copied_model(tmp_path, monkeypatch)
     target = model / "meta.json"
     before = target.stat()
@@ -1013,8 +1020,10 @@ def test_an_unreadable_model_file_is_refused_until_access_returns(
     target.chmod(0)
     try:
         refused = _scan(scanner)
-        assert refused.error is not None
+        assert refused.error == MODEL_UNREADABLE
         assert not refused.findings
+        # The report and the scan say the same.
+        assert PresidioScanner().check_model() == MODEL_UNREADABLE
     finally:
         target.chmod(0o644)
     after = target.stat()

@@ -6,22 +6,26 @@ import errno
 import http.client
 import importlib.metadata
 import re
-import shutil
+import ssl
+import time
 import urllib.error
 import zipfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from petasos.scanners.model_check import tree_digest
+from petasos.scanners.model_check import MARKER, out_of_reach, tree_digest
 from petasos.scanners.model_store import (
     HashMismatch,
     InsecureDownload,
     ModelBusyError,
+    NoRoom,
     UnsafeArchive,
     fetch_verified,
     model_directory,
     model_lock,
     open_https,
+    remove_replaced,
+    require_room,
     unpack_model,
 )
 from petasos.scanners.prepare import PrepareContext, PrepareResult
@@ -128,10 +132,19 @@ def _destination(release: ModelRelease) -> Path:
     )
 
 
+def model_folder() -> tuple[Path, ModelRelease] | None:
+    """Where this environment's model belongs, whether or not it is there."""
+    try:
+        release = release_for(installed_spacy())
+        return None if release is None else (_destination(release), release)
+    except (OSError, importlib.metadata.PackageNotFoundError):
+        return None
+
+
 def _complete(path: Path, release: ModelRelease) -> bool:
     try:
         return (
-            (path / ".petasos-verified").read_text(encoding="ascii") == release.sha256
+            (path / MARKER).read_text(encoding="ascii") == release.sha256
             and (path / "config.cfg").is_file()
             and (path / "meta.json").is_file()
         )
@@ -141,15 +154,8 @@ def _complete(path: Path, release: ModelRelease) -> bool:
 
 def prepared_release() -> tuple[Path, ModelRelease] | None:
     """The complete prepared model and its release, without imports or network."""
-    try:
-        release = release_for(installed_spacy())
-        if release is not None:
-            path = _destination(release)
-            if _complete(path, release):
-                return path, release
-    except (OSError, importlib.metadata.PackageNotFoundError):
-        pass
-    return None
+    found = model_folder()
+    return found if found is not None and _complete(*found) else None
 
 
 def prepared_model() -> Path | None:
@@ -172,6 +178,33 @@ MODEL_MISSING = (
 MODEL_ALTERED = (
     "Presidio's English model failed its hash check; run petasos scanner prepare presidio."
 )
+MODEL_UNREADABLE = (
+    "Presidio's English model is there but could not be read; check who may read its folder."
+)
+MODEL_FAULTS = frozenset({MODEL_MISSING, MODEL_ALTERED, MODEL_UNREADABLE})
+
+
+def absent_reason() -> str:
+    """Why ``prepared_model`` found none: it is not there, or this account may not look."""
+    found = model_folder()
+    if found is None:
+        return MODEL_MISSING
+    marker = found[0] / MARKER
+    try:
+        with marker.open("rb"):
+            pass
+    except (FileNotFoundError, NotADirectoryError):
+        return MODEL_MISSING
+    except OSError:
+        return MODEL_UNREADABLE
+    names = ("config.cfg", "meta.json")
+    return MODEL_UNREADABLE if out_of_reach(found[0] / n for n in names) else MODEL_MISSING
+
+
+def read_failure(exc: Exception) -> str:
+    """What a failed read of the prepared model's files means."""
+    # Not found: it went between the two looks.
+    return absent_reason() if isinstance(exc, FileNotFoundError) else MODEL_UNREADABLE
 
 
 def _validate_model(path: Path) -> None:
@@ -200,6 +233,32 @@ def _intact(path: Path, release: ModelRelease) -> bool:
         return False
 
 
+_PROGRESS_SECONDS = 10.0
+
+
+def _megabytes(size: int) -> int:
+    return round(size / 1_000_000)
+
+
+def _progress(context: PrepareContext, folder: Path) -> Callable[[int, int], None]:
+    """Refuse a download that cannot fit, then report it every few seconds."""
+    last: float | None = None
+
+    def report(done: int, total: int) -> None:
+        nonlocal last
+        now = time.monotonic()
+        if last is None:
+            last = now
+            # The archive is unpacked beside itself, and its files barely compress.
+            if total:
+                require_room(total - done + total * 11 // 10, folder)
+        elif now - last >= _PROGRESS_SECONDS and total:
+            last = now
+            context.say(f"Presidio's English model: {_megabytes(done)} of {_megabytes(total)} MB.")
+
+    return report
+
+
 def prepare_presidio(
     context: PrepareContext,
     *,
@@ -209,6 +268,8 @@ def prepare_presidio(
 ) -> PrepareResult:
     """Resume, verify, unpack and validate the matching English model explicitly."""
     retry = context.retry_command
+    # The published model, while nothing has begun to replace it.
+    in_place: Path | None = None
     try:
         version = installed_spacy()
     except importlib.metadata.PackageNotFoundError:
@@ -226,20 +287,36 @@ def prepare_presidio(
         path = _destination(release)
         with model_lock(path.with_name(path.name + ".lock")):
             archive = path.with_name(path.name + ".whl")
+            in_place = path
             # The digest comes first, so spaCy never loads an altered folder.
             if _intact(path, release) and _loads(path, validate):
                 # Left behind when a setup stopped between publishing and cleanup.
                 archive.unlink(missing_ok=True)
+                remove_replaced(path)
                 return PrepareResult("ready", "Presidio's English model is ready.")
             if path.exists():
-                # Never load or merge a directory that is partial or does not load.
-                shutil.rmtree(path)
+                # Never loaded or merged, and kept until its replacement is
+                # verified: a copy that only cannot be read is not lost offline.
+                in_place = None
+                if path.resolve() != path.parent.resolve() / path.name:
+                    raise OSError("the model folder is a link")
             if not archive.is_file():
+                partial = archive.with_suffix(".partial")
+                kept = partial.stat().st_size if partial.exists() else 0
                 context.say(
                     "Downloading Presidio's English model, several hundred megabytes. "
                     "This can take a few minutes."
+                    if _megabytes(kept) == 0
+                    else "Going on with the download of Presidio's English model: "
+                    f"{_megabytes(kept)} MB are already here."
                 )
-            fetch_verified(release.url, release.sha256, archive, open_url=open_url)
+            fetch_verified(
+                release.url,
+                release.sha256,
+                archive,
+                open_url=open_url,
+                progress=_progress(context, archive.parent),
+            )
 
             def checked(stage: Path) -> None:
                 # Before the marker is written and the folder published: a
@@ -248,12 +325,20 @@ def prepare_presidio(
                     raise RuntimeError("model files do not match the shipped digest")
                 validate(stage)
 
+            if not path.exists():
+                in_place = path
             unpack_model(archive, path, release.prefix, release.sha256, validate=checked)
             # The published directory is the copy that is used; the archive would
             # only double the space the model takes.
             archive.unlink(missing_ok=True)
         return PrepareResult("ready", "Presidio's English model is ready.")
     except KeyboardInterrupt:
+        if in_place is not None and _complete(in_place, release):
+            return PrepareResult(
+                "check_stopped",
+                "Presidio's English model is in place, but the check of its files was stopped; "
+                f"run {retry} again to finish the check.",
+            )
         return PrepareResult(
             "interrupted", f"Presidio setup was interrupted; run {retry} again to resume."
         )
@@ -279,10 +364,35 @@ def prepare_presidio(
             "The English model archive could not be safely unpacked; "
             f"update Petasos and run {retry}.",
         )
-    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, ConnectionError):
+    except urllib.error.HTTPError as exc:
+        return PrepareResult(
+            "server_refused",
+            f"The server that holds the English model answered with error {exc.code}. "
+            f"If you use a proxy, check that it allows github.com; then run {retry} again.",
+        )
+    except (
+        TimeoutError,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        ConnectionError,
+    ) as exc:
+        if isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+            return PrepareResult(
+                "untrusted_certificate",
+                "The certificate of the server that holds the English model could not be "
+                "verified, which a proxy that reads HTTPS can cause; fix the certificates of "
+                f"this machine, then run {retry} again.",
+            )
         return PrepareResult(
             "offline",
             f"The English model download is offline or timed out; run {retry} to resume.",
+        )
+    except NoRoom as exc:
+        return PrepareResult(
+            "disk_full",
+            "There is not enough disk space for the English model: setting it up needs about "
+            f"{_megabytes(exc.needed)} MB and {_megabytes(exc.free)} MB are free; "
+            f"free space and run {retry}.",
         )
     except OSError as exc:
         if exc.errno == errno.ENOSPC:
@@ -304,9 +414,14 @@ def prepare_presidio(
 
 __all__ = [
     "MODEL_ALTERED",
+    "MODEL_FAULTS",
     "MODEL_MISSING",
+    "MODEL_UNREADABLE",
+    "absent_reason",
+    "model_folder",
     "model_matches",
     "prepare_presidio",
     "prepared_model",
     "prepared_release",
+    "read_failure",
 ]

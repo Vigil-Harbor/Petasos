@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from petasos.cli import main
 from petasos.hermes import install, wheel
+from tests.hermes.conftest import link_directory, write_plugin
 from tests.hermes.test_review_install_support import isolated_home as isolated_home
 
 
@@ -19,12 +21,12 @@ def test_install_refuses_linked_plugin_tree(
     outside = tmp_path / "outside"
     outside.mkdir()
     if link_parent:
-        (home / "plugins").symlink_to(outside, target_is_directory=True)
+        link_directory(home / "plugins", outside)
         target = outside / "petasos"
         target.mkdir()
     else:
         (home / "plugins").mkdir()
-        (home / "plugins" / "petasos").symlink_to(outside, target_is_directory=True)
+        link_directory(home / "plugins" / "petasos", outside)
         target = outside
     manifest = target / "plugin.yaml"
     manifest.write_text("name: petasos\n")
@@ -44,3 +46,20 @@ def test_install_refuses_linked_plugin_tree(
     assert str(home / "plugins" / "petasos") in result.text
     assert manifest.read_text() == "name: petasos\n"
     assert list(target.iterdir()) == [manifest]
+
+
+@pytest.mark.parametrize("flags", [("--home", "copy", "--profile", "work"), ("--home", "linked")])
+def test_install_writes_nothing_through_a_linked_profile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]
+) -> None:
+    outside = tmp_path / "own" / "profiles" / "work"
+    plugin = write_plugin(outside)
+    (plugin / "plugin.yaml").write_text("name: petasos\n", encoding="utf-8")
+    copy = tmp_path / "copy"
+    link_directory(copy / "profiles" / "work", outside)
+    places = {"copy": str(copy), "linked": str(copy / "profiles" / "work")}
+    assert main(["hermes", "install", *(places.get(word, word) for word in flags)]) == 2
+    said = capsys.readouterr()
+    assert "Nothing was" in said.out + said.err and str(outside) in said.out + said.err
+    assert (plugin / "plugin.yaml").read_text(encoding="utf-8") == "name: petasos\n"
+    assert not (copy / "petasos-wheels").exists()

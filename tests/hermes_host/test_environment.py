@@ -6,7 +6,6 @@ Each test has its own home. Commands go through the sandbox wrapper.
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import textwrap
@@ -140,6 +139,28 @@ def _enforcing(sandbox: Path, home: Path) -> dict[str, Any]:
     return _process(sandbox, home, code)
 
 
+def _config(sandbox: Path, home: Path) -> dict[str, Any]:
+    """The home's config, without the default plugins Hermes adds in the background.
+
+    Hermes v1.0 installs its own default plugins from a detached process and
+    lists them under ``_default_plugins_installed``. It turns each one on before
+    it lists it, so the names are given here too. Only those are left out.
+    """
+    config = _process(
+        sandbox,
+        home,
+        "import json\n"
+        "from pathlib import Path\n"
+        "from utils import fast_safe_load\n"
+        f"print(json.dumps(fast_safe_load(Path({str(home / 'config.yaml')!r}).read_text())))\n",
+    )
+    defaults = {"google", "hermes-mobile-app-connector", "qqbot", "weixin"}
+    defaults.update(config.pop("_default_plugins_installed", []))
+    plugins = config["plugins"]
+    plugins["enabled"] = [name for name in plugins["enabled"] if name not in defaults]
+    return config
+
+
 def test_development_install_enforces_in_a_new_process(
     petasos_wheel: Path, request: pytest.FixtureRequest
 ) -> None:
@@ -165,9 +186,12 @@ def test_same_version_refresh_changes_the_build_a_new_hermes_process_imports(
     installed = _petasos(petasos_wheel, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
     before = _enforcing(petasos_wheel, home)
-    directory = home / "plugins" / "petasos" / "wheels"
+    project = home / "plugins" / "petasos" / "pyproject.toml"
+    directory = home / "petasos-wheels"
     old = next(directory.glob("*/*.whl"))
-    legacy = directory / old.name
+    # Where an install kept its wheel before profiles shared one.
+    legacy = project.parent / "wheels" / old.name
+    legacy.parent.mkdir()
     shutil.copyfile(old, legacy)
     if legacy_source:
         # Recreate the source declaration an existing flat-wheel install has.
@@ -178,8 +202,8 @@ def test_same_version_refresh_changes_the_build_a_new_hermes_process_imports(
             "from pathlib import Path\n"
             "from petasos.hermes.install import render_project\n"
             "from petasos.hermes.environment import republish\n"
-            f"Path({str(directory.parent / 'pyproject.toml')!r}).write_text("
-            f"render_project({legacy.name!r}), encoding='utf-8')\n"
+            f"Path({str(project)!r}).write_text("
+            f"render_project({'wheels/' + legacy.name!r}), encoding='utf-8')\n"
             "ok, message = republish()\n"
             "print(json.dumps({'ok': ok, 'message': message}))\n",
         )
@@ -273,7 +297,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     home = fresh_home(sandbox, request.node.name)
     installed = _petasos(sandbox, home, ["hermes", "install"])
     assert installed.returncode == 0, installed.stdout[-2000:] + installed.stderr[-2000:]
-    before_config = (home / "config.yaml").read_bytes()
+    before_config = _config(sandbox, home)
     before = _enforcing(sandbox, home)
     assert before["error"] is None and before["block"]
     second = _second_wheel(sandbox, home)
@@ -306,7 +330,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     assert "not importable" in saved.stdout
     assert "still checking tool calls" in saved.stdout
     assert f"HERMES_HOME={home} hermes petasos refresh" in saved.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
     build_code = (
         "import json, hermes_cli.main, petasos\n"
         "print(json.dumps({'build': getattr(petasos, 'PET265_BUILD', None)}))\n"
@@ -324,16 +348,16 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     refreshed = _hermes(sandbox, home, ["petasos", "refresh"])
     assert refreshed.returncode == 0, refreshed.stdout[-3000:] + refreshed.stderr[-2000:]
     assert "next time it starts" in refreshed.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
     assert all(path.read_bytes() == data for path, data in files.items())
     assert _process(sandbox, home, build_code) == {"build": "second"}
     after = _enforcing(sandbox, home)
     assert after["error"] is None and after["block"] and after["clean"] is None
-    assert len(list((directory / "wheels").rglob("*.whl"))) == 1
+    assert len(list((home / "petasos-wheels").rglob("*.whl"))) == 1
     again = _hermes(sandbox, home, ["petasos", "refresh"])
     assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
     assert "already" in again.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
     # The outside installer now finds its build running and has nothing to offer.
     settled = _run(
         sandbox, home, [python, "-m", "petasos", "hermes", "install", "--home", str(home)]
@@ -342,7 +366,7 @@ def test_refresh_after_install_without_hermes_keeps_the_plugin_enabled(
     assert settled.returncode != 2, settled.stdout[-3000:] + settled.stderr[-2000:]
     assert "hermes petasos refresh" not in settled.stdout
     assert "not checked yet" not in settled.stdout
-    assert (home / "config.yaml").read_bytes() == before_config
+    assert _config(sandbox, home) == before_config
 
 
 def test_doctor_catches_a_stale_environment_and_names_the_fix(
@@ -423,44 +447,18 @@ def test_a_rebuilt_environment_keeps_the_development_wheel(
 
 
 def test_scanner_add_and_remove_change_the_next_process(
-    petasos_wheel: Path, request: pytest.FixtureRequest
+    petasos_wheel: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Adding PromptGuard installs its packages into the environment Hermes runs.
 
     The packages are stand-ins served from a local index, so the test does not
     download PyTorch. ``hermes petasos doctor`` runs in that environment and
     reports the model rather than a missing package.
+
+    Since cc2ae5eb ``scanner add prompt_guard`` asks for the token first and
+    installs nothing without one, so the home has a placeholder that is never sent.
     """
     home = fresh_home(petasos_wheel, request.node.name)
-    installed = _petasos(petasos_wheel, home, ["hermes", "install"])
-    assert installed.returncode == 0, installed.stdout[-2000:]
-    before = _process(
-        petasos_wheel,
-        home,
-        "import json, hermes_cli.main\n"
-        "ok = True\n"
-        "try:\n"
-        "    import torch\n"
-        "except Exception:\n"
-        "    ok = False\n"
-        "print(json.dumps({'torch': ok}))\n",
-    )
-    assert before["torch"] is False
-    missing = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
-    assert missing.returncode in (0, 1), missing.stdout[-1500:] + missing.stderr[-1500:]
-    report = json.loads(missing.stdout)
-    row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
-    fix = row["fix"]
-    # This home is not the one a plain command would reach, so the fix names it.
-    assert shlex.split(fix) == [
-        "hermes",
-        "petasos",
-        "scanner",
-        "add",
-        "prompt_guard",
-        "--home",
-        str(home),
-    ]
     # See docs/architecture/rationale.md, "Sandbox package indexes".
     index, server = _index(
         petasos_wheel / "tmp" / f"scanner-index-{home.name}",
@@ -470,20 +468,47 @@ def test_scanner_add_and_remove_change_the_next_process(
         ],
     )
     # An extra index wins for names it publishes; PyPI resolves other Hermes dependencies.
-    env = {
-        "UV_EXTRA_INDEX_URL": index,
-        "UV_INDEX_STRATEGY": "first-index",
-    }
+    # It is set for every step: on Hermes 1.0.7, torch still came from PyPI when only
+    # ``scanner add`` had the index.
+    monkeypatch.setenv("UV_EXTRA_INDEX_URL", index)
+    monkeypatch.setenv("UV_INDEX_STRATEGY", "first-index")
     try:
-        added = _run(
+        installed = _petasos(petasos_wheel, home, ["hermes", "install"])
+        assert installed.returncode == 0, installed.stdout[-2000:]
+        before = _process(
             petasos_wheel,
             home,
-            shlex.split(fix),
-            extra_env=env,
+            "import json, hermes_cli.main\n"
+            "ok = True\n"
+            "try:\n"
+            "    import torch\n"
+            "except Exception:\n"
+            "    ok = False\n"
+            "print(json.dumps({'torch': ok}))\n",
         )
-        assert added.returncode == 0, added.stdout[-2000:] + added.stderr[-2000:]
-        assert "Restart Hermes" in added.stdout
-        assert "1.1 GB" in added.stdout
+        assert before["torch"] is False
+        missing = _hermes(petasos_wheel, home, ["petasos", "doctor", "--json"])
+        assert missing.returncode in (0, 1), missing.stdout[-1500:] + missing.stderr[-1500:]
+        report = json.loads(missing.stdout)
+        row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
+        fix = row["fix"]
+        # This home is not the one a plain command would reach, so the fix names it.
+        assert str(home) in fix and fix.endswith("hermes petasos scanner add prompt_guard")
+        # With no network for the model, the packages go in and the model stays missing.
+        with (home / ".env").open("a", encoding="utf-8") as secrets:
+            secrets.write("\nHF_TOKEN=synthetic-never-sent\n")
+        offline = {
+            "HF_HOME": str(home / "hf"),
+            "HF_TOKEN_PATH": str(home / "hf" / "token"),
+            "HF_TOKEN": "",
+            "HUGGING_FACE_HUB_TOKEN": "",
+            "HF_HUB_CACHE": "",
+            "HF_HUB_OFFLINE": "1",
+        }
+        added = _run(petasos_wheel, home, ["bash", "-c", fix], extra_env=offline)
+        assert added.returncode == 2, added.stdout[-2000:] + added.stderr[-2000:]
+        assert "PromptGuard was added" in added.stdout, added.stdout[-2000:]
+        assert "scanner remove prompt_guard" in added.stdout
         seen = _process(
             petasos_wheel,
             home,
@@ -496,10 +521,8 @@ def test_scanner_add_and_remove_change_the_next_process(
         report = json.loads(doctor.stdout)
         row = next(item for item in report["detail"]["scanners"] if item["id"] == "prompt_guard")
         reason = str(row["reason"] or "")
-        assert "model unavailable" in reason.lower()
-        removed = _petasos(
-            petasos_wheel, home, ["scanner", "remove", "prompt_guard"], extra_env=env
-        )
+        assert "model is missing" in reason
+        removed = _petasos(petasos_wheel, home, ["scanner", "remove", "prompt_guard"])
         assert removed.returncode == 0, removed.stdout[-2000:] + removed.stderr[-2000:]
         gone = _process(
             petasos_wheel,
