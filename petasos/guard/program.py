@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import _TOO_LONG, _UNREADABLE, _UNWORKED
 from petasos.guard.paths import _clean, _leads, _match_path, _Owned
-from petasos.guard.process_calls import _ast_commands, _Listed
+from petasos.guard.process_calls import _ast_commands, _Listed, _ParsedProgram
 from petasos.guard.shell_parse import _program
 from petasos.guard.surface import GuardrailHit
 
@@ -499,13 +499,15 @@ def _unescaped(text: str, start: int, quote: str) -> int:
     return -1
 
 
-def _embedded(script: str, source: str | None = None) -> tuple[list[str], bool]:
+def _embedded(
+    script: str, source: str | None = None, *, parsed: _ParsedProgram | None = None
+) -> tuple[list[str], bool]:
     """The commands Python program text hands to a process, and whether text was left unread.
 
     ``script`` has its comments removed for the pattern reading. Python's own
     parser reads ``source``, the text as written, when it is given.
     """
-    commands, unread = _ast_commands(script if source is None else source)
+    commands, unread = _ast_commands(script if source is None else source, parsed)
     # Text Python cannot parse has only this reading, so it reads string prefixes too.
     found = _system_call_bodies(script, prefixed=commands is None)
     for match in _ARGV_LIST.finditer(script):

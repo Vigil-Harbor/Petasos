@@ -6,6 +6,7 @@ The program is parsed, never run. Only text written as literals is read.
 from __future__ import annotations
 
 import ast
+import contextlib
 import os
 import re
 import shlex
@@ -17,6 +18,42 @@ from petasos.limits import MAX_PARAM_TEXT_LEN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
+
+    from petasos.guard.bounds import _Work
+
+
+class _ProgramLimit(Exception):
+    """The shared recognition budget cannot pay for the next program step."""
+
+
+def _walk(tree: ast.AST, work: _Work | None = None) -> Iterator[ast.AST]:
+    # Syntax walks are bounded by source size. Folding and emitted text pay
+    # from the shared budgets; preprocessing must also stop on their deadline.
+    for node in ast.walk(tree):
+        if work is not None and work.late():
+            raise _ProgramLimit
+        yield node
+
+
+class _ParsedProgram:
+    """One lazy parse shared by the readers of the same Python text."""
+
+    def __init__(self, source: str, work: _Work | None = None) -> None:
+        self.source = source
+        self.work = work
+        self._tree: ast.AST | None = None
+        self._parsed = False
+
+    def tree(self) -> ast.AST | None:
+        if self.work is not None and self.work.late():
+            raise _ProgramLimit
+        if len(self.source) > MAX_PARAM_TEXT_LEN:
+            raise _ProgramLimit
+        if not self._parsed:
+            self._parsed = True
+            with contextlib.suppress(SyntaxError, ValueError):
+                self._tree = ast.parse(self.source)
+        return self._tree
 
 
 class _Listed(str):
@@ -125,7 +162,7 @@ _FOLLOWED = frozenset(
 _OTHER = "?"
 
 
-def _import_names(tree: ast.AST) -> dict[str, tuple[str, ...]]:
+def _import_names(tree: ast.AST, work: _Work | None = None) -> dict[str, tuple[str, ...]]:
     """What each imported local name may stand for, anywhere in the text.
 
     Scopes are not followed, so a name imported twice keeps every followed
@@ -139,7 +176,7 @@ def _import_names(tree: ast.AST) -> dict[str, tuple[str, ...]]:
         if target not in known:
             names[local] = (*known, target)
 
-    for node in ast.walk(tree):
+    for node in _walk(tree, work):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 # ``import os.path`` binds ``os``; ``import os.path as p`` binds the submodule.
@@ -188,12 +225,14 @@ def _call_names(node: ast.expr, names: Mapping[str, tuple[str, ...]]) -> tuple[s
     return ()
 
 
-def _bindings(tree: ast.AST) -> dict[str, ast.expr]:
+def _bindings(tree: ast.AST, work: _Work | None = None) -> dict[str, ast.expr]:
     """Only literal assignments with exactly one binding anywhere in the text."""
-    return {name: value for name, value in _single_values(tree).items() if _literal_binding(value)}
+    values = _single_values(tree, work)
+    literal_nodes = {value for value in set(values.values()) if _literal_binding(value)}
+    return {name: value for name, value in values.items() if value in literal_nodes}
 
 
-def _single_values(tree: ast.AST) -> dict[str, ast.expr]:
+def _single_values(tree: ast.AST, work: _Work | None = None) -> dict[str, ast.expr]:
     """What each name bound exactly once in the text is assigned.
 
     Parameters, imports, deletion and other binding forms invalidate an
@@ -201,7 +240,7 @@ def _single_values(tree: ast.AST) -> dict[str, ast.expr]:
     """
     counts: dict[str, int] = {}
     values: dict[str, ast.expr] = {}
-    for node in ast.walk(tree):
+    for node in _walk(tree, work):
         names: list[str] = []
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             names.append(node.id)
@@ -245,7 +284,8 @@ class _CommandLiterals:
     by many calls is read again by each, whatever text comes out.
     """
 
-    def __init__(self, bindings: dict[str, ast.expr]) -> None:
+    def __init__(self, bindings: dict[str, ast.expr], shared: _Work | None = None) -> None:
+        self.shared = shared
         self.bindings = bindings
         self.values: dict[ast.expr, str | None] = {}
         self.remaining = MAX_PARAM_TEXT_LEN
@@ -254,12 +294,16 @@ class _CommandLiterals:
     def read(self, cost: int = 1) -> bool:
         """Spend reading work. Running out leaves the program unread."""
         self.work -= cost
+        if self.shared is not None and not self.shared.spend_words(cost):
+            self.remaining = -1
         if self.work < 0:
             self.remaining = -1
         return self.remaining >= 0
 
     def keep(self, value: str) -> str | None:
         self.remaining -= len(value)
+        if self.shared is not None and not self.shared.spend_path(len(value)):
+            self.remaining = -1
         return value if self.remaining >= 0 else None
 
     def resolve(self, node: ast.expr) -> ast.expr:
@@ -510,7 +554,9 @@ def _named_command(name: str, call: ast.Call, literals: _CommandLiterals) -> str
     return literals.command(argument) if argument is not None else None
 
 
-def _ast_commands(script: str) -> tuple[list[str] | None, bool]:
+def _ast_commands(
+    script: str, parsed: _ParsedProgram | None = None
+) -> tuple[list[str] | None, bool]:
     """Second reading; a program Python cannot parse keeps the original reading alone.
 
     The size ceiling also bounds parsing. The literal budget prevents repeated
@@ -525,22 +571,24 @@ def _ast_commands(script: str) -> tuple[list[str] | None, bool]:
         return [], False
     if len(script) > MAX_PARAM_TEXT_LEN:
         return [], True
+    parsed = parsed or _ParsedProgram(script)
+    work = parsed.work
     try:
-        tree = ast.parse(script)
-    except (RecursionError, MemoryError):
+        tree = parsed.tree()
+    except (RecursionError, MemoryError, _ProgramLimit):
         return [], True
-    except (SyntaxError, ValueError):
+    if tree is None:
         return None, False
     found: list[str] = []
     try:
-        literals = _CommandLiterals(_bindings(tree))
-        names = _import_names(tree)
-        for node in ast.walk(tree):
+        literals = _CommandLiterals(_bindings(tree, work), work)
+        names = _import_names(tree, work)
+        for node in _walk(tree, work):
             if isinstance(node, ast.Call):
                 found.extend(_process_commands(node, literals, names))
                 if literals.remaining < 0:
                     return found, True
-    except (RecursionError, MemoryError, ValueError):
+    except (RecursionError, MemoryError, ValueError, _ProgramLimit):
         # A call that could not be folded leaves text unread. What was read
         # before it stands.
         return found, True

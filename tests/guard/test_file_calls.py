@@ -351,7 +351,51 @@ def test_a_program_that_is_too_long_already_is_not_read_in_full_again(
     long = "w = (" + "''," * 3_000 + ")\n" + "os.system(''.join(w))\n" * 3_000
     hit = judge(long + "os.remove(p)")
     assert hit is not None and hit.target == "command too long to inspect"
-    assert 0 < read < 100_000
+    assert read < 100_000  # An exhausted shared budget can skip this reading entirely.
     # One that only starts programs has nothing left to read.
     monkeypatch.setattr("petasos.guard.file_calls.ast.parse", None)
     assert _file_script(long, {}, asks=True) == ""
+
+
+def test_names_sharing_one_literal_cost_linear_work(
+    judge: Callable[..., GuardrailHit | None],
+) -> None:
+    def calls(size: int) -> int:
+        code = " = ".join(f"n{i}" for i in range(size)) + " = [" + "'a'," * size + "]\n"
+        code += "subprocess.run(n0)\nos.remove(n1[0])"
+        made = 0
+
+        def count(_frame: object, event: str, _arg: object) -> None:
+            nonlocal made
+            made += event in {"call", "c_call"}
+
+        before = sys.getprofile()
+        sys.setprofile(count)
+        try:
+            assert judge(code) is None
+        finally:
+            sys.setprofile(before)
+        return made
+
+    small, large = calls(100), calls(400)
+    assert large < 6 * small, (small, large)
+
+
+def test_file_reading_spends_the_recognition_budget() -> None:
+    from petasos.guard.bounds import _Work
+
+    code = _IMPORTS + "os.rename('notes', 'archive')\n" * 20
+    words = _Work(words=10)
+    assert _file_script(code, {}, work=words) is None
+    assert words.spent
+    paths = _Work(path_chars=10)
+    assert _file_script(code, {}, work=paths) is None
+    assert paths.spent
+
+
+def test_expired_file_reading_does_no_preprocessing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_preprocessing(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("preprocessing started after the deadline")
+
+    monkeypatch.setattr(file_calls, "_import_names", no_preprocessing)
+    assert _file_script(_IMPORTS + "os.remove(p)", {}, time.monotonic() - 1) is None

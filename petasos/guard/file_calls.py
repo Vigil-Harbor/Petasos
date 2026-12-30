@@ -28,13 +28,17 @@ from petasos.guard.process_calls import (
     _call_names,
     _CommandLiterals,
     _import_names,
+    _ParsedProgram,
     _process_commands,
+    _ProgramLimit,
     _single_values,
 )
 from petasos.limits import MAX_PARAM_TEXT_LEN
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
+
+    from petasos.guard.bounds import _Work
 
 _T = TypeVar("_T")
 
@@ -469,7 +473,7 @@ class _Unread:
         pending: list[ast.AST] = [tree, *reversed(self.others)]
         while pending:
             node = pending.pop()
-            if time.monotonic() > until:
+            if time.monotonic() > until or not paths.literals.read(0):
                 raise _Unfinished
             if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
                 continue
@@ -503,12 +507,14 @@ class _Unfinished(Exception):
 class _Program:
     """One parsed program: its calls in order, and what its names stand for."""
 
-    def __init__(self, tree: ast.AST, env: Mapping[str, str], until: float, budget: int) -> None:
+    def __init__(
+        self, tree: ast.AST, env: Mapping[str, str], until: float, budget: int, work: _Work | None
+    ) -> None:
         self.tree = tree
         self.until = until
-        self.names = _import_names(tree)
-        single = _single_values(tree)
-        self.literals = _CommandLiterals(single)
+        self.names = _import_names(tree, work)
+        single = _single_values(tree, work)
+        self.literals = _CommandLiterals(single, work)
         self.literals.remaining = self.literals.work = budget
         self.paths = _Paths(self.literals, self.names, env)
         self.calls: list[ast.Call] = []
@@ -602,7 +608,7 @@ class _Program:
     def _in_time(self, items: Iterable[_T]) -> Iterator[_T]:
         for item in items:
             # Once the text budget is gone the answer is known, whatever the rest says.
-            if time.monotonic() > self.until or self.literals.remaining < 0:
+            if time.monotonic() > self.until or not self.literals.read(0):
                 raise _Unfinished
             yield item
 
@@ -650,6 +656,8 @@ def _file_script(
     until: float = math.inf,
     *,
     asks: bool = False,
+    work: _Work | None = None,
+    parsed: _ParsedProgram | None = None,
 ) -> str | None:
     """The file calls of ``source`` as one shell script, or ``None`` when it is too long to read.
 
@@ -662,17 +670,23 @@ def _file_script(
     """
     if (_FILE_HINT if asks else _HINT).search(source) is None:
         return ""
+    if time.monotonic() > until or (work is not None and work.late()):
+        return None
     if len(source) > MAX_PARAM_TEXT_LEN:
         return None
     try:
-        tree = ast.parse(source)
+        tree = (parsed or _ParsedProgram(source, work)).tree()
+        if tree is None:
+            return ""
+        if time.monotonic() > until:
+            return None
         budget = MAX_PARAM_TEXT_LEN // 16 if asks else MAX_PARAM_TEXT_LEN
-        program = _Program(tree, env, until, budget)
+        program = _Program(tree, env, until, budget, work)
         lines, moved = program.lines()
     except (SyntaxError, ValueError):
         # What Python cannot parse has the readings of its text.
         return ""
-    except (RecursionError, MemoryError, _Unfinished):
+    except (RecursionError, MemoryError, _Unfinished, _ProgramLimit):
         return None
     if program.literals.remaining < 0:
         return None
