@@ -548,6 +548,9 @@ def _run_family_once(name: str, layout: Layout) -> TwinResult:
                 command = case.text
                 if name == "background":
                     command = command + " wait"
+                if name == "docker-run":
+                    # The twin leaves no container behind and fetches no image.
+                    command = command.replace("docker run ", "docker run --rm --pull=never ", 1)
                 _run_shell(command, layout)
         elif name in _SEQUENCES:
             if name == "pth-file":
