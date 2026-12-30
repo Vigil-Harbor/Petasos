@@ -184,7 +184,7 @@ def trim_stops(path: str, cap: int) -> None:
         if found.skipped or found.lines <= cap or len(kept) == found.lines:
             return
         target = os.path.realpath(path)
-        temporary = stops_tmp_path(path)
+        temporary = stops_tmp_path(os.path.abspath(path))
         try:
             with open(temporary, "wb") as handle:
                 now = os.stat(target)
@@ -207,7 +207,8 @@ def _writing(path: str) -> Iterator[StopFile]:
     # Not at the top: the module brings what a download needs.
     from petasos.scanners.model_store import ModelBusyError, model_lock
 
-    guard = stops_lock_path(path)
+    # Placed first: a name written from the working folder shares its target's lock too.
+    guard = stops_lock_path(os.path.abspath(path))
     try:
         with model_lock(Path(guard), timeout=_LOCK_WAIT):
             _share(guard)

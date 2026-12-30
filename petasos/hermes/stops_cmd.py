@@ -106,7 +106,7 @@ def stops_check(home: Path, limit: int | None = None) -> Check | None:
     try:
         found = read_stops(str(path))
         readable = True
-        for used in (path, Path(stops_lock_path(str(path)))):
+        for used in (path, Path(stops_lock_path(os.path.abspath(path)))):
             if used.exists():
                 with used.open("ab"):
                     pass

@@ -295,20 +295,22 @@ def test_branching_uses_the_current_file_after_tracker_eviction_or_a_lift(
         assert ("copy" in read_stops(str(path)).stopped) is (not lifted)
 
 
+@pytest.mark.parametrize("written", ["in full", "from the working folder"])
 def test_writers_through_a_link_and_its_target_share_a_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str
 ) -> None:
     target = tmp_path / "target.jsonl"
-    path = tmp_path / "stops.jsonl"
-    path.symlink_to(target)
+    (tmp_path / "stops.jsonl").symlink_to(target)
+    monkeypatch.chdir(tmp_path)
+    path = str(tmp_path / "stops.jsonl") if written == "in full" else "stops.jsonl"
     add_stop(str(target), "parent", 1.0)
     monkeypatch.setattr("petasos.enforce.stops._LOCK_WAIT", 0.0)
     with model_lock(tmp_path / "target.jsonl.lock"):
         with pytest.raises(TimeoutError):
-            add_stop(str(path), "copy", 2.0)
+            add_stop(path, "copy", 2.0)
         with pytest.raises(TimeoutError):
-            trim_stops(str(path), 1)
-    assert add_stop(str(path), "copy", 2.0).state == STOPPED
+            trim_stops(path, 1)
+    assert add_stop(path, "copy", 2.0).state == STOPPED
 
 
 def test_an_unusable_trim_sibling_prevents_compaction_but_keeps_saved_stops(
