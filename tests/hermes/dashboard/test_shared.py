@@ -17,7 +17,7 @@ def test_replacing_a_draft_setting_replaces_its_pending_removals(removed: list[s
         pytest.skip("Node is needed to run the dashboard JavaScript")
     shared = Path(__file__).resolve().parents[3] / "hermes-plugin/dashboard-src/05-shared.js"
     script = (
-        shared.read_text()
+        shared.read_text(encoding="utf-8")
         + """
 const draft = {
   overrides: {tools: {aliases: {}}, rules: {severity_overrides: {}}},
@@ -36,6 +36,7 @@ console.log(JSON.stringify({copied, unchanged: before === JSON.stringify(draft)}
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     answer = json.loads(result.stdout)
     assert answer["copied"]["remove"].get("tools.aliases", []) == removed
@@ -52,9 +53,16 @@ def _dashboard_script(probe: str) -> object:
     if node is None:
         pytest.skip("Node is needed to run the dashboard JavaScript")
     source = _ROOT / "hermes-plugin/dashboard-src"
-    script = "\n".join((source / name).read_text() for name in ("05-shared.js", "40-settings.js"))
+    names = ("05-shared.js", "40-settings.js")
+    script = "\n".join((source / name).read_text(encoding="utf-8") for name in names)
+    # On standard input: the two files are longer than a Windows command line may be.
     result = subprocess.run(
-        [node, "-e", script + "\n" + probe], check=True, capture_output=True, text=True
+        [node, "-"],
+        input=script + "\n" + probe,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     return json.loads(result.stdout)
 
