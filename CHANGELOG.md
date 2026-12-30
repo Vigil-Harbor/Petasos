@@ -8,6 +8,11 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - Sending Hermes's own credential file asks a person even when its contents
   pass through a pipe, substitution, here-document, variable or earlier copy.
+- A command too long to read in full that names a key or credential file is
+  caught whenever something in it could send the file: a socket it writes to,
+  a program that `find` or `xargs` starts, or a script handed to a shell. Before,
+  only a sending program at the start of a command counted, so padding could hide
+  the rest.
 
 ## [0.6.0] - 2026-12-29
 

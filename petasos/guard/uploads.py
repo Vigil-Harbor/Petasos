@@ -264,7 +264,7 @@ def own_file_sent(
     """
     found, unread = _followed(tool, params, env, folder, work, own)
     hit = _first_own(found.values())
-    return hit or (GuardrailHit("settings", _TOO_LONG) if unread or work.spent else None)
+    return hit or (GuardrailHit("settings", _TOO_LONG) if unread else None)
 
 
 def _listed(files: tuple[str, ...]) -> str:
@@ -323,7 +323,7 @@ def _followed(
     unread = ""
     for text in texts:
         for commands in _readings(text):
-            if not _could_send(commands):
+            if not _way_out(commands):
                 continue
             reader = _Reader(env, start, work, found, own=own)
             unread = unread or reader.judge(commands)
@@ -979,14 +979,20 @@ def _search_terms(program: str, argv: tuple[str, ...]) -> tuple[list[str], set[i
     return roots or ["."], terms, base
 
 
-def _could_send(commands: Sequence[_Simple]) -> bool:
-    """Whether this syntax can reach a sender, without following any file paths.
+# What stands for a command that the text puts together as it runs.
+_BUILT = "a command it builds"
+
+
+def _way_out(commands: Sequence[_Simple]) -> str:
+    """What in this syntax could send, without following any file paths, or ``""``.
 
     Every word is checked, including commands nested after ``find`` or a
-    wrapper. A shell, eval, Python, a native interpreter or a substitution can
-    construct another command, so any of them keeps the full reading. Words
-    are the shell's own spelling, including its quote and escape decoding.
+    wrapper. A program that sends, or a socket, is named before anything else.
+    A shell, eval, Python, a native interpreter or a substitution can construct
+    another command, so the first of those is named when nothing sends outright.
+    Words are the shell's own spelling, including its quote and escape decoding.
     """
+    builder = ""
     for command in commands:
         words = (
             *command.argv,
@@ -996,32 +1002,41 @@ def _could_send(commands: Sequence[_Simple]) -> bool:
             *(value for _name, value in command.assignments),
         )
         for word in words:
-            if any(mark in word for mark in ("$(", "`", "<(", ">(")):
-                return True
             if word.startswith(_SOCKET):
-                return True
+                return "/dev/tcp"
             program = _program(word)
-            if (
-                program in SENDERS
-                or program in _SHELLS
-                or program in {"eval", "python", "openssl"}
-                or _native_shell(word) is not None
-            ):
-                return True
-    return False
+            if program in SENDERS:
+                return program
+            if builder:
+                continue
+            if any(mark in word for mark in ("$(", "`", "<(", ">(")):
+                builder = _BUILT
+            elif program in _SHELLS or program in {"eval", "python", "openssl"}:
+                builder = program
+            else:
+                builder = _native_shell(word) or ""
+    return builder
 
 
 def _may_send(commands: Sequence[_Simple]) -> str:
-    """A program that sends, in a text too long to follow that also names a credential.
+    """What could send, in a text too long to follow that also names a credential.
 
-    A device path that does not show where it leads counts as one.
+    A device path that does not show where it leads counts as one. The sender
+    need not start a command: one that ``find`` or ``xargs`` starts, a socket
+    that output is written to, and a script handed to a shell send as well.
     """
-    heads = (_strip_wrappers(command.argv)[0][:1] for command in commands)
-    sender = next((p for head in heads if head and (p := _program(head[0])) in SENDERS), "")
+    sender = _way_out(commands)
     if not sender:
         return ""
     for command in commands:
-        for word in (*command.argv, *command.documents, *(v for _, v in command.assignments)):
+        words = (
+            *command.argv,
+            *command.redirects,
+            *command.inputs,
+            *command.documents,
+            *(value for _name, value in command.assignments),
+        )
+        for word in words:
             if any(_file_kind(name) or _wild_kind(name) for name in _SPLIT.split(word) if name):
                 return sender
             if disk._unplaced(word):
