@@ -13,6 +13,7 @@ import pytest
 
 from petasos.enforce.events import EventSpool, verification_key
 from petasos.enforce.guardrail import _KIND_WORDS
+from petasos.enforce.messages import KEY_IN_CALL, KEYS_NOT_CHECKED
 from petasos.guard.bounds import _QUESTIONS
 from petasos.hermes.dashboard import activity
 from petasos.hermes.dashboard.activity import ActivityQuery, read_event, read_page
@@ -566,6 +567,40 @@ def test_a_guardrail_change_says_whether_the_call_was_stopped(tmp_path: Path) ->
     assert counts["outcome_unknown"] == 1
     assert counts["blocked"] == 2
     assert counts["attempt_blocked"] == 1
+
+
+@pytest.mark.parametrize(
+    ("then", "says"),
+    [
+        (
+            {"event_type": "quarantine", "reason": f"a tool that sends; {KEYS_NOT_CHECKED}"},
+            "because Petasos could not check the call for keys.",
+        ),
+        (
+            {"event_type": "quarantine", "reason": f"a tool that sends; {KEY_IN_CALL}"},
+            "because the call contains what looks like a key, token or password.",
+        ),
+        (
+            {"event_type": "quarantine", "param_scan_degraded": True, "reason": "not up"},
+            "because Petasos could not finish its checks.",
+        ),
+        ({"event_type": "quarantine", "rule_id": "r"}, "because it also matched another rule."),
+        ({"event_type": "guardrail", "decision": "held", "kind": "upload"}, "Asked a person"),
+        ({"event_type": "guardrail", "decision": "unattended", "kind": "upload"}, "Nobody could"),
+        (None, "Its outcome is not known."),
+    ],
+)
+def test_a_sent_file_is_not_called_a_settings_change(
+    then: dict[str, Any] | None, says: str
+) -> None:
+    attempt = {**_selfmod("s"), "tool": "terminal", "kind": "upload"}
+    said = describe_event(attempt, then)
+    assert says in said
+    assert "a file of Hermes or Petasos to another machine" in said
+    assert "settings" not in said
+    assert "guardrail" not in kind_label("selfmod_attempt", attempt)
+    if then is not None and then["event_type"] == "guardrail":
+        assert describe_event(then) == said
 
 
 def test_a_guardrail_decision_has_its_own_sentence(tmp_path: Path) -> None:
