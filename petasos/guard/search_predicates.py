@@ -38,9 +38,12 @@ class _Predicate:
         # dollar sign that ends the pattern is certainly the pattern's own.
         if "`" in pattern or "$" in pattern[:-1]:
             return None
-        if self.insensitive:
-            pattern, text = pattern.casefold(), text.casefold()
+        # Letters of either case are matched by the pattern as it was written: making
+        # it lower case first would change a range such as ``[A-z]``.
+        flags = re.IGNORECASE if self.insensitive else 0
         if self.mode == "literal":
+            if self.insensitive:
+                return pattern.casefold() in text.casefold()
             return pattern in text
         if self.mode in {"glob", "fd-glob"}:
             # Shell escapes, POSIX classes and malformed classes have other meanings.
@@ -55,7 +58,7 @@ class _Predicate:
                 # Overestimate separators: * may cross them, and **/ may take
                 # zero directories. A non-match still certainly excludes.
                 pattern = pattern.replace("**/", "*")
-            return fnmatch.fnmatchcase(text, pattern)
+            return re.compile(fnmatch.translate(pattern), flags).match(text) is not None
         # A common, bounded subset of BRE/Emacs/Rust/Python regex syntax. In
         # particular, no groups, backreferences, dialect escapes or counted repeats.
         if any(char in pattern for char in "\\(){}|") or not _classes_known(pattern):
@@ -66,7 +69,7 @@ class _Predicate:
         if sum(pattern.count(char) for char in "*+?") > 1:
             return None
         try:
-            compiled = re.compile(pattern)
+            compiled = re.compile(pattern, flags)
         except re.error:
             return None
         match = compiled.fullmatch(text) if self.mode == "find-regex" else compiled.search(text)
@@ -116,6 +119,9 @@ def _find_selection(words: Sequence[str], roots: Sequence[str]) -> _Search:
     index = 0
     while index < len(words):
         word = words[index]
+        if word in {"-print", "-print0"} and index + 1 != len(words):
+            # What stands after it has no say in what was already printed.
+            return _Search("find", unsure=True)
         if word in roots or word in {"-H", "-L", "-P", "-a", "-and", "-print", "-print0"}:
             index += 1
             continue

@@ -780,9 +780,14 @@ or through a pipe, a substitution, a here-document, a variable or a copy made
 in the same command. When a search (`find`, `fd`) hands files to a sender or a
 shell, protected files are selected from the folders it starts in, and a
 predicate excludes a file only when its meaning certainly rules that file out:
-an unknown option, a pattern that cannot be tested, or one the shell writes as
-the command runs leaves the question in place. A path the command works out as
-it runs (`find $(echo <dir>) ...`, `curl -T $(echo <dir>)/<name>`) is not
+an unknown option, a pattern that cannot be tested, one that holds a variable,
+or one the shell writes as the command runs leaves the question in place, and so
+does a `-print` with more of the expression after it. A search that names a key
+or credential file is never excluded this way: a link below those folders can
+give a protected file such a name. No folder is walked to look for links, so a
+link under any other name that a search finds is not seen, as it is not when the
+search starts in a folder that holds only the link. A path the command works out
+as it runs (`find $(echo <dir>) ...`, `curl -T $(echo <dir>)/<name>`) is not
 followed, because nothing here runs a command to read one. A command that sends
 a key and is too long to follow to the end gets a person too. Hermes does not
 know what a plugin asked, so a guardian that passes

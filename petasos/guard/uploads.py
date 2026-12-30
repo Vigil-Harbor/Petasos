@@ -535,7 +535,9 @@ class _Reader:
         search_program = "fd" if program == "fdfind" else program
         roots, terms, base = _search_terms(search_program, argv)
         selection = None
-        search_words = [_expand_vars(argv[index], self.env) for index in sorted(terms)]
+        # As written: a variable the shell fills in may be split into several words
+        # or matched against file names first, and the reader cannot tell which.
+        search_words = [argv[index] for index in sorted(terms)]
         if search_program == "find":
             selection = _find_selection(search_words, roots)
             execution = next((i for i, word in enumerate(argv) if word in _FIND_RUNS), None)
@@ -923,6 +925,13 @@ class _Reader:
         own = self.own(word, self.env, self.folder if folder is None else folder, whole, selection)
         if self.work.spent:
             raise _Spent
+        if own is None and kind and selection is not None:
+            # The search names a key or credential file. What it finds below a folder
+            # that holds a protected file may be that file under another name: a link
+            # is only followed when the file is opened, and no folder is walked here.
+            own = self.own(word, self.env, self.folder if folder is None else folder, whole, None)
+            if self.work.spent:
+                raise _Spent
         self.searching = False
         if own is not None:
             return _Kind(max(kind, _VALUES), getattr(kind, "files", ()) or (own.target,), own)

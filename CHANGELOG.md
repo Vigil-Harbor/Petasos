@@ -32,8 +32,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   `..` and the relative-name alternatives in Hermes's and the account's home.
 - Searches that hand files to a sender ask about protected files under their
   roots unless an understood predicate certainly excludes them. An unknown
-  pattern or option, or a pattern the shell writes as the command runs, cannot
-  turn off the question, even after a file-change grant.
+  pattern or option, a pattern that holds a variable or that the shell writes
+  as the command runs, or a `-print` before the rest of the expression cannot
+  turn off the question, even after a file-change grant. Neither can a pattern
+  that names a key or credential file.
 - A command too long to read in full that names a key or credential file is
   caught whenever something in it could send the file: a socket it writes to,
   a program that `find` or `xargs` starts, or a script handed to a shell. Before,
