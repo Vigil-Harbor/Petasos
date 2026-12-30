@@ -41,7 +41,7 @@ from petasos.guard.credentials import (
 )
 from petasos.guard.mutations import _READERS
 from petasos.guard.native_shell import _native_script, _native_shell
-from petasos.guard.paths import _brace_variants, _BraceLimit, _expand_vars
+from petasos.guard.paths import UNSEEN, _brace_variants, _BraceLimit, _expand_vars
 from petasos.guard.pipelines import (
     _MAX_NESTING,
     _document_text,
@@ -217,8 +217,10 @@ def upload_finding(
     """The finding for a tool call that sends a key or credential file, or ``None``.
 
     ``folder`` is where the call starts, when that is not this process's own folder.
+    ``""`` says that nobody could tell: no name then counts from this process's
+    folder either, and only what a name says by itself is found.
     """
-    sent = _senders(tool, params, cwd=folder)
+    sent = _senders(tool, params, cwd=UNSEEN if folder == "" else folder)
     if not sent:
         return None
     named = "; ".join(f"{_listed(files)} ({program})" for program, files in sent if files)

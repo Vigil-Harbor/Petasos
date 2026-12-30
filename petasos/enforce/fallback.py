@@ -66,9 +66,9 @@ async def _read_upload(
         return ()
     starts_in = folder() if folder is not None else None
     start_step()
-    # A folder the host could not tell is read as no folder, as the ready guard
-    # reads it: a name that is a credential by itself is still found.
-    found = upload_finding(tool, args, starts_in or None)
+    # A folder the host could not tell stays unknown, as the ready guard reads
+    # it: a name that is a credential by itself is still found.
+    found = upload_finding(tool, args, starts_in)
     return () if found is None else (found,)
 
 

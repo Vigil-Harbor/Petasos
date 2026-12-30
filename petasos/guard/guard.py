@@ -327,7 +327,7 @@ class ToolCallGuard:
         scan = await self._scan_params(tool_params, session_id)
         try:
             start_step()
-            upload = upload_finding(tool, tool_params, folder or None)
+            upload = upload_finding(tool, tool_params, folder)
             if upload is None:
                 return scan
             kept = self._pipeline._apply_finding_rules((upload,), direction=PARAM_SCAN_DIRECTION)
