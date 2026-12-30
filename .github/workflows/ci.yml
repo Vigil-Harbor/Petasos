@@ -19,6 +19,15 @@ concurrency:
 # be moved to other code, a commit cannot. The checkout leaves no token in the
 # working copy, because no later step talks to the repository.
 #
+# The dev tools are installed with uv, into the interpreter setup-python
+# provides. Over 60 runs pip took 10 seconds on Linux and 24 on Windows with its
+# download cache restored, and 11 and 26 without it: the cache saved a second or
+# two, and every pull request stored five copies of it (100 caches, 3.9 GB of the
+# 10 GB allowance). uv installs the same packages from the same index with no
+# cache at all, in about a quarter of pip's time on a laptop; it has not been
+# timed on a runner yet. The uv version is pinned; bump it by hand. The lint job
+# installs one pinned wheel in 4 seconds and keeps pip.
+#
 # Each timeout-minutes is a billing stop about three times the slowest measured
 # job, so a hang does not run to the six-hour default. It is not a test deadline.
 jobs:
@@ -49,7 +58,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv pip install --system -e ".[dev]"
       - run: mypy --strict .
 
   # The suite runs on every core of the runner (pytest-xdist). The tests that read
@@ -72,12 +85,14 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
       # FastAPI is in the dev extra. The dashboard tests import it; Hermes
       # supplies it in a real install. There is no Node job: the tab's script
       # is tested from Python.
-      - run: pip install -e ".[dev]"
+      - run: uv pip install --system -e ".[dev]"
       - run: pytest tests/ -q --tb=short --benchmark-disable -n auto -m "not clock"
       # Also after a failure above, so one red step does not hide the other's result.
       - if: ${{ !cancelled() }}
@@ -106,9 +121,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv pip install --system -e ".[dev]"
       - if: matrix.part == 'guard'
         run: pytest tests/guard -q --tb=short --benchmark-disable -n auto -m "not clock"
       - if: matrix.part == 'rest'
