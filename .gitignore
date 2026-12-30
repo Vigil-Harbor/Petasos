@@ -75,3 +75,6 @@ docs/console/*.zip
 
 # Public bench downloads. The fetch script writes here; never commit corpora or models.
 .bench-cache/
+
+# Local credential-rotation incident records
+.key-rotation/
