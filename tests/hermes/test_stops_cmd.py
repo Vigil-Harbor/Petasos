@@ -24,7 +24,7 @@ from petasos.guard.guardrail import recognize
 from petasos.guard.surface import path_kind
 from petasos.hermes.commands import install_registered_cli, run_registered
 from petasos.hermes.dashboard.words import describe_event
-from petasos.hermes.home import EVENTS_NAME, STOPS_NAME
+from petasos.hermes.home import EVENTS_NAME, STOPS_NAME, HermesConfigResolution
 from petasos.hermes.plugin import guardrail_surface, host_info, protected_paths
 from petasos.hermes.stops_cmd import _AGENT_MARKS, stops_check
 from petasos.pipeline import Pipeline
@@ -312,6 +312,18 @@ def test_stop_writer_siblings_need_a_stops_approval(
         assert hit is not None and hit.kind == "stops"
     finally:
         enforcer.close()
+
+
+def test_a_home_with_no_place_of_its_own_gains_no_protected_siblings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A home that is not absolute is left out, and so are the lock and working copy beside it."""
+    monkeypatch.chdir(tmp_path)
+    config = PetasosConfig()
+    home = HermesConfigResolution(path=Path("elsewhere") / "config.yaml", tier="root")
+    guard = ToolCallGuard(Pipeline(config=config), FrequencyTracker(config), config, home=home)
+    inside = os.path.normcase(str((tmp_path / "elsewhere").resolve()))
+    assert not [path for path in guard.selfmod_target_paths() if path.startswith(inside)]
 
 
 def test_doctor_checks_the_lock_used_through_a_stop_file_link(tmp_path: Path) -> None:
