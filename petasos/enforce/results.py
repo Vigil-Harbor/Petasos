@@ -60,14 +60,19 @@ def _with_line_breaks(result: str) -> tuple[str, bool]:
     this way. It is JSON when it is the start of JSON: what comes after that part
     does not change how it is read.
 
-    The second value is false when JSON was nested in strings of JSON too deep to
-    read, so that something hidden there may have been missed.
+    The second value is false when JSON nested in strings of JSON could not be read
+    this way, so that something hidden there may have been missed: it was nested too
+    deep, or its escaped quotes and backslashes, which are written longer at each
+    level, made the text longer than the scan reads. Such a result comes back as
+    it was handed over, so nothing the scan would have read is pushed out of it.
     """
     covered = result[:MAX_PARAM_TEXT_LEN]
     if "\\" not in covered:
         return result, True
     cut = len(covered) < len(result)
     text, reached = _unescaped(covered, _json_parts(covered, cut), _MOST_DOCUMENTS, cut=cut)
+    if len(text) > MAX_PARAM_TEXT_LEN:
+        return result, False
     if cut:
         # Read this way the part is shorter. What follows it keeps its place, so
         # none of it moves into the part that is scanned.

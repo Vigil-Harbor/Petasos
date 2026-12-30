@@ -28,6 +28,9 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
   phrase split over two lines in the scanned part was missed, and so was a
   character written as an escape. The note that the rest was not scanned is
   unchanged.
+- A JSON tool result whose nested escaped quotes would grow past the scan's
+  reach once read is now scanned as it was handed over and told as unchecked.
+  Before, the growth could push the end of such a result out of the scan.
 
 ## [0.6.0] - 2026-12-29
 

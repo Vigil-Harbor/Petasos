@@ -318,6 +318,12 @@ they are the start of JSON, and so is a string that the 1,000,000th character fa
 with the JSON it holds. What follows them is not asked: a result's end must not decide how
 its start is read, and reading it would cost time without limit.
 
+Turning escapes back makes text shorter, with one exception: an escaped quote or backslash
+in JSON nested in strings of JSON is written with more backslashes at each level, so
+`\u0022` there takes more room once it is read. A result that would grow past 1,000,000
+characters this way is scanned as it was handed over and told as unchecked, so that nothing
+the scan would have read is pushed out of its reach.
+
 JSON Lines in a result is read the same way, also in a string of JSON. The JSON the text
 starts with is turned back, one document or several, and after it every line that is JSON as
 a whole. Each line is judged by itself, so a record after a line that is not JSON is turned
