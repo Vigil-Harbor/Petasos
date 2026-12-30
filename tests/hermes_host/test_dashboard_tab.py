@@ -192,9 +192,45 @@ def test_overview_names_another_profile_that_is_not_checked(
     # The warning is the headline, and is not said twice.
     assert report["old"]["title"] == old["summary"], report
     assert report["old"]["notes"] == [linked["summary"]], report
+    assert report["old"]["commands"] == [old["next_step"], linked["next_step"]], report
     # Behind another warning it is still said.
     assert report["behind"]["title"] == "Something else.", report
     assert report["behind"]["notes"] == [old["summary"]], report
+
+
+def test_overview_repeats_what_doctor_says_of_real_profiles(petasos_wheel: Path) -> None:
+    """A linked profile, one without Petasos and one still on 0.5, each on disk."""
+    home = Path(prepare(petasos_wheel, "real-profiles", populate=False)["home"])
+    profiles = home / "profiles"
+    away = home.with_name(home.name + "-away")
+    on = "plugins:\n  enabled:\n    - petasos\n"
+    for folder, config in (
+        (away, on),
+        (profiles / "writer", "plugins:\n  enabled: []\n"),
+        (profiles / "coder", on),
+    ):
+        folder.mkdir(parents=True)
+        (folder / "config.yaml").write_text(config, encoding="utf-8")
+    (profiles / "work").symlink_to(away, target_is_directory=True)
+    old = profiles / "coder" / "plugins" / "petasos"
+    old.mkdir(parents=True)
+    (old / "__init__.py").write_text("from petasos._types import Any\n", encoding="utf-8")
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "other_profiles", "url": board.url})
+    finally:
+        assert stop(board.pid)
+    # The profile left on 0.5 is the problem, so it is the headline and is said once.
+    assert report["title"].startswith("Profile coder still has the plugin from Petasos 0.5")
+    assert report["word"] == "On, with a problem"
+    said = " ".join(report["notes"])
+    assert len(report["notes"]) == 2, report
+    assert "Profile work is a link to a folder outside this Hermes home" in said
+    assert "Petasos is not turned on in profile writer" in said
+    assert "Profile coder" not in said
+    # Each of the three has its own command to copy, the headline's first.
+    assert len(report["commands"]) == 3, report
+    assert "profiles/coder" in report["commands"][0], report
 
 
 @pytest.mark.parametrize(

@@ -163,7 +163,7 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
                     "title": panel.locator(".petasos-verdict-title").inner_text(),
                     "state": panel.locator("[data-petasos-state]").first.inner_text(),
                     "notes": panel.locator("[data-petasos-profile] p").all_inner_texts(),
-                    "commands": panel.locator("[data-petasos-profile] code").all_inner_texts(),
+                    "commands": panel.locator(".petasos-command-text").all_inner_texts(),
                 }
 
             report["none"] = reading()
@@ -278,6 +278,26 @@ def check_current(request: dict[str, Any]) -> dict[str, Any]:
             state["fail"] = False
             refresh("protected")
             report["recovered_setup_notes"] = note.all_text_contents()
+        browser.close()
+    return report
+
+
+def other_profiles(request: dict[str, Any]) -> dict[str, Any]:
+    """What Overview says of the other profiles, with nothing put into the answer."""
+    with _playwright().sync_playwright() as play:
+        browser = play.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT})
+        _open(page, str(request["url"]), "overview")
+        panel = page.locator(".petasos-verdict")
+        panel.locator("[data-petasos-profile]").first.wait_for()
+        report = {
+            "title": panel.locator(".petasos-verdict-title").inner_text(),
+            "word": panel.locator("[data-petasos-state]").first.inner_text(),
+            "notes": panel.locator("[data-petasos-profile] p").all_inner_texts(),
+            "commands": panel.locator("code").all_inner_texts(),
+        }
+        if request.get("out"):
+            _shot(page, Path(request["out"]), "teal-overview-real-profiles", [])
         browser.close()
     return report
 

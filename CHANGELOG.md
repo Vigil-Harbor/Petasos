@@ -4,6 +4,11 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Dashboard: Overview shows the command that upgrades another profile from the
+  0.5 plugin with a Copy button.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command
