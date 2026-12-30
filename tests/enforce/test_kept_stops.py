@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -288,8 +289,9 @@ def test_a_line_that_cannot_be_read_is_skipped_and_said(tmp_path: Path) -> None:
         b'{"id": "a", "state": "stopped", "at": true}',
         b'{"id": "a", "state": "stopped", "at": NaN}',
         b"[" * 100_000,
+        b'{"id": "a", "state": "stopped", "at": 1' + b"0" * 400 + b"}",
     ],
-    ids=range(9),
+    ids=range(10),
 )
 def test_no_line_can_break_the_reading(tmp_path: Path, line: bytes) -> None:
     path = tmp_path / "stops.jsonl"
@@ -380,7 +382,42 @@ def test_more_stops_than_the_limit_are_all_kept_and_all_hold(tmp_path: Path) -> 
         for key in keys:
             assert isinstance(_decide(enforcer, key), Block), key
         assert isinstance(_decide(enforcer, "free"), Allow)
-    assert list(read_stops(str(path)).last) == keys
+    # The newest lift stays for a process that has not looked since.
+    assert list(read_stops(str(path)).last) == [*keys, "free"]
+
+
+def test_a_process_that_has_not_looked_learns_of_a_lift_after_a_trim(tmp_path: Path) -> None:
+    path = str(tmp_path / "stops.jsonl")
+    for number in range(4):
+        add_stop(path, f"t{number}", float(number))
+    slow = KeptStops(path, now=lambda: 10.0)
+    assert slow.refresh()[0] == ["t0", "t1", "t2", "t3"]
+    assert lift(path, "t0", 11.0)
+    # Another process trims a file with more stops in it than the setting says.
+    other = KeptStops(path, now=lambda: 12.0)
+    other.refresh()
+    other.trim(2)
+    assert other.add("later") is None
+    assert read_stops(path).lines == 5
+    assert slow.refresh()[1] == ["t0"]
+    assert slow.stopped() == ["t1", "t2", "t3", "later"]
+
+
+def test_a_stop_or_a_lift_that_was_not_made_to_last_is_not_said_to_be_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = str(tmp_path / "stops.jsonl")
+    kept = KeptStops(path, now=lambda: 1.0)
+    assert kept.add("held") is None
+
+    def full(descriptor: int) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "fsync", full)
+    problem = kept.add("talk")
+    assert problem is not None and "could not be saved" in problem
+    with pytest.raises(OSError, match="Input/output"):
+        lift(path, "held", 2.0)
 
 
 def test_a_long_run_does_not_let_the_file_grow(tmp_path: Path) -> None:
@@ -483,5 +520,5 @@ def test_the_file_is_private_and_a_trim_keeps_its_mode(tmp_path: Path) -> None:
         add_stop(str(path), "b", number * 2.0)
         assert lift(str(path), "b", number * 2.0 + 1)
     trim_stops(str(path), 1)
-    assert read_stops(str(path)).lines == 1
+    assert read_stops(str(path)).lines == 2
     assert stat.S_IMODE(path.stat().st_mode) == 0o640

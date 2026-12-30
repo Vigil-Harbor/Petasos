@@ -816,7 +816,13 @@ and one whose time is not later than the lift counts for nothing.
 A file with more lines than `sessions.max_tombstones` is rewritten with one line for each
 conversation, and lifted ones go first, the oldest before the others. A stop that nobody
 lifted never goes, so the file can hold more stops than the setting says, and doctor then
-says so. The new file keeps the owner and the mode of the old one. The first is made
+says so. The newest lifts stay too, one for every hundred the setting allows and at least
+one, however many stops there are. A process that knew a stop learns of its lift from that
+line alone, so a lift must outlast the next rewrite. A process that misses more lifts than
+that between two looks keeps those stops until it starts again.
+
+A stop or a lift is on the disk before the caller is told it was kept. One that could not
+be put there is reported as not saved. The new file keeps the owner and the mode of the old one. The first is made
 readable by its owner only.
 
 The model reads the message of a stopped call. So that message names the command that

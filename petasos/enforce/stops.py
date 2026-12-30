@@ -73,12 +73,19 @@ def _parse(raw: bytes) -> tuple[str, StopLine] | None:
         return None
     if not isinstance(key, str) or not key or state not in (STOPPED, LIFTED, NAMED):
         return None
-    if isinstance(at, bool) or not isinstance(at, int | float) or not math.isfinite(at):
+    if isinstance(at, bool) or not isinstance(at, int | float):
+        return None
+    try:
+        when = float(at)
+    except OverflowError:
+        # A whole number too large to be a time.
+        return None
+    if not math.isfinite(when):
         return None
     names = sessions if isinstance(sessions, list) else []
     return key, StopLine(
         state,
-        float(at),
+        when,
         by if isinstance(by, str) else "",
         tuple(name for name in names if isinstance(name, str) and name),
     )
@@ -160,17 +167,18 @@ def trim_stops(path: str, cap: int) -> None:
     """Rewrite a file of more than ``cap`` lines, one line for each conversation.
 
     Only lifted conversations go, the oldest first. A stop that was not lifted stays,
-    also when there are more than ``cap``. A file with a line that cannot be read is
-    left alone: that line may name a stop. Raises ``OSError`` when it fails, and the
-    file is then as it was.
+    also when there are more than ``cap``. So do the newest lifts, one for every
+    hundred of ``cap`` and at least one, however many stops there are: a process that
+    knew the stop and has not looked since learns of the lift from that line alone.
+    A file with a line that cannot be read is left alone: that line may name a stop.
+    Raises ``OSError`` when it fails, and the file is then as it was.
     """
     with _writing(path) as found:
-        spare = len(found.last) - cap
+        lifted = [key for key, line in found.last.items() if line.state == LIFTED]
+        spare = min(len(found.last) - cap, len(lifted) - max(1, cap // 100))
         kept = dict(found.last)
-        for key, line in found.last.items():
-            if spare > 0 and line.state == LIFTED:
-                del kept[key]
-                spare -= 1
+        for key in lifted[: max(0, spare)]:
+            del kept[key]
         if found.skipped or found.lines <= cap or len(kept) == found.lines:
             return
         target = os.path.realpath(path)
@@ -185,6 +193,7 @@ def trim_stops(path: str, cap: int) -> None:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, target)
+            _keep_folder(target)
         except OSError:
             Path(temporary).unlink(missing_ok=True)
             raise
@@ -232,8 +241,30 @@ def _append(path: str, key: str, line: StopLine) -> None:
             if handle.read(1) != b"\n":
                 text = b"\n" + text
         handle.write(text)
+        # Kept before it is said to be: a stop or a lift that the caller was told
+        # of must not go with the power.
+        handle.flush()
+        os.fsync(handle.fileno())
     if is_new:
         _share(path)
+        _keep_folder(path)
+
+
+def _keep_folder(path: str) -> None:
+    """Make the folder's entry for ``path`` last too. Windows has no way to ask."""
+    if sys.platform == "win32":
+        return
+    try:
+        folder = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(folder)
+    except OSError:
+        # Some file systems cannot do this for a folder. The file itself is kept.
+        pass
+    finally:
+        os.close(folder)
 
 
 class KeptStops:
