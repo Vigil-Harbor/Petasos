@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from tests.hermes_host.capture_browser import (
@@ -18,6 +19,9 @@ from tests.hermes_host.capture_browser import (
     _shot,
     _theme,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 FIRST = "petasos.syntactic.command.pipe-to-shell"
 SECOND = "petasos.syntactic.command.recursive-delete"
@@ -77,6 +81,32 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
             page.get_by_text("Changed, not saved").wait_for(state="detached", timeout=15000)
             return stored()
 
+        def edit_during_save(edit: Callable[[], None]) -> dict[str, str]:
+            held: list[tuple[Any, Any]] = []
+            endpoint = re.compile(r"/api/plugins/petasos/settings(?:\?|$)")
+
+            def delay_answer(route: Any) -> None:
+                if route.request.method != "PUT":
+                    route.continue_()
+                    return
+                held.append((route, route.fetch()))
+                page.evaluate("() => { window.__petasosHeldSave = true; }")
+
+            page.evaluate("() => { window.__petasosHeldSave = false; }")
+            page.route(endpoint, delay_answer)
+            button = page.get_by_role("button", name=_named("Save"), exact=True)
+            _playwright().expect(button).to_be_enabled(timeout=15000)
+            button.click()
+            saving = page.get_by_role("button", name="Saving…", exact=True)
+            saving.wait_for(timeout=15000)
+            page.wait_for_function("() => window.__petasosHeldSave", timeout=15000)
+            edit()
+            route, response = held.pop()
+            route.fulfill(response=response)
+            page.unroute(endpoint, delay_answer)
+            saving.wait_for(state="detached", timeout=15000)
+            return save()
+
         _open(page, base, "settings", f"?path={path}")
         expert = page.locator("#petasos-expert")
         if not group.count() and expert.count():
@@ -97,7 +127,15 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
         group.locator("input").nth(0).fill(RENAMED)
         report["renamed"] = save()
         report["names_after_rename"] = names()
-        group.get_by_role("button", name=f"Remove {RENAMED}").click()
+        group.locator("input").nth(0).fill(SECOND)
+        report["renamed_during_save"] = edit_during_save(
+            lambda: group.locator("input").nth(0).fill(FIRST)
+        )
+        group.locator("input").nth(1).fill("critical")
+        report["value_back_during_save"] = edit_during_save(
+            lambda: group.locator("input").nth(1).fill("medium")
+        )
+        group.get_by_role("button", name=f"Remove {FIRST}").click()
         report["emptied"] = save()
         report["names_after_last"] = names()
 
@@ -121,6 +159,17 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
         group.get_by_role("button", name="Use the job's value").click()
         report["job_restored"] = save()
         report["job_value_back"] = group.locator("input").nth(1).input_value() == was
+        group.locator("input").nth(1).fill("critical")
+        save()
+        group.get_by_role("button", name="Use the job's value").click()
+        _open(page, base, "settings", "?path=tools.aliases")
+        group.wait_for(state="detached", timeout=15000)
+        _open(page, base, "settings", f"?path={path}")
+        group.wait_for(timeout=15000)
+        group.get_by_role("button", name="Add", exact=True).click()
+        group.locator("input").nth(2).fill(SECOND)
+        group.locator("input").nth(3).fill("low")
+        report["job_removal_after_navigation"] = save()
         report["errors"] = watch.errors
         report["failed"] = watch.failed
         browser.close()

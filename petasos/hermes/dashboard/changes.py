@@ -7,7 +7,7 @@ The writer is Hermes's plugin-settings writer. This module does not open
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -338,6 +338,7 @@ def _write_entries(
     """Replace each edited mapping alone; an interruption cannot clear its siblings."""
     pending = copy_tree(values)
     previous: dict[str, Any] = {}
+    replaced: list[str] = []
     try:
         for path in removed:
             old = dig(current, path)
@@ -345,6 +346,7 @@ def _write_entries(
             if not isinstance(old, Mapping) or hermes_merge(old, desired) == desired:
                 continue
             previous = hermes_merge(previous, _mapping_payload(path, old))
+            replaced.append(path)
             _call(write, {"overrides": _mapping_payload(path, [])}, plugin_dir)
             _call(write, {"overrides": _mapping_payload(path, desired)}, plugin_dir)
             pending["overrides"] = without_path(pending["overrides"], path)
@@ -354,12 +356,20 @@ def _write_entries(
             _call(write, pending, plugin_dir)
     except Exception:
         if previous:
-            _restore(previous, plugin_dir, write)
+            _restore(previous, plugin_dir, write, replaced=replaced)
         raise
 
 
-def _restore(current: Mapping[str, Any], plugin_dir: Path, write: Writer) -> None:
+def _restore(
+    current: Mapping[str, Any],
+    plugin_dir: Path,
+    write: Writer,
+    *,
+    replaced: Iterable[str] = (),
+) -> None:
     try:
+        for path in replaced:
+            write({"overrides": _mapping_payload(path, [])}, plugin_dir)
         write({"overrides": copy_tree(current)}, plugin_dir)
     except Exception as exc:
         logger.exception("could not restore overrides after a refused save")

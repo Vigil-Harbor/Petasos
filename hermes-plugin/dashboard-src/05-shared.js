@@ -142,8 +142,8 @@ function leafCount(tree) {
 function EntryChanges(props) {
   var before = props.before;
   var after = props.after;
-  var names = Object.keys(Object.assign({}, before, after)).filter(function (name) {
-    return !sameValue(before[name], after[name]);
+  var names = Object.keys(Object.assign(Object.create(null), before, after)).filter(function (name) {
+    return own(before, name) !== own(after, name) || !sameValue(before[name], after[name]);
   });
   if (!names.length) return h("p", { className: "petasos-help" }, "The same entries, now set by you.");
   return h(
@@ -384,6 +384,7 @@ function holdsChange(settings, body) {
   for (var j = 0; j < paths.length; j += 1) {
     var sent = getIn(body.overrides, paths[j]);
     var kept = getIn(stored.overrides || {}, paths[j]);
+    if (isPlain(sent) && hasIn(stored.overrides || {}, paths[j]) && !isPlain(kept)) return false;
     var gone = removedIn(body, paths[j]).every(function (name) {
       return !isPlain(kept) || !own(kept, name) || (isPlain(sent) && own(sent, name));
     });
@@ -450,7 +451,7 @@ function writeSettings(body, applies) {
 }
 
 // What is left of `draft` once `sent` has been saved: anything edited since stays.
-function draftAfterSave(draft, sent, known) {
+function draftAfterSave(draft, sent, known, before, saved) {
   var left = { overrides: clone((draft && draft.overrides) || {}) };
   if (draft && draft.remove) left.remove = draft.remove;
   ["enabled", "role", "level"].forEach(function (key) {
@@ -463,6 +464,23 @@ function draftAfterSave(draft, sent, known) {
       sameValue(removedIn(left, path), removedIn(sent, path))
     ) {
       removeIn(left.overrides, path);
+    } else if (isPlain(getIn(sent.overrides, path)) && before && saved) {
+      // Mapping edits are relative to what was stored before the request. Keep
+      // only the edits since it was sent, expressed against the completed save.
+      var sentEntries = mappingNow({}, getIn(before, path), getIn(sent.overrides, path), removedIn(sent, path));
+      var intended = mappingNow({}, getIn(before, path), getIn(left.overrides, path), removedIn(left, path));
+      var kept = getIn(saved, path) || {};
+      var patch = Object.create(null);
+      var removed = [];
+      Object.keys(Object.assign(Object.create(null), sentEntries, intended)).forEach(function (name) {
+        if (own(sentEntries, name) === own(intended, name) && sameValue(sentEntries[name], intended[name])) return;
+        if (!own(intended, name)) {
+          if (own(kept, name)) removed.push(name);
+        } else if (!own(kept, name) || !sameValue(intended[name], kept[name])) patch[name] = intended[name];
+      });
+      if (Object.keys(patch).length || removed.length) setIn(left.overrides, path, patch);
+      else removeIn(left.overrides, path);
+      setRemoved(left, path, removed);
     }
   });
   keepRemovedWithPatch(left);

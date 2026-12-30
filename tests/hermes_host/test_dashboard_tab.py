@@ -473,6 +473,8 @@ def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
     assert report["names_after_remove"] == [SECOND]
     assert report["renamed"] == {RENAMED: "medium"}
     assert report["names_after_rename"] == [RENAMED]
+    assert report["renamed_during_save"] == {FIRST: "medium"}
+    assert report["value_back_during_save"] == {FIRST: "medium"}
     assert report["emptied"] == {}
     assert report["names_after_last"] == []
     assert report["job_names"]
@@ -480,6 +482,7 @@ def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
     assert report["job_changed"] == {report["job_names"][0]: "critical"}
     assert report["job_restored"] == {}
     assert report["job_value_back"] is True
+    assert report["job_removal_after_navigation"] == {SECOND: "low"}
 
 
 def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> None:

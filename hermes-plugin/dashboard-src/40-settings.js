@@ -87,7 +87,12 @@ function MappingRows(props) {
   function build() {
     var now = mappingNow(inherited, mine, props.patch, props.removed);
     return Object.keys(now).map(function (key) {
-      return { key: key, value: now[key] === null || now[key] === undefined ? "" : String(now[key]), fixed: own(inherited, key) };
+      return {
+        key: key,
+        value: now[key] === null || now[key] === undefined ? "" : String(now[key]),
+        fixed: own(inherited, key),
+        reverted: (props.removed || []).indexOf(key) >= 0 && !own(props.patch || {}, key),
+      };
     });
   }
   var rowsState = useState(build);
@@ -130,7 +135,11 @@ function MappingRows(props) {
       if (seen[key]) clash = true;
       seen[key] = true;
       var value = read(entry.value.trim());
-      if (!sameValue(value, own(mine, key) && !entry.reverted ? mine[key] : inherited[key]) || !(own(mine, key) || entry.fixed)) patch[key] = value;
+      if (
+        !sameValue(value, own(mine, key) && !entry.reverted ? mine[key] : inherited[key]) ||
+        !(own(mine, key) || entry.fixed) ||
+        (props.saving && own(mine, key) && !entry.reverted)
+      ) patch[key] = value;
       if (entry.reverted) seen[key] = "reverted";
     });
     // Two rows with one name would silently become one entry: nothing is staged until they differ.
@@ -307,6 +316,7 @@ function FieldControl(props) {
       patch: props.patch,
       removed: props.removed,
       disabled: props.disabled,
+      saving: props.saving,
       describedBy: described,
       onEntries: props.onEntries,
       onProblem: props.onProblem,
@@ -394,6 +404,7 @@ function FieldRow(props) {
         mine: props.mine,
         patch: props.patch,
         removed: props.removed,
+        saving: props.saving,
         onEntries: props.onEntries,
         onProblem: props.onProblem,
         value: props.value,
@@ -1029,6 +1040,7 @@ function Settings(props) {
       text: text,
       error: problem ? fieldProblem(row, row.path in texts ? texts[row.path] : undefined, problem) : null,
       disabled: lockedAll || lockedHere,
+      saving: props.saving,
       lockedHere: lockedHere,
       mine: isMapping(row) ? mineOf(row) : null,
       patch: isMapping(row) ? getIn(draft.overrides, row.path) : null,

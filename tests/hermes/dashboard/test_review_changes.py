@@ -406,3 +406,48 @@ def test_a_locked_entry_cannot_be_removed(tmp_path: Path) -> None:
     assert caught.value.code == "managed"
     remove("own")
     assert store.settings["overrides"] == {"tools": {"aliases": {"shell2": "terminal"}}}
+
+
+@pytest.mark.parametrize("failure_at", ["mapping", "later"])
+@pytest.mark.parametrize("restore_failure", [None, "clear", "snapshot"])
+def test_failed_rename_restores_exact_mapping(
+    tmp_path: Path, failure_at: str, restore_failure: str | None
+) -> None:
+    store = Store(
+        level="balanced",
+        overrides={"tools": {"aliases": {"shell": "terminal"}}, "fail_mode": "closed"},
+    )
+    before = deepcopy(store.settings)
+    failed = False
+
+    def write(values: Any, plugin: Path) -> None:
+        nonlocal failed
+        aliases = values.get("overrides", {}).get("tools", {}).get("aliases")
+        if failed and (
+            (restore_failure == "clear" and aliases == [])
+            or (restore_failure == "snapshot" and aliases == {"shell": "terminal"})
+        ):
+            raise OSError("rollback failed")
+        store.write(values, plugin)
+        if not failed and (
+            (failure_at == "mapping" and aliases == {"one": "terminal"})
+            or (failure_at == "later" and "level" in values)
+        ):
+            failed = True
+            raise OSError("failed after saving")
+
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            before,
+            {
+                "level": "strict",
+                "overrides": {"tools": {"aliases": {"one": "terminal"}}},
+                "remove": {"tools.aliases": ["shell"]},
+            },
+            plugin_dir=tmp_path,
+            write=write,
+            secrets={},
+        )
+    assert caught.value.code == ("restore_failed" if restore_failure else "write_failed")
+    if restore_failure is None:
+        assert store.settings["overrides"] == before["overrides"]

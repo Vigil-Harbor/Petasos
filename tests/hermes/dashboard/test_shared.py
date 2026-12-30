@@ -42,3 +42,149 @@ console.log(JSON.stringify({copied, unchanged: before === JSON.stringify(draft)}
     assert answer["copied"]["remove"]["rules.severity_overrides"] == ["rule"]
     assert answer["copied"]["overrides"]["tools"]["aliases"] == {"other": "terminal"}
     assert answer["unchanged"] is True
+
+
+_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _dashboard_script(probe: str) -> object:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to run the dashboard JavaScript")
+    source = _ROOT / "hermes-plugin/dashboard-src"
+    script = "\n".join((source / name).read_text() for name in ("05-shared.js", "40-settings.js"))
+    result = subprocess.run(
+        [node, "-e", script + "\n" + probe], check=True, capture_output=True, text=True
+    )
+    return json.loads(result.stdout)
+
+
+_RENDER_MAPPING = """
+function h(type, props, ...children) {
+  return {type, props: props || {}, children: children.flat()};
+}
+const C = {Input: "input"};
+const Btn = "button";
+const Ident = "code";
+function showValue(value) { return String(value); }
+let state = [], cursor = 0;
+function useState(start) {
+  const at = cursor++;
+  if (!(at in state)) state[at] = typeof start === "function" ? start() : start;
+  return [state[at], value => {
+    state[at] = typeof value === "function" ? value(state[at]) : value;
+  }];
+}
+function useRef(start) { return useState(() => ({current: start}))[0]; }
+function useEffect() {}
+function render(props) { cursor = 0; return MappingRows(props); }
+function controls(tree, type) {
+  const children = tree.children.flatMap(child =>
+    child && child.children ? controls(child, type) : []);
+  return [tree, ...children].filter(node => node.type === type);
+}
+"""
+
+
+def test_entry_review_includes_a_literal_proto_name() -> None:
+    answer = _dashboard_script(
+        _RENDER_MAPPING
+        + """
+const before = JSON.parse('{"__proto__":"terminal"}');
+const review = EntryChanges({before, after: {}});
+console.log(JSON.stringify({type: review.type, rows: review.children.length,
+  names: controls(review, Ident).map(node => node.children[0])}));
+"""
+    )
+    assert answer == {"type": "ul", "rows": 1, "names": ["__proto__"]}
+
+
+@pytest.mark.parametrize("kept", [[], None, "", False, 0])
+def test_interrupted_last_entry_removal_is_not_confirmed(kept: object) -> None:
+    answer = _dashboard_script(
+        """
+const settings = {stored: {overrides: {tools: {aliases: KEPT}}}};
+const body = {overrides: {tools: {aliases: {}}}, remove: {"tools.aliases": ["shell"]}};
+console.log(JSON.stringify(holdsChange(settings, body)));
+""".replace("KEPT", json.dumps(kept))
+    )
+    assert answer is False
+
+
+@pytest.mark.parametrize("overrides", [{}, {"tools": {"aliases": {}}}])
+def test_completed_last_entry_removal_is_confirmed(overrides: object) -> None:
+    assert (
+        _dashboard_script(
+            """
+const settings = {stored: {overrides: OVERRIDES}};
+const body = {overrides: {tools: {aliases: {}}}, remove: {"tools.aliases": ["shell"]}};
+console.log(JSON.stringify(holdsChange(settings, body)));
+""".replace("OVERRIDES", json.dumps(overrides))
+        )
+        is True
+    )
+
+
+def test_remounted_job_entry_keeps_its_pending_removal() -> None:
+    answer = _dashboard_script(
+        _RENDER_MAPPING
+        + """
+let staged;
+const props = {row: {path: "rules.severity_overrides", type: "mapping[str, str]"},
+  inherited: {job: "medium"}, mine: {job: "critical", other: "medium"},
+  patch: {}, removed: ["job"], onEntries: (patch, removed) => {staged = {patch, removed};}};
+const tree = render(props);
+controls(tree, "input")[3].props.onChange({target: {value: "low"}});
+console.log(JSON.stringify(staged));
+"""
+    )
+    assert answer == {"patch": {"other": "low"}, "removed": ["job"]}
+
+
+@pytest.mark.parametrize("case", ["rename", "value", "undo"])
+def test_mapping_edits_during_save_are_rebased(case: str) -> None:
+    answer = _dashboard_script(
+        _RENDER_MAPPING
+        + """
+const path = "tools.aliases", known = {[path]: true};
+const before = {tools: {aliases: {shell: "terminal"}}};
+const sent = {overrides: {tools: {aliases:
+  CASE === "rename" ? {one: "terminal"} : {shell: "execute_code"}}}};
+if (CASE === "rename") sent.remove = {[path]: ["shell"]};
+const saved = {tools: {aliases: CASE === "rename" ? {one: "terminal"} : {shell: "execute_code"}}};
+let draft = JSON.parse(JSON.stringify(sent));
+const props = {row: {path, type: "mapping[str, str]"}, inherited: {},
+  mine: before.tools.aliases, patch: sent.overrides.tools.aliases, removed: removedIn(sent, path),
+  saving: true, onEntries: (patch, removed) => {
+    draft = {overrides: {tools: {aliases: patch}}};
+    setRemoved(draft, path, removed);
+  }};
+const tree = render(props);
+if (CASE === "undo") draft = {overrides: {}};
+else controls(tree, "input")[CASE === "rename" ? 0 : 1].props.onChange(
+  {target: {value: CASE === "rename" ? "two" : "terminal"}});
+const left = draftAfterSave(draft, sent, known, before, saved);
+const effective = mappingNow({}, saved.tools.aliases,
+  getIn(left.overrides, path), removedIn(left, path));
+console.log(JSON.stringify(effective));
+""".replace("CASE", json.dumps(case))
+    )
+    assert answer == ({"two": "terminal"} if case == "rename" else {"shell": "terminal"})
+
+
+def test_rebase_preserves_unrelated_entries_from_read_back() -> None:
+    answer = _dashboard_script(
+        """
+const path = "tools.aliases", known = {[path]: true};
+const before = {tools: {aliases: {shell: "terminal", sibling: "terminal"}}};
+const sent = {overrides: {tools: {aliases: {one: "terminal"}}},
+  remove: {[path]: ["shell"]}};
+const draft = {overrides: {tools: {aliases: {two: "terminal"}}},
+  remove: {[path]: ["shell"]}};
+const saved = {tools: {aliases: {one: "terminal", sibling: "execute_code", new: "terminal"}}};
+const left = draftAfterSave(draft, sent, known, before, saved);
+console.log(JSON.stringify(mappingNow({}, saved.tools.aliases,
+  getIn(left.overrides, path), removedIn(left, path))));
+"""
+    )
+    assert answer == {"two": "terminal", "sibling": "execute_code", "new": "terminal"}
