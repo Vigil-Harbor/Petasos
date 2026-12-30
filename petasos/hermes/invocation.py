@@ -27,7 +27,10 @@ RELEASED_COMMAND = f"hermes plugins install {RELEASED_SPEC} --enable --yes-deps"
 
 _REGISTERED: ContextVar[bool] = ContextVar("petasos_registered_invocation", default=False)
 _ADVICE_HOME: ContextVar[Path | None] = ContextVar("petasos_advice_home", default=None)
-_STARTED_IN: ContextVar[tuple[Path, str] | None] = ContextVar("petasos_started_in", default=None)
+# The home, and "hermes petasos" for it: as a plain shell needs it, and with the home named.
+_STARTED_IN: ContextVar[tuple[Path, str, str] | None] = ContextVar(
+    "petasos_started_in", default=None
+)
 _PLAIN_WINDOWS_PATH = re.compile(r"[A-Za-z0-9_@%+=:,./\\-]+")
 
 
@@ -63,7 +66,8 @@ def advice_home(home: Path | None) -> Iterator[None]:
 @contextmanager
 def started_in(home: Path) -> Iterator[None]:
     """The home Hermes started in and found ``hermes petasos`` in, for one CLI call."""
-    token = _STARTED_IN.set((home, in_home(home, "hermes petasos")))
+    line = "hermes petasos"
+    token = _STARTED_IN.set((home, in_home(home, line), in_home(home, line, always_named=True)))
     try:
         yield
     finally:
@@ -103,6 +107,7 @@ def command(
     registered: bool | None = None,
     registered_available: bool = True,
     home: Path | Literal[False] | None = None,
+    always_named: bool = False,
 ) -> str:
     """Format a standalone command tail, retaining its arguments unchanged.
 
@@ -114,13 +119,17 @@ def command(
     Hermes knows ``hermes petasos`` only in a profile that has the plugin, and
     looks before it reads ``--home``. So the registered form starts Hermes in
     ``home`` itself, or in the profile that answered this call.
+
+    ``always_named`` is for a command to run later. By then a plain command can
+    reach another profile, or one where Hermes has no ``petasos`` command. So it
+    names ``home`` and where Hermes starts, also where it would not have to.
     """
     if home is None:
         home = _ADVICE_HOME.get()
     elif home is False:
         # The caller names the home another way, such as an environment variable.
         home = None
-    named = None if home is None else fresh_shell_home(home)
+    named = None if home is None else home if always_named else fresh_shell_home(home)
     with_home = tail if named is None else f"{tail} --home {quote_path(named)}"
     if under_hermes() if registered is None else registered:
         if not registered_available:
@@ -145,9 +154,12 @@ def command(
             return f"hermes petasos {tail}"
         started = _STARTED_IN.get()
         if started is None:
-            return in_home(home, f"hermes petasos {tail}")
-        there, start = started
-        if there.resolve() != home.resolve():
+            if always_named:
+                tail += f" --home {quote_path(home)}"
+            return in_home(home, f"hermes petasos {tail}", always_named=always_named)
+        there, plain, named_start = started
+        start = named_start if always_named else plain
+        if always_named or there.resolve() != home.resolve():
             tail += f" --home {quote_path(home)}"
         return f"{start} {tail}"
     return f"petasos {with_home}"
@@ -163,15 +175,16 @@ def released_command(home: Path | None = None, *, replace: bool = False) -> str:
     return line if home is None else in_home(home, line)
 
 
-def in_home(home: Path, line: str) -> str:
+def in_home(home: Path, line: str, *, always_named: bool = False) -> str:
     """``line``, a Hermes command with no home flag, pasted as one line for ``home``.
 
-    The home is left out when a fresh shell reaches it anyway, and a profile of
+    The home is left out when a fresh shell reaches it anyway, unless
+    ``always_named``, which is for a line to run later. A profile of
     the usual Hermes root is named with ``-p``, which every shell can run.
     Otherwise the line sets ``HERMES_HOME``. The Windows form of that is
     PowerShell's, and holds for the rest of that window.
     """
-    if fresh_shell_home(home) is None:
+    if not always_named and fresh_shell_home(home) is None:
         return line
     root = home.parent.parent if home.parent.name == "profiles" else home
     profile = "default" if root == home else home.name
