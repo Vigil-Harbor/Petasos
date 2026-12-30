@@ -56,7 +56,8 @@ def test_add_names_the_scanner_and_the_restart(
 
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
     monkeypatch.setattr(
-        "petasos.hermes.scanner_setup.profile_secrets", lambda home: {"HF_TOKEN": "synthetic"}
+        "petasos.hermes.scanner_setup.profile_secrets",
+        lambda home, _names: {"HF_TOKEN": "synthetic"},
     )
     monkeypatch.setattr(
         "petasos.hermes.scanners_cmd.prepare_in_runtime",
@@ -454,7 +455,7 @@ def model_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     files = (ModelFile("config.json", 2, hashlib.sha256(b"{}").hexdigest()),)
     monkeypatch.setattr(prompt_guard, "MODEL_FILES", files)
     monkeypatch.setattr("petasos.hermes.scanner_setup.terminal_attached", lambda: False)
-    monkeypatch.setattr("petasos.hermes.scanner_setup.profile_secrets", lambda home: {})
+    monkeypatch.setattr("petasos.hermes.scanner_setup.profile_secrets", lambda home, _names: {})
     return Path(prompt_guard._snapshot_dir())
 
 
@@ -476,7 +477,8 @@ def test_a_mirror_is_named_by_its_host_before_anything_is_installed(
     monkeypatch.setattr("petasos.hermes.scanner_setup.terminal_attached", lambda: terminal)
     if stored:
         monkeypatch.setattr(
-            "petasos.hermes.scanner_setup.profile_secrets", lambda home: {"HF_TOKEN": "synthetic"}
+            "petasos.hermes.scanner_setup.profile_secrets",
+            lambda home, _names: {"HF_TOKEN": "synthetic"},
         )
     prompts: list[str] = []
 

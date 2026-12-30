@@ -145,7 +145,7 @@ def _only_here(home: Path, section: Mapping[str, Any]) -> dict[str, str]:
     """
     names = {"session_secret": SESSION_ENV, "hash_key": HASH_ENV}
     kept = [key for key in names if section.get(key)]
-    saved = profile_secrets(home) if kept else None
+    saved = profile_secrets(home, [names[key] for key in kept]) if kept else None
     return {key: names[key] for key in kept if secret_value(saved, names[key]) is None}
 
 

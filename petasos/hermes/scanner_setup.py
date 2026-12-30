@@ -78,7 +78,7 @@ def before_packages(home: Path, spec: ScannerSpec) -> PrepareResult | str | None
             return None
     except OSError:
         pass
-    secrets = profile_secrets(home)
+    secrets = profile_secrets(home, (HF_TOKEN_ENV,))
     # Unknown is not absent: the setup itself then says what it needs.
     if secrets is None:
         return None
@@ -175,7 +175,7 @@ def prepare_in_runtime(
     endpoint = child_env.get("HF_ENDPOINT", "").strip().rstrip("/")
     withheld = False
     if spec.id == "prompt_guard":
-        token = typed or secret_value(profile_secrets(home), HF_TOKEN_ENV)
+        token = typed or secret_value(profile_secrets(home, (HF_TOKEN_ENV,)), HF_TOKEN_ENV)
         if token is not None and (typed or endpoint in ("", _HUB)):
             child_env[HF_TOKEN_ENV] = token
         else:

@@ -100,7 +100,7 @@ def test_write_stops_for_a_secret_that_is_only_in_the_old_section(
         "petasos.hermes.migrate_cmd.write_settings",
         lambda values, **_kwargs: written.append(values),
     )
-    monkeypatch.setattr("petasos.hermes.migrate_cmd.profile_secrets", lambda _home: saved)
+    monkeypatch.setattr("petasos.hermes.migrate_cmd.profile_secrets", lambda _home, _names: saved)
     argv = ["config", "migrate", "--home", str(tmp_path), "--write"]
     code, out, _err = _run(argv, capsys)
     assert (code, bool(written)) == ((2, False) if stops else (0, True))

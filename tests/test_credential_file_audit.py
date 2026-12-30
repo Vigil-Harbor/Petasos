@@ -21,6 +21,7 @@ _ALLOWED = {
     ("petasos/guard/credentials.py", "VALUE_NAMES"),
     ("petasos/hermes/plugin.py", "protected_paths"),  # paths the agent must not modify
     ("petasos/guard/surface.py", "path_kind"),  # compares the parts of a name, opens nothing
+    ("petasos/hermes/host.py", "_unreadable"),  # permission check, never opened
     ("petasos/hermes/home.py", "_PROFILE_MARKERS"),  # profile marker
     ("petasos/hermes/doctor_report.py", "_detail"),  # display path
     ("petasos/hermes/dashboard/status.py", "record_signing"),  # display label

@@ -388,7 +388,8 @@ def test_reinstall_keeps_added_scanners_and_removal_still_works(
     )
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
     monkeypatch.setattr(
-        "petasos.hermes.scanner_setup.profile_secrets", lambda home: {"HF_TOKEN": "synthetic"}
+        "petasos.hermes.scanner_setup.profile_secrets",
+        lambda home, _names: {"HF_TOKEN": "synthetic"},
     )
     home = tmp_path / "profile"
     _install(home)

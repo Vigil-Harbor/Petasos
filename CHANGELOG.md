@@ -4,6 +4,15 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- Petasos asks Hermes for the secrets it uses by name. It no longer receives the profile's other keys when it reads the profile Hermes is serving.
+- Secrets saved while Hermes runs are seen when Hermes refreshes its profile scope; a terminal session needs `/reload` or a restart.
+
+### Fixed
+
+- Doctor and the dashboard say the secrets were not checked when Hermes cannot open the profile's `.env` file.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command
