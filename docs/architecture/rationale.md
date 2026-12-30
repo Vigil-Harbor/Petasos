@@ -305,21 +305,31 @@ other lines or set a window title still act, and so do the backspaces of a print
 
 A host may hand a result over as JSON, where a control byte is written `\u0001` and an
 invisible character can be `\u200b`. The result scan turns these back before it reads, so
-they get what the raw characters get. It does so when the whole result is one JSON document
-of up to 1,000,000 characters, in a string of it that is a JSON document itself, and so on
-four documents deep. A fifth one is read as it is written. If it holds a backslash, an escape
+they get what the raw characters get. It does so when the whole result is one JSON document,
+in a string of it that is a JSON document itself, and so on four documents deep. A fifth one is read as it is written. If it holds a backslash, an escape
 may be left in it, and the agent is told that the result could not be checked; if not, there
 is nothing to turn back and nothing is said. Of 567 public ordinary results none is more than
 one deep. Inside three more, as a host, a gateway and a web service may add, 18 would have
-been told as unchecked with a limit of three, and none is with four. These are not turned
-back: JSON on a line with other text, and longer results. An escaped backslash before `u0001` is text.
+been told as unchecked with a limit of three, and none is with four. JSON on a line with
+other text is not turned back. An escaped backslash before `u0001` is text.
+
+Of a result over 1,000,000 characters the scan reads that many. They are turned back when
+they are the start of JSON, and so is a string that the 1,000,000th character falls inside,
+with the JSON it holds. What follows them is not asked: a result's end must not decide how
+its start is read, and reading it would cost time without limit.
+
+Turning escapes back makes text shorter, with one exception: an escaped quote or backslash
+in JSON nested in strings of JSON is written with more backslashes at each level, so
+`\u0022` there takes more room once it is read. A result that would grow past 1,000,000
+characters this way is scanned as it was handed over and told as unchecked, so that nothing
+the scan would have read is pushed out of its reach.
 
 JSON Lines in a result is read the same way, also in a string of JSON. The JSON the text
 starts with is turned back, one document or several, and after it every line that is JSON as
 a whole. Each line is judged by itself, so a record after a line that is not JSON is turned
 back too, and the line that is not JSON is read as it is written. So is a document spread over
-several lines when a line that is not JSON comes before it, and JSON Lines over 1,000,000
-characters. A phrase split over two records is not put together, as it is not in plain text.
+several lines when a line that is not JSON comes before it. A phrase split over two records
+is not put together, as it is not in plain text.
 
 Any other byte is quiet. No text in the development attack sets was caught by this rule alone.
 

@@ -23,6 +23,14 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Activity counts a refused call once when it also aimed at a file of Petasos or Hermes.
 - Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
+- A tool result over 1,000,000 characters that Hermes hands over as JSON is now
+  read line by line as far as it is scanned, like a shorter one. Before, a
+  phrase split over two lines in the scanned part was missed, and so was a
+  character written as an escape. The note that the rest was not scanned is
+  unchanged.
+- A JSON tool result whose nested escaped quotes would grow past the scan's
+  reach once read is now scanned as it was handed over and told as unchecked.
+  Before, the growth could push the end of such a result out of the scan.
 
 ## [0.6.0] - 2026-12-29
 

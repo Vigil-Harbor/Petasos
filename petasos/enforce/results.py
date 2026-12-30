@@ -54,15 +54,30 @@ def _with_line_breaks(result: str) -> tuple[str, bool]:
     a hidden character is found as in the raw text. The text gets shorter by that:
     a position counts the characters of the text that is returned here. An escaped
     quote or backslash stays escaped, so strings end where they did. What is not JSON
-    comes back unchanged, because there a backslash is only a backslash. So does a
-    result longer than the scan reads.
+    comes back unchanged, because there a backslash is only a backslash.
 
-    The second value is false when JSON was nested in strings of JSON too deep to
-    read, so that something hidden there may have been missed.
+    Of a result longer than the scan reads, only the part the scan reads is read
+    this way. It is JSON when it is the start of JSON: what comes after that part
+    does not change how it is read.
+
+    The second value is false when JSON nested in strings of JSON could not be read
+    this way, so that something hidden there may have been missed: it was nested too
+    deep, or its escaped quotes and backslashes, which are written longer at each
+    level, made the text longer than the scan reads. Such a result comes back as
+    it was handed over, so nothing the scan would have read is pushed out of it.
     """
-    if len(result) > MAX_PARAM_TEXT_LEN or "\\" not in result:
+    covered = result[:MAX_PARAM_TEXT_LEN]
+    if "\\" not in covered:
         return result, True
-    return _unescaped(result, _json_parts(result), _MOST_DOCUMENTS)
+    cut = len(covered) < len(result)
+    text, reached = _unescaped(covered, _json_parts(covered, cut), _MOST_DOCUMENTS, cut=cut)
+    if len(text) > MAX_PARAM_TEXT_LEN:
+        return result, False
+    if cut:
+        # Read this way the part is shorter. What follows it keeps its place, so
+        # none of it moves into the part that is scanned.
+        text = text.ljust(len(covered))
+    return text + result[len(covered) :], reached
 
 
 def _ingestion(tool_name: str) -> bool:
@@ -277,6 +292,10 @@ def transform(
     if scan is None:
         return None
     coverage = scan.coverage
+    # Making escapes real shortens the text, and can make it shorter than the scan
+    # reads. The count is of the result as it was handed over: the scan read that
+    # many of its characters as JSON, and what follows them is not vouched for.
+    beyond = len(result) > MAX_PARAM_TEXT_LEN
     raw = head.session_score if head is not None else None
     exact = float(raw) if raw is not None else 0.0
     return annotate_ingestion(
@@ -284,9 +303,9 @@ def transform(
         result,
         findings,
         cause=None,
-        regime=coverage.regime,
-        scanned_chars=coverage.scanned_chars,
-        total_chars=coverage.total_chars,
+        regime="ceiling" if beyond else coverage.regime,
+        scanned_chars=MAX_PARAM_TEXT_LEN if beyond else coverage.scanned_chars,
+        total_chars=len(result) if beyond else coverage.total_chars,
         session_id=session_id,
         # The score decays with the clock; one decimal is what a reader needs
         # and keeps the recorded value stable between nearby readings.
