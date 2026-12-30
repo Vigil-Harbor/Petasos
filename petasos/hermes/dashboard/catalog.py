@@ -165,6 +165,16 @@ def combine(stored: Mapping[str, Any], candidate: Mapping[str, Any]) -> dict[str
                 base["overrides"] = patch
             continue
         base[key] = candidate[key]
+    # An explicit empty nullable table is meaningful (no frequency weights).
+    # Only actually removing its last saved entry should return to inheritance.
+    for info in leaves(PetasosConfig):
+        names = removed.get(info.path, [])
+        if not info.nullable or not names or not isinstance(base["overrides"], Mapping):
+            continue
+        old = dig(stored.get("overrides"), info.path)
+        remaining = dig(base["overrides"], info.path)
+        if isinstance(old, Mapping) and any(name in old for name in names) and remaining == {}:
+            base["overrides"] = without_path(base["overrides"], info.path)
     return base
 
 

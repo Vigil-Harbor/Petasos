@@ -23,6 +23,207 @@ class Store:
         self.settings = hermes_merge(self.settings, values)
 
 
+def test_last_weight_removal_restores_inherited_risk_points(tmp_path: Path) -> None:
+    from petasos.config.layers import resolve
+    from petasos.hermes.dashboard.catalog import preview_settings, read_settings
+    from petasos.session.frequency import FrequencyTracker
+
+    rule = "petasos.syntactic.injection.test"
+    store = Store(overrides={"frequency": {"weights": {rule: 1.0}, "enabled": True}})
+    candidate = {
+        "remove": {"frequency.weights": [rule]},
+        "overrides": {"frequency": {"weights": {}}},
+    }
+    previewed = preview_settings(store.settings, candidate)
+    saved = save_settings(
+        store.settings, candidate, plugin_dir=tmp_path, write=store.write, secrets={}
+    )
+    assert "weights" not in store.settings["overrides"].get("frequency", {})
+    assert store.settings["overrides"]["frequency"]["enabled"] is True
+    assert previewed["stored"] == saved["stored"]
+    for body in (previewed, saved, read_settings(store.settings, secrets={})):
+        row = next(row for row in body["settings"] if row["path"] == "frequency.weights")
+        assert row["value"] is None
+        assert row["origin"] == "default"
+    assert FrequencyTracker(resolve(store.settings).config).weight_of([rule]) == 10.0
+
+
+def test_intentionally_empty_weights_keep_their_meaning(tmp_path: Path) -> None:
+    from petasos.config.layers import resolve
+    from petasos.hermes.dashboard.catalog import preview_settings
+    from petasos.session.frequency import FrequencyTracker
+
+    store = Store(overrides={"frequency": {"weights": {}}})
+    for candidate in ({"level": "strict"}, {"remove": {"frequency.weights": ["not-stored"]}}):
+        previewed = preview_settings(store.settings, candidate)
+        saved = save_settings(
+            store.settings, candidate, plugin_dir=tmp_path, write=store.write, secrets={}
+        )
+        assert previewed["stored"] == saved["stored"]
+        row = next(row for row in saved["settings"] if row["path"] == "frequency.weights")
+        assert row["value"] == {}
+        assert store.settings["overrides"]["frequency"]["weights"] == {}
+        assert (
+            FrequencyTracker(resolve(store.settings).config).weight_of(
+                ["petasos.syntactic.injection.test"]
+            )
+            == 0.0
+        )
+
+
+@pytest.mark.parametrize("changed_before_raise", [False, True])
+def test_unavailable_removal_writer_preserves_original_refusal_or_restores(
+    tmp_path: Path, changed_before_raise: bool
+) -> None:
+    store = Store(overrides={"tools": {"aliases": {"shell": "terminal"}}})
+    before = deepcopy(store.settings)
+    failed = False
+
+    def write(values: Any, plugin: Path) -> None:
+        nonlocal failed
+        if not failed:
+            failed = True
+            if changed_before_raise:
+                store.write(values, plugin)
+            raise RuntimeError("writer unavailable")
+        if not changed_before_raise:
+            raise RuntimeError("writer still unavailable")
+        store.write(values, plugin)
+
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            before,
+            {"remove": {"tools.aliases": ["shell"]}},
+            plugin_dir=tmp_path,
+            write=write,
+            secrets={},
+            read=lambda: deepcopy(store.settings),
+        )
+    assert caught.value.code == "writer_unavailable"
+    assert caught.value.status == 503
+    assert store.settings == before
+
+
+@pytest.mark.parametrize("concurrent_edit", [False, True])
+def test_removal_rechecks_mapping_before_clearing(tmp_path: Path, concurrent_edit: bool) -> None:
+    store = Store(overrides={"tools": {"aliases": {"shell": "terminal"}}})
+    before = deepcopy(store.settings)
+    first = True
+
+    def read() -> dict[str, Any]:
+        nonlocal first
+        if not first and concurrent_edit:
+            store.settings["overrides"]["tools"]["aliases"]["new"] = "execute_code"
+        first = False
+        return deepcopy(store.settings)
+
+    def save() -> dict[str, Any]:
+        return save_settings(
+            before,
+            {"remove": {"tools.aliases": ["shell"]}},
+            plugin_dir=tmp_path,
+            write=store.write,
+            secrets={},
+            read=read,
+        )
+
+    if concurrent_edit:
+        with pytest.raises(ApiError) as caught:
+            save()
+        assert caught.value.code == "settings_conflict"
+        assert caught.value.status == 409
+        assert store.settings["overrides"]["tools"]["aliases"] == {
+            "shell": "terminal",
+            "new": "execute_code",
+        }
+    else:
+        assert save()["saved"] is True
+        assert store.settings["overrides"]["tools"]["aliases"] == {}
+
+
+def test_later_mapping_conflict_keeps_earlier_saved_mapping(tmp_path: Path) -> None:
+    rule = "petasos.syntactic.command.test"
+    store = Store(
+        overrides={
+            "tools": {"aliases": {"shell": "terminal"}},
+            "rules": {"severity_overrides": {rule: "low"}},
+        }
+    )
+
+    def write(values: Any, plugin: Path) -> None:
+        store.write(values, plugin)
+        store.settings["overrides"]["rules"]["severity_overrides"]["other"] = "medium"
+
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            store.settings,
+            {"remove": {"tools.aliases": ["shell"], "rules.severity_overrides": [rule]}},
+            plugin_dir=tmp_path,
+            write=write,
+            secrets={},
+            read=lambda: deepcopy(store.settings),
+        )
+    assert caught.value.code == "settings_conflict"
+    assert caught.value.path == "rules.severity_overrides"
+    assert "already changed" in caught.value.message
+    assert store.settings["overrides"] == {
+        "tools": {"aliases": {}},
+        "rules": {"severity_overrides": {rule: "low", "other": "medium"}},
+    }
+
+
+def test_unsetting_weights_rechecks_the_section_it_must_replace(tmp_path: Path) -> None:
+    store = Store(overrides={"frequency": {"weights": {"rule": 1.0}, "half_life_seconds": 60}})
+    first = True
+
+    def read() -> dict[str, Any]:
+        nonlocal first
+        if not first:
+            store.settings["overrides"]["frequency"]["half_life_seconds"] = 120
+        first = False
+        return deepcopy(store.settings)
+
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            store.settings,
+            {"remove": {"frequency.weights": ["rule"]}},
+            plugin_dir=tmp_path,
+            write=store.write,
+            secrets={},
+            read=read,
+        )
+    assert caught.value.code == "settings_conflict"
+    assert store.settings["overrides"]["frequency"] == {
+        "weights": {"rule": 1.0},
+        "half_life_seconds": 120,
+    }
+
+
+def test_failed_weight_unset_restores_the_whole_section(tmp_path: Path) -> None:
+    store = Store(overrides={"frequency": {"weights": {"rule": 1.0}, "half_life_seconds": 120}})
+    before = deepcopy(store.settings)
+    failed = False
+
+    def write(values: Any, plugin: Path) -> None:
+        nonlocal failed
+        store.write(values, plugin)
+        if not failed:
+            failed = True
+            raise OSError("failed after the clear")
+
+    with pytest.raises(ApiError) as caught:
+        save_settings(
+            before,
+            {"remove": {"frequency.weights": ["rule"]}},
+            plugin_dir=tmp_path,
+            write=write,
+            secrets={},
+            read=lambda: deepcopy(store.settings),
+        )
+    assert caught.value.code == "write_failed"
+    assert store.settings == before
+
+
 @pytest.mark.parametrize("names", [["shell2"], ["shell2", "own"]])
 def test_interrupted_entry_removal_preserves_every_other_setting(
     tmp_path: Path, names: list[str]

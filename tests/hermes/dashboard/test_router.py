@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -357,3 +358,43 @@ def test_a_removal_hermes_did_not_make_is_not_reported_as_saved(
     error = response.json()["error"]
     assert error["code"] == "not_removed"
     assert "shell2" in error["message"]
+
+
+@pytest.mark.parametrize("leave_empty_table", [False, True])
+def test_last_weight_removal_preview_save_and_confirmation_agree(
+    monkeypatch: Any, tmp_path: Path, leave_empty_table: bool
+) -> None:
+    from petasos.hermes.dashboard import router
+
+    store = _Store()
+    store.settings["overrides"] = {"frequency": {"weights": {"rule": 1.0}}}
+    client = _client(monkeypatch, tmp_path, store)
+    state = load_home(tmp_path)
+    monkeypatch.setattr(
+        router, "load_home", lambda _home: replace(state, stored=deepcopy(store.settings))
+    )
+
+    def write(values: Any, plugin: Path) -> None:
+        store.write(values, plugin)
+        if leave_empty_table and store.settings["overrides"]["frequency"] == {}:
+            store.settings["overrides"]["frequency"]["weights"] = {}
+
+    monkeypatch.setattr(router, "_writer", write)
+    candidate = {
+        "overrides": {"frequency": {"weights": {}}},
+        "remove": {"frequency.weights": ["rule"]},
+    }
+    previewed = client.post("/api/plugins/petasos/settings/preview", json=candidate).json()
+    saved = client.put("/api/plugins/petasos/settings", json=candidate)
+    read_back = client.get("/api/plugins/petasos/settings").json()
+    if leave_empty_table:
+        assert saved.status_code == 409
+        assert saved.json()["error"]["code"] == "not_removed"
+        assert store.settings["overrides"]["frequency"]["weights"] == {}
+    else:
+        assert saved.status_code == 200
+        assert "weights" not in store.settings["overrides"]["frequency"]
+        for body in (previewed, saved.json(), read_back):
+            row = next(row for row in body["settings"] if row["path"] == "frequency.weights")
+            assert row["value"] is None
+            assert row["origin"] == "default"

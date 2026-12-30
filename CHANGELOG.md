@@ -25,11 +25,16 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
 - Settings: a saved entry of a mapping setting, such as a rule with a different
   severity, can be removed or renamed. Entries that come from the job are marked
-  and can be set back to the job's value. Removing an entry preserves other
-  saved settings even if interrupted; an empty saved mapping reads as not set.
+  and can be set back to the job's value. An interrupted removal keeps saved
+  settings in other sections. Removing the last saved weight restores
+  built-in risk points; a deliberately empty weights table keeps its meaning.
   Pending removals survive a section change, and edits made during a save stay
   staged against its result. An interrupted removal is confirmed only after
   reading back a completed mapping; a failed save restores its previous entries.
+  A mapping changed before its rewrite is refused with a request to refresh;
+  a save that already changed an earlier mapping says so. Rebuilt rows clear
+  old duplicate-name errors, and an unavailable writer does not report a repair
+  is needed when a read-back confirms that storage was untouched.
 
 ## [0.6.0] - 2026-12-29
 

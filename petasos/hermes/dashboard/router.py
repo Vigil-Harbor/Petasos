@@ -26,7 +26,7 @@ from petasos.hermes.dashboard.examples import DEFAULT_EXAMPLE, examples
 from petasos.hermes.dashboard.playground import TrialScanners, try_input
 from petasos.hermes.dashboard.scope import active_home, load_home, require_plugin_dir
 from petasos.hermes.dashboard.status import status
-from petasos.hermes.dashboard.values import dig
+from petasos.hermes.dashboard.values import dig, has_path
 from petasos.hermes.dashboard.words import CHECK_NOTE
 from petasos.hermes.home import display_path
 from petasos.hermes.host import managed_keys
@@ -165,7 +165,16 @@ def _confirm_removed(body: Mapping[str, Any], saved: Mapping[str, Any], home: Pa
         return
     for path, names in removed.items():
         wanted = dig(saved["overrides"], path) or {}
-        held = dig(stored_document(fresh.stored)["overrides"], path) or {}
+        fresh_overrides = stored_document(fresh.stored)["overrides"]
+        if not has_path(saved["overrides"], path) and has_path(fresh_overrides, path):
+            raise ApiError(
+                "not_removed",
+                "The save finished, but this setting is still stored. "
+                "Refresh to see what is saved now.",
+                path=path,
+                status=409,
+            )
+        held = dig(fresh_overrides, path) or {}
         kept = [name for name in names if name in held and name not in wanted]
         if kept:
             raise ApiError(

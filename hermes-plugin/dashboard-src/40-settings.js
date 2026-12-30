@@ -104,6 +104,7 @@ function MappingRows(props) {
       if (signature !== emitted.current) {
         emitted.current = signature;
         rowsState[1](build());
+        if (props.onProblem) props.onProblem(null);
       }
     },
     [signature]
@@ -901,7 +902,7 @@ function Settings(props) {
   }
   var DRAFT_NOTES = {
     unknown: "Your draft is still here. Refresh to check what is saved before you save again.",
-    other: "Your changes are still here, not saved.",
+    other: "Your draft is still here.",
   };
   // Only what was sent is cleared: an edit made while the save was in flight stays staged.
   function save() {
@@ -911,7 +912,7 @@ function Settings(props) {
     props
       .onWrite(
         function () {
-          return writeSettings(sent, preview && preview.applies);
+          return writeSettings(sent, preview && preview.applies, preview && preview.stored);
         },
         "Save settings",
         DRAFT_NOTES,

@@ -76,6 +76,7 @@ const Btn = "button";
 const Ident = "code";
 function showValue(value) { return String(value); }
 let state = [], cursor = 0;
+let effects = [], pendingEffects = [];
 function useState(start) {
   const at = cursor++;
   if (!(at in state)) state[at] = typeof start === "function" ? start() : start;
@@ -84,8 +85,18 @@ function useState(start) {
   }];
 }
 function useRef(start) { return useState(() => ({current: start}))[0]; }
-function useEffect() {}
-function render(props) { cursor = 0; return MappingRows(props); }
+function useEffect(effect, deps) {
+  const at = cursor++;
+  const before = effects[at];
+  if (!before || deps.some((dep, i) => dep !== before[i])) pendingEffects.push(effect);
+  effects[at] = deps;
+}
+function render(props) {
+  cursor = 0;
+  const tree = MappingRows(props);
+  pendingEffects.splice(0).forEach(effect => effect());
+  return tree;
+}
 function controls(tree, type) {
   const children = tree.children.flatMap(child =>
     child && child.children ? controls(child, type) : []);
@@ -105,6 +116,67 @@ console.log(JSON.stringify({type: review.type, rows: review.children.length,
 """
     )
     assert answer == {"type": "ul", "rows": 1, "names": ["__proto__"]}
+
+
+def test_rebuilding_mapping_after_save_clears_its_duplicate_name_problem() -> None:
+    answer = _dashboard_script(
+        _RENDER_MAPPING
+        + """
+let problem = null, staged;
+const props = {row: {path: "tools.aliases", type: "mapping[str, str]"},
+  inherited: {}, mine: {shell: "terminal", other: "execute_code"},
+  patch: {one: "terminal"}, removed: ["shell"], saving: true,
+  onProblem: value => {problem = value;},
+  onEntries: (patch, removed) => {staged = {patch, removed};}};
+let tree = render(props);
+controls(tree, "input")[2].props.onChange({target: {value: "other"}});
+const invalidDuringSave = !!problem;
+const unstaged = staged === undefined;
+props.mine = {one: "terminal", other: "execute_code"};
+props.patch = {}; props.removed = []; props.saving = false;
+render(props);
+tree = render(props);
+console.log(JSON.stringify({invalidDuringSave, unstaged, problem,
+  names: controls(tree, "input").filter((_, i) => i % 2 === 0).map(input => input.props.value)}));
+"""
+    )
+    assert answer == {
+        "invalidDuringSave": True,
+        "unstaged": True,
+        "problem": None,
+        "names": ["one", "other"],
+    }
+
+
+@pytest.mark.parametrize("kept", [{}, None, []])
+def test_nullable_last_entry_removal_requires_the_setting_to_be_unset(kept: object) -> None:
+    answer = _dashboard_script(
+        """
+const settings = {stored: {overrides: {frequency: {weights: KEPT}}},
+  settings: [{path: "frequency.weights", type: "mapping[str, float]", nullable: true}]};
+const body = {overrides: {frequency: {weights: {}}}, remove: {"frequency.weights": ["rule"]}};
+const before = holdsChange(settings, body);
+delete settings.stored.overrides.frequency.weights;
+console.log(JSON.stringify({before, unset: holdsChange(settings, body)}));
+""".replace("KEPT", json.dumps(kept))
+    )
+    assert answer == {"before": False, "unset": True}
+
+
+def test_explicit_empty_nullable_mapping_is_confirmed_when_preview_keeps_it() -> None:
+    assert (
+        _dashboard_script(
+            """
+const expected = {overrides: {frequency: {weights: {}}}};
+const settings = {stored: expected,
+  settings: [{path: "frequency.weights", type: "mapping[str, float]", nullable: true}]};
+const body = {overrides: {frequency: {weights: {}}},
+  remove: {"frequency.weights": ["not-stored"]}};
+console.log(JSON.stringify(holdsChange(settings, body, expected)));
+"""
+        )
+        is True
+    )
 
 
 @pytest.mark.parametrize("kept", [[], None, "", False, 0])

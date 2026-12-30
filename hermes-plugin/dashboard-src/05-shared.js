@@ -370,7 +370,7 @@ function leafPaths(tree, known) {
 }
 
 // Whether the settings Petasos holds already contain everything in `body`.
-function holdsChange(settings, body) {
+function holdsChange(settings, body, expected) {
   var stored = (settings && settings.stored) || {};
   var chosen = (settings && settings.chosen) || [];
   var keys = ["enabled", "role", "level"];
@@ -389,6 +389,18 @@ function holdsChange(settings, body) {
       return !isPlain(kept) || !own(kept, name) || (isPlain(sent) && own(sent, name));
     });
     if (!gone) return false;
+    var row = ((settings && settings.settings) || []).filter(function (item) {
+      return item.path === paths[j];
+    })[0];
+    // Nullable empty tables have their own meaning. Follow the preview when
+    // it says this removal must unset the setting instead of storing a table.
+    if (
+      isPlain(sent) && !Object.keys(sent).length && removedIn(body, paths[j]).length &&
+      row && row.nullable && (!expected || !hasIn(expected.overrides || {}, paths[j]))
+    ) {
+      if (hasIn(stored.overrides || {}, paths[j])) return false;
+      continue;
+    }
     // An empty patch only removed entries, and removing the last one unsets the setting.
     if (isPlain(sent) && !Object.keys(sent).length) continue;
     if (!hasIn(stored.overrides || {}, paths[j]) || !holdsValue(kept, sent)) return false;
@@ -434,14 +446,14 @@ function settleWrite(failure, held) {
 var READ_BACK_NOTE = "Petasos's answer was lost, so this page read the settings back: the change is saved.";
 
 // `applies` is the sentence a preview gave for when this change takes effect.
-function writeSettings(body, applies) {
+function writeSettings(body, applies, expected) {
   return call("/settings", { method: "PUT", body: body }).then(
     function (saved) {
       return { settings: saved, readBack: false, message: saved.restart_message || "Saved" };
     },
     function (failure) {
       return settleWrite(failure, function (settings) {
-        return holdsChange(settings, body);
+        return holdsChange(settings, body, expected);
       }).then(function (result) {
         result.message = READ_BACK_NOTE + (applies ? " " + applies : "");
         return result;
