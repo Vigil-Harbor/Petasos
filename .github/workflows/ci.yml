@@ -3,17 +3,28 @@ name: CI
 # Pull requests only. The master ruleset requires lint, typecheck and every test
 # cell, on a branch that is up to date with master, so the tree a merge lands is
 # the tree these jobs passed on. A run on the merge commit would repeat it.
+#
+# `merge_group` does nothing while master has no merge queue, and nothing here
+# turns one on: that is a ruleset change. It is listed so that a queue can be
+# tried without another workflow edit. A queue tests each pull request on top of
+# master itself and merges it when the required checks pass, which replaces
+# merging master into every open branch after each merge. Those merges started
+# 16 of the 37 CI runs of 29 and 30 December 2026. Without this trigger a queue
+# would wait for checks that never report.
 on:
   pull_request:
     branches: [master]
+  merge_group:
 
 permissions:
   contents: read
 
-# A newer push to the same pull request replaces the run still in progress.
+# A newer push to the same pull request replaces the run still in progress. A
+# merge queue run has no pull request number; it is keyed on its own branch and
+# is never cancelled, because the queue decides what to drop.
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Each action is pinned to a commit, with its release in the comment: a tag can
 # be moved to other code, a commit cannot. The checkout leaves no token in the
