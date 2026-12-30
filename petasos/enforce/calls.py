@@ -397,6 +397,7 @@ def _scan(core: Core, call: ToolCall, until: float, checked: Checked) -> Fallbac
             call.args,
             is_dangerous=_dangerous,
             is_sending=lambda tool: core.is_sending(tool, call.args),
+            folder=call.starts_in,
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
             rules=core.rules(),
@@ -473,7 +474,7 @@ async def _evaluate(core: Core, call: ToolCall, session_id: str, began: threadin
         if engine is None:
             raise RuntimeError("pipeline is not ready")
         args = dict(call.args)
-        return await engine.guard.evaluate(call.tool, args, session_id)
+        return await engine.guard.evaluate(call.tool, args, session_id, call.starts_in())
     finally:
         if acquired:
             core.runtime.inspect.release()

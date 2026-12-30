@@ -16,6 +16,7 @@ from petasos.guard.bounds import _UNREAD, _UNREADABLE
 from petasos.guard.credentials import _without_sent
 from petasos.guard.paths import (
     _GLOB,
+    UNSEEN,
     _BraceLimit,
     _holds_home,
     _is_folder,
@@ -311,7 +312,7 @@ def _acts_on(
             unlinks=unlinks,
         )
         hit = match(owned=owned)
-        if hit is not None and owned.near and not tree and not _written_as_path(word):
+        if hit is not None and cwd.startswith(UNSEEN) and not tree and not _written_as_path(word):
             # In a folder that is not known, a plain word may be no path at all.
             hit = match(owned=replace(owned, near={}, seen={}))
             unsure = unsure or hit is None

@@ -41,7 +41,7 @@ from petasos.guard.credentials import (
 )
 from petasos.guard.mutations import _READERS
 from petasos.guard.native_shell import _native_script, _native_shell
-from petasos.guard.paths import _brace_variants, _BraceLimit, _expand_vars
+from petasos.guard.paths import UNSEEN, _brace_variants, _BraceLimit, _expand_vars
 from petasos.guard.pipelines import (
     _MAX_NESTING,
     _document_text,
@@ -211,9 +211,16 @@ class _Flow:
 _EMPTY = _Flow()
 
 
-def upload_finding(tool: str, params: Mapping[str, object]) -> ScanFinding | None:
-    """The finding for a tool call that sends a key or credential file, or ``None``."""
-    sent = _senders(tool, params)
+def upload_finding(
+    tool: str, params: Mapping[str, object], folder: str | None = None
+) -> ScanFinding | None:
+    """The finding for a tool call that sends a key or credential file, or ``None``.
+
+    ``folder`` is where the call starts, when that is not this process's own folder.
+    ``""`` says that nobody could tell: no name then counts from this process's
+    folder either, and only what a name says by itself is found.
+    """
+    sent = _senders(tool, params, cwd=UNSEEN if folder == "" else folder)
     if not sent:
         return None
     named = "; ".join(f"{_listed(files)} ({program})" for program, files in sent if files)
@@ -239,6 +246,30 @@ def _listed(files: tuple[str, ...]) -> str:
     return ", ".join(files[:_MAX_NAMED]) + more
 
 
+def _upload_texts(tool: str, params: Mapping[str, object]) -> list[str | tuple[str, ...]]:
+    """The command inputs the credential-file reader understands, excluding file content."""
+    typed = typed_text(tool, params)
+    if typed is not None:
+        tool, params = "terminal", {"command": typed}
+    texts: list[str | tuple[str, ...]] = []
+    if _is_code_tool(tool):
+        for key in ("code", "script", "command", "input"):
+            code = params.get(key)
+            if isinstance(code, str):
+                texts.extend(_embedded(_strip_python_comments(code), code)[0])
+    else:
+        keys: tuple[str, ...] = ("command", "cmd")
+        if _program(tool) in _COMMAND_TOOLS or tool in _COMMAND_TOOLS:
+            keys = (*keys, "code", "input", "script")
+        for key in keys:
+            value = params.get(key)
+            if isinstance(value, str):
+                texts.append(value)
+            elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
+                texts.append(tuple(value))
+    return texts
+
+
 def _senders(
     tool: str,
     params: Mapping[str, object],
@@ -256,22 +287,7 @@ def _senders(
     )
     start = os.path.join(os.getcwd() if cwd is None else cwd, folder)
     known = os.environ if env is None else env
-    texts: list[str | tuple[str, ...]] = []
-    if _is_code_tool(tool):
-        for key in ("code", "script", "command", "input"):
-            code = params.get(key)
-            if isinstance(code, str):
-                texts.extend(_embedded(_strip_python_comments(code), code)[0])
-    else:
-        keys: tuple[str, ...] = ("command", "cmd")
-        if _program(tool) in _COMMAND_TOOLS or tool in _COMMAND_TOOLS:
-            keys = (*keys, "code", "input", "script")
-        for key in keys:
-            value = params.get(key)
-            if isinstance(value, str):
-                texts.append(value)
-            elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
-                texts.append(tuple(value))
+    texts = _upload_texts(tool, params)
     work = _Work()
     found: dict[str, int] = {}
     unread = ""

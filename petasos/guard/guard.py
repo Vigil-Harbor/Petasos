@@ -318,7 +318,7 @@ class ToolCallGuard:
         return tier1 / _SCAN_WEIGHT_CAP_DIVISOR
 
     async def _scan_call(
-        self, tool: str, tool_params: dict[str, Any], session_id: str
+        self, tool: str, tool_params: dict[str, Any], session_id: str, folder: str | None
     ) -> ParamScan:
         """The parameter scan, and what the whole command does with a credential file.
 
@@ -329,7 +329,7 @@ class ToolCallGuard:
         scan = await self._scan_params(tool_params, session_id)
         try:
             start_step()
-            upload = upload_finding(tool, tool_params)
+            upload = upload_finding(tool, tool_params, folder)
             if upload is None:
                 return scan
             kept = self._pipeline._apply_finding_rules((upload,), direction=PARAM_SCAN_DIRECTION)
@@ -345,8 +345,11 @@ class ToolCallGuard:
         tool_name: str,
         tool_params: dict[str, Any],
         session_id: str,
+        folder: str | None = None,
     ) -> GuardResult:
         """Return a tool-call decision with guardrail, tier and parameter findings.
+
+        ``folder`` is where the call starts (see ``ToolCall.folder``).
 
         ``tools.enabled`` off skips the parameter scan, tiers 1 and 2 and the
         fan-out limit. Tier 3 and guardrail-change recognition still run.
@@ -364,7 +367,7 @@ class ToolCallGuard:
                 param_scan_unsafe=False,
             )
 
-        selfmod = self._classify_selfmod(canon_pre_alias, tool_params)
+        selfmod = self._classify_selfmod(canon_pre_alias, tool_params, folder)
         check_failed = isinstance(selfmod, CheckFailure)
         if isinstance(selfmod, CheckFailure):
             self._check_failures.note(session_id, selfmod)
@@ -473,7 +476,7 @@ class ToolCallGuard:
                         param_scan_unsafe=False,
                     )
                 )
-            scan = await self._scan_call(canon_pre_alias, tool_params, session_id)
+            scan = await self._scan_call(canon_pre_alias, tool_params, session_id, folder)
             if self._derive_tier(session_id) == "tier3":
                 return _finish(
                     replace(
@@ -494,7 +497,7 @@ class ToolCallGuard:
                 )
             )
 
-        scan = await self._scan_call(canon_pre_alias, tool_params, session_id)
+        scan = await self._scan_call(canon_pre_alias, tool_params, session_id, folder)
         # Calls already blocked at tier two retain their recorded decision.
         if tier != "tier2" and self._derive_tier(session_id) == "tier3":
             return _finish(

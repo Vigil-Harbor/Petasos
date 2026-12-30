@@ -14,9 +14,10 @@ from typing import TYPE_CHECKING, Any, cast
 from petasos.config.floors import INJECTION_PREFIX
 from petasos.enforce.decisions import Block, blocks, worst
 from petasos.enforce.messages import format_block_message, format_content_block
+from petasos.guard.bounds import start_step
 from petasos.guard.guard import GuardResult
 from petasos.guard.params import PARAM_SCAN_DIRECTION, render_param_text
-from petasos.guard.uploads import upload_finding
+from petasos.guard.uploads import _upload_texts, upload_finding
 from petasos.normalize import canonicalize_tool_name
 from petasos.pipeline.findings import apply_rules, is_credential, is_notice, suppressed_matches
 
@@ -53,10 +54,21 @@ class FallbackScan:
     uploads: bool = False
 
 
-async def _read_upload(tool_name: str, args: Mapping[str, Any]) -> tuple[ScanFinding, ...]:
+async def _read_upload(
+    tool_name: str,
+    args: Mapping[str, Any],
+    folder: Callable[[], str | None] | None,
+) -> tuple[ScanFinding, ...]:
     """The finding for a command that sends a credential file. Read before the text, so
     a scan that breaks does not hide it."""
-    found = upload_finding(canonicalize_tool_name(tool_name), args)
+    tool = canonicalize_tool_name(tool_name)
+    if not _upload_texts(tool, args):
+        return ()
+    starts_in = folder() if folder is not None else None
+    start_step()
+    # A folder the host could not tell stays unknown, as the ready guard reads
+    # it: a name that is a credential by itself is still found.
+    found = upload_finding(tool, args, starts_in)
     return () if found is None else (found,)
 
 
@@ -86,6 +98,7 @@ def scan_fallback(
     logger: logging.Logger,
     emit: _Emit,
     is_sending: Callable[[str], bool] = lambda _tool: False,
+    folder: Callable[[], str | None] | None = None,
 ) -> FallbackScan:
     """Scan the parameters of a tool that acts or sends, or skip any other.
 
@@ -123,7 +136,7 @@ def scan_fallback(
         if not rendered.text:
             return FallbackScan("clean", None, whole=True)
         if dangerous:
-            sent = run(lambda: _read_upload(tool_name, args))
+            sent = run(lambda: _read_upload(tool_name, args, folder))
             if sent and rules is not None:
                 sent = apply_rules(rules, sent, PARAM_SCAN_DIRECTION)
         result = run(lambda: scanner.scan(rendered.text, direction=PARAM_SCAN_DIRECTION))

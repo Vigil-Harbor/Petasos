@@ -24,6 +24,14 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
 
+### Security
+
+- The guard counts relative paths from the folder an earlier terminal call
+  reached. When the shell alone knows the folder, names of Hermes's or
+  Petasos's own folders ask for approval. Resolved folders stay candidates
+  when their names contain shell syntax characters. Credential-file checks
+  use the call's folder while scanners start or have failed, too.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command

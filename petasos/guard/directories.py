@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from petasos.guard import disk
-from petasos.guard.paths import _look, _Owned, _within
+from petasos.guard.paths import UNSEEN, _from_unseen, _look, _Owned, _within
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -134,7 +134,13 @@ def at_and_below(folders: list[str], words: tuple[str, ...]) -> list[str] | None
 
 
 def _stands(place: str, owned: _Owned) -> bool:
-    """Whether ``place`` is on the disk, or a protected path is at or beneath it."""
+    """Whether ``place`` is on the disk, or a protected path is at or beneath it.
+
+    One in a folder that is not known is judged by where its name may stand.
+    """
+    if place.startswith(UNSEEN):
+        near = _from_unseen(place, owned, removed=True)
+        return place == UNSEEN or any(_stands(item, owned) for item in near)
     if place not in owned.places:
         owned.places[place] = disk.look(owned.work, _look, place, place)
     if owned.places[place] is not None:

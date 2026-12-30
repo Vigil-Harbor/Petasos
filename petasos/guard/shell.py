@@ -7,7 +7,7 @@ import os
 import re
 import shlex
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import (
@@ -44,7 +44,14 @@ from petasos.guard.native_shell import (
     _ps_home,
 )
 from petasos.guard.options import _asks_help, _readings
-from petasos.guard.paths import _entered, _expand_path, _Owned, _Unreadable
+from petasos.guard.paths import (
+    UNSEEN,
+    _entered,
+    _expand_path,
+    _Owned,
+    _unknown_folder,
+    _Unreadable,
+)
 from petasos.guard.process_calls import _Listed
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
@@ -503,6 +510,8 @@ def _each_command(
     scopes: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
     piped = False
     carried = False
+    # Whether a command so far may have changed the folder.
+    entered = False
     for command, spelled in commands:
         # The rest of a Windows line continued with a backslash. A shell that keeps
         # carriage returns takes it for a command, and an option runs nothing.
@@ -521,6 +530,7 @@ def _each_command(
         if chain is None and command.ending in {"&&", "||"}:
             chain = directories
         moved_directories: dict[str, None] = {}
+        leaves = entered
         for candidate_index, directory in enumerate(directories):
             # Candidate directories share the recognition's budget. Even commands
             # without paths cannot multiply inspection work without being charged.
@@ -556,12 +566,18 @@ def _each_command(
             if hit is not None:
                 return hit
             isolated = piped or command.ending in {"|", "&"}
-            moved = (directory,) if isolated else _after_cd(command, owned, env, directory)
+            moved = (
+                (directory,)
+                if isolated
+                else _after_cd(command, owned, env, directory, first=not entered)
+            )
             if moved is None:
                 return GuardrailHit("settings", _UNREADABLE)
+            leaves = leaves or moved != (directory,)
             moved_directories.update(dict.fromkeys((directory, *moved)))
             if owned.work.spent:
                 return GuardrailHit("settings", _TOO_LONG)
+        entered = leaves
         kept = (
             followed(moved_directories, owned, starts[0])
             if len(moved_directories) > 1
@@ -576,12 +592,24 @@ def _each_command(
     return None
 
 
+_ENTERS = frozenset({"cd", "pushd"})
+_NATIVE_ENTERS = frozenset({"chdir", "push-location", "set-location", "sl"})
+
+
 def _after_cd(
-    command: _Simple, owned: _Owned, env: Mapping[str, str], cwd: str, *, native: bool = False
+    command: _Simple,
+    owned: _Owned,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    native: bool = False,
+    first: bool = False,
 ) -> tuple[str, ...] | None:
     """The working directory after ``command``, when it is a ``cd``.
 
-    More than one when ``..`` leaves a link (see ``_entered``).
+    More than one when ``..`` leaves a link (see ``_entered``). ``cd -`` leads back to
+    a folder already in the list, except when nothing moved before it (``first``):
+    the folder it leads to is then an earlier call's, and not known.
 
     On Windows a relative directory has two readings. Git Bash's own ``cd``
     takes the shell's, and ``cd`` inside a PowerShell or cmd script
@@ -590,9 +618,19 @@ def _after_cd(
     means the system could not work the directory out (see ``_Unreadable``).
     """
     argv, _assignments = _strip_wrappers(command.argv)
-    if not argv or _program(argv[0]) not in {"cd", "pushd"}:
+    enters = _ENTERS | _NATIVE_ENTERS if native else _ENTERS
+    if not argv or _program(argv[0]).lower() not in enters:
         return (cwd,)
+    if argv[-1] == "-" and first:
+        return (cwd, UNSEEN)
     targets = _operands(argv)
+    if native:
+        # An option's name is a whole word there (``-Path``, ``/d``).
+        targets = [w for w in argv[1:] if not w.startswith("-") and w.lower() != "/d"]
+    if command.ending == "`" or (native and not targets):
+        # What stands between the backticks after it gives the folder. PowerShell's
+        # reading leaves out a variable that is not set.
+        return (env.get("HOME") or cwd, UNSEEN)
     if not targets:
         return (env.get("HOME") or cwd,)
     if len(targets) != 1 or targets[0] == "-":
@@ -610,6 +648,7 @@ def _after_cd(
         for name in (target, *(f"{base}/{target}" for base in bases)):
             if not owned.work.spend_path(len(name) + len(cwd)):
                 return (cwd,)
+            found.update(dict.fromkeys(_unknown_folder(name, env)))
             entered = _entered(name, env, cwd, native=native, shell=True, owned=owned)
             found.update(dict.fromkeys(entered))
         return tuple(found)
@@ -802,24 +841,67 @@ def _one_command(
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     start = cwd
+    folders: tuple[str, ...] = (cwd,)
     for directory in directories:
         if not directory:
-            # Git's empty -C is explicitly a no-op; other missing/empty
-            # startup paths cannot be resolved with certainty.
             if written and _program(written[0]) == "git":
                 continue
             return GuardrailHit("settings", _UNREADABLE)
-        if not owned.work.spend_path(len(directory) + len(cwd)):
-            return GuardrailHit("settings", _TOO_LONG)
-        try:
-            cwd = _entered(directory, env, cwd, native=shell is not None, owned=owned)[0]
-        except _Unreadable:
-            return GuardrailHit("settings", _UNREADABLE)
-    if cwd != start:
+        candidates: dict[str, None] = {}
+        for folder in folders:
+            if not owned.work.spend_path(len(directory) + len(folder)):
+                return GuardrailHit("settings", _TOO_LONG)
+            try:
+                entered = _entered(directory, env, folder, native=shell is not None, owned=owned)
+                candidates.update(dict.fromkeys(entered))
+                candidates.update(dict.fromkeys(_unknown_folder(directory, env)))
+            except _Unreadable:
+                return GuardrailHit("settings", _UNREADABLE)
+        folders = tuple(candidates)
+    if any(folder != start for folder in folders):
         # The shell opens a redirect before the program changes folder.
         hit = _mutation((), command.redirects, owned, env, start)
         if hit is not None:
             return hit
+    stripped = replace(command, argv=written, assignments=(*command.assignments, *assignments))
+    for index, folder in enumerate(folders):
+        if index and not owned.work.spend_words(_FOLDER_COST * (len(written) + 1)):
+            return GuardrailHit("settings", _TOO_LONG)
+        hit = _in_folder(
+            stripped,
+            owned,
+            surface,
+            rules,
+            env,
+            folder,
+            depth=depth,
+            known_program=known_program,
+            plain=plain,
+            checks_only=checks_only,
+            continued=continued,
+        )
+        hit = owned.work.set_aside(hit)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _in_folder(
+    command: _Simple,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    known_program: bool,
+    plain: tuple[str, ...] | None,
+    checks_only: bool,
+    continued: bool,
+) -> GuardrailHit | None:
+    """Read the command after its wrappers from one of their possible folders."""
+    written = command.argv
     if written and _program(written[0]) == "python":
         try:
             _python_selector(written)
@@ -832,7 +914,7 @@ def _one_command(
     # nothing else: an approval for one must not cover ``-p work plugins disable``.
     chosen: GuardrailHit | None = None
     if not helping:
-        for name, value in (*command.assignments, *assignments):
+        for name, value in command.assignments:
             hit = _env_hit(name, value, owned, surface, program=program or None)
             if hit is not None and hit.kind != "profile":
                 return hit
@@ -858,7 +940,7 @@ def _one_command(
     hit = _mutation(acted, command.redirects, owned, env, cwd)
     hit = hit or _as_written(written, program, owned, env, cwd)
     if hit is None:
-        values = [value for _name, value in (*command.assignments, *assignments)]
+        values = [value for _name, value in command.assignments]
         hit = environment_hit(written, values, owned, surface, env, cwd)
     hit = hit or chosen
     if hit is not None:

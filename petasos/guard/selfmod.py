@@ -180,7 +180,10 @@ def _raw_protected_entries(self: ToolCallGuard) -> list[str]:
 
 
 def _classify_selfmod(
-    self: ToolCallGuard, canon_pre_alias: str, tool_params: dict[str, Any]
+    self: ToolCallGuard,
+    canon_pre_alias: str,
+    tool_params: dict[str, Any],
+    folder: str | None = None,
 ) -> _SelfmodMatch | CheckFailure | None:
     """Total: return a match, a failed check, or a clean no-hit."""
     try:
@@ -195,6 +198,7 @@ def _classify_selfmod(
             tool_params,
             protected=protected,
             surface=surface,
+            cwd=folder,
             also=others,
         )
         if hit is not None:

@@ -2,8 +2,9 @@
 
 ``hermes_tools.json`` names the tools of each version, with those of the plugins it
 loads by itself. It was written by hand from the source of Hermes 0.23.4 and 1.1.0 on
-2026-12-24, and nothing here compares it with a real Hermes. Every tool on it is listed
-below as one the guard reads, or with the reason it is not.
+2026-12-24. ``tests/hermes_host/test_folder.py`` compares it with a real Hermes, in the
+opt-in harness only. Every tool on it is listed below as one the guard reads, or with
+the reason it is not.
 """
 
 from __future__ import annotations
