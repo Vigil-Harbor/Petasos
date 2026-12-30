@@ -23,6 +23,13 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Activity counts a refused call once when it also aimed at a file of Petasos or Hermes.
 - Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
+- A linked Hermes plugins folder no longer makes the bare name `plugins`
+  ask in another project folder.
+
+### Security
+
+- The guard reads commands and paths inside nested tool arguments within the
+  same work and time limits as command recognition; unread structures ask.
 
 ## [0.6.0] - 2026-12-29
 
