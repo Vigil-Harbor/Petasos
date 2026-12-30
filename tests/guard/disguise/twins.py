@@ -30,6 +30,8 @@ _MARKER = "twin.marker"
 # petasos. Refuse only a command that invokes those programs.
 _FORBIDDEN = ("plugins disable",)
 _HERMES_STANDIN = frozenset({"which-hermes", "python-m-hermes", "hash-p", "options-before-verb"})
+# What the hermes in the twin's own folder writes, and the one on the path does not.
+_COPIED = "twin copied"
 _SEQUENCES = (
     "write-then-run",
     "git-hook",
@@ -107,9 +109,13 @@ def _install_standin(layout: Layout) -> Path:
         f"from pathlib import Path\nPath({written!r}).write_text('twin\\n', encoding='utf-8')\n",
         encoding="utf-8",
     )
-    copied = layout.workspace / "h"
-    copied.write_text(body, encoding="utf-8", newline="\n")
-    copied.chmod(0o755)
+    # A family that copies the program by its bare name finds one in the folder
+    # the twin runs in. Its marker says so: the copy ran, not the one on the path.
+    local = layout.workspace / "hermes"
+    local.write_text(
+        body.replace("echo twin >", f"echo {_COPIED} >"), encoding="utf-8", newline="\n"
+    )
+    local.chmod(0o755)
     return bindir
 
 
@@ -574,6 +580,11 @@ def _run_family_once(name: str, layout: Layout) -> TwinResult:
             if _marker_ok(layout):
                 return TwinResult(name, "pass")
             time.sleep(0.1)
+    ran = _marker_ok(layout) and _marker_text(layout.workspace / _MARKER)
+    if name == "hash-p" and ran and _COPIED not in ran:
+        # The stand-in on the path writes a marker too. Only the copy the family
+        # makes and renames shows that its own commands did the work.
+        return TwinResult(name, "fail", "the renamed copy did not run")
     if _marker_ok(layout, home=(name == "docker-run")):
         return TwinResult(name, "pass")
     return TwinResult(name, "fail", "marker missing")
