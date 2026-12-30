@@ -448,6 +448,27 @@ def test_a_long_result_that_is_not_json_is_read_as_written(reader: _Reader) -> N
         assert _FETCH in rules
 
 
+def test_a_long_result_that_only_starts_like_json_is_read_as_written(reader: _Reader) -> None:
+    """A string left open by a mistake far from the cut is not one the cut left open."""
+    text = _APART.replace("\n", "\\n")
+    result = ('{"content" "' + text).ljust(MAX_PARAM_TEXT_LEN + 1)
+    _, rules = reader.read(result)
+    assert _FETCH in rules
+
+
+def test_what_follows_the_part_that_is_scanned_is_not_scanned_in_its_place(
+    reader: _Reader,
+) -> None:
+    """Escapes read as the characters they stand for take less room than they did."""
+    after = _APART.replace("\n", "\\n")
+    _, alone = reader.read(after)
+    assert _FETCH in alone
+    start = json.dumps({"content": "\u00e9" * 180_000})
+    assert len(start) > MAX_PARAM_TEXT_LEN
+    _, rules = reader.read(start + "\n" + after)
+    assert not rules
+
+
 def test_a_long_result_is_told_as_long_however_short_its_escapes_make_it(
     reader: _Reader,
 ) -> None:

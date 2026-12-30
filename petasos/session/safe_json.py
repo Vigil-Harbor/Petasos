@@ -148,15 +148,18 @@ def _document(text: str) -> list[tuple[int, int]]:
     return [(0, len(text))]
 
 
-def _cut_short(text: str, start: int, stopped: int) -> bool:
+def _cut_short(text: str, start: int, error: json.JSONDecodeError) -> bool:
     """Whether the document from ``start`` is JSON up to where ``text`` ends.
 
-    ``stopped`` is where reading it failed. A cut leaves a string without its end,
-    or falls inside a number or a word or between two values, at the very end.
+    ``error`` is why reading it failed, and where. A cut leaves a string without
+    its end, or falls inside a number or a word or between two values, at the very
+    end. A quote that stands where no string may is a mistake, not a cut.
     """
-    string = _STRING_OR_OPEN.match(text, stopped)
-    if string is not None and not string.group(1):
-        return True
+    stopped = error.pos
+    if error.msg.startswith("Unterminated string"):
+        string = _STRING_OR_OPEN.match(text, stopped)
+        if string is not None and not string.group(1):
+            return True
     return start < stopped and len(text) - stopped <= _LONGEST_TOKEN
 
 
@@ -171,7 +174,7 @@ def _json_end(text: str, cut: bool = False) -> int:
         try:
             _, end = _JSON.raw_decode(text, start.end())
         except json.JSONDecodeError as error:
-            if cut and _cut_short(text, start.end(), error.pos):
+            if cut and _cut_short(text, start.end(), error):
                 return len(text)
             break
         except (ValueError, RecursionError):

@@ -68,6 +68,10 @@ def _with_line_breaks(result: str) -> tuple[str, bool]:
         return result, True
     cut = len(covered) < len(result)
     text, reached = _unescaped(covered, _json_parts(covered, cut), _MOST_DOCUMENTS, cut=cut)
+    if cut:
+        # Read this way the part is shorter. What follows it keeps its place, so
+        # none of it moves into the part that is scanned.
+        text = text.ljust(len(covered))
     return text + result[len(covered) :], reached
 
 
