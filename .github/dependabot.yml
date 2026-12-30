@@ -1,0 +1,26 @@
+# The workflows pin each action to a commit. A pin does not move, so without
+# this file the actions would stay on the commits of December 2026 for good,
+# security fixes included. Dependabot opens one pull request a month that moves
+# all of them and rewrites the release named in each comment.
+#
+# It does not see the uv version in ci.yml (`version:` under setup-uv) or the
+# ruff version in the lint job. Bump those by hand.
+#
+# A pull request that edits a workflow can leave that workflow unable to run,
+# and a workflow GitHub rejects shows no check at all. Confirm with
+# `gh run list --workflow <file>` that each edited workflow ran before merging.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # A release must be a week old before it is proposed, so one that is pulled
+    # or found to be bad in its first days is never offered here.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
