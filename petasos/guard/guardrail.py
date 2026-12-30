@@ -344,6 +344,9 @@ def _own_file_sent(
     return hit and replace(hit, kind="upload", sent=True)
 
 
+_DRIVE_ROOT = re.compile(r"[A-Za-z]:[\\/]")
+
+
 def _search_file(
     word: str, owned: _Owned, env: Mapping[str, str], folder: str, selection: _Search
 ) -> GuardrailHit | None:
@@ -375,7 +378,17 @@ def _search_file(
             reached = True
             if disk.look(owned.work, disk._is_folder_here, entry, False):
                 return hit
-            written = root if selection.program == "fd" else expanded
+            written = expanded
+            if selection.program == "fd":
+                # fd tests a whole path from the top folder down, however the root was written.
+                written = root
+                if os.sep == "\\":
+                    # That path is held here without its capitals, so only a root
+                    # written from its drive down still says what fd is given.
+                    if _DRIVE_ROOT.match(expanded):
+                        written = expanded
+                    elif any(predicate.full for predicate in selection.predicates):
+                        return GuardrailHit(kind, entry)
             found = _found_as(written, relative)
             if relative == ".":
                 relative = os.path.basename(entry)
@@ -393,14 +406,22 @@ def _found_as(start: str, relative: str, separator: str = os.sep) -> tuple[str, 
 
     ``find`` puts a slash after the folder as it was written. Where a backslash
     separates folders too, which of the two a search tool matches against is the
-    tool's choice, so a pattern is tried against each.
+    tool's choice, part by part, so a pattern is tried against each.
     """
-    full = start
-    if relative != ".":
-        full += ("" if start.endswith(("/", separator)) else "/") + relative
     if separator == "/":
-        return (full,)
-    return tuple(dict.fromkeys((full, full.replace("\\", "/"), full.replace("/", "\\"))))
+        if relative == ".":
+            return (start,)
+        return (start + ("" if start.endswith("/") else "/") + relative,)
+    starts = (start, start.replace("\\", "/"), start.replace("/", "\\"))
+    if relative == ".":
+        return tuple(dict.fromkeys(starts))
+    return tuple(
+        dict.fromkeys(
+            each.rstrip("/\\") + joint + relative.replace("/", joint)
+            for each in starts
+            for joint in ("/", "\\")
+        )
+    )
 
 
 def _other_changes(
