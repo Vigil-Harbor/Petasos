@@ -401,7 +401,7 @@ NONSKIPPING_LANES: tuple[NonSkippingLane, ...] = (
 
 
 # Tests that read the clock or sit out a short wait. They fail at random when other
-# tests share their processor, so CI runs them in a step of their own with a core
+# tests share their processor, so CI runs them on a runner of their own with a core
 # each (``-m clock``) and everything else on every core (``-m "not clock"``). A test that
 # compares elapsed time with a limit, or waits a second or two for a thread, belongs
 # here. tests/test_architecture.py checks that every entry still names a test.

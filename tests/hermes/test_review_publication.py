@@ -91,3 +91,44 @@ def test_republish_still_works_without_the_raw_reader(
         ok, _text = republish()
     assert ok
     assert admitted == [({"petasos"}, set())]
+
+
+class SelectionRaced(Exception):
+    """Hermes's name for a proposal another writer overtook."""
+
+
+@pytest.mark.parametrize("overtaken", [4, 5])
+def test_republish_reads_again_when_hermes_changes_the_config_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overtaken: int
+) -> None:
+    """Hermes turns on its own plugins while a new home's first command runs."""
+    enabled = {"petasos"}
+    admitted: list[set[str]] = []
+
+    def admit(proposed: set[str], _disabled: set[str], **_kwargs: object) -> None:
+        if len(enabled) <= overtaken:
+            enabled.add(f"theirs-{len(enabled)}")
+            raise SelectionRaced("Plugin configuration changed; retry.")
+        admitted.append(proposed)
+
+    modules = {
+        "hermes_cli.plugins_cmd": SimpleNamespace(
+            _get_enabled_set=lambda: set(enabled),
+            _get_disabled_set=lambda: set(),
+            _plugin_selection_version=lambda: b"v",
+            _admit_and_save_plugin_sets=admit,
+        ),
+    }
+    waits: list[float] = []
+    monkeypatch.setattr("petasos.hermes.environment.time.sleep", waits.append)
+    monkeypatch.setattr("petasos.hermes.host.load_module", modules.get)
+    with use_home(tmp_path):
+        ok, text = republish()
+    assert ok is (overtaken == 4)
+    assert len(waits) == 4
+    if ok:
+        # What Hermes turned on in between is kept.
+        assert admitted == [enabled]
+    else:
+        assert not admitted
+        assert "refused the rebuild 5 times" in text and "settings" not in text and "again" in text
