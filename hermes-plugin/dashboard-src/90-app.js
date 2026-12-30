@@ -415,7 +415,13 @@ function PetasosTab() {
         if (sent) {
           var known = knownPaths(result.settings && result.settings.settings);
           draftState[1](function (held) {
-            return draftAfterSave(held, sent, known);
+            return draftAfterSave(
+              held,
+              sent,
+              known,
+              (catalog && catalog.stored && catalog.stored.overrides) || {},
+              (result.settings && result.settings.stored && result.settings.stored.overrides) || {}
+            );
           });
         }
         // The write stays in flight until the page holds a status from after

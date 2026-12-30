@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from petasos.hermes.dashboard.router import build_router
+from petasos.hermes.dashboard.scope import load_home
 from petasos.hermes.dashboard.values import hermes_merge
 
 if TYPE_CHECKING:
@@ -62,6 +66,35 @@ def _client(monkeypatch: Any, home: Path, store: _Store | None = None) -> TestCl
     app = FastAPI()
     app.include_router(build_router(), prefix="/api/plugins/petasos")
     return TestClient(app)
+
+
+def test_entry_removal_uses_fresh_settings_and_preserves_concurrent_edits(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    from petasos.hermes.dashboard import router
+
+    store = _Store()
+    store.settings["overrides"] = {"tools": {"aliases": {"shell2": "terminal"}}}
+    client = _client(monkeypatch, tmp_path, store)
+    state = load_home(tmp_path)
+    monkeypatch.setattr(
+        router, "load_home", lambda _home: replace(state, stored=deepcopy(store.settings))
+    )
+
+    def concurrent_edit() -> None:
+        store.settings["overrides"]["fail_mode"] = "closed"
+        store.settings["overrides"]["tools"]["aliases"]["other"] = "terminal"
+
+    monkeypatch.setattr(router, "_managed", concurrent_edit)
+    response = client.put(
+        "/api/plugins/petasos/settings", json={"remove": {"tools.aliases": ["shell2"]}}
+    )
+    assert response.status_code == 200
+    assert store.settings["overrides"] == {
+        "fail_mode": "closed",
+        "tools": {"aliases": {"other": "terminal"}},
+    }
+    assert response.json()["stored"]["overrides"] == store.settings["overrides"]
 
 
 def test_status_and_settings_follow_the_active_home(monkeypatch: Any, tmp_path: Path) -> None:
@@ -305,3 +338,63 @@ def test_api_refusals_use_hermes_commands(monkeypatch: Any, tmp_path: Path) -> N
     assert response.status_code == 400
     assert "hermes petasos unpin" in response.json()["error"]["message"]
     assert command("doctor") == "petasos doctor"
+
+
+def test_a_removal_hermes_did_not_make_is_not_reported_as_saved(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    """The settings are read back after a removal, so a merge cannot pass for one."""
+    client = _client(monkeypatch, tmp_path)
+    (tmp_path / "config.yaml").write_text(
+        _CONFIG
+        + "        overrides:\n          tools:\n            aliases: {shell2: terminal}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("petasos.hermes.dashboard.router._writer", lambda _values, _plugin: None)
+    response = client.put(
+        "/api/plugins/petasos/settings", json={"remove": {"tools.aliases": ["shell2"]}}
+    )
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "not_removed"
+    assert "shell2" in error["message"]
+
+
+@pytest.mark.parametrize("leave_empty_table", [False, True])
+def test_last_weight_removal_preview_save_and_confirmation_agree(
+    monkeypatch: Any, tmp_path: Path, leave_empty_table: bool
+) -> None:
+    from petasos.hermes.dashboard import router
+
+    store = _Store()
+    store.settings["overrides"] = {"frequency": {"weights": {"rule": 1.0}}}
+    client = _client(monkeypatch, tmp_path, store)
+    state = load_home(tmp_path)
+    monkeypatch.setattr(
+        router, "load_home", lambda _home: replace(state, stored=deepcopy(store.settings))
+    )
+
+    def write(values: Any, plugin: Path) -> None:
+        store.write(values, plugin)
+        if leave_empty_table and store.settings["overrides"]["frequency"] == {}:
+            store.settings["overrides"]["frequency"]["weights"] = {}
+
+    monkeypatch.setattr(router, "_writer", write)
+    candidate = {
+        "overrides": {"frequency": {"weights": {}}},
+        "remove": {"frequency.weights": ["rule"]},
+    }
+    previewed = client.post("/api/plugins/petasos/settings/preview", json=candidate).json()
+    saved = client.put("/api/plugins/petasos/settings", json=candidate)
+    read_back = client.get("/api/plugins/petasos/settings").json()
+    if leave_empty_table:
+        assert saved.status_code == 409
+        assert saved.json()["error"]["code"] == "not_removed"
+        assert store.settings["overrides"]["frequency"]["weights"] == {}
+    else:
+        assert saved.status_code == 200
+        assert "weights" not in store.settings["overrides"]["frequency"]
+        for body in (previewed, saved.json(), read_back):
+            row = next(row for row in body["settings"] if row["path"] == "frequency.weights")
+            assert row["value"] is None
+            assert row["origin"] == "default"

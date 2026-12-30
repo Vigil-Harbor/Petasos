@@ -84,6 +84,37 @@ function draftIsEmpty(draft) {
   );
 }
 
+// A draft's `overrides` is a patch. `remove` names the saved entries of a mapping setting that go
+// away, by setting path; that setting is always in `overrides` too, with an empty patch if need be.
+function removedIn(draft, path) {
+  return (draft && draft.remove && own(draft.remove, path) && draft.remove[path]) || [];
+}
+
+function setRemoved(draft, path, names) {
+  var remove = Object.assign({}, draft.remove);
+  if (names.length) remove[path] = names;
+  else delete remove[path];
+  if (Object.keys(remove).length) draft.remove = remove;
+  else delete draft.remove;
+}
+
+// Entries removed from settings the draft no longer changes mean nothing.
+function keepRemovedWithPatch(draft) {
+  Object.keys(draft.remove || {}).forEach(function (path) {
+    if (!hasIn(draft.overrides || {}, path)) setRemoved(draft, path, []);
+  });
+  return draft;
+}
+
+// What a mapping setting holds: the job's entries, then yours, then what is staged.
+function mappingNow(inherited, mine, patch, removed) {
+  var now = Object.assign(Object.create(null), inherited);
+  Object.keys(mine || {}).forEach(function (name) {
+    if ((removed || []).indexOf(name) < 0) now[name] = mine[name];
+  });
+  return Object.assign(now, patch);
+}
+
 function draftBody(draft) {
   var body = {};
   if (!draft) return body;
@@ -91,6 +122,7 @@ function draftBody(draft) {
   if (draft.role !== undefined) body.role = draft.role;
   if (draft.level !== undefined) body.level = draft.level;
   if (Object.keys(draft.overrides || {}).length) body.overrides = draft.overrides;
+  if (draft.remove) body.remove = draft.remove;
   return body;
 }
 
@@ -104,6 +136,32 @@ function leafCount(tree) {
     });
   })(tree);
   return count;
+}
+
+// One line for each entry that differs, so a removal reads as one.
+function EntryChanges(props) {
+  var before = props.before;
+  var after = props.after;
+  var names = Object.keys(Object.assign(Object.create(null), before, after)).filter(function (name) {
+    return own(before, name) !== own(after, name) || !sameValue(before[name], after[name]);
+  });
+  if (!names.length) return h("p", { className: "petasos-help" }, "The same entries, now set by you.");
+  return h(
+    "ul",
+    { className: "petasos-diff" },
+    names.map(function (name) {
+      var was = own(before, name);
+      var is = own(after, name);
+      return h(
+        "li",
+        { key: name },
+        h("span", { className: "petasos-diff-sign", "aria-hidden": true }, was && is ? "~" : is ? "+" : "−"),
+        h("span", { className: "sr-only" }, was && is ? "Changes " : is ? "Adds " : "Removes "),
+        h(Ident, null, name),
+        h("span", null, ": ", was && is ? showValue(before[name]) + " → " : "", showValue(is ? after[name] : before[name]))
+      );
+    })
+  );
 }
 
 function ChangeValues(props) {
@@ -142,6 +200,7 @@ function ChangeValues(props) {
       );
     }
   }
+  if (row && isMapping(row)) return h(EntryChanges, { before: before || {}, after: after || {} });
   return h(
     "p",
     { className: "petasos-change-values" },
@@ -221,6 +280,12 @@ function readDraft(home) {
     if (typeof parsed.role === "string") draft.role = parsed.role;
     if (typeof parsed.level === "string") draft.level = parsed.level;
     if (parsed.overrides && typeof parsed.overrides === "object" && !Array.isArray(parsed.overrides)) draft.overrides = parsed.overrides;
+    if (isPlain(parsed.remove)) {
+      Object.keys(parsed.remove).forEach(function (path) {
+        if (Array.isArray(parsed.remove[path])) setRemoved(draft, path, parsed.remove[path]);
+      });
+      keepRemovedWithPatch(draft);
+    }
     return draftIsEmpty(draft) ? EMPTY_DRAFT : draft;
   } catch (_e) {
     return EMPTY_DRAFT;
@@ -305,7 +370,7 @@ function leafPaths(tree, known) {
 }
 
 // Whether the settings Petasos holds already contain everything in `body`.
-function holdsChange(settings, body) {
+function holdsChange(settings, body, expected) {
   var stored = (settings && settings.stored) || {};
   var chosen = (settings && settings.chosen) || [];
   var keys = ["enabled", "role", "level"];
@@ -317,8 +382,28 @@ function holdsChange(settings, body) {
   }
   var paths = leafPaths(body.overrides || {}, knownPaths(settings && settings.settings));
   for (var j = 0; j < paths.length; j += 1) {
-    if (!hasIn(stored.overrides || {}, paths[j])) return false;
-    if (!holdsValue(getIn(stored.overrides || {}, paths[j]), getIn(body.overrides, paths[j]))) return false;
+    var sent = getIn(body.overrides, paths[j]);
+    var kept = getIn(stored.overrides || {}, paths[j]);
+    if (isPlain(sent) && hasIn(stored.overrides || {}, paths[j]) && !isPlain(kept)) return false;
+    var gone = removedIn(body, paths[j]).every(function (name) {
+      return !isPlain(kept) || !own(kept, name) || (isPlain(sent) && own(sent, name));
+    });
+    if (!gone) return false;
+    var row = ((settings && settings.settings) || []).filter(function (item) {
+      return item.path === paths[j];
+    })[0];
+    // Nullable empty tables have their own meaning. Follow the preview when
+    // it says this removal must unset the setting instead of storing a table.
+    if (
+      isPlain(sent) && !Object.keys(sent).length && removedIn(body, paths[j]).length &&
+      row && row.nullable && (!expected || !hasIn(expected.overrides || {}, paths[j]))
+    ) {
+      if (hasIn(stored.overrides || {}, paths[j])) return false;
+      continue;
+    }
+    // An empty patch only removed entries, and removing the last one unsets the setting.
+    if (isPlain(sent) && !Object.keys(sent).length) continue;
+    if (!hasIn(stored.overrides || {}, paths[j]) || !holdsValue(kept, sent)) return false;
   }
   return true;
 }
@@ -361,14 +446,14 @@ function settleWrite(failure, held) {
 var READ_BACK_NOTE = "Petasos's answer was lost, so this page read the settings back: the change is saved.";
 
 // `applies` is the sentence a preview gave for when this change takes effect.
-function writeSettings(body, applies) {
+function writeSettings(body, applies, expected) {
   return call("/settings", { method: "PUT", body: body }).then(
     function (saved) {
       return { settings: saved, readBack: false, message: saved.restart_message || "Saved" };
     },
     function (failure) {
       return settleWrite(failure, function (settings) {
-        return holdsChange(settings, body);
+        return holdsChange(settings, body, expected);
       }).then(function (result) {
         result.message = READ_BACK_NOTE + (applies ? " " + applies : "");
         return result;
@@ -378,16 +463,39 @@ function writeSettings(body, applies) {
 }
 
 // What is left of `draft` once `sent` has been saved: anything edited since stays.
-function draftAfterSave(draft, sent, known) {
+function draftAfterSave(draft, sent, known, before, saved) {
   var left = { overrides: clone((draft && draft.overrides) || {}) };
+  if (draft && draft.remove) left.remove = draft.remove;
   ["enabled", "role", "level"].forEach(function (key) {
     if (draft && draft[key] !== undefined && !sameValue(draft[key], sent[key])) left[key] = draft[key];
   });
   leafPaths(sent.overrides || {}, known).forEach(function (path) {
-    if (hasIn(left.overrides, path) && sameValue(getIn(left.overrides, path), getIn(sent.overrides, path))) {
+    if (
+      hasIn(left.overrides, path) &&
+      sameValue(getIn(left.overrides, path), getIn(sent.overrides, path)) &&
+      sameValue(removedIn(left, path), removedIn(sent, path))
+    ) {
       removeIn(left.overrides, path);
+    } else if (isPlain(getIn(sent.overrides, path)) && before && saved) {
+      // Mapping edits are relative to what was stored before the request. Keep
+      // only the edits since it was sent, expressed against the completed save.
+      var sentEntries = mappingNow({}, getIn(before, path), getIn(sent.overrides, path), removedIn(sent, path));
+      var intended = mappingNow({}, getIn(before, path), getIn(left.overrides, path), removedIn(left, path));
+      var kept = getIn(saved, path) || {};
+      var patch = Object.create(null);
+      var removed = [];
+      Object.keys(Object.assign(Object.create(null), sentEntries, intended)).forEach(function (name) {
+        if (own(sentEntries, name) === own(intended, name) && sameValue(sentEntries[name], intended[name])) return;
+        if (!own(intended, name)) {
+          if (own(kept, name)) removed.push(name);
+        } else if (!own(kept, name) || !sameValue(intended[name], kept[name])) patch[name] = intended[name];
+      });
+      if (Object.keys(patch).length || removed.length) setIn(left.overrides, path, patch);
+      else removeIn(left.overrides, path);
+      setRemoved(left, path, removed);
     }
   });
+  keepRemovedWithPatch(left);
   return draftIsEmpty(left) ? EMPTY_DRAFT : left;
 }
 
@@ -399,7 +507,10 @@ function draftConflicts(draft, candidate, known) {
     if (draft[key] !== undefined && candidate[key] !== undefined && !sameValue(draft[key], candidate[key])) found.push(key);
   });
   leafPaths(candidate.overrides || {}, known).forEach(function (path) {
-    if (hasIn(draft.overrides || {}, path) && !sameValue(getIn(draft.overrides, path), getIn(candidate.overrides, path))) {
+    if (
+      hasIn(draft.overrides || {}, path) &&
+      !(sameValue(getIn(draft.overrides, path), getIn(candidate.overrides, path)) && sameValue(removedIn(draft, path), removedIn(candidate, path)))
+    ) {
       found.push(path);
     }
   });
@@ -408,12 +519,14 @@ function draftConflicts(draft, candidate, known) {
 
 function mergeDraft(draft, candidate, known) {
   var next = { overrides: clone((draft && draft.overrides) || {}) };
+  if (draft && draft.remove) next.remove = draft.remove;
   ["enabled", "role", "level"].forEach(function (key) {
     if (draft && draft[key] !== undefined) next[key] = draft[key];
     if (candidate[key] !== undefined && candidate[key] !== "") next[key] = candidate[key];
   });
   leafPaths(candidate.overrides || {}, known).forEach(function (path) {
     setIn(next.overrides, path, clone(getIn(candidate.overrides, path)));
+    setRemoved(next, path, removedIn(candidate, path));
   });
   return next;
 }

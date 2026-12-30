@@ -23,6 +23,17 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Activity counts a refused call once when it also aimed at a file of Petasos or Hermes.
 - Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
+- Settings: a saved entry of a mapping setting, such as a rule with a different
+  severity, can be removed or renamed. Entries that come from the job are marked
+  and can be set back to the job's value. Removing the last saved entry unsets
+  the setting, so the built-in risk weights return when the last saved weight is
+  removed; a weights table saved empty on purpose keeps its meaning. Pending
+  removals survive a section change, and edits made during a save stay staged
+  against its result. A removal is two writes: if the second fails, the previous
+  entries are put back, and if the saved mapping changed after the page read it,
+  the save is refused with a request to refresh. A save that had already changed
+  an earlier mapping says so. An interrupted removal keeps saved settings in
+  other sections.
 
 ## [0.6.0] - 2026-12-29
 

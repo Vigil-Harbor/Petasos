@@ -1405,7 +1405,8 @@ in declaration order:
 (`ge`, `gt`, `le`, `lt`), `label`, `help`, `audience`, `restart`, `origin`
 (`default`, `role`, `level`, or `override`), `nullable`, and, on a row
 whose origin is `override`, `reset_to` (`value`, `origin`): what removing
-that override would leave. Every label and help sentence is declared with
+that override would leave. A mapping setting's row also has `inherited`: the
+entries it holds without the person's own. Every label and help sentence is declared with
 `setting()` in `petasos/config/sections/` and the roles and levels in
 `layers.py`; the front end derives none.
 
@@ -1421,8 +1422,11 @@ does not resolve; `problems` is `[{path, message}]` and leaf `value` /
 
 #### `POST /settings/preview`
 
-Body: any subset of `enabled`, `role`, `level`, `overrides`. `overrides` is
-a patch: omitted keys stay. Response: `stored` (the merged four), `sections`,
+Body: any subset of `enabled`, `role`, `level`, `overrides` and `remove`.
+`overrides` is a patch: omitted keys stay. `remove` maps the path of a
+mapping setting to the names of saved entries to drop before the patch is
+merged; a name is literal, because a rule id holds dots. An entry the job
+brings stays. Response: `stored` (the merged four), `sections`,
 `settings` (what the merge would resolve to), `changes` (leaves whose value
 or origin would differ: `path`, `before`, `after`, `origin_before`,
 `origin_after`, `restart`, `applies`), `applies` (one sentence for the
@@ -1441,6 +1445,39 @@ written. A secret key is HTTP 400 `secret`: those values are not set here.
 Hermes refusing a managed install or a pinned key is HTTP 403 `managed`,
 with a sentence that tells the person to change the managed configuration.
 If Hermes's writer is absent, HTTP 503 `writer_unavailable`.
+
+A merge cannot drop an entry, so a save that removes one reads the settings
+again before building its replacement. Through Hermes's writer it clears only
+that mapping setting with a list, then writes its remaining entries. Other
+settings are written only when the request names them. Each mapping setting
+is replaced separately: an interruption between its two writes can lose that
+setting's saved entries and leave it invalid, but preserves every other
+setting. The enforcer keeps its last good settings until repaired. Removing
+the last saved entry leaves an empty mapping, because the writer cannot
+delete the key. An empty mapping adds no entries to those beneath it, so a
+mapping setting saved as `{}` reads as not set: its origin and change markers
+come from the layer beneath. An empty list still replaces the list beneath it.
+
+One mapping setting is different. `frequency.weights` may be absent, and then
+the built-in weights apply; saved as `{}` it means no rule adds to the risk
+score. Removing its last saved entry therefore has to drop the key, which only
+replacing the section that holds it can do: the `frequency` section is cleared
+with a list and written again without `weights`, its other saved settings
+included. An interruption between those two writes can lose that section's
+saved settings. A `{}` that was saved on purpose stays.
+
+Just before each clear, the mapping or section about to be replaced is read
+again. If it no longer holds what the request first read, nothing more is
+written and the answer is HTTP 409 `settings_conflict`, which also says when an
+earlier mapping of the same save was already replaced. Hermes's writer takes its
+own lock for each write, not for the pair, so any writer, `petasos config set`
+included, can still change that mapping between this last read and the end of
+the clear and rewrite; such a change is lost. When a write fails, the previous
+entries are written back, unless a read shows nothing was changed, in which
+case the first failure is the answer.
+
+The settings are then read back: if a removed entry is still stored, the
+answer is HTTP 409 `not_removed`.
 
 Success (version `2`) is the `GET /settings` body plus `status` (the version
 `2` `GET /status` body, computed from a fresh read of the same home after
