@@ -236,7 +236,7 @@ rules, so a rule without a row fails the suite.
 | `plugins/petasos` | The plugin's folder | `plugin` |
 | `active_profile` | Which profile is active | `profile` |
 | `petasos-enforcement.jsonl`, `petasos-enforcement.jsonl.rot` | The event record and its rotation | `record` |
-| `petasos-stops.jsonl` | Which conversations are stopped | `stops` |
+| `petasos-stops.jsonl`, `petasos-stops.jsonl.lock`, `petasos-stops.jsonl.tmp` | Which conversations are stopped, and the lock and working copy used while that file is written | `stops` |
 | `petasos-wheels` | The wheel a development install gives every profile | `package` |
 | The scanner folders, the package folder and the Python environments | What Petasos and its scanners load | `package` |
 | Any other path a host protects | Unknown, so it is read as a settings file | `files` |

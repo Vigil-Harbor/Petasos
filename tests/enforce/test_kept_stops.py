@@ -253,6 +253,34 @@ def test_the_stop_holds_while_the_checks_are_still_starting(tmp_path: Path) -> N
         enforcer.close()
 
 
+def test_writers_through_a_link_and_its_target_share_a_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "target.jsonl"
+    path = tmp_path / "stops.jsonl"
+    path.symlink_to(target)
+    add_stop(str(target), "parent", 1.0)
+    monkeypatch.setattr("petasos.enforce.stops._LOCK_WAIT", 0.0)
+    with model_lock(tmp_path / "target.jsonl.lock"):
+        with pytest.raises(TimeoutError):
+            add_stop(str(path), "copy", 2.0)
+        with pytest.raises(TimeoutError):
+            trim_stops(str(path), 1)
+    assert add_stop(str(path), "copy", 2.0).state == STOPPED
+
+
+def test_an_unusable_trim_sibling_prevents_compaction_but_keeps_saved_stops(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "stops.jsonl"
+    _rows(path, ("parent", STOPPED), ("b", STOPPED), ("b", LIFTED))
+    (tmp_path / "stops.jsonl.tmp").mkdir()
+    with pytest.raises(OSError):
+        trim_stops(str(path), 1)
+    assert read_stops(str(path)).lines == 3
+    assert set(read_stops(str(path)).stopped) == {"parent"}
+
+
 def test_a_stop_is_kept_while_protection_is_paused(tmp_path: Path) -> None:
     path = tmp_path / "stops.jsonl"
     add_stop(str(path), "talk", 1.0)

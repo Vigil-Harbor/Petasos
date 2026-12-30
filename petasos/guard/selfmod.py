@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -22,6 +23,7 @@ from petasos.guard.guardrail import CheckFailure, recognize
 from petasos.guard.paths import _clean, _leads
 from petasos.guard.surface import GuardrailHit, GuardrailSurface
 from petasos.guard.tools import _READ_ONLY_CANON
+from petasos.session.stop_paths import protected_stops, stops_lock_path, stops_tmp_path
 
 _logger = logging.getLogger("petasos.session.guard")
 
@@ -83,10 +85,12 @@ def _surface(self: ToolCallGuard) -> GuardrailSurface:
     """The host's command patterns, or an empty surface when none was supplied."""
     start_step()
     supplier = self._guardrail_surface
-    if supplier is None:
-        return GuardrailSurface()
-    value = supplier()
+    value = GuardrailSurface() if supplier is None else supplier()
     if isinstance(value, GuardrailSurface):
+        if self._selfmod_stops_cache:
+            paths = dict(value.paths)
+            paths["stops"] = paths.get("stops", frozenset()) | self._selfmod_stops_cache
+            return replace(value, paths=paths)
         return value
     raise TypeError("guardrail surface is not a GuardrailSurface")
 
@@ -104,7 +108,9 @@ def selfmod_target_paths(self: ToolCallGuard) -> frozenset[str]:
         # Suppliers may change profiles without a settings reload; unchanged
         # spellings may also resolve through a retargeted symlink. Read and
         # resolve before reusing the set, so its key is the full resolved set.
-        owned = _owned_paths(self._raw_protected_entries())
+        raw = self._raw_protected_entries()
+        owned = _owned_paths(raw)
+        stops = protected_stops(raw)
     except Exception:
         # The last good set still names the same files. Keep protecting them
         # rather than refuse every write; with no earlier set the check fails.
@@ -117,6 +123,7 @@ def selfmod_target_paths(self: ToolCallGuard) -> frozenset[str]:
         self._selfmod_empty_warned = True
     if owned:
         self._selfmod_empty_warned = False
+    self._selfmod_stops_cache = stops
     if owned == cached:
         return cached
     self._selfmod_owned_cache = owned
@@ -138,7 +145,15 @@ def _raw_protected_entries(self: ToolCallGuard) -> list[str]:
     )
 
     def _beside(res: HermesConfigResolution) -> list[str]:
-        return [str(res.path), spool_path(res), spool_rot_path(res), stops_path(res)]
+        stops = stops_path(res)
+        return [
+            str(res.path),
+            spool_path(res),
+            spool_rot_path(res),
+            stops,
+            stops_lock_path(stops),
+            stops_tmp_path(stops),
+        ]
 
     raw_entries: list[str] = []
     if self._selfmod_home is not None:
@@ -159,6 +174,8 @@ def _raw_protected_entries(self: ToolCallGuard) -> list[str]:
         raw_entries.append(spool_path())
         raw_entries.append(spool_rot_path())
         raw_entries.append(stops_path())
+        raw_entries.append(stops_lock_path(stops_path()))
+        raw_entries.append(stops_tmp_path(stops_path()))
     return raw_entries
 
 

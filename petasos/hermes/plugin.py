@@ -59,6 +59,7 @@ from petasos.hermes.settings import PLUGIN_ID, HermesSettings
 from petasos.hermes.wheel import shared_wheels
 from petasos.normalize import canonicalize_tool_name
 from petasos.scanners.credentials import install_token_reader
+from petasos.session.stop_paths import stops_lock_path, stops_tmp_path
 
 if TYPE_CHECKING:
     from petasos.enforce.decisions import Decision
@@ -415,6 +416,9 @@ def protected_paths() -> frozenset[str]:
                 child / STOPS_NAME,
             )
         )
+    for path in tuple(paths):
+        if path.name == STOPS_NAME:
+            paths.extend((Path(stops_lock_path(str(path))), Path(stops_tmp_path(str(path)))))
     return frozenset(str(path) for path in paths)
 
 

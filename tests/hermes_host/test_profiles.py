@@ -28,6 +28,7 @@ def test_only_live_profiles_are_named_and_every_loaded_profile_is_watched(
     assert result["hermes"] == ["default", "alpha", "beta"]
     assert result["petasos"] == ["alpha", "beta"]
     assert all(result["watched"].values())
+    assert result["stops_watched"] is True
     assert result["first_write"] is True
     assert result["own_home_free"] is True
     assert str(profiles) not in result["paths"]

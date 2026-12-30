@@ -12,6 +12,7 @@ import base64
 import getpass
 import os
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from petasos.enforce.events import EventSpool
@@ -21,10 +22,10 @@ from petasos.hermes.home import EVENTS_NAME, STOPS_NAME, display_path
 from petasos.hermes.host import profile_secrets, session_rows
 from petasos.hermes.invocation import command
 from petasos.hermes.settings import SESSION_ENV, secret_value
+from petasos.session.stop_paths import stops_lock_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 # How long to wait for Hermes's session store. The list is complete without it.
 _STORE_WAIT = 2.0
@@ -103,7 +104,7 @@ def stops_check(home: Path, limit: int | None = None) -> Check | None:
     path = home / STOPS_NAME
     try:
         found = read_stops(str(path))
-        for used in (path, path.with_name(path.name + ".lock")):
+        for used in (path, Path(stops_lock_path(str(path)))):
             if used.exists():
                 with used.open("ab"):
                     pass

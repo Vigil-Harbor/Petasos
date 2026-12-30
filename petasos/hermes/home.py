@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from petasos.session.stop_paths import STOPS_NAME as STOPS_NAME
+
 EVENTS_NAME = "petasos-enforcement.jsonl"
-# The conversations Petasos stopped. See ``petasos/enforce/stops.py``.
-STOPS_NAME = "petasos-stops.jsonl"
 _ROT_SUFFIX = ".rot"
 _PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _PROFILE_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")

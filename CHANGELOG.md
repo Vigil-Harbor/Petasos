@@ -16,6 +16,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ### Fixed
 
+- Changing the stop file's lock or temporary file needs the same approval as changing its stops. Writers through a file link share the target's lock, and doctor checks that lock.
 - Two `petasos hermes install`, `refresh` or `scanner` commands for one Hermes no longer run at the same time. The second one says to wait and gives the command to run then.
 - `scanner add` and `refresh` try again by themselves when Hermes changes its own settings during the rebuild.
 - A development install never gives Hermes a wheel from a different build than the one that is running.

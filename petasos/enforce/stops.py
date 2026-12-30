@@ -26,6 +26,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
+from petasos.session.stop_paths import stops_lock_path, stops_tmp_path
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -182,7 +184,7 @@ def trim_stops(path: str, cap: int) -> None:
         if found.skipped or found.lines <= cap or len(kept) == found.lines:
             return
         target = os.path.realpath(path)
-        temporary = f"{target}.tmp"
+        temporary = stops_tmp_path(path)
         try:
             with open(temporary, "wb") as handle:
                 now = os.stat(target)
@@ -205,7 +207,7 @@ def _writing(path: str) -> Iterator[StopFile]:
     # Not at the top: the module brings what a download needs.
     from petasos.scanners.model_store import ModelBusyError, model_lock
 
-    guard = f"{path}.lock"
+    guard = stops_lock_path(path)
     try:
         with model_lock(Path(guard), timeout=_LOCK_WAIT):
             _share(guard)

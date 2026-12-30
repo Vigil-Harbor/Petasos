@@ -6,6 +6,7 @@ import argparse
 import base64
 import json
 import os
+import shlex
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -13,15 +14,18 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from petasos.cli import main
+from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
+from petasos.enforce import Approve, Enforcer, HostInfo, SettingsSnapshot, ToolCall
 from petasos.enforce.events import verification_key, verify_event
 from petasos.enforce.stops import LIFTED, add_stop, read_stops
 from petasos.guard.guard import ToolCallGuard
+from petasos.guard.guardrail import recognize
 from petasos.guard.surface import path_kind
 from petasos.hermes.commands import install_registered_cli, run_registered
 from petasos.hermes.dashboard.words import describe_event
 from petasos.hermes.home import EVENTS_NAME, STOPS_NAME
-from petasos.hermes.plugin import host_info, protected_paths
+from petasos.hermes.plugin import guardrail_surface, host_info, protected_paths
 from petasos.hermes.stops_cmd import _AGENT_MARKS, stops_check
 from petasos.pipeline import Pipeline
 from petasos.session.frequency import FrequencyTracker
@@ -248,10 +252,73 @@ def test_both_lists_of_protected_files_hold_the_file_of_stops(
     def resolved(paths: Any) -> set[str]:
         return {os.path.normcase(str(Path(path).resolve())) for path in paths}
 
-    wanted = resolved(home / STOPS_NAME for home in homes)
+    wanted = resolved(
+        home / f"{STOPS_NAME}{suffix}" for home in homes for suffix in ("", ".lock", ".tmp")
+    )
     assert wanted <= resolved(protected_paths())
     assert wanted <= resolved(guard.selfmod_target_paths())
     assert {path_kind(path) for path in wanted} == {"stops"}
     # A named profile may archive the root home's event record without a question.
     record = resolved([root / EVENTS_NAME, root / f"{EVENTS_NAME}.rot"])
     assert not record & resolved(protected_paths())
+
+
+@pytest.mark.parametrize("supplied", [False, True])
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("suffix", [".lock", ".tmp"])
+@pytest.mark.parametrize("tool", ["write_file", "terminal"])
+def test_stop_writer_siblings_need_a_stops_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    supplied: bool,
+    linked: bool,
+    suffix: str,
+    tool: str,
+) -> None:
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr("petasos.hermes.home.hermes_root", lambda: tmp_path)
+    target = tmp_path / STOPS_NAME
+    if linked:
+        folder = tmp_path / "saved"
+        folder.mkdir()
+        target.symlink_to(folder / "saved.jsonl")
+        target = folder / "saved.jsonl"
+    config = PetasosConfig()
+    guard = ToolCallGuard(Pipeline(config=config), FrequencyTracker(config), config)
+    host = HostInfo(
+        approve_directive=True,
+        protected_paths=protected_paths if supplied else guard.selfmod_target_paths,
+        guardrail_surface=guardrail_surface if supplied else guard._surface,
+    )
+    snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
+    enforcer = Enforcer(lambda: snapshot, host=host)
+    enforcer.start()
+    try:
+        assert enforcer.settle(10)
+        args = (
+            {"command": f"mkdir {shlex.quote(str(target) + suffix)}"}
+            if tool == "terminal"
+            else {"path": str(target) + suffix, "content": ""}
+        )
+        decision = enforcer.tool_call(ToolCall(tool, args, session="talk"))
+        assert isinstance(decision, Approve)
+        assert enforcer._core.engine is not None
+        hit = recognize(
+            tool,
+            args,
+            protected=enforcer._core.engine.guard.selfmod_target_paths(),
+            surface=enforcer._core.engine.guard._surface(),
+        )
+        assert hit is not None and hit.kind == "stops"
+    finally:
+        enforcer.close()
+
+
+def test_doctor_checks_the_lock_used_through_a_stop_file_link(tmp_path: Path) -> None:
+    target = tmp_path / "target.jsonl"
+    add_stop(str(target), _ID, 1.0)
+    (tmp_path / STOPS_NAME).symlink_to(target)
+    (tmp_path / "target.jsonl.lock").unlink()
+    (tmp_path / "target.jsonl.lock").mkdir()
+    found = stops_check(tmp_path)
+    assert found is not None and found.status == "warn"
