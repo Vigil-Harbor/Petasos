@@ -266,6 +266,20 @@ def test_a_late_helper_of_an_evicted_stopped_parent_stays_stopped(tmp_path: Path
     assert set(read_stops(str(path)).stopped) == {"parent", "b", "c"}
 
 
+def test_a_late_helper_of_a_parent_named_by_its_session_adds_no_second_stop(
+    tmp_path: Path,
+) -> None:
+    """The host can name the parent by a session of the stopped conversation."""
+    path = tmp_path / "stops.jsonl"
+    add_stop(str(path), "talk", 1.0, "talk-2")
+    with _process(path) as enforcer:
+        enforcer.subagent_started("helper", "talk-2")
+        assert isinstance(_decide(enforcer, "helper"), Block)
+        assert set(read_stops(str(path)).stopped) == {"talk"}
+        assert lift(str(path), "talk", 1_700_000_100.0)
+        assert isinstance(_decide(enforcer, "talk-2"), Allow)
+
+
 def test_a_kept_ancestor_counts_after_both_tracker_caps_are_exceeded(tmp_path: Path) -> None:
     path = tmp_path / "stops.jsonl"
     limits = {"sessions": {"max_tombstones": 2, "max_stopped_helpers": 2}}

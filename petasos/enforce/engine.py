@@ -93,10 +93,13 @@ def link_helper(
     # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)
     with engine.tracker._lock:
+        # The conversation a kept stop names. The host may know the parent by one of its
+        # sessions, and a stop of that name would be a second one that no lift reaches.
+        kept = stops.find(parent) if stops is not None else None
         # Restore an evicted parent until the child has inherited its stop.
-        if stops is not None and stops.find(parent) is not None:
-            engine.tracker.stop(parent)
-        engine.tracker.helper_started(child, parent)
+        if kept is not None:
+            engine.tracker.stop(kept)
+        engine.tracker.helper_started(child, kept or parent)
 
 
 def _audit(logger: logging.Logger) -> Callable[..., None]:
