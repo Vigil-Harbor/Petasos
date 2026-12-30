@@ -23,11 +23,20 @@ from petasos.scanners.model_check import ModelFile
 from petasos.scanners.registry import REGISTRY, ScannerSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 _ALTERED = pg._altered_message(allow_model_download=False)
 _MISSING = pg._prerequisite_message(allow_model_download=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_read_outlives_its_test() -> Iterator[None]:
+    """A report shares a read that is still going on: one left over would answer the next test."""
+    yield
+    for each in threading.enumerate():
+        if isinstance(each, doctor_models._Read):
+            each.join(30)
 
 
 def _registry(
