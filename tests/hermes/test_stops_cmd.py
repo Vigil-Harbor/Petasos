@@ -16,7 +16,7 @@ import pytest
 from petasos.cli import main
 from petasos.config.secrets import Secrets
 from petasos.config.sections import PetasosConfig
-from petasos.enforce import Approve, Enforcer, HostInfo, SettingsSnapshot, ToolCall
+from petasos.enforce import Approve, Block, Enforcer, HostInfo, SettingsSnapshot, ToolCall
 from petasos.enforce.events import verification_key, verify_event
 from petasos.enforce.stops import LIFTED, add_stop, read_stops
 from petasos.guard.guard import ToolCallGuard
@@ -322,3 +322,26 @@ def test_doctor_checks_the_lock_used_through_a_stop_file_link(tmp_path: Path) ->
     (tmp_path / "target.jsonl.lock").mkdir()
     found = stops_check(tmp_path)
     assert found is not None and found.status == "warn"
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Requires account file modes")
+def test_readable_stops_hold_when_doctor_reports_an_append_failure(tmp_path: Path) -> None:
+    _stop(tmp_path, _ID)
+    path = tmp_path / STOPS_NAME
+    path.chmod(0o400)
+    config = PetasosConfig()
+    snapshot = SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1)
+    enforcer = Enforcer(lambda: snapshot, stops_path=str(path))
+    try:
+        found = stops_check(tmp_path)
+        assert found is not None and found.status == "warn"
+        enforcer.start()
+        assert enforcer.settle(10)
+        assert isinstance(
+            enforcer.tool_call(ToolCall("terminal", {"command": "ls"}, session=_ID)), Block
+        )
+        assert "saved" in found.meaning and "lifted" in found.meaning
+        assert "do not hold" not in found.meaning
+    finally:
+        enforcer.close()
+        path.chmod(0o600)

@@ -7,7 +7,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 ### Added
 
 - `hermes petasos stops` lists the conversations Petasos stopped, and `hermes petasos stops lift <id>` lets one go on from a risk score of zero. Activity records who lifted it. The command refuses when Hermes runs it for an agent.
-- Doctor reports a list of stopped conversations that is damaged or cannot be read or written, and `doctor --verbose` says how many are stopped.
+- Doctor reports a list of stopped conversations that is damaged or cannot be read or written, and `doctor --verbose` says how many are stopped. When only writing fails, it says new stops cannot be saved and saved stops cannot be lifted.
 
 ### Changed
 

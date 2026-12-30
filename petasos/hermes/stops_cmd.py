@@ -102,8 +102,10 @@ def stops_check(home: Path, limit: int | None = None) -> Check | None:
     ``limit`` is ``sessions.max_tombstones``, when the settings could be read.
     """
     path = home / STOPS_NAME
+    readable = False
     try:
         found = read_stops(str(path))
+        readable = True
         for used in (path, Path(stops_lock_path(str(path)))):
             if used.exists():
                 with used.open("ab"):
@@ -113,7 +115,11 @@ def stops_check(home: Path, limit: int | None = None) -> Check | None:
             id="stops",
             status="warn",
             summary=f"The list of stopped conversations cannot be used: {exc.strerror}.",
-            meaning="The stops in it do not hold after Hermes restarts, and new ones are lost.",
+            meaning=(
+                "New stops cannot be saved, and saved stops cannot be lifted."
+                if readable
+                else "The stops in it do not hold after Hermes restarts, and new ones are lost."
+            ),
             next_step=f"Make {display_path(path)} a file this account can read and write.",
         )
     if found.skipped:
