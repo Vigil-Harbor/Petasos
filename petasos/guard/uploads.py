@@ -52,6 +52,7 @@ from petasos.guard.pipelines import (
     _Spent,
 )
 from petasos.guard.program import _embedded, _is_code_tool, _strip_python_comments
+from petasos.guard.search_predicates import _fd_selection, _find_selection, _Search
 from petasos.guard.shell_parse import (
     _assignment,
     _c_argument,
@@ -67,9 +68,9 @@ from petasos.model import ScanFinding, Severity
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    # A word, the variables, the folder and whether a whole folder is taken in, to the
-    # protected file the word names.
-    _Own = Callable[[str, Mapping[str, str], str, bool], GuardrailHit | None]
+    # A word, its variables and folder, whether it takes in a whole folder,
+    # and an optional search selection, to the protected file it reaches.
+    _Own = Callable[[str, Mapping[str, str], str, bool, _Search | None], GuardrailHit | None]
 
 RULE_ID = "petasos.syntactic.command.credential-upload"
 
@@ -366,6 +367,7 @@ class _Reader:
         # What the items of a loop name, under the loop's variable.
         self.items: dict[str, int] = {}
         self.sender = ""
+        self.searching = False
         self.onward: list[list[_Part]] = []
         self.batch = False
         self.socket = False
@@ -378,7 +380,7 @@ class _Reader:
             self._run(self.onward, flow)
         except _Spent:
             # Unread text is not waved through when something in the call sends.
-            return self.sender or _may_send(commands)
+            return self.sender or (_way_out(commands) if self.searching else _may_send(commands))
         return ""
 
     def _leaves(self, program: str, kind: int) -> None:
@@ -522,7 +524,22 @@ class _Reader:
     ) -> _Flow:
         """A program that sends nothing itself: what it prints, writes, or starts."""
         named = carried.named
-        roots, terms, base = _search_terms(program, argv)
+        search_program = "fd" if program == "fdfind" else program
+        roots, terms, base = _search_terms(search_program, argv)
+        selection = None
+        search_words = [_expand_vars(argv[index], self.env) for index in sorted(terms)]
+        if search_program == "find":
+            selection = _find_selection(search_words, roots)
+            execution = next((i for i, word in enumerate(argv) if word in _FIND_RUNS), None)
+            if execution is not None:
+                end = next(
+                    (i for i in range(execution + 1, len(argv)) if argv[i] in {";", "+"}), None
+                )
+                # Another expression after an action may select different names.
+                if end != len(argv) - 1:
+                    selection = _Search("find", unsure=True)
+        elif search_program == "fd":
+            selection = _fd_selection(search_words, _FD_VALUES, _FD_SHORT_VALUES)
         for index in terms:
             for piece in _pieces(argv[index]):
                 text = _expand_vars(piece, self.env)
@@ -536,9 +553,11 @@ class _Reader:
         folder = self._directory(base) if base is not None else self.folder
         places = [self._place(root, folder=folder) for root in roots]
         for place in places:
-            named = _most(named, self._file(place))
+            kind = _file_kind(place)
+            if kind:
+                named = _most(named, _Kind(kind, (self._shown(place),)))
         for root in roots:
-            named = self._marked(named, root, True, folder=folder)
+            named = self._marked(named, root, True, folder=folder, selection=selection)
         for index in range(1, len(argv)):
             word = argv[index]
             if index in terms:
@@ -559,7 +578,9 @@ class _Reader:
                 continue
             named = _most(named, *(self._file(p, program in _BUNDLERS) for p in _pieces(word)))
         content = _most(named, carried.content, fed.content)
-        if program in _PASSIVE and not any(word.startswith("-exec") for word in argv):
+        if program in (_PASSIVE | {"fdfind"}) and not any(
+            word.startswith("-exec") for word in argv
+        ):
             return _Flow(_NONE, _most(named, fed.named))
         if program in _PICKERS and content == _VALUES:
             content = _Kind(_PICKED, getattr(content, "files", ()), _first_own([content]))
@@ -875,12 +896,26 @@ class _Reader:
             total = _most(total, self._marked(kind, variant, bundles) if here else kind)
         return total
 
-    def _marked(self, kind: int, word: str, whole: bool, *, folder: str | None = None) -> int:
+    def _marked(
+        self,
+        kind: int,
+        word: str,
+        whole: bool,
+        *,
+        folder: str | None = None,
+        selection: _Search | None = None,
+    ) -> int:
         """``kind``, with the protected file that ``word`` names, or holds when ``whole``."""
-        if not kind or self.own is None or not self.disk:
+        if (not kind and selection is None) or self.own is None or not self.disk:
             return kind
-        own = self.own(word, self.env, self.folder if folder is None else folder, whole)
-        return _Kind(kind, getattr(kind, "files", ()), own or _first_own([kind]))
+        self.searching = selection is not None
+        own = self.own(word, self.env, self.folder if folder is None else folder, whole, selection)
+        if self.work.spent:
+            raise _Spent
+        self.searching = False
+        if own is not None:
+            return _Kind(max(kind, _VALUES), getattr(kind, "files", ()) or (own.target,), own)
+        return kind
 
     def _shown(self, word: str) -> str:
         """The name a person reads. The folder is part of it when the name alone says little."""

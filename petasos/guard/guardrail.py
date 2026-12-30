@@ -33,8 +33,10 @@ import re
 import shlex
 import threading
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from petasos.guard import disk
 from petasos.guard.bounds import (
     _QUESTIONS,
     _TOO_DEEP,
@@ -46,6 +48,8 @@ from petasos.guard.bounds import (
 )
 from petasos.guard.paths import (
     UNSEEN,
+    _expand_vars,
+    _leads,
     _match_path,
     _Owned,
     _owned,
@@ -70,6 +74,8 @@ from petasos.guard.uploads import own_file_sent
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+
+    from petasos.guard.search_predicates import _Search
 
 
 _READ_TOOLS = frozenset(
@@ -311,7 +317,15 @@ def _own_file_sent(
     # A file that is sent counts whatever kind of change was found before.
     fresh = replace(owned, found=frozenset(), seen={})
 
-    def own(word: str, env: Mapping[str, str], folder: str, whole: bool) -> GuardrailHit | None:
+    def own(
+        word: str,
+        env: Mapping[str, str],
+        folder: str,
+        whole: bool,
+        selection: _Search | None = None,
+    ) -> GuardrailHit | None:
+        if selection is not None:
+            return _search_file(word, fresh, env, folder, selection)
         hit = _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
         if hit is not None or not whole:
             return hit
@@ -328,6 +342,50 @@ def _own_file_sent(
 
     hit = own_file_sent(tool, params, env, work, own, owned.work, command_tools)
     return hit and replace(hit, kind="upload", sent=True)
+
+
+def _search_file(
+    word: str, owned: _Owned, env: Mapping[str, str], folder: str, selection: _Search
+) -> GuardrailHit | None:
+    """Look up ownership from every root before asking which names it can find."""
+    try:
+        roots = _written_paths(word, env, folder, hedge=True)
+    except _Unreadable:
+        return GuardrailHit("settings", _UNREADABLE)
+    for root in roots:
+        hit = _match_path(root, owned, env, folder, links="ignored", wild=True, tree=True)
+        if hit is None:
+            continue
+        if hit.target in _QUESTIONS:
+            return hit
+        resolved = _leads(root, owned.places, owned.work)
+        # A protected directory represents unknown names inside it. A wildcard
+        # root can have several spellings too, so neither establishes exclusion.
+        expanded = _expand_vars(word, env)
+        if any(char in expanded for char in "*?[$~{"):
+            return hit
+        reached = False
+        for entry, kind in (*owned.paths.items(), *owned.spelled.items()):
+            if not owned.work.spend_path(len(entry) + len(root) + 16):
+                return GuardrailHit("settings", _TOO_LONG)
+            try:
+                relative = Path(entry).relative_to(resolved).as_posix()
+            except ValueError:
+                continue
+            reached = True
+            if disk.look(owned.work, disk._is_folder_here, entry, False):
+                return hit
+            written = root if selection.program == "fd" else expanded
+            full = written if relative == "." else os.path.join(written, relative)
+            if relative == ".":
+                relative = os.path.basename(entry)
+            if selection.reaches(relative, full, owned.work):
+                return GuardrailHit(kind, entry)
+        if not reached:
+            # The search starts inside a protected directory, or the ownership
+            # reader followed a spelling this predicate reader cannot map.
+            return hit
+    return None
 
 
 def _other_changes(
