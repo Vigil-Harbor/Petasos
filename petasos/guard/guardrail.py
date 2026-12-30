@@ -309,7 +309,7 @@ def _own_file_sent(
     def own(word: str, env: Mapping[str, str], folder: str, whole: bool) -> GuardrailHit | None:
         return _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
 
-    hit = own_file_sent(tool, params, env, work, own, owned.work.until)
+    hit = own_file_sent(tool, params, env, work, own, owned.work)
     return hit and replace(hit, kind="upload", sent=True)
 
 

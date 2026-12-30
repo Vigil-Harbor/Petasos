@@ -55,6 +55,7 @@ from petasos.guard.program import _embedded, _is_code_tool, _strip_python_commen
 from petasos.guard.shell_parse import (
     _assignment,
     _c_argument,
+    _find_starts,
     _program,
     _Simple,
     _strip_wrappers,
@@ -253,17 +254,17 @@ def own_file_sent(
     env: Mapping[str, str],
     folder: str,
     own: _Own,
-    until: float,
+    work: _Work,
 ) -> GuardrailHit | None:
     """The protected file ``tool`` sends, by whatever way its contents get there.
 
     ``own`` tells which file is protected. A command that sends and was too long to
-    follow to the end is a question, for it may send one too. ``until`` is when the
-    reading stops, on the monotonic clock.
+    follow to the end is a question, for it may send one too. Every reading spends
+    what the recognition has left in ``work``.
     """
-    found, unread = _followed(tool, params, env, folder, _Work(until=until), own)
+    found, unread = _followed(tool, params, env, folder, work, own)
     hit = _first_own(found.values())
-    return hit or (GuardrailHit("settings", _TOO_LONG) if unread else None)
+    return hit or (GuardrailHit("settings", _TOO_LONG) if unread or work.spent else None)
 
 
 def _listed(files: tuple[str, ...]) -> str:
@@ -322,6 +323,8 @@ def _followed(
     unread = ""
     for text in texts:
         for commands in _readings(text):
+            if not _could_send(commands):
+                continue
             reader = _Reader(env, start, work, found, own=own)
             unread = unread or reader.judge(commands)
             if reader.sender:
@@ -517,8 +520,27 @@ class _Reader:
     ) -> _Flow:
         """A program that sends nothing itself: what it prints, writes, or starts."""
         named = carried.named
+        roots, terms, base = _search_terms(program, argv)
+        for index in terms:
+            for piece in _pieces(argv[index]):
+                text = _expand_vars(piece, self.env)
+                if not self.work.spend_path(len(text)):
+                    raise _Spent
+                kind = max(_file_kind(text), _wild_kind(text))
+                if kind:
+                    named = _most(named, _Kind(kind, (self._shown(piece),)))
+        # A predicate describes a name, not where it stands. Only the search
+        # roots can supply file identity, and nested senders need it already.
+        folder = self._place(base) if base is not None else None
+        places = [self._place(root, folder=folder) for root in roots]
+        for place in places:
+            named = _most(named, self._file(place))
+        for place in places:
+            named = self._marked(named, place, True)
         for index in range(1, len(argv)):
             word = argv[index]
+            if index in terms:
+                continue
             started = _program(word)
             if started in SENDERS or started in _SHELLS:
                 # ``xargs scp``, ``find -exec curl``, ``torsocks nc``.
@@ -534,10 +556,6 @@ class _Reader:
             if program not in _READERS and self._identifies(argv, index):
                 continue
             named = _most(named, *(self._file(p, program in _BUNDLERS) for p in _pieces(word)))
-        if program in {"fd", "find"}:
-            # The name to look for says nothing about where the files it finds stand.
-            for word in argv[1:]:
-                named = self._marked(named, word, True)
         content = _most(named, carried.content, fed.content)
         if program in _PASSIVE and not any(word.startswith("-exec") for word in argv):
             return _Flow(_NONE, _most(named, fed.named))
@@ -801,12 +819,16 @@ class _Reader:
             flow = flow.joined(_Flow(inner.content, inner.named))
         return flow
 
-    def _place(self, word: str) -> str:
+    def _place(self, word: str, *, folder: str | None = None) -> str:
         """The absolute path ``word`` spells, without looking at the disk."""
         text = _expand_vars(word, self.env)
         if text == "~" or text.startswith(("~/", "~\\")):
             text = self.home + text[1:]
-        place = os.path.join(self.folder, text).replace("\\", "/")
+        folder = self.folder if folder is None else folder
+        cost = len(text) + (0 if os.path.isabs(text) else len(folder) + 1)
+        if not self.work.spend_path(cost):
+            raise _Spent
+        place = os.path.join(folder, text).replace("\\", "/")
         if os.name == "nt" and place.startswith("//./"):
             # Both prefixes name the same device, and ``normpath`` drops this one.
             place = f"//?/{place[4:]}"
@@ -816,8 +838,6 @@ class _Reader:
         """What kind of credential ``word`` names. ``bundles`` takes in whole folders."""
         if not word or word == "-":
             return _NONE
-        if not self.work.spend_path(len(word) + len(self.folder)):
-            raise _Spent
         try:
             variants = _brace_variants(word) if "{" in word else [word]
         except _BraceLimit as error:
@@ -843,7 +863,7 @@ class _Reader:
                 if self.work.spent:
                     raise _Spent
             if here > kind:
-                kind = _Kind(here, (self._shown(variant),))
+                kind = _Kind(here, (self._shown(variant),), _first_own([kind]))
             total = _most(total, self._marked(kind, variant, bundles) if here else kind)
         return total
 
@@ -861,6 +881,134 @@ class _Reader:
         name = parts[-1] if _file_kind(parts[-1]) else "/".join(parts[-2:])
         clean = "".join(char if char.isprintable() else "?" for char in name) or "/"
         return clean if len(clean) <= _NAME_LIMIT else clean[: _NAME_LIMIT - 1] + "\u2026"
+
+
+# Search operands are read separately from predicates and command arguments.
+_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_FD_VALUES = frozenset(
+    {
+        "--and",
+        "--max-results",
+        "--max-depth",
+        "--min-depth",
+        "--exact-depth",
+        "--type",
+        "--extension",
+        "--exclude",
+        "--ignore-contain",
+        "--ignore-file",
+        "--color",
+        "--threads",
+        "--size",
+        "--changed-within",
+        "--change-newer-than",
+        "--newer",
+        "--changed-after",
+        "--changed-before",
+        "--change-older-than",
+        "--older",
+        "--owner",
+        "--format",
+        "--base-directory",
+        "--path-separator",
+        "--search-path",
+    }
+)
+_FD_SHORT_VALUES = frozenset("dteEcjSo")
+
+
+def _search_terms(program: str, argv: tuple[str, ...]) -> tuple[list[str], set[int], str | None]:
+    """The roots and the search-word positions, before a nested command."""
+    terms: set[int] = set()
+    if program == "find":
+        roots = _find_starts(argv)
+        for index, word in enumerate(argv[1:], 1):
+            if word in _FIND_RUNS:
+                break
+            terms.add(index)
+        return roots, terms, None
+    if program != "fd":
+        return [], terms, None
+    roots = []
+    base: str | None = None
+    positional = False
+    options = True
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        if options and word in {"-x", "-X", "--exec", "--exec-batch"}:
+            break
+        terms.add(index)
+        if options and word == "--":
+            options = False
+        elif options and word.startswith("--"):
+            option, equals, value = word.partition("=")
+            if option in _FD_VALUES:
+                if not equals and index + 1 < len(argv):
+                    index += 1
+                    value = argv[index]
+                    terms.add(index)
+                if option == "--search-path":
+                    roots.append(value)
+                elif option == "--base-directory":
+                    base = value
+            elif (
+                option in {"--strip-cwd-prefix", "--hyperlink"}
+                and not equals
+                and index + 1 < len(argv)
+                and argv[index + 1] in {"auto", "always", "never"}
+            ):
+                index += 1
+                terms.add(index)
+        elif options and word.startswith("-"):
+            # A valued short option may be attached or follow boolean flags.
+            for offset, flag in enumerate(word[1:], 1):
+                if flag in {"x", "X"}:
+                    return roots or ["."], terms - {index}, base
+                if flag in _FD_SHORT_VALUES:
+                    if offset == len(word) - 1:
+                        index += 1
+                        if index < len(argv):
+                            terms.add(index)
+                    break
+        elif not positional:
+            positional = True
+        else:
+            roots.append(word)
+        index += 1
+    return roots or ["."], terms, base
+
+
+def _could_send(commands: Sequence[_Simple]) -> bool:
+    """Whether this syntax can reach a sender, without following any file paths.
+
+    Every word is checked, including commands nested after ``find`` or a
+    wrapper. A shell, eval, Python, a native interpreter or a substitution can
+    construct another command, so any of them keeps the full reading. Words
+    are the shell's own spelling, including its quote and escape decoding.
+    """
+    for command in commands:
+        words = (
+            *command.argv,
+            *command.redirects,
+            *command.inputs,
+            *command.documents,
+            *(value for _name, value in command.assignments),
+        )
+        for word in words:
+            if any(mark in word for mark in ("$(", "`", "<(", ">(")):
+                return True
+            if word.startswith(_SOCKET):
+                return True
+            program = _program(word)
+            if (
+                program in SENDERS
+                or program in _SHELLS
+                or program in {"eval", "python", "openssl"}
+                or _native_shell(word) is not None
+            ):
+                return True
+    return False
 
 
 def _may_send(commands: Sequence[_Simple]) -> str:
