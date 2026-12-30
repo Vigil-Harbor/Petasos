@@ -312,7 +312,19 @@ def _own_file_sent(
     fresh = replace(owned, found=frozenset(), seen={})
 
     def own(word: str, env: Mapping[str, str], folder: str, whole: bool) -> GuardrailHit | None:
-        return _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
+        hit = _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
+        if hit is not None or not whole:
+            return hit
+        # A relative search root has the same home alternatives as a named file.
+        try:
+            alternatives = _written_paths(word, env, folder, hedge=True)
+        except _Unreadable:
+            return GuardrailHit("settings", _UNREADABLE)
+        for root in alternatives:
+            hit = _match_path(root, fresh, env, folder, links="ignored", wild=True, tree=True)
+            if hit is not None:
+                return hit
+        return None
 
     hit = own_file_sent(tool, params, env, work, own, owned.work, command_tools)
     return hit and replace(hit, kind="upload", sent=True)

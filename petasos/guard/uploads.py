@@ -41,7 +41,7 @@ from petasos.guard.credentials import (
 )
 from petasos.guard.mutations import _READERS
 from petasos.guard.native_shell import _native_script, _native_shell
-from petasos.guard.paths import _brace_variants, _BraceLimit, _expand_vars
+from petasos.guard.paths import _brace_variants, _BraceLimit, _expand_vars, _written_paths
 from petasos.guard.pipelines import (
     _MAX_NESTING,
     _document_text,
@@ -459,7 +459,7 @@ class _Reader:
             carried = carried.joined(item)
         if program in {"cd", "pushd"}:
             if len(argv) > 1 and argv[-1] != "-":
-                self.folder = self._place(argv[-1])
+                self.folder = self._directory(argv[-1])
             return _EMPTY
         if program in _DECLARE:
             for word in argv[1:]:
@@ -533,12 +533,12 @@ class _Reader:
                     named = _most(named, _Kind(kind, (self._shown(piece),)))
         # A predicate describes a name, not where it stands. Only the search
         # roots can supply file identity, and nested senders need it already.
-        folder = self._place(base) if base is not None else None
+        folder = self._directory(base) if base is not None else self.folder
         places = [self._place(root, folder=folder) for root in roots]
         for place in places:
             named = _most(named, self._file(place))
-        for place in places:
-            named = self._marked(named, place, True)
+        for root in roots:
+            named = self._marked(named, root, True, folder=folder)
         for index in range(1, len(argv)):
             word = argv[index]
             if index in terms:
@@ -821,6 +821,12 @@ class _Reader:
             flow = flow.joined(_Flow(inner.content, inner.named))
         return flow
 
+    def _directory(self, word: str) -> str:
+        """A folder to enter, keeping link/.. for the ownership reader's disk lookup."""
+        if not self.work.spend_path(len(word) + len(self.folder) + 16):
+            raise _Spent
+        return _written_paths(word, self.env, self.folder, hedge=False)[0]
+
     def _place(self, word: str, *, folder: str | None = None) -> str:
         """The absolute path ``word`` spells, without looking at the disk."""
         text = _expand_vars(word, self.env)
@@ -869,11 +875,11 @@ class _Reader:
             total = _most(total, self._marked(kind, variant, bundles) if here else kind)
         return total
 
-    def _marked(self, kind: int, word: str, whole: bool) -> int:
+    def _marked(self, kind: int, word: str, whole: bool, *, folder: str | None = None) -> int:
         """``kind``, with the protected file that ``word`` names, or holds when ``whole``."""
         if not kind or self.own is None or not self.disk:
             return kind
-        own = self.own(word, self.env, self.folder, whole)
+        own = self.own(word, self.env, self.folder if folder is None else folder, whole)
         return _Kind(kind, getattr(kind, "files", ()), own or _first_own([kind]))
 
     def _shown(self, word: str) -> str:
