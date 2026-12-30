@@ -28,6 +28,7 @@ _OPERANDS = {
     "config set": ("enabled", "false"),
     "scanner add": ("presidio",),
     "scanner remove": ("presidio",),
+    "stops lift": ("talk",),
 }
 
 
@@ -138,7 +139,9 @@ def test_every_accepted_spelling_answers_as_the_plain_one_does(
 
 
 @pytest.mark.parametrize("start", ["petasos", "python -m petasos", "hermes petasos"])
-@pytest.mark.parametrize("verbs", ["config set", "config unset", "config edit", "scanner add"])
+@pytest.mark.parametrize(
+    "verbs", ["config set", "config unset", "config edit", "scanner add", "stops lift"]
+)
 def test_a_separator_changes_nothing_on_any_python(start: str, verbs: str, tmp_path: Path) -> None:
     """Python 3.12 to 3.14 take ``--`` before a verb and 3.11 does not. The guard cannot
     know which one runs the command, so it does not matter which one runs this test."""
@@ -184,3 +187,11 @@ def test_the_value_of_an_option_is_not_taken_for_the_verb(tmp_path: Path) -> Non
         "petasos config --home set set enabled false",
     ):
         assert _kind(command, tmp_path) == "switch", command
+
+
+def test_the_spellings_reach_between_the_verbs() -> None:
+    for program in _PROGRAMS:
+        found = _spellings(program, ("stops", "lift"))
+        assert ("stops", "--home", "other", "lift", "talk") in found
+        assert ("stops", "--pro", "lift", "lift", "talk") in found
+        assert ("stops", "lift", "talk", "--home=other") in found

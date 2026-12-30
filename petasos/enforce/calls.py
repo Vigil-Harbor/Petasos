@@ -494,7 +494,9 @@ def _terminated(core: Core, session_id: str) -> bool:
         lineage = engine.lineage if engine is not None else None
         if lineage is not None:
             for ancestor in lineage.ancestors(session_id):
-                if tracker.is_terminated(ancestor):
+                if tracker.is_terminated(ancestor) or (
+                    core.stops is not None and core.stops.find(ancestor) is not None
+                ):
                     return True
         return False
     except Exception:
@@ -503,6 +505,16 @@ def _terminated(core: Core, session_id: str) -> bool:
             session_id,
         )
         return True
+
+
+def _stopped(core: Core, call: ToolCall, session_id: str, kept: str | None = None) -> Block:
+    return tier3_unavailable_block(
+        call.tool,
+        session_id,
+        logger=logger,
+        emit=core.emit,
+        ways_on=core.ways_on(kept or session_id),
+    )
 
 
 def _note_eval(
@@ -604,6 +616,11 @@ def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
     # not counted: it has a limit of its own, ``startup.wait_seconds``.
     until = entered + (time.monotonic() - waiting) + core.limits.eval_timeout_s
     session_id = core.book.session_id(call.session, call.agent)
+    kept = core.kept_stop(session_id, call.host_session)
+    # The tracker answers for a stop it holds. It holds none before the checks are up,
+    # none of another id, and only so many.
+    if kept is not None and (kept != session_id or not (ready and _terminated(core, session_id))):
+        return _stopped(core, call, session_id, kept)
     if not ready:
         latch = _latch_key(call, session_id)
         if core.phase is Phase.FAILED or core.init_error is not None:
@@ -705,7 +722,7 @@ def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
             reason = _EVAL_ERROR_REASON
         _note_eval(core, call, session_id, exc, cause)
         if _terminated(core, session_id):
-            return tier3_unavailable_block(call.tool, session_id, logger=logger, emit=core.emit)
+            return _stopped(core, call, session_id)
         # A tool that only reads but sends gets the built-in scan after a check that
         # broke, and then the failure policy decides about it as about one that acts.
         sends = broke and _read_only(call.tool) and _sends(core, call)
@@ -832,7 +849,12 @@ def _decide_evaluated(
         )
 
     decision: Decision | None = guard_denial(
-        call.tool, session_id, result, logger=logger, emit=_emit_for(core, call, checked)
+        call.tool,
+        session_id,
+        result,
+        logger=logger,
+        emit=_emit_for(core, call, checked),
+        ways_on=core.ways_on(session_id) if result.tier == "tier3" else "",
     )
     # The rule for a tool that sends comes before any question, so nobody is told that
     # a person could approve this call, and no question is recorded that nobody saw.

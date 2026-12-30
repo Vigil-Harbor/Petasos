@@ -15,6 +15,7 @@ from petasos.guard.surface import (
     GuardrailSurface,
     path_kind,
 )
+from petasos.session.stop_paths import protected_stops
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -122,8 +123,11 @@ def hermes_surface(
     ``uv`` command must not install into.
     """
     labelled: dict[str, set[str]] = {}
+    paths = tuple(paths)
+    stops = protected_stops(paths)
     for raw in paths:
-        labelled.setdefault(path_kind(str(raw)), set()).add(str(raw))
+        kind = "stops" if str(raw) in stops else path_kind(str(raw))
+        labelled.setdefault(kind, set()).add(str(raw))
     labelled.setdefault("package", set()).update(str(raw) for raw in packages)
     commands: list[CommandRule] = []
     # Without a verb Hermes opens a menu that changes both plugin lists.
