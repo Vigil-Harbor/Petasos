@@ -42,7 +42,11 @@ class LineageConfig:
         gt=0,
         audience="expert",
         label="Links remembered",
-        help="How many helper-to-parent links Petasos remembers at once.",
+        help=(
+            "How many helper-to-parent links Petasos remembers at once. At the limit, a new link "
+            "takes the place of the oldest one that no longer counts, or of the oldest of all. "
+            "How much risk a helper carries plays no part."
+        ),
     )
     edge_ttl_seconds: float = setting(
         default=3600.0,

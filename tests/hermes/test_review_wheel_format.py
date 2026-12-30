@@ -31,6 +31,7 @@ def test_fallback_wheel_has_valid_hashes_and_no_install_artifacts(
         f"{info}/direct_url.json": b"{}",
         f"{info}/uv_cache.json": b"{}",
         f"{info}/uv_build.json": b"{}",
+        "petasos/__pycache__/__init__.cpython-311.pyc": b"made by one Python",
         "../../../bin/petasos": b"#!/source/python\n",
         "/absolute.py": b"escape",
         "petasos/../../outside.py": b"escape",
