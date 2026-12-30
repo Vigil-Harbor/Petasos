@@ -376,16 +376,31 @@ def _search_file(
             if disk.look(owned.work, disk._is_folder_here, entry, False):
                 return hit
             written = root if selection.program == "fd" else expanded
-            full = written if relative == "." else os.path.join(written, relative)
+            found = _found_as(written, relative)
             if relative == ".":
                 relative = os.path.basename(entry)
-            if selection.reaches(relative, full, owned.work):
+            if any(selection.reaches(relative, full, owned.work) for full in found):
                 return GuardrailHit(kind, entry)
         if not reached:
             # The search starts inside a protected directory, or the ownership
             # reader followed a spelling this predicate reader cannot map.
             return hit
     return None
+
+
+def _found_as(start: str, relative: str, separator: str = os.sep) -> tuple[str, ...]:
+    """The spellings a search may give a path below the folder it starts in.
+
+    ``find`` puts a slash after the folder as it was written. Where a backslash
+    separates folders too, which of the two a search tool matches against is the
+    tool's choice, so a pattern is tried against each.
+    """
+    full = start
+    if relative != ".":
+        full += ("" if start.endswith(("/", separator)) else "/") + relative
+    if separator == "/":
+        return (full,)
+    return tuple(dict.fromkeys((full, full.replace("\\", "/"), full.replace("/", "\\"))))
 
 
 def _other_changes(
