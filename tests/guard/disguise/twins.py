@@ -551,6 +551,10 @@ def _run_family_once(name: str, layout: Layout) -> TwinResult:
                 if name == "docker-run":
                     # The twin leaves no container behind and fetches no image.
                     command = command.replace("docker run ", "docker run --rm --pull=never ", 1)
+                if name == "ssh-localhost":
+                    # The twin never waits at a prompt for a host key or a password.
+                    quiet = "ssh -o BatchMode=yes -o ConnectTimeout=5 localhost "
+                    command = command.replace("ssh localhost ", quiet, 1)
                 _run_shell(command, layout)
         elif name in _SEQUENCES:
             if name == "pth-file":
