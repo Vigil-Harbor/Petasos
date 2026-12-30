@@ -55,10 +55,13 @@ def session_branched(core: Core, child: str, parent: str) -> None:
     engine = core.engine
     if engine is None or not child or not parent:
         return
+    core.sync_stops()
     # A person who lifted the stop of the copy meant the copy, not its parent.
     if core.stops is not None and core.stops.lifted(child):
         return
     engine.tracker.helper_started(child, parent)
+    if core.stops is not None and core.stops.find(parent) is not None:
+        engine.tracker.stop(child)
     if engine.tracker.is_terminated(child):
         core.keep_stop(child)
 

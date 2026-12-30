@@ -275,6 +275,24 @@ def test_a_kept_ancestor_counts_after_both_tracker_caps_are_exceeded(tmp_path: P
         assert isinstance(_decide(enforcer, "helper"), Block)
 
 
+@pytest.mark.parametrize("lifted", ["", "parent", "copy"])
+def test_branching_uses_the_current_file_after_tracker_eviction_or_a_lift(
+    tmp_path: Path, lifted: str
+) -> None:
+    path = tmp_path / "stops.jsonl"
+    _rows(path, *((key, STOPPED) for key in ("parent", "b", "c")))
+    cap = 4 if lifted == "parent" else 2
+    with _process(path, overrides={"sessions": {"max_tombstones": cap}}) as enforcer:
+        if lifted == "copy":
+            add_stop(str(path), "copy", 1.0)
+            assert isinstance(_decide(enforcer, "copy"), Block)
+        if lifted:
+            assert lift(str(path), lifted, 2.0)
+        enforcer.session_branched("copy", "parent")
+        assert isinstance(_decide(enforcer, "copy"), Allow if lifted else Block)
+        assert ("copy" in read_stops(str(path)).stopped) is (not lifted)
+
+
 def test_writers_through_a_link_and_its_target_share_a_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

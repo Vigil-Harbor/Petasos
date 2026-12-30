@@ -12,7 +12,7 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 ### Changed
 
 - A development install stops at a profile, or a `profiles` folder, that is a link to another Hermes home. It changes nothing and says where the link leads.
-- A stopped conversation stays stopped after Hermes restarts. Before, a restart let it go on with a clean score. Risk scores are still lost at a restart. Helpers inherit a saved stop even after the in-memory limit is reached.
+- A stopped conversation stays stopped after Hermes restarts. Before, a restart let it go on with a clean score. Risk scores are still lost at a restart. Helpers and copies inherit a saved stop even after the in-memory limit is reached; a copy made after a lift can go on.
 
 ### Fixed
 
