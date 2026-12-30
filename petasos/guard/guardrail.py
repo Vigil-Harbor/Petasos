@@ -33,8 +33,10 @@ import re
 import shlex
 import threading
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from petasos.guard import disk
 from petasos.guard.bounds import (
     _QUESTIONS,
     _TOO_DEEP,
@@ -46,6 +48,8 @@ from petasos.guard.bounds import (
 )
 from petasos.guard.paths import (
     UNSEEN,
+    _expand_vars,
+    _leads,
     _match_path,
     _Owned,
     _owned,
@@ -66,9 +70,12 @@ from petasos.guard.shell import (
 from petasos.guard.shell_parse import _program, _Simple
 from petasos.guard.surface import GuardrailHit, GuardrailSurface, package_roots
 from petasos.guard.typed import EDITS, typed_text
+from petasos.guard.uploads import own_file_sent
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+
+    from petasos.guard.search_predicates import _Search
 
 
 _READ_TOOLS = frozenset(
@@ -289,9 +296,132 @@ def _read(
         # A path the system could not work out may be protected; whatever
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
-    if hit is None and owned.sent and "upload" not in owned.found:
-        return owned.sent[0]
+    if hit is None and "upload" not in owned.found:
+        return (
+            owned.sent[0]
+            if owned.sent
+            else _own_file_sent(tool, params, owned, env, work, host.command_tools)
+        )
     return hit
+
+
+def _own_file_sent(
+    tool: str,
+    params: Mapping[str, object],
+    owned: _Owned,
+    env: Mapping[str, str],
+    work: str,
+    command_tools: frozenset[str],
+) -> GuardrailHit | None:
+    """A protected credential file that leaves through a pipe, a copy or another command."""
+    # A file that is sent counts whatever kind of change was found before.
+    fresh = replace(owned, found=frozenset(), seen={})
+
+    def own(
+        word: str,
+        env: Mapping[str, str],
+        folder: str,
+        whole: bool,
+        selection: _Search | None = None,
+    ) -> GuardrailHit | None:
+        if selection is not None:
+            return _search_file(word, fresh, env, folder, selection)
+        hit = _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
+        if hit is not None or not whole:
+            return hit
+        # A relative search root has the same home alternatives as a named file.
+        try:
+            alternatives = _written_paths(word, env, folder, hedge=True)
+        except _Unreadable:
+            return GuardrailHit("settings", _UNREADABLE)
+        for root in alternatives:
+            hit = _match_path(root, fresh, env, folder, links="ignored", wild=True, tree=True)
+            if hit is not None:
+                return hit
+        return None
+
+    hit = own_file_sent(tool, params, env, work, own, owned.work, command_tools)
+    return hit and replace(hit, kind="upload", sent=True)
+
+
+_DRIVE_ROOT = re.compile(r"[A-Za-z]:[\\/]")
+
+
+def _search_file(
+    word: str, owned: _Owned, env: Mapping[str, str], folder: str, selection: _Search
+) -> GuardrailHit | None:
+    """Look up ownership from every root before asking which names it can find."""
+    try:
+        roots = _written_paths(word, env, folder, hedge=True)
+    except _Unreadable:
+        return GuardrailHit("settings", _UNREADABLE)
+    for root in roots:
+        hit = _match_path(root, owned, env, folder, links="ignored", wild=True, tree=True)
+        if hit is None:
+            continue
+        if hit.target in _QUESTIONS:
+            return hit
+        resolved = _leads(root, owned.places, owned.work)
+        # A protected directory represents unknown names inside it. A wildcard
+        # root can have several spellings too, so neither establishes exclusion.
+        expanded = _expand_vars(word, env)
+        if any(char in expanded for char in "*?[$~{"):
+            return hit
+        reached = False
+        for entry, kind in (*owned.paths.items(), *owned.spelled.items()):
+            if not owned.work.spend_path(len(entry) + len(root) + 16):
+                return GuardrailHit("settings", _TOO_LONG)
+            try:
+                relative = Path(entry).relative_to(resolved).as_posix()
+            except ValueError:
+                continue
+            reached = True
+            if disk.look(owned.work, disk._is_folder_here, entry, False):
+                return hit
+            written = expanded
+            if selection.program == "fd":
+                # fd tests a whole path from the top folder down, however the root was written.
+                written = root
+                if os.sep == "\\":
+                    # That path is held here without its capitals, so only a root
+                    # written from its drive down still says what fd is given.
+                    if _DRIVE_ROOT.match(expanded):
+                        written = expanded
+                    elif any(predicate.full for predicate in selection.predicates):
+                        return GuardrailHit(kind, entry)
+            found = _found_as(written, relative)
+            if relative == ".":
+                relative = os.path.basename(entry)
+            if any(selection.reaches(relative, full, owned.work) for full in found):
+                return GuardrailHit(kind, entry)
+        if not reached:
+            # The search starts inside a protected directory, or the ownership
+            # reader followed a spelling this predicate reader cannot map.
+            return hit
+    return None
+
+
+def _found_as(start: str, relative: str, separator: str = os.sep) -> tuple[str, ...]:
+    """The spellings a search may give a path below the folder it starts in.
+
+    ``find`` puts a slash after the folder as it was written. Where a backslash
+    separates folders too, which of the two a search tool matches against is the
+    tool's choice, part by part, so a pattern is tried against each.
+    """
+    if separator == "/":
+        if relative == ".":
+            return (start,)
+        return (start + ("" if start.endswith("/") else "/") + relative,)
+    starts = (start, start.replace("\\", "/"), start.replace("/", "\\"))
+    if relative == ".":
+        return tuple(dict.fromkeys(starts))
+    return tuple(
+        dict.fromkeys(
+            each.rstrip("/\\") + joint + relative.replace("/", joint)
+            for each in starts
+            for joint in ("/", "\\")
+        )
+    )
 
 
 def _other_changes(

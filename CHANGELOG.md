@@ -24,6 +24,24 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
 
+### Security
+
+- Sending Hermes's own credential file asks a person even when its contents
+  pass through a pipe, substitution, here-document, variable or earlier copy,
+  including command tools a host adds. Search roots keep links followed by
+  `..` and the relative-name alternatives in Hermes's and the account's home.
+- Searches that hand files to a sender ask about protected files under their
+  roots unless an understood predicate certainly excludes them. An unknown
+  pattern or option, a pattern that holds a variable or that the shell writes
+  as the command runs, or a `-print` before the rest of the expression cannot
+  turn off the question, even after a file-change grant. Neither can a pattern
+  that names a key or credential file.
+- A command too long to read in full that names a key or credential file is
+  caught whenever something in it could send the file: a socket it writes to,
+  a program that `find` or `xargs` starts, or a script handed to a shell. Before,
+  only a sending program at the start of a command counted, so padding could hide
+  the rest.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command
