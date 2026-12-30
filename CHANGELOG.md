@@ -8,7 +8,10 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - The guard counts relative paths from the folder an earlier terminal call
   reached. When the shell alone knows the folder, names of Hermes's or
-  Petasos's own folders ask for approval.
+  Petasos's own folders ask for approval. Resolved folders stay candidates
+  when their names contain shell syntax characters. Credential-file checks
+  use the call's folder while scanners start or have failed, too. A fallback
+  credential check with an unknown folder fails closed.
 
 ## [0.6.0] - 2026-12-29
 

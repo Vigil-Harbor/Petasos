@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from functools import cache
+from typing import TYPE_CHECKING, cast
 
 from petasos.enforce.calls import (
     Checked,
@@ -138,6 +140,16 @@ class Enforcer:
         reservation = None
         checked = Checked()
         try:
+            if callable(call.folder):
+                original = call
+
+                @cache
+                def folder_once() -> str:
+                    # starts_in catches host failures as unknown. Cache that answer
+                    # too, for this invocation only, without calling the host here.
+                    return cast("str", original.starts_in())
+
+                call = replace(call, folder=folder_once)
             session_id = self._core.book.session_id(call.session, call.agent)
             with self._core.replays.lock:
                 key = self._core.replays.key(call, session_id)

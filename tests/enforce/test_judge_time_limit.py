@@ -177,3 +177,88 @@ def test_a_judge_that_raises_a_time_out_of_its_own_leaves_the_question_here(
 
     enforcer, _sink = build("degraded", broken)
     assert isinstance(_timed(enforcer, _DANGEROUS), Approve)
+
+
+@pytest.mark.parametrize("fail_mode", ["closed", "degraded", "open"])
+def test_a_stalled_folder_provider_blocks_other_evaluations_until_released(
+    build: Callable[..., tuple[Enforcer, _Sink]], fail_mode: str
+) -> None:
+    enforcer, _sink = build(fail_mode)
+    healthy = ToolCall("terminal", {"command": "echo ok"}, session="healthy")
+    assert isinstance(enforcer.tool_call(healthy), Allow)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def stalled() -> str:
+        entered.set()
+        release.wait(60)
+        return ""
+
+    try:
+        began = time.monotonic()
+        refused = enforcer.tool_call(replace(healthy, session="stalled", folder=stalled))
+        stalled_seconds = time.monotonic() - began
+        assert entered.is_set()
+        assert isinstance(refused, Block)
+        assert enforcer._core.runtime.inspect.locked()
+        began = time.monotonic()
+        waiting = enforcer.tool_call(replace(healthy, session="during"))
+        waiting_seconds = time.monotonic() - began
+        assert isinstance(waiting, Block)
+        release.set()
+        began = time.monotonic()
+        assert isinstance(enforcer.tool_call(replace(healthy, session="after")), Allow)
+        recovered_seconds = time.monotonic() - began
+        print(
+            {
+                "fail_mode": fail_mode,
+                "stalled_seconds": round(stalled_seconds, 3),
+                "healthy_while_stalled_seconds": round(waiting_seconds, 3),
+                "healthy_after_release_seconds": round(recovered_seconds, 3),
+            }
+        )
+    finally:
+        release.set()
+
+
+def test_the_fallback_upload_folder_lookup_stays_inside_the_call_deadline() -> None:
+    import logging
+
+    from petasos.enforce.fallback import scan_fallback
+    from petasos.enforce.runtime import AsyncBridge
+    from petasos.scanners.minimal import MinimalScanner
+
+    bridge = AsyncBridge()
+    began = threading.Event()
+    upload_entered = threading.Event()
+    release = threading.Event()
+    seen: list[str] = []
+
+    def folder() -> str:
+        seen.append(_CONVERSATION.get())
+        upload_entered.set()
+        release.wait(60)
+        return ""
+
+    _CONVERSATION.set("fallback")
+    started = time.monotonic()
+    until = started + _LIMIT
+    try:
+        scanned = scan_fallback(
+            "terminal",
+            {"command": "scp notes.txt user@example.com:in/"},
+            is_dangerous=lambda _tool: True,
+            session_id_for=lambda: "s",
+            scanner_for=MinimalScanner,
+            run=lambda work: bridge.run(work, until, began),
+            logger=logging.getLogger(__name__),
+            emit=lambda **_fields: None,
+            folder=folder,
+        )
+        assert upload_entered.is_set()
+        assert scanned.outcome == "late"
+        assert time.monotonic() - started < _LIMIT + 10
+        assert set(seen) == {"fallback"}
+    finally:
+        release.set()
+        bridge.close()

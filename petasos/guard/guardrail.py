@@ -210,8 +210,12 @@ def recognize(
         return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())
     owned = replace(owned, straight=_runs_straight(params), near=folders_near(owned))
-    hit = _read(tool, params, owned, host, env, work)
-    if typed is not None and hit is None and _typed_change(typed, owned, host, env, work):
+    hit = _read_folders(tool, params, owned, host, env, work)
+    if (
+        typed is not None
+        and hit is None
+        and any(_typed_change(typed, owned, host, env, folder) for folder in work)
+    ):
         hit = GuardrailHit("settings", _UNREAD)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
         also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
@@ -235,20 +239,43 @@ def _typed_change(
     )
 
 
-def _named_folder(params: Mapping[str, object], env: Mapping[str, str], cwd: str) -> str:
+def _named_folder(
+    params: Mapping[str, object], env: Mapping[str, str], cwd: str
+) -> tuple[str, ...]:
     """The folder the call says it runs in, or ``cwd`` when it names none."""
     for name in ("workdir", "cwd"):
         folder = params.get(name)
         if isinstance(folder, str) and folder.strip():
             # The last reading is the shell's own.
             unknown = _unknown_folder(folder, env)
-            return unknown[-1] if unknown else _written_paths(folder, env, cwd, hedge=False)[-1]
-    return cwd
+            written = _written_paths(folder, env, cwd, hedge=False)[-1]
+            return tuple(dict.fromkeys((written, *unknown)))
+    return (cwd,)
 
 
 def _labelled(hit: GuardrailHit) -> GuardrailHit:
     """``hit``, with a kind of its own when it says what could not be read."""
     return replace(hit, kind=UNREAD_KIND) if hit.target in _QUESTIONS else hit
+
+
+def _read_folders(
+    tool: str,
+    params: Mapping[str, object],
+    owned: _Owned,
+    host: GuardrailSurface,
+    env: Mapping[str, str],
+    folders: tuple[str, ...],
+) -> GuardrailHit | None:
+    """Keep a resolved starting folder beside any unknown reading, on one budget."""
+    for index, folder in enumerate(folders):
+        if index:
+            if not owned.work.spend_words(1):
+                return GuardrailHit("settings", _TOO_LONG)
+            owned.forget()
+        hit = owned.work.set_aside(_read(tool, params, owned, host, env, folder))
+        if hit is not None:
+            return hit
+    return owned.work.question
 
 
 def _read(
@@ -305,7 +332,7 @@ def _other_changes(
     owned: _Owned,
     host: GuardrailSurface,
     env: Mapping[str, str],
-    cwd: str,
+    cwd: tuple[str, ...],
 ) -> list[GuardrailHit]:
     """What the call changes besides ``hit``: the first change of each other kind.
 
@@ -322,7 +349,7 @@ def _other_changes(
             found=owned.found | {last.kind},
         )
         owned.forget()
-        last = _read(tool, params, owned, host, env, cwd)
+        last = _read_folders(tool, params, owned, host, env, cwd)
         if last is not None:
             others.append(last)
     return others

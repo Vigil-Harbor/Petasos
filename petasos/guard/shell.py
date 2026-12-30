@@ -7,7 +7,7 @@ import os
 import re
 import shlex
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from petasos.guard.bounds import (
@@ -841,25 +841,67 @@ def _one_command(
         except _Unreadable:
             return GuardrailHit("settings", _UNREADABLE)
     start = cwd
+    folders: tuple[str, ...] = (cwd,)
     for directory in directories:
         if not directory:
-            # Git's empty -C is explicitly a no-op; other missing/empty
-            # startup paths cannot be resolved with certainty.
             if written and _program(written[0]) == "git":
                 continue
             return GuardrailHit("settings", _UNREADABLE)
-        if not owned.work.spend_path(len(directory) + len(cwd)):
-            return GuardrailHit("settings", _TOO_LONG)
-        try:
-            entered = _entered(directory, env, cwd, native=shell is not None, owned=owned)
-            cwd = (_unknown_folder(directory, env) or entered[:1])[-1]
-        except _Unreadable:
-            return GuardrailHit("settings", _UNREADABLE)
-    if cwd != start:
+        candidates: dict[str, None] = {}
+        for folder in folders:
+            if not owned.work.spend_path(len(directory) + len(folder)):
+                return GuardrailHit("settings", _TOO_LONG)
+            try:
+                entered = _entered(directory, env, folder, native=shell is not None, owned=owned)
+                candidates.update(dict.fromkeys(entered))
+                candidates.update(dict.fromkeys(_unknown_folder(directory, env)))
+            except _Unreadable:
+                return GuardrailHit("settings", _UNREADABLE)
+        folders = tuple(candidates)
+    if any(folder != start for folder in folders):
         # The shell opens a redirect before the program changes folder.
         hit = _mutation((), command.redirects, owned, env, start)
         if hit is not None:
             return hit
+    stripped = replace(command, argv=written, assignments=(*command.assignments, *assignments))
+    for index, folder in enumerate(folders):
+        if index and not owned.work.spend_words(_FOLDER_COST * (len(written) + 1)):
+            return GuardrailHit("settings", _TOO_LONG)
+        hit = _in_folder(
+            stripped,
+            owned,
+            surface,
+            rules,
+            env,
+            folder,
+            depth=depth,
+            known_program=known_program,
+            plain=plain,
+            checks_only=checks_only,
+            continued=continued,
+        )
+        hit = owned.work.set_aside(hit)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _in_folder(
+    command: _Simple,
+    owned: _Owned,
+    surface: GuardrailSurface,
+    rules: _Rules,
+    env: Mapping[str, str],
+    cwd: str,
+    *,
+    depth: int,
+    known_program: bool,
+    plain: tuple[str, ...] | None,
+    checks_only: bool,
+    continued: bool,
+) -> GuardrailHit | None:
+    """Read the command after its wrappers from one of their possible folders."""
+    written = command.argv
     if written and _program(written[0]) == "python":
         try:
             _python_selector(written)
@@ -872,7 +914,7 @@ def _one_command(
     # nothing else: an approval for one must not cover ``-p work plugins disable``.
     chosen: GuardrailHit | None = None
     if not helping:
-        for name, value in (*command.assignments, *assignments):
+        for name, value in command.assignments:
             hit = _env_hit(name, value, owned, surface, program=program or None)
             if hit is not None and hit.kind != "profile":
                 return hit
@@ -898,7 +940,7 @@ def _one_command(
     hit = _mutation(acted, command.redirects, owned, env, cwd)
     hit = hit or _as_written(written, program, owned, env, cwd)
     if hit is None:
-        values = [value for _name, value in (*command.assignments, *assignments)]
+        values = [value for _name, value in command.assignments]
         hit = environment_hit(written, values, owned, surface, env, cwd)
     hit = hit or chosen
     if hit is not None:

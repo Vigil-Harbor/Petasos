@@ -375,6 +375,7 @@ def _scan(core: Core, call: ToolCall, until: float, checked: Checked) -> Fallbac
             call.args,
             is_dangerous=_dangerous,
             is_sending=lambda tool: core.is_sending(tool, call.args),
+            folder=call.starts_in,
             session_id_for=lambda: core.book.session_id(call.session, call.agent),
             scanner_for=core.fallback_scanner,
             rules=core.rules(),

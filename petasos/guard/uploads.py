@@ -244,6 +244,30 @@ def _listed(files: tuple[str, ...]) -> str:
     return ", ".join(files[:_MAX_NAMED]) + more
 
 
+def _upload_texts(tool: str, params: Mapping[str, object]) -> list[str | tuple[str, ...]]:
+    """The command inputs the credential-file reader understands, excluding file content."""
+    typed = typed_text(tool, params)
+    if typed is not None:
+        tool, params = "terminal", {"command": typed}
+    texts: list[str | tuple[str, ...]] = []
+    if _is_code_tool(tool):
+        for key in ("code", "script", "command", "input"):
+            code = params.get(key)
+            if isinstance(code, str):
+                texts.extend(_embedded(_strip_python_comments(code), code)[0])
+    else:
+        keys: tuple[str, ...] = ("command", "cmd")
+        if _program(tool) in _COMMAND_TOOLS or tool in _COMMAND_TOOLS:
+            keys = (*keys, "code", "input", "script")
+        for key in keys:
+            value = params.get(key)
+            if isinstance(value, str):
+                texts.append(value)
+            elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
+                texts.append(tuple(value))
+    return texts
+
+
 def _senders(
     tool: str,
     params: Mapping[str, object],
@@ -261,22 +285,7 @@ def _senders(
     )
     start = os.path.join(os.getcwd() if cwd is None else cwd, folder)
     known = os.environ if env is None else env
-    texts: list[str | tuple[str, ...]] = []
-    if _is_code_tool(tool):
-        for key in ("code", "script", "command", "input"):
-            code = params.get(key)
-            if isinstance(code, str):
-                texts.extend(_embedded(_strip_python_comments(code), code)[0])
-    else:
-        keys: tuple[str, ...] = ("command", "cmd")
-        if _program(tool) in _COMMAND_TOOLS or tool in _COMMAND_TOOLS:
-            keys = (*keys, "code", "input", "script")
-        for key in keys:
-            value = params.get(key)
-            if isinstance(value, str):
-                texts.append(value)
-            elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
-                texts.append(tuple(value))
+    texts = _upload_texts(tool, params)
     work = _Work()
     found: dict[str, int] = {}
     unread = ""
