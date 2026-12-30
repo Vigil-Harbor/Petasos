@@ -253,6 +253,28 @@ def test_the_stop_holds_while_the_checks_are_still_starting(tmp_path: Path) -> N
         enforcer.close()
 
 
+def test_a_late_helper_of_an_evicted_stopped_parent_stays_stopped(tmp_path: Path) -> None:
+    path = tmp_path / "stops.jsonl"
+    _rows(path, *((key, STOPPED) for key in ("parent", "b", "c")))
+    with _process(path, overrides={"sessions": {"max_tombstones": 2}}) as enforcer:
+        enforcer.subagent_started("helper", "parent")
+        assert isinstance(_decide(enforcer, "helper"), Block)
+        enforcer.subagent_stopped("helper")
+        assert isinstance(_decide(enforcer, "helper"), Block)
+    assert set(read_stops(str(path)).stopped) == {"parent", "b", "c"}
+
+
+def test_a_kept_ancestor_counts_after_both_tracker_caps_are_exceeded(tmp_path: Path) -> None:
+    path = tmp_path / "stops.jsonl"
+    limits = {"sessions": {"max_tombstones": 2, "max_stopped_helpers": 2}}
+    with _process(path, overrides=limits) as enforcer:
+        for child in ("helper", "other", "last"):
+            enforcer.subagent_started(child, "parent")
+        for key in ("parent", "b", "c"):
+            add_stop(str(path), key, 1.0)
+        assert isinstance(_decide(enforcer, "helper"), Block)
+
+
 def test_writers_through_a_link_and_its_target_share_a_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

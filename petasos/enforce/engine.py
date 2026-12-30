@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from petasos.config.schema import ReconfigureResult
     from petasos.config.secrets import Secrets
+    from petasos.enforce.stops import KeptStops
     from petasos.enforce.types import Clock, HostInfo
     from petasos.guard.guardrail import CheckFailures
     from petasos.model import Scanner
@@ -79,7 +80,9 @@ class Engine:
         return "degraded"
 
 
-def link_helper(engine: Engine, child: str, parent: str | None) -> None:
+def link_helper(
+    engine: Engine, child: str, parent: str | None, stops: KeptStops | None = None
+) -> None:
     """Link ``child`` to ``parent``, or end its link when there is no parent."""
     if engine.lineage is None:
         return
@@ -89,7 +92,11 @@ def link_helper(engine: Engine, child: str, parent: str | None) -> None:
         return
     # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)
-    engine.tracker.helper_started(child, parent)
+    with engine.tracker._lock:
+        # Restore an evicted parent until the child has inherited its stop.
+        if stops is not None and stops.find(parent) is not None:
+            engine.tracker.stop(parent)
+        engine.tracker.helper_started(child, parent)
 
 
 def _audit(logger: logging.Logger) -> Callable[..., None]:

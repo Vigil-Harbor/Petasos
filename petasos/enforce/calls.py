@@ -494,7 +494,9 @@ def _terminated(core: Core, session_id: str) -> bool:
         lineage = engine.lineage if engine is not None else None
         if lineage is not None:
             for ancestor in lineage.ancestors(session_id):
-                if tracker.is_terminated(ancestor):
+                if tracker.is_terminated(ancestor) or (
+                    core.stops is not None and core.stops.find(ancestor) is not None
+                ):
                     return True
         return False
     except Exception:
@@ -617,7 +619,7 @@ def _decide(core: Core, call: ToolCall, checked: Checked) -> Decision:
     kept = core.kept_stop(session_id, call.host_session)
     # The tracker answers for a stop it holds. It holds none before the checks are up,
     # none of another id, and only so many.
-    if kept is not None and not (ready and _terminated(core, session_id)):
+    if kept is not None and (kept != session_id or not (ready and _terminated(core, session_id))):
         return _stopped(core, call, session_id, kept)
     if not ready:
         latch = _latch_key(call, session_id)

@@ -370,9 +370,10 @@ class Core:
                 check_failures=self.check_failures,
                 on_stop=self._keep_stop,
             )
+            self.sync_stops()
             with self._links_lock:
                 for child, parent in self._early_links:
-                    link_helper(engine, child, parent)
+                    link_helper(engine, child, parent, self.stops)
                 self._early_links.clear()
                 self.engine = engine
             self._restore_stops(engine)
@@ -436,11 +437,20 @@ class Core:
         self.emit(event_type="stops_problem", session_id=session_id, reason=problem)
 
     def kept_stop(self, session_id: str, host_session: str | None) -> str | None:
-        """The kept stop that covers this call, by its conversation or its host session."""
+        """The kept stop covering this conversation, host session, or a helper's ancestor."""
         if self.stops is None:
             return None
         self.sync_stops()
-        return self.stops.find(session_id, host_session)
+        found = self.stops.find(session_id, host_session)
+        if found is not None:
+            return found
+        lineage = self.engine.lineage if self.engine is not None else None
+        if lineage is not None:
+            for ancestor in lineage.ancestors(session_id):
+                found = self.stops.find(ancestor)
+                if found is not None:
+                    return found
+        return None
 
     def ways_on(self, session_id: str) -> str:
         """What a person can do about a stopped conversation, or ``""`` when no stop is kept.
@@ -456,12 +466,13 @@ class Core:
 
     def link_helper(self, child: str, parent: str | None) -> None:
         """Link ``child`` to ``parent``, or end its link. Held until there is an engine."""
+        self.sync_stops()
         with self._links_lock:
             if self.engine is None:
                 self._early_links.append((child, parent))
                 return
             engine = self.engine
-        link_helper(engine, child, parent)
+        link_helper(engine, child, parent, self.stops)
 
     def _observe(self, *, announce: bool) -> None:
         if self._closed:
