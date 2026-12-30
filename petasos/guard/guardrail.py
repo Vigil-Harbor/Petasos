@@ -291,7 +291,11 @@ def _read(
         # reading set it aside, that is never an allow.
         return GuardrailHit("settings", _UNREADABLE)
     if hit is None and "upload" not in owned.found:
-        return owned.sent[0] if owned.sent else _own_file_sent(tool, params, owned, env, work)
+        return (
+            owned.sent[0]
+            if owned.sent
+            else _own_file_sent(tool, params, owned, env, work, host.command_tools)
+        )
     return hit
 
 
@@ -301,6 +305,7 @@ def _own_file_sent(
     owned: _Owned,
     env: Mapping[str, str],
     work: str,
+    command_tools: frozenset[str],
 ) -> GuardrailHit | None:
     """A protected credential file that leaves through a pipe, a copy or another command."""
     # A file that is sent counts whatever kind of change was found before.
@@ -309,7 +314,7 @@ def _own_file_sent(
     def own(word: str, env: Mapping[str, str], folder: str, whole: bool) -> GuardrailHit | None:
         return _match_path(word, fresh, env, folder, links="ignored", wild=True, tree=whole)
 
-    hit = own_file_sent(tool, params, env, work, own, owned.work)
+    hit = own_file_sent(tool, params, env, work, own, owned.work, command_tools)
     return hit and replace(hit, kind="upload", sent=True)
 
 

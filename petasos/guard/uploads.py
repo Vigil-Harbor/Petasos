@@ -255,6 +255,7 @@ def own_file_sent(
     folder: str,
     own: _Own,
     work: _Work,
+    command_tools: frozenset[str] = _COMMAND_TOOLS,
 ) -> GuardrailHit | None:
     """The protected file ``tool`` sends, by whatever way its contents get there.
 
@@ -262,7 +263,7 @@ def own_file_sent(
     follow to the end is a question, for it may send one too. Every reading spends
     what the recognition has left in ``work``.
     """
-    found, unread = _followed(tool, params, env, folder, work, own)
+    found, unread = _followed(tool, params, env, folder, work, own, command_tools)
     hit = _first_own(found.values())
     return hit or (GuardrailHit("settings", _TOO_LONG) if unread else None)
 
@@ -301,6 +302,7 @@ def _followed(
     start: str,
     work: _Work,
     own: _Own | None = None,
+    command_tools: frozenset[str] = _COMMAND_TOOLS,
 ) -> tuple[dict[str, int], str]:
     """What each program sends, and one that sends in a text that ran out of budget."""
     texts: list[str | tuple[str, ...]] = []
@@ -311,7 +313,7 @@ def _followed(
                 texts.extend(_embedded(_strip_python_comments(code), code)[0])
     else:
         keys: tuple[str, ...] = ("command", "cmd")
-        if _program(tool) in _COMMAND_TOOLS or tool in _COMMAND_TOOLS:
+        if _program(tool) in command_tools or tool in command_tools:
             keys = (*keys, "code", "input", "script")
         for key in keys:
             value = params.get(key)
