@@ -143,9 +143,18 @@ async def _save(request: Any) -> dict[str, Any]:
         write=_writer,
         secrets=state.secrets,
         managed=_managed(),
+        read=lambda: _settings_at_write(state.home),
     )
     await asyncio.to_thread(_confirm_removed, body, result["stored"], state.home)
     return await _after_write(result, state.home)
+
+
+def _settings_at_write(home: Path) -> Mapping[str, Any]:
+    """Read the mapping to edit immediately before building its replacement."""
+    fresh = load_home(home)
+    if not fresh.readable:
+        raise ApiError("unreadable", "The settings file could not be read, so nothing was saved.")
+    return fresh.stored
 
 
 def _confirm_removed(body: Mapping[str, Any], saved: Mapping[str, Any], home: Path) -> None:

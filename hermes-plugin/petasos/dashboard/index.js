@@ -1351,7 +1351,7 @@
     });
     leafPaths(candidate.overrides || {}, known).forEach(function (path) {
       setIn(next.overrides, path, clone(getIn(candidate.overrides, path)));
-      if (removedIn(candidate, path).length) setRemoved(next, path, removedIn(candidate, path));
+      setRemoved(next, path, removedIn(candidate, path));
     });
     return next;
   }

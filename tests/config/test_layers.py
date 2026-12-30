@@ -82,6 +82,18 @@ def test_balanced_origin_is_level_for_the_level_fields() -> None:
         assert resolved.origin[row.path] == expected
 
 
+@pytest.mark.parametrize("role", ROLE_NAMES)
+def test_empty_mapping_settings_add_no_override_but_empty_lists_do(role: str) -> None:
+    inherited = resolve({"role": role})
+    overrides: dict[str, object] = {"rules": {"severity_overrides": {}}, "tools": {"aliases": {}}}
+    resolved = resolve({"role": role, "overrides": overrides})
+    assert resolved.config == inherited.config
+    assert resolved.origin == inherited.origin
+    empty_list = resolve({"role": role, "overrides": {"rules": {"suppress": []}}})
+    assert empty_list.config.rules.suppress == ()
+    assert empty_list.origin["rules.suppress"] == "override"
+
+
 def test_unknown_role_and_level_name_the_valid_choices() -> None:
     with pytest.raises(ConfigError) as caught:
         resolve({"role": "code_generation", "level": "iron"})

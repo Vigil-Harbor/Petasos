@@ -23,6 +23,33 @@ class Store:
         self.settings = hermes_merge(self.settings, values)
 
 
+@pytest.mark.parametrize("names", [["shell2"], ["shell2", "own"]])
+def test_interrupted_entry_removal_preserves_every_other_setting(
+    tmp_path: Path, names: list[str]
+) -> None:
+    store = Store(
+        overrides={
+            "fail_mode": "closed",
+            "tools": {"aliases": {"shell2": "terminal", "own": "terminal"}, "enabled": False},
+        }
+    )
+
+    def interrupted(values: Any, plugin: Path) -> None:
+        store.write(values, plugin)
+        raise SystemExit("interrupted after a write")
+
+    with pytest.raises(SystemExit):
+        save_settings(
+            store.settings,
+            {"remove": {"tools.aliases": names}},
+            plugin_dir=tmp_path,
+            write=interrupted,
+            secrets={},
+        )
+    assert store.settings["overrides"]["fail_mode"] == "closed"
+    assert store.settings["overrides"]["tools"]["enabled"] is False
+
+
 def test_reset_all_repairs_non_mapping_overrides(tmp_path: Path) -> None:
     store = Store(overrides=[])
     result = clear_overrides(
@@ -244,7 +271,7 @@ def test_a_removed_entry_is_gone_and_everything_else_stays(
     assert store.settings["level"] == "strict"
 
 
-def test_removing_the_last_entry_unsets_the_setting(tmp_path: Path) -> None:
+def test_removing_the_last_entry_leaves_an_empty_mapping_with_no_override(tmp_path: Path) -> None:
     store = Store(overrides={"fail_mode": "open", "tools": {"aliases": {"shell2": "terminal"}}})
     save_settings(
         store.settings,
@@ -253,8 +280,68 @@ def test_removing_the_last_entry_unsets_the_setting(tmp_path: Path) -> None:
         write=store.write,
         secrets={},
     )
-    assert store.settings["overrides"] == {"fail_mode": "open"}
+    assert store.settings["overrides"] == {"fail_mode": "open", "tools": {"aliases": {}}}
     assert store.settings["level"] == "strict"
+    from petasos.hermes.dashboard.catalog import read_settings
+
+    row = next(
+        row
+        for row in read_settings(store.settings, secrets={})["settings"]
+        if row["path"] == "tools.aliases"
+    )
+    assert row["value"] == row["inherited"] == {}
+    assert row["origin"] == "default"
+    assert "reset_to" not in row
+
+
+def test_an_empty_saved_mapping_inherits_entries_through_repeated_removal_and_rename(
+    tmp_path: Path,
+) -> None:
+    from petasos.config.layers import resolve
+    from petasos.hermes.dashboard.catalog import read_settings
+    from petasos.hermes.doctor_settings import extra_lines
+
+    path = "rules.severity_overrides"
+    inherited = "petasos.promptguard.injection"
+    store = Store(role="coding", overrides={"rules": {"severity_overrides": {_RULE: "low"}}})
+
+    def save(candidate: dict[str, Any]) -> dict[str, Any]:
+        return save_settings(
+            store.settings, candidate, plugin_dir=tmp_path, write=store.write, secrets={}
+        )
+
+    body = save({"remove": {path: [_RULE]}})
+    assert store.settings["overrides"]["rules"]["severity_overrides"] == {}
+    row = next(row for row in body["settings"] if row["path"] == path)
+    assert row["value"] == row["inherited"] == {inherited: "low"}
+    assert row["origin"] == "role"
+    handwritten = {"role": "coding", "overrides": {"rules": {"severity_overrides": {}}}}
+    assert read_settings(handwritten, secrets={})["settings"] == body["settings"]
+    assert extra_lines(resolve(store.settings)) == extra_lines(resolve({"role": "coding"}))
+    body = save({"remove": {path: [inherited]}})
+    row = next(row for row in body["settings"] if row["path"] == path)
+    assert row["origin"] == "role"
+    body = save(
+        {
+            "remove": {path: [inherited]},
+            "overrides": {"rules": {"severity_overrides": {_OTHER: "medium"}}},
+        }
+    )
+    row = next(row for row in body["settings"] if row["path"] == path)
+    assert row["value"] == {inherited: "low", _OTHER: "medium"}
+
+
+def test_removing_an_entry_from_an_absent_setting_does_not_store_null(tmp_path: Path) -> None:
+    store = Store(overrides={})
+    body = save_settings(
+        store.settings,
+        {"remove": {"tools.aliases": ["shell2"]}},
+        plugin_dir=tmp_path,
+        write=store.write,
+        secrets={},
+    )
+    assert store.settings == {"overrides": {}}
+    assert body["valid"] is True
 
 
 def test_a_failed_removal_leaves_the_settings_as_they_were(tmp_path: Path) -> None:

@@ -24,7 +24,7 @@ from petasos.hermes.dashboard.catalog import (
     stored_document,
 )
 from petasos.hermes.dashboard.errors import ApiError, envelope
-from petasos.hermes.dashboard.values import copy_tree, has_path, hermes_merge, without_path
+from petasos.hermes.dashboard.values import copy_tree, dig, has_path, hermes_merge, without_path
 from petasos.hermes.dashboard.words import saved_effect
 from petasos.hermes.settings import SECRET_KEYS, pinned_refusal, pinned_settings
 
@@ -41,6 +41,7 @@ def save_settings(
     write: Writer,
     secrets: Mapping[str, str],
     managed: frozenset[str] | None = None,
+    read: Callable[[], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Validate ``candidate``, then write it.
 
@@ -51,6 +52,9 @@ def save_settings(
     fields until it restarts.
     """
     _reject_secrets(candidate)
+    removed = removals(candidate)
+    if removed and read is not None:
+        stored = read()
     proposed = combine(stored, candidate)
     before = _resolved_or_none(stored_document(stored))
     after = _require_resolved(proposed)
@@ -60,9 +64,14 @@ def save_settings(
     # to settings this request did not name. Only the validated four can be written.
     payload = {key: copy_tree(candidate[key]) for key in proposed if key in candidate}
     document = stored_document(stored)
-    if removals(candidate) and isinstance(document["overrides"], Mapping):
-        # A merge cannot drop an entry, so every override that should remain is written.
-        payload["overrides"] = proposed["overrides"]
+    if removed and isinstance(document["overrides"], Mapping):
+        overrides = copy_tree(payload.get("overrides", {}))
+        for path in removed:
+            if has_path(proposed["overrides"], path):
+                overrides = hermes_merge(
+                    overrides, _mapping_payload(path, dig(proposed["overrides"], path))
+                )
+        payload["overrides"] = overrides
         _refuse_managed(
             {"overrides": document["overrides"]},
             {"overrides": proposed["overrides"]},
@@ -70,7 +79,7 @@ def save_settings(
             replacing=True,
         )
         _refuse_managed(document, payload, managed)
-        _write_overrides(_overrides(document), payload, plugin_dir, write)
+        _write_entries(_overrides(document), payload, removed, plugin_dir, write)
     else:
         _refuse_managed(document, payload, managed)
         _call(write, payload, plugin_dir)
@@ -307,6 +316,45 @@ def _write_overrides(
         _call(write, values, plugin_dir)
     except Exception:
         _restore(current, plugin_dir, write)
+        raise
+
+
+def _mapping_payload(path: str, value: object) -> dict[str, Any]:
+    """A patch naming only one setting, including an empty mapping."""
+    parts = path.split(".")
+    result = {parts[-1]: copy_tree(value)}
+    for part in reversed(parts[:-1]):
+        result = {part: result}
+    return result
+
+
+def _write_entries(
+    current: Mapping[str, Any],
+    values: Mapping[str, Any],
+    removed: Mapping[str, list[str]],
+    plugin_dir: Path,
+    write: Writer,
+) -> None:
+    """Replace each edited mapping alone; an interruption cannot clear its siblings."""
+    pending = copy_tree(values)
+    previous: dict[str, Any] = {}
+    try:
+        for path in removed:
+            old = dig(current, path)
+            desired = dig(values["overrides"], path)
+            if not isinstance(old, Mapping) or hermes_merge(old, desired) == desired:
+                continue
+            previous = hermes_merge(previous, _mapping_payload(path, old))
+            _call(write, {"overrides": _mapping_payload(path, [])}, plugin_dir)
+            _call(write, {"overrides": _mapping_payload(path, desired)}, plugin_dir)
+            pending["overrides"] = without_path(pending["overrides"], path)
+        if not pending.get("overrides"):
+            pending.pop("overrides", None)
+        if pending:
+            _call(write, pending, plugin_dir)
+    except Exception:
+        if previous:
+            _restore(previous, plugin_dir, write)
         raise
 
 

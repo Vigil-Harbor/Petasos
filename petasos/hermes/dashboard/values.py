@@ -5,7 +5,7 @@ new document omits, and it ignores ``None`` when the stored value is a
 mapping. A list replaces a mapping, because a list is not a mapping. Clearing
 an override writes a list and then the mapping that should remain, so the
 second write replaces the list instead of merging into the old mapping.
-Removing one entry of a mapping setting is written the same way.
+Removing one entry uses these two writes on that mapping setting alone.
 """
 
 from __future__ import annotations

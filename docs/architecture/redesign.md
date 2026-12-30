@@ -1446,8 +1446,17 @@ Hermes refusing a managed install or a pinned key is HTTP 403 `managed`,
 with a sentence that tells the person to change the managed configuration.
 If Hermes's writer is absent, HTTP 503 `writer_unavailable`.
 
-A merge cannot drop an entry, so a save that removes one writes every
-override that should remain, in the two steps described below for clearing.
+A merge cannot drop an entry, so a save that removes one reads the settings
+again before building its replacement. Through Hermes's writer it clears only
+that mapping setting with a list, then writes its remaining entries. Other
+settings are written only when the request names them. Each mapping setting
+is replaced separately: an interruption between its two writes can lose that
+setting's saved entries and leave it invalid, but preserves every other
+setting. The enforcer keeps its last good settings until repaired. Removing
+the last saved entry leaves an empty mapping, because the writer cannot
+delete the key. An empty mapping adds no entries to those beneath it, so a
+mapping setting saved as `{}` reads as not set: its origin and change markers
+come from the layer beneath. An empty list still replaces the list beneath it.
 The settings are then read back: if a removed entry is still stored, the
 answer is HTTP 409 `not_removed`.
 

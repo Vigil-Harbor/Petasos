@@ -165,10 +165,6 @@ def combine(stored: Mapping[str, Any], candidate: Mapping[str, Any]) -> dict[str
                 base["overrides"] = patch
             continue
         base[key] = candidate[key]
-    for path in removed:
-        # A setting whose last entry went away is no longer set at all.
-        if dig(base["overrides"], path) == {}:
-            base["overrides"] = without_path(base["overrides"], path)
     return base
 
 

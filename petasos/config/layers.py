@@ -474,7 +474,13 @@ def _origins(
             source = "role"
         if contains(level_doc, info.path):
             source = "level"
-        if contains(overrides, info.path):
+        value: object = overrides
+        for part in info.path.split("."):
+            value = value.get(part) if isinstance(value, Mapping) else None
+        empty_mapping = (
+            info.type_name.startswith("mapping") and isinstance(value, Mapping) and not value
+        )
+        if contains(overrides, info.path) and not empty_mapping:
             source = "override"
         origin[info.path] = source
     return MappingProxyType(origin)

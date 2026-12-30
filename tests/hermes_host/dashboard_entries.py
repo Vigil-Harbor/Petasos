@@ -63,9 +63,16 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
 
         def save() -> dict[str, str]:
             button = page.get_by_role("button", name=_named("Save"), exact=True)
-            page.wait_for_timeout(600)
-            button.click()
-            page.wait_for_timeout(300)
+            _playwright().expect(button).to_be_enabled(timeout=15000)
+            with page.expect_response(
+                lambda response: (
+                    response.request.method == "PUT"
+                    and response.url.endswith("/api/plugins/petasos/settings")
+                    and response.status == 200
+                ),
+                timeout=15000,
+            ):
+                button.click()
             page.get_by_text("Changed, not saved").wait_for(state="detached", timeout=15000)
             return stored()
 
@@ -81,7 +88,6 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
         report["added"] = save()
         picture("saved")
         group.get_by_role("button", name=f"Remove {FIRST}").click()
-        page.wait_for_timeout(600)
         page.get_by_role("button", name="1 unsaved change", exact=True).click()
         report["review"] = page.locator("#petasos-change-sheet").inner_text()
         picture("removing")

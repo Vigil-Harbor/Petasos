@@ -8,7 +8,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 - Settings: a saved entry of a mapping setting, such as a rule with a different
   severity, can be removed or renamed. Entries that come from the job are marked
-  and can be set back to the job's value.
+  and can be set back to the job's value. Removing an entry preserves other
+  saved settings even if interrupted; an empty saved mapping reads as not set.
 
 ## [0.6.0] - 2026-12-29
 

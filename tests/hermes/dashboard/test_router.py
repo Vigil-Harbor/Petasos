@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from petasos.hermes.dashboard.router import build_router
+from petasos.hermes.dashboard.scope import load_home
 from petasos.hermes.dashboard.values import hermes_merge
 
 if TYPE_CHECKING:
@@ -62,6 +65,35 @@ def _client(monkeypatch: Any, home: Path, store: _Store | None = None) -> TestCl
     app = FastAPI()
     app.include_router(build_router(), prefix="/api/plugins/petasos")
     return TestClient(app)
+
+
+def test_entry_removal_uses_fresh_settings_and_preserves_concurrent_edits(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    from petasos.hermes.dashboard import router
+
+    store = _Store()
+    store.settings["overrides"] = {"tools": {"aliases": {"shell2": "terminal"}}}
+    client = _client(monkeypatch, tmp_path, store)
+    state = load_home(tmp_path)
+    monkeypatch.setattr(
+        router, "load_home", lambda _home: replace(state, stored=deepcopy(store.settings))
+    )
+
+    def concurrent_edit() -> None:
+        store.settings["overrides"]["fail_mode"] = "closed"
+        store.settings["overrides"]["tools"]["aliases"]["other"] = "terminal"
+
+    monkeypatch.setattr(router, "_managed", concurrent_edit)
+    response = client.put(
+        "/api/plugins/petasos/settings", json={"remove": {"tools.aliases": ["shell2"]}}
+    )
+    assert response.status_code == 200
+    assert store.settings["overrides"] == {
+        "fail_mode": "closed",
+        "tools": {"aliases": {"other": "terminal"}},
+    }
+    assert response.json()["stored"]["overrides"] == store.settings["overrides"]
 
 
 def test_status_and_settings_follow_the_active_home(monkeypatch: Any, tmp_path: Path) -> None:
