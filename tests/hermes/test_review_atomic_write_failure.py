@@ -90,7 +90,7 @@ def test_commands_report_disk_full_and_exit_nonzero(
     if caller.startswith("install"):
         source = tmp_path / wheel.wheel_filename()
         source.write_bytes(b"stand-in wheel")
-        monkeypatch.setattr(wheel, "_existing_wheel", lambda: source)
+        monkeypatch.setattr(wheel, "_wheel_bytes", lambda: (source.read_bytes(), ""))
         if caller == "install_files":
             saved = home / "plugins" / "petasos" / "wheels" / source.name
             saved.parent.mkdir(parents=True)
@@ -133,7 +133,6 @@ def test_a_failed_copy_of_a_built_wheel_leaves_no_build_directory(
     staging.mkdir()
     built = staging / wheel.wheel_filename()
     built.write_bytes(b"stand-in wheel")
-    monkeypatch.setattr(wheel, "_existing_wheel", lambda: None)
     monkeypatch.setattr(wheel, "_source_root", lambda: tmp_path)
     monkeypatch.setattr(wheel, "_build", lambda root: (built, ""))
     error = _inject_disk_full(monkeypatch, "fsync")
