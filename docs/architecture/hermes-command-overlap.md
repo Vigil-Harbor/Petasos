@@ -777,9 +777,15 @@ would ask first and a guardian that passes the command on would ask again.
 Hermes's own `.env` is a protected file, and a guardian never judges one
 alone. That holds however the contents leave: named to the program that sends,
 or through a pipe, a substitution, a here-document, a variable or a copy made
-in the same command. A command that sends a key and is too long to follow to
-the end gets a person too. Hermes does not know what a plugin asked, so a
-guardian that passes
+in the same command. When a search (`find`, `fd`) hands files to a sender or a
+shell, protected files are selected from the folders it starts in, and a
+predicate excludes a file only when its meaning certainly rules that file out:
+an unknown option, a pattern that cannot be tested, or one the shell writes as
+the command runs leaves the question in place. A path the command works out as
+it runs (`find $(echo <dir>) ...`, `curl -T $(echo <dir>)/<name>`) is not
+followed, because nothing here runs a command to read one. A command that sends
+a key and is too long to follow to the end gets a person too. Hermes does not
+know what a plugin asked, so a guardian that passes
 that command on still adds Hermes's own prompt, as it did before this rule.
 An answer to Petasos's question covers that one call, whichever choice the
 person takes: each question has a key of its own, so Hermes remembers nothing
