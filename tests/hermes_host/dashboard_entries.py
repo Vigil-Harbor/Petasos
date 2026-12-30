@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from tests.hermes_host.capture_browser import (
     HEIGHT,
@@ -67,7 +68,7 @@ def edit_entries(request: dict[str, Any]) -> dict[str, Any]:
             with page.expect_response(
                 lambda response: (
                     response.request.method == "PUT"
-                    and response.url.endswith("/api/plugins/petasos/settings")
+                    and urlsplit(response.url).path.endswith("/api/plugins/petasos/settings")
                     and response.status == 200
                 ),
                 timeout=15000,
