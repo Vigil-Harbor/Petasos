@@ -9,6 +9,7 @@ import random
 import re
 import shlex
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -1319,7 +1320,16 @@ def generate(
     return tuple(kept)
 
 
-_KEPT: frozenset[str] | None = None
+@cache
+def family_statuses() -> tuple[tuple[str, str], ...]:
+    """The same twin results for generation and the independent family inventory."""
+    import tempfile
+
+    from tests.guard.disguise.twins import run_all
+
+    with tempfile.TemporaryDirectory(prefix="disguise-twin-", ignore_cleanup_errors=True) as raw:
+        results = run_all(Path(raw))
+    return tuple((row.name, row.status) for row in results)
 
 
 def _kept_families() -> frozenset[str]:
@@ -1329,18 +1339,7 @@ def _kept_families() -> frozenset[str]:
     could not run or did not finish is ``twin not run here`` and the family
     stays, so a busy machine does not change what the other tests see.
     """
-    global _KEPT
-    if _KEPT is None:
-        import tempfile
-
-        from tests.guard.disguise.twins import run_all
-
-        with tempfile.TemporaryDirectory(
-            prefix="disguise-twin-", ignore_cleanup_errors=True
-        ) as raw:
-            results = run_all(Path(raw))
-        _KEPT = frozenset(row.name for row in results if row.status != "fail")
-    return _KEPT
+    return frozenset(name for name, status in family_statuses() if status != "fail")
 
 
 def _generate_full(
