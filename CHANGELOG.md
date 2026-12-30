@@ -13,6 +13,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Two `petasos hermes install`, `refresh` or `scanner` commands for one Hermes no longer run at the same time. The second one says to wait and gives the command to run then.
 - `scanner add` and `refresh` try again by themselves when Hermes changes its own settings during the rebuild.
 - A development install never gives Hermes a wheel from a different build than the one that is running.
+- Activity counts a refused call once when it also aimed at a file of Petasos or Hermes.
+- Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 
 ## [0.6.0] - 2026-12-29
 
