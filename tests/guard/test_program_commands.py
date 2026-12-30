@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from petasos.guard import bounds
 from petasos.guard.guardrail import recognize
 from petasos.guard.process_calls import _ast_commands, _import_names
 from petasos.guard.program import _embedded, _strip_python_comments
@@ -272,17 +273,26 @@ def test_percent_fields_without_a_conversion_do_not_stall_recognition(tmp_path: 
     "call",
     ["os.system(t.format(''))", "os.system(p % w)", "os.system(''.join(w))"],
 )
-def test_text_bound_once_and_read_by_many_calls_is_bounded(tmp_path: Path, call: str) -> None:
-    # Every call reads the whole template or sequence and emits nothing.
-    code = (
-        "t = '" + "{0}" * 10_000 + "'\n"
-        "p = '" + "%s" * 10_000 + "'\n"
-        "w = (" + "''," * 10_000 + ")\n" + (call + "\n") * 10_000
-    )
-    started = time.perf_counter()
-    hit = _hit(tmp_path, code)
-    assert hit is not None and hit.target == "command too long to inspect"
-    assert time.perf_counter() - started < 5
+def test_text_bound_once_and_read_by_many_calls_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    # Time enough for the work to end by its own budget.
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 30.0)
+
+    def cost(length: int) -> float:
+        # Every call reads the whole template or sequence and emits nothing.
+        code = (
+            "t = '" + "{0}" * length + "'\n"
+            "p = '" + "%s" * length + "'\n"
+            "w = (" + "''," * length + ")\n" + (call + "\n") * 10_000
+        )
+        started = time.process_time()
+        hit = _hit(tmp_path, code)
+        assert hit is not None and hit.target == "command too long to inspect"
+        return time.process_time() - started
+
+    # A hundred times the text for each call to read. A machine that is busy slows both.
+    assert cost(10_000) < 4 * max(cost(100), 0.1)
 
 
 def test_a_small_template_given_empty_values_is_still_read(tmp_path: Path) -> None:

@@ -24,6 +24,7 @@ from petasos.guard.code_text import code_hit, runs_decoded
 from petasos.guard.decoded import read_literals
 from petasos.guard.directories import at_and_below, folders_for, followed, holding, note_climbs
 from petasos.guard.environments import _without_examined, environment_hit
+from petasos.guard.file_calls import _file_script
 from petasos.guard.mutations import (
     _COPIES,
     _INTERPRETERS,
@@ -45,7 +46,7 @@ from petasos.guard.native_shell import (
 )
 from petasos.guard.options import _asks_help, _readings
 from petasos.guard.paths import _entered, _expand_path, _Owned, _Unreadable
-from petasos.guard.process_calls import _Listed
+from petasos.guard.process_calls import _Listed, _ParsedProgram
 from petasos.guard.program import _code_names_path, _embedded, _strip_python_comments
 from petasos.guard.rule_match import _rule_matches
 from petasos.guard.shell_parse import (
@@ -1399,7 +1400,8 @@ def _judge_code(
         if hit is not None:
             return hit
     visible = _strip_python_comments(text)
-    pieces, unread = _embedded(visible, text)
+    parsed = _ParsedProgram(text, owned.work)
+    pieces, unread = _embedded(visible, text, parsed=parsed)
     question: GuardrailHit | None = None
     for piece in pieces:
         if depth >= _MAX_DEPTH:
@@ -1419,4 +1421,13 @@ def _judge_code(
     if question is None and runs_decoded(visible):
         question = GuardrailHit("settings", _UNREAD)
     question = owned.work.set_aside(question)
+    if question is None:
+        script = _file_script(
+            text, env, owned.work.until, asks=unread, work=owned.work, parsed=parsed
+        )
+        if script is None or (script and depth >= _MAX_DEPTH):
+            unknown = GuardrailHit("settings", _TOO_LONG if script is None else _TOO_DEEP)
+            question = owned.work.set_aside(unknown)
+        elif script:
+            question = _command_change(script, owned, surface, env, cwd, depth=depth + 1)
     return question or _code_names_path(visible, owned, env, cwd)

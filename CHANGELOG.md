@@ -24,6 +24,11 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 - Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
 - The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
 
+### Security
+
+- The guard reads Python file calls as the commands they stand for. Moving,
+  removing or linking protected folders asks, including paths built in code.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command

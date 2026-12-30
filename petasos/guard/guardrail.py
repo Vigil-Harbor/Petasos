@@ -13,7 +13,8 @@ inside text the command writes somewhere else is not.
 
 Program text (``execute_code``, ``python``, and ``python -c``) is not read as
 a shell line. Embedded commands are judged as shell, and any protected path
-the text names is a change. Python is not treated as read-only.
+the text names is a change. Python is not treated as read-only. Its file calls
+are read as the commands they stand for (see ``file_calls``).
 
 Recognition is the plain forms and the cheap disguises: quotes joined inside
 a word, a backslash before an ordinary character, an environment-variable
@@ -23,7 +24,7 @@ earlier in the same command, ``~``,
 ``$HERMES_HOME``, a subshell, and commands chained with ``&&``, ``||``, ``;``,
 ``&`` or ``|``. It is not a sandbox. Encoded payloads, aliases, command
 substitution inside double quotes, and a path assembled at runtime from
-separate pieces are not matched."""
+separate pieces are not matched. Python's file calls are the exception."""
 
 from __future__ import annotations
 
