@@ -890,7 +890,9 @@ _FD_VALUES = frozenset(
         "--and",
         "--max-results",
         "--max-depth",
+        "--maxdepth",
         "--min-depth",
+        "--mindepth",
         "--exact-depth",
         "--type",
         "--extension",
@@ -899,6 +901,8 @@ _FD_VALUES = frozenset(
         "--ignore-file",
         "--color",
         "--threads",
+        "--batch-size",
+        "--max-buffer-time",
         "--size",
         "--changed-within",
         "--change-newer-than",
@@ -914,7 +918,51 @@ _FD_VALUES = frozenset(
         "--search-path",
     }
 )
-_FD_SHORT_VALUES = frozenset("dteEcjSo")
+_FD_SHORT_VALUES = frozenset("dteEcjSoC")
+# Options that take no value. One that is in neither list may take the next word.
+_FD_FLAGS = frozenset(
+    {
+        "--absolute-path",
+        "--case-sensitive",
+        "--dereference",
+        "--exact",
+        "--fixed-strings",
+        "--follow",
+        "--full-path",
+        "--glob",
+        "--has-results",
+        "--help",
+        "--hidden",
+        "--hyper",
+        "--hyperlink",
+        "--ignore",
+        "--ignore-case",
+        "--ignore-parent",
+        "--ignore-vcs",
+        "--list-details",
+        "--literal",
+        "--mount",
+        "--no-follow",
+        "--no-global-ignore-file",
+        "--no-hidden",
+        "--no-ignore",
+        "--no-ignore-parent",
+        "--no-ignore-vcs",
+        "--no-require-git",
+        "--one-file-system",
+        "--print0",
+        "--prune",
+        "--quiet",
+        "--regex",
+        "--relative-path",
+        "--require-git",
+        "--show-errors",
+        "--strip-cwd-prefix",
+        "--unrestricted",
+        "--version",
+        "--xdev",
+    }
+)
 
 
 def _search_terms(program: str, argv: tuple[str, ...]) -> tuple[list[str], set[int], str | None]:
@@ -933,6 +981,7 @@ def _search_terms(program: str, argv: tuple[str, ...]) -> tuple[list[str], set[i
     base: str | None = None
     positional = False
     options = True
+    unsure = False
     index = 1
     while index < len(argv):
         word = argv[index]
@@ -960,23 +1009,40 @@ def _search_terms(program: str, argv: tuple[str, ...]) -> tuple[list[str], set[i
             ):
                 index += 1
                 terms.add(index)
+            elif option not in _FD_FLAGS and not equals:
+                unsure = True
         elif options and word.startswith("-"):
             # A valued short option may be attached or follow boolean flags.
             for offset, flag in enumerate(word[1:], 1):
                 if flag in {"x", "X"}:
-                    return roots or ["."], terms - {index}, base
+                    return _fd_roots(roots, unsure), terms - {index}, base
                 if flag in _FD_SHORT_VALUES:
+                    value = word[offset + 1 :]
                     if offset == len(word) - 1:
                         index += 1
                         if index < len(argv):
                             terms.add(index)
+                            value = argv[index]
+                    if flag == "C" and value:
+                        base = value
                     break
         elif not positional:
             positional = True
         else:
             roots.append(word)
         index += 1
-    return roots or ["."], terms, base
+    return _fd_roots(roots, unsure), terms, base
+
+
+def _fd_roots(roots: list[str], unsure: bool) -> list[str]:
+    """Where ``fd`` searches. This folder too when a word may have been a value instead.
+
+    After an option this reader does not know, the word it took for the pattern may
+    be that option's value. The next word is then the pattern, and no folder is named.
+    """
+    if not roots or (unsure and "." not in roots):
+        return [*roots, "."]
+    return roots
 
 
 # What stands for a command that the text puts together as it runs.
