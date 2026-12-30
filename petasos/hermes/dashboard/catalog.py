@@ -13,8 +13,15 @@ from petasos.config.layers import LEVELS, ROLES, SETTING_HELP, SETTING_LABEL, Re
 from petasos.config.schema import ConfigError, FieldInfo, SectionInfo, describe, leaves, to_mapping
 from petasos.config.sections import PetasosConfig
 from petasos.hermes import semgrep_host
-from petasos.hermes.dashboard.errors import envelope, problems_of
-from petasos.hermes.dashboard.values import copy_tree, dig, json_value
+from petasos.hermes.dashboard.errors import ApiError, envelope, problems_of
+from petasos.hermes.dashboard.values import (
+    copy_tree,
+    dig,
+    hermes_merge,
+    json_value,
+    without_entries,
+    without_path,
+)
 from petasos.hermes.dashboard.words import change_applies, saved_effect
 
 if TYPE_CHECKING:
@@ -138,10 +145,14 @@ def combine(stored: Mapping[str, Any], candidate: Mapping[str, Any]) -> dict[str
     """``stored`` with the candidate's present keys replacing those four.
 
     ``overrides``, when present, is a patch merged the way a save would land,
-    not a replacement. Omitted keys stay. Use :func:`petasos.hermes.dashboard.changes.clear`
-    to remove one.
+    not a replacement. Omitted keys stay. ``remove`` names stored entries of a
+    mapping setting to drop first, as :func:`removals` reads it. Use
+    :func:`petasos.hermes.dashboard.changes.clear_overrides` to remove a setting.
     """
     base = stored_document(stored)
+    removed = removals(candidate)
+    if removed and isinstance(base["overrides"], Mapping):
+        base["overrides"] = without_entries(base["overrides"], removed)
     for key in _FOUR:
         if key not in candidate:
             continue
@@ -149,14 +160,40 @@ def combine(stored: Mapping[str, Any], candidate: Mapping[str, Any]) -> dict[str
             patch = candidate[key]
             current = base["overrides"] if isinstance(base["overrides"], Mapping) else {}
             if isinstance(patch, Mapping):
-                from petasos.hermes.dashboard.values import hermes_merge
-
                 base["overrides"] = hermes_merge(current, patch)
             else:
                 base["overrides"] = patch
             continue
         base[key] = candidate[key]
+    for path in removed:
+        # A setting whose last entry went away is no longer set at all.
+        if dig(base["overrides"], path) == {}:
+            base["overrides"] = without_path(base["overrides"], path)
     return base
+
+
+def removals(candidate: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The entries ``candidate["remove"]`` names: setting path to entry names.
+
+    An entry's name is literal, because a rule id holds dots. Only a
+    mapping-valued setting has entries.
+    """
+    named = candidate.get("remove")
+    if named is None:
+        return {}
+    if not isinstance(named, Mapping):
+        raise ApiError("invalid_input", "Entries to remove must be listed under their setting.")
+    mappings = {row.path for row in leaves(PetasosConfig) if row.type_name.startswith("mapping")}
+    found: dict[str, list[str]] = {}
+    for path, names in named.items():
+        if path not in mappings:
+            raise ApiError(
+                "invalid_path", "That setting has no entries to remove.", path=str(path)
+            )
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ApiError("invalid_input", "Name each entry to remove.", path=path)
+        found[path] = names
+    return found
 
 
 def _try_resolve(document: Mapping[str, Any]) -> tuple[Resolved | None, list[dict[str, str]]]:
@@ -258,6 +295,7 @@ def read_settings(
     resolved, problems = _try_resolve(document)
     rows = setting_rows(resolved)
     _add_reset_targets(rows, document)
+    _add_inherited(rows, document)
     return envelope(
         stored=document,
         chosen=[key for key in ("role", "level") if key in stored],
@@ -287,7 +325,7 @@ def _add_reset_targets(rows: list[dict[str, Any]], document: Mapping[str, Any]) 
     overrides = document.get("overrides")
     if not isinstance(overrides, Mapping):
         return
-    from petasos.hermes.dashboard.values import has_path, without_path
+    from petasos.hermes.dashboard.values import has_path
 
     for row in rows:
         if row.get("origin") != "override":
@@ -309,6 +347,25 @@ def _add_reset_targets(rows: list[dict[str, Any]], document: Mapping[str, Any]) 
             "value": json_value(dig(tree, path)),
             "origin": resolved.origin.get(path),
         }
+
+
+def _add_inherited(rows: list[dict[str, Any]], document: Mapping[str, Any]) -> None:
+    """For each mapping setting, the entries it has without yours, as ``inherited``.
+
+    Your entries are merged onto the job's, so removing one of the job's from
+    your own settings leaves it in place. The form needs to tell them apart.
+    """
+    overrides = document.get("overrides")
+    for row in rows:
+        if not str(row["type"]).startswith("mapping"):
+            continue
+        value = row["value"]
+        if row["origin"] == "override" and isinstance(overrides, Mapping):
+            rest = {**document, "overrides": without_path(overrides, row["path"])}
+            resolved, _problems = _try_resolve(rest)
+            tree = None if resolved is None else to_mapping(resolved.config)
+            value = json_value(dig(tree, row["path"]))
+        row["inherited"] = value or {}
 
 
 def preview_settings(
@@ -337,10 +394,12 @@ def preview_settings(
     changes: list[dict[str, Any]] = []
     if after is not None and not before_problems and not after_problems:
         changes = _changes(before, after)
+    rows = setting_rows(after)
+    _add_inherited(rows, proposed)
     return envelope(
         stored=proposed,
         sections=sections(),
-        settings=setting_rows(after),
+        settings=rows,
         changes=changes,
         applies="" if after_problems else _preview_applies(changes),
         valid=not after_problems,

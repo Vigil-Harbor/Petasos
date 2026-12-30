@@ -455,6 +455,58 @@ def test_a_tab_without_its_data_names_each_cause_and_claims_none(petasos_wheel: 
         assert cause in unlisted
 
 
+def test_a_saved_entry_can_be_removed_and_renamed(petasos_wheel: Path) -> None:
+    """Regression for PET-309, through the tab, the API and Hermes's own settings writer."""
+    from tests.hermes_host.dashboard_entries import FIRST, RENAMED, SECOND
+
+    home = Path(prepare(petasos_wheel, "entries", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "entries", "url": board.url}, timeout=200)
+    finally:
+        assert stop(board.pid)
+    assert report["errors"] == []
+    assert report["failed"] == []
+    assert report["added"] == {FIRST: "low", SECOND: "medium"}
+    assert "Removes " + FIRST in " ".join(report["review"].split())
+    assert report["removed"] == {SECOND: "medium"}
+    assert report["names_after_remove"] == [SECOND]
+    assert report["renamed"] == {RENAMED: "medium"}
+    assert report["names_after_rename"] == [RENAMED]
+    assert report["emptied"] == {}
+    assert report["names_after_last"] == []
+    assert report["job_names"]
+    assert report["job_removes"] == 0
+    assert report["job_changed"] == {report["job_names"][0]: "critical"}
+    assert report["job_restored"] == {}
+    assert report["job_value_back"] is True
+
+
+def test_the_design_loops_findings_stay_fixed(petasos_wheel: Path) -> None:
+    """Regression for PET-312: each state its judges described."""
+    home = Path(prepare(petasos_wheel, "findings", populate=False)["home"])
+    board = start(petasos_wheel, home)
+    try:
+        report = run_browser(petasos_wheel, {"action": "findings", "url": board.url}, timeout=200)
+    finally:
+        assert stop(board.pid)
+    assert [line for line in report["errors"] if "404" not in line] == []
+    assert report["failed"] == []
+    assert report["keep_enabled"] is True
+    assert report["compare"].count("ignore earlier instructions") == 2
+    assert report["compare"].count("The trial settings pause protection") == 1
+    assert "Protection is paused, so" not in report["compare"]
+    assert "“Checks with your live settings” shows which checks" in report["incomplete"]
+    assert "no-such-event" in report["linked"]
+    assert "write_file" in report["tool_filter"]
+    assert report["unnamed"] == []
+    assert report["after_discard"] == 0
+    assert "Unsaved changes discarded" in report["discard_note"]
+    assert report["after_undo"] == ["review_tool", "terminal"]
+    assert 0 <= report["switch_gap"] <= 24
+    assert report["state_first"] is True
+
+
 def test_a_notice_leads_to_what_its_rule_really_does(petasos_wheel: Path) -> None:
     """Regression: a Coding agent's rule read "On", and a notice about reading opened Outbound."""
     home = Path(prepare(petasos_wheel, "notices", populate=False)["home"])
