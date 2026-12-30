@@ -65,19 +65,32 @@ jobs:
       - run: uv pip install --system -e ".[dev]"
       - run: mypy --strict .
 
-  # The suite runs on every core of the runner (pytest-xdist). The tests that read
-  # the clock fail at random when they share a processor, so they run afterwards
-  # on two workers, which leaves each a core to itself: tests/conftest.py marks
-  # them `clock` from a table.
-  test:
+  # The Linux suite, cut in three so that no part waits for another: the guard's
+  # tests, the rest, and the tests that read the clock. Until now one job ran the
+  # first two together and then the clock tests, and that job was the slowest
+  # check on a pull request: a median of 265 seconds over 121 jobs, of which the
+  # clock tests were the last 83. Those tests mostly wait, so a runner of their
+  # own takes them off that path, and the same cut already halved the Windows job.
+  #
+  # Everything runs on every core of the runner (pytest-xdist), except the tests
+  # that read the clock. Those fail at random when they share a processor, so they
+  # run on two workers, which leaves each a core to itself: tests/conftest.py marks
+  # them `clock` from a table. The three parts together are the whole collection,
+  # with no test in two of them.
+  #
+  # These nine checks, `suite (3.11, guard)` and so on, are new names and are not
+  # in the master ruleset. They do not have to be: the `test` job below fails
+  # unless all nine passed, and it keeps the three names the ruleset requires.
+  suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
+      # One red part does not cancel the other eight, so its failure is read
+      # beside their results, and a rerun of the failed jobs repeats that part only.
+      fail-fast: false
       matrix:
-        # The master ruleset requires each cell by its check name, `test (3.11)`
-        # and so on. Change the ruleset together with this list, or a renamed
-        # cell blocks every pull request.
         python-version: ["3.11", "3.12", "3.13"]
+        part: [guard, rest, clock]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -93,10 +106,50 @@ jobs:
       # supplies it in a real install. There is no Node job: the tab's script
       # is tested from Python.
       - run: uv pip install --system -e ".[dev]"
-      - run: pytest tests/ -q --tb=short --benchmark-disable -n auto -m "not clock"
-      # Also after a failure above, so one red step does not hide the other's result.
-      - if: ${{ !cancelled() }}
+      - if: matrix.part == 'guard'
+        run: pytest tests/guard -q --tb=short --benchmark-disable -n auto -m "not clock"
+      # Deselected, not ignored as on Windows: the guard's tests are still
+      # collected here though not run, so the check in tests/test_architecture.py
+      # that no async test goes unrun still sees every test on Linux, as it did
+      # when one step ran the whole tree. The tests this runs are the same either way.
+      - if: matrix.part == 'rest'
+        run: pytest tests/ --deselect tests/guard/ -q --tb=short --benchmark-disable -n auto -m "not clock"
+      - if: matrix.part == 'clock'
         run: pytest tests/ -q --tb=short --benchmark-disable -n 2 -m clock
+
+  # The three checks the master ruleset requires by name: `test (3.11)`,
+  # `test (3.12)` and `test (3.13)`. Change the ruleset together with this list,
+  # or a renamed cell blocks every pull request.
+  #
+  # Each cell runs no tests. It waits for all nine parts of `suite` and fails
+  # unless every one of them passed, so a pull request still cannot merge with
+  # any Linux test red. A cell no longer speaks for its own Python alone: one red
+  # part turns all three red, and the `suite` checks say which part it was.
+  #
+  # The condition is deliberate. With none, a failed part would leave this job
+  # skipped, and GitHub counts a skipped required check as passed. With
+  # `!cancelled()` it runs after a failure and reports it. When the whole run is
+  # cancelled it is skipped, and GitHub documents that this condition is read
+  # before the matrix is applied: the skipped check should then be a single one
+  # named `test`, with no `test (3.11)` reported, which leaves the pull request
+  # blocked. That last step has not been watched happen. Cancel one run by hand to
+  # confirm it; if a skipped `test (3.11)` does appear, use `always()` here.
+  test:
+    needs: suite
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Every part of the Linux suite passed
+        env:
+          SUITE: ${{ needs.suite.result }}
+        run: |
+          echo "suite: $SUITE"
+          test "$SUITE" = "success"
 
   # Hermes Desktop runs on Windows, where paths, the shell and the clock all
   # differ. A separate job, so the check names the master ruleset requires
