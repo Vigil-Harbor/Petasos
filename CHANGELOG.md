@@ -4,6 +4,14 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- A tool result over 1,000,000 characters that Hermes hands over as JSON is now
+  read line by line as far as it is scanned, like a shorter one. Before, a
+  phrase split over two lines in the scanned part was missed, and so was a
+  character written as an escape. The note that the rest was not scanned is
+  unchanged.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command

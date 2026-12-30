@@ -20,6 +20,12 @@ _ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}(?:\\u[0-9A-Fa-f]{4})*|.)", re.DOTALL)
 _SHORT = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "/": "/"}
 _WRITTEN_SHORT = {**_SHORT, "n": " \n", "r": " \r", "t": " \t"}
 _STRING = re.compile(r'"(?:[^"\\]++|\\.)*+"', re.DOTALL)
+# The same, or a string that the text ends inside: then nothing closes it.
+_STRING_OR_OPEN = re.compile(r'"(?:[^"\\]++|\\.)*+("?)', re.DOTALL)
+# A string as far as its last whole escape.
+_SOUND = re.compile(r'"(?:[^"\\]++|\\u[0-9A-Fa-f]{4}|\\["\\/bfnrt])*+')
+# The longest thing other than a string that a cut can fall inside: ``-Infinity``.
+_LONGEST_TOKEN = 9
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
 # A document, a string in it that is JSON again, and two more inside that.
 _MOST_DOCUMENTS = 4
@@ -142,28 +148,51 @@ def _document(text: str) -> list[tuple[int, int]]:
     return [(0, len(text))]
 
 
-def _json_end(text: str) -> int:
-    """Where the JSON at the start of ``text`` ends: one document, or several."""
+def _cut_short(text: str, start: int, stopped: int) -> bool:
+    """Whether the document from ``start`` is JSON up to where ``text`` ends.
+
+    ``stopped`` is where reading it failed. A cut leaves a string without its end,
+    or falls inside a number or a word or between two values, at the very end.
+    """
+    string = _STRING_OR_OPEN.match(text, stopped)
+    if string is not None and not string.group(1):
+        return True
+    return start < stopped and len(text) - stopped <= _LONGEST_TOKEN
+
+
+def _json_end(text: str, cut: bool = False) -> int:
+    """Where the JSON at the start of ``text`` ends: one document, or several.
+
+    With ``cut`` the text is the start of a longer one, and a document that is
+    sound as far as the text goes counts to its end.
+    """
     end = 0
     while start := _SPACE.match(text, end):
         try:
             _, end = _JSON.raw_decode(text, start.end())
+        except json.JSONDecodeError as error:
+            if cut and _cut_short(text, start.end(), error.pos):
+                return len(text)
+            break
         except (ValueError, RecursionError):
             break
     return end
 
 
-def _json_parts(text: str) -> list[tuple[int, int]]:
+def _json_parts(text: str, cut: bool = False) -> list[tuple[int, int]]:
     """Where ``text`` is JSON that holds an escape: at its start, and in later lines.
 
     The JSON at the start may run over many lines. After it, each line is judged by
-    itself and counts when all of it is JSON, whatever the lines around it are.
+    itself and counts when all of it is JSON, whatever the lines around it are. With
+    ``cut`` the text is the start of a longer one, so its last document or line need
+    not be whole.
     """
-    end = _json_end(text)
+    end = _json_end(text, cut)
     parts = [(0, end)] if "\\" in text[:end] else []
     for line in _LINE.finditer(text, end):
         written = line.group()
-        if "\\" in written and not written[_json_end(written) :].strip():
+        last = cut and line.end() == len(text)
+        if "\\" in written and not written[_json_end(written, last) :].strip():
             parts.append(line.span())
     return parts
 
@@ -175,6 +204,7 @@ def _unescaped(
     *,
     sent: bool = False,
     inner: bool = False,
+    cut: bool = False,
 ) -> tuple[str, bool]:
     """``text`` with the escapes in ``parts`` made real, and whether that reached every one.
 
@@ -184,10 +214,13 @@ def _unescaped(
     the space before it, so a command continued on the next line reads as one. Such
     a value holds no control byte where a JSON text within it merely writes one, as
     a saved notebook does for a colour, so there it is left out.
+
+    With ``cut`` the text is the start of a longer one and may end inside a string.
+    That string is read as far as its last whole escape, and what it holds as the
+    start of a longer text too.
     """
     whole = True
     short = _SHORT if sent else _WRITTEN_SHORT
-    parts_of = _document if sent else _json_parts
 
     def unescape(escape: re.Match[str]) -> str:
         code = escape.group(1)
@@ -201,23 +234,40 @@ def _unescaped(
         return _CONTROL.sub("", text) if sent and inner else text
 
     def read(string: re.Match[str]) -> str:
-        nonlocal whole
         written = string.group()
         if "\\" not in written:
             return written
+        if not cut:
+            return read_as(written, True)
+        # Next to the cut there can be a few characters that are not JSON.
+        try:
+            if string.group(1):
+                return read_as(written, True)
+            sound = _SOUND.match(written)
+            if sound is None:
+                return written
+            return read_as(written[: sound.end()] + '"', False)[:-1] + written[sound.end() :]
+        except ValueError:
+            return written
+
+    def read_as(written: str, closed: bool) -> str:
+        nonlocal whole
         held = str(json.loads(written, strict=False)).encode("utf-8", "replace").decode()
-        if "\\" in held and (inside := parts_of(held)):
+        if "\\" in held and (inside := _document(held) if sent else _json_parts(held, not closed)):
             if most > 1:
-                real, reached = _unescaped(held, inside, most - 1, sent=sent, inner=True)
+                real, reached = _unescaped(
+                    held, inside, most - 1, sent=sent, inner=True, cut=not closed
+                )
                 whole = whole and reached
                 return f'"{_quoted(real)}"'
             whole = False
         return _ESCAPE.sub(unescape, written)
 
+    strings = _STRING_OR_OPEN if cut else _STRING
     done: list[str] = []
     last = 0
     for start, end in parts:
-        done += text[last:start], _STRING.sub(read, text[start:end])
+        done += text[last:start], strings.sub(read, text[start:end])
         last = end
     return "".join(done) + text[last:], whole
 
