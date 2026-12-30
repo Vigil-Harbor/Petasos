@@ -6,7 +6,8 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ### Security
 
-- The guard reads commands and paths inside nested tool arguments.
+- The guard reads commands and paths inside nested tool arguments within the
+  same work and time limits as command recognition; unread structures ask.
 
 ### Fixed
 

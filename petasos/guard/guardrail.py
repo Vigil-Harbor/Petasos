@@ -32,7 +32,8 @@ import os
 import re
 import shlex
 import threading
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -142,6 +143,14 @@ class CheckFailure:
     cause: str
 
 
+@dataclass(frozen=True)
+class _Arguments:
+    """Texts extracted once, shared by every reading of this recognition."""
+
+    commands: list[tuple[str | tuple[str, ...], bool]]
+    paths: list[str | tuple[str, ...]]
+
+
 class CheckFailures:
     """Log a recognition failure once per retained session, across all paths."""
 
@@ -206,14 +215,15 @@ def recognize(
     except _Unreadable:
         return _labelled(GuardrailHit("settings", _UNREADABLE))
     owned = _owned(protected, host, package if package is not None else package_roots())
-    owned = replace(owned, straight=_runs_straight(params))
+    texts = _extract(params, owned.work, helper=_program(tool) == "delegate_task")
+    owned = replace(owned, straight=not owned.work.spent and _runs_straight(texts))
     if work.startswith(UNSEEN):
         owned = replace(owned, near=folders_near(owned))
-    hit = _read(tool, params, owned, host, env, work)
+    hit = _read(tool, texts, owned, host, env, work)
     if typed is not None and hit is None and _typed_change(typed, owned, host, env, work):
         hit = GuardrailHit("settings", _UNREAD)
     if also is not None and hit is not None and hit.target not in _QUESTIONS:
-        also += map(_labelled, _other_changes(hit, tool, params, owned, host, env, work))
+        also += map(_labelled, _other_changes(hit, tool, texts, owned, host, env, work))
     return hit and _labelled(hit)
 
 
@@ -250,13 +260,15 @@ def _labelled(hit: GuardrailHit) -> GuardrailHit:
 
 def _read(
     tool: str,
-    params: Mapping[str, object],
+    params: _Arguments,
     owned: _Owned,
     host: GuardrailSurface,
     env: Mapping[str, str],
     work: str,
 ) -> GuardrailHit | None:
     """One reading of the call: its first change, else a question, else ``None``."""
+    if owned.work.spent:
+        return _spent_answer(tool, params, owned, host)
     try:
         hit = _first_change(tool, params, owned, host, env, work)
         moved = owned.makers or owned.others or owned.carried or owned.carried_wild
@@ -279,12 +291,7 @@ def _read(
     if owned.work.spent and (hit is None or hit.target in _QUESTIONS):
         # Whatever ran out of budget left text unread; that is never an allow. A
         # change the rest names outright is still told apart from it.
-        if _program(tool) in host.command_tools or tool in host.command_tools:
-            for text, _written in _command_texts(params):
-                named = named_change(text, owned, host)
-                if named is not None:
-                    return named
-        return GuardrailHit("settings", _TOO_LONG)
+        return _spent_answer(tool, params, owned, host)
     hit = hit or owned.work.question
     if hit is None and owned.work.unreadable:
         # A path the system could not work out may be protected; whatever
@@ -295,10 +302,22 @@ def _read(
     return hit
 
 
+def _spent_answer(
+    tool: str, params: _Arguments, owned: _Owned, host: GuardrailSurface
+) -> GuardrailHit:
+    """Keep the cheap named-command reading after a budget ends; never walk again."""
+    if _program(tool) in host.command_tools or tool in host.command_tools:
+        for text, _written in params.commands:
+            named = named_change(text, owned, host)
+            if named is not None:
+                return named
+    return GuardrailHit("settings", _TOO_LONG)
+
+
 def _other_changes(
     hit: GuardrailHit,
     tool: str,
-    params: Mapping[str, object],
+    params: _Arguments,
     owned: _Owned,
     host: GuardrailSurface,
     env: Mapping[str, str],
@@ -325,32 +344,32 @@ def _other_changes(
     return others
 
 
-def _runs_straight(params: Mapping[str, object]) -> bool:
+def _runs_straight(params: _Arguments) -> bool:
     """Whether every command in the call runs once, in order, as it is written."""
     return not _runs_out_of_order(params) and not any(
         _FILLED_IN.search(text if isinstance(text, str) else " ".join(text))
-        for text, _written in _command_texts(params)
+        for text, _written in params.commands
     )
 
 
-def _runs_out_of_order(params: Mapping[str, object]) -> bool:
+def _runs_out_of_order(params: _Arguments) -> bool:
     """Whether a loop, a function or a background job is in the call's command text."""
     return any(
         _OUT_OF_ORDER.search(text if isinstance(text, str) else " ".join(text)) is not None
-        for text, _written in _command_texts(params)
+        for text, _written in params.commands
     )
 
 
 def _first_change(
     tool: str,
-    params: Mapping[str, object],
+    params: _Arguments,
     owned: _Owned,
     host: GuardrailSurface,
     env: Mapping[str, str],
     work: str,
 ) -> GuardrailHit | None:
     if _is_code_tool(tool):
-        for text, _written in _command_texts(params):
+        for text, _written in params.commands:
             hit = _judge_code(
                 text if isinstance(text, str) else " ".join(text), owned, host, env, work
             )
@@ -364,7 +383,7 @@ def _first_change(
     if _program(tool) not in host.command_tools and tool not in host.command_tools:
         return None
     windows = os.name == "nt"
-    for text, written in _command_texts(params):
+    for text, written in params.commands:
         if isinstance(text, tuple):
             rules = _rules_for(owned, host)
             commands: list[tuple[_Simple, _Simple | None]] = [(_Simple(text, (), ()), None)]
@@ -388,7 +407,7 @@ def _first_change(
 
 def _path_change(
     tool: str,
-    params: Mapping[str, object],
+    params: _Arguments,
     owned: _Owned,
     env: Mapping[str, str],
     cwd: str,
@@ -397,9 +416,7 @@ def _path_change(
     if _program(tool) in command_tools or tool in command_tools:
         return None
     above = _program(tool) in _TREE_TOOLS
-    # A path in a helper's task is something it is told. What it does is judged itself.
-    fields = params.items() if _program(tool) == "delegate_task" else _fields(params)
-    for held in _texts_in([value for key, value in fields if key in _PATH_KEYS]):
+    for held in params.paths:
         for item in (held,) if isinstance(held, str) else held:
             hit = _match_path(item, owned, env, cwd, above=above, wild=True, tree=above)
             if hit is not None:
@@ -440,48 +457,85 @@ def _plain_command(text: str, *, windows: bool) -> tuple[str, ...] | None:
     return None
 
 
-def _fields(params: Mapping[str, object]) -> list[tuple[object, object]]:
-    """Each name and value in the call, those inside a structure after those around it."""
-    found: list[tuple[object, object]] = list(params.items())
-    pending = [value for _name, value in found]
-    seen = {id(params)}
-    for holder in pending:
-        if id(holder) in seen:
-            continue
-        seen.add(id(holder))
-        if isinstance(holder, Mapping):
-            found += holder.items()
-            pending += holder.values()
-        elif isinstance(holder, (list, tuple)):
-            pending += holder
-    return found
+def _fields(
+    params: Mapping[str, object], work: _Work, *, nested: bool = True
+) -> Iterator[tuple[object, object]]:
+    """Names in the call, with each visited field or list item paid for before use.
 
-
-def _command_texts(params: Mapping[str, object]) -> list[tuple[str | tuple[str, ...], bool]]:
-    """Each command text, and whether the call gave it as text.
-
-    Argument vectors keep each element as a word and have no plain-text exemption.
+    Queue iterators rather than copying containers: even one wide container must
+    stop when the shared budget or deadline runs out.
     """
-    held = [value for key, value in _fields(params) if key in _COMMAND_KEYS]
-    return [(text, isinstance(text, str)) for text in dict.fromkeys(_texts_in(held))]
+    pending: deque[Iterator[tuple[object, object]]] = deque([iter(params.items())])
+    seen = {id(params)}
+    while pending and not work.spent:
+        for name, value in pending.popleft():
+            paid = work.spend_words(1)
+            yield name, value
+            if not paid:
+                return
+            if not nested or id(value) in seen:
+                continue
+            if isinstance(value, Mapping):
+                pending.append(iter(value.items()))
+            elif isinstance(value, (list, tuple)):
+                pending.append((None, item) for item in value)
+            else:
+                continue
+            seen.add(id(value))
 
 
-def _texts_in(values: list[object]) -> list[str | tuple[str, ...]]:
-    """Every string in ``values``, at any depth. The words of one list stay together."""
+def _extract(params: Mapping[str, object], work: _Work, *, helper: bool) -> _Arguments:
+    """Extract selected texts once for the whole recognition."""
+    commands: list[object] = []
+    paths: list[object] = []
+    for key, value in _fields(params, work):
+        if key in _COMMAND_KEYS:
+            commands.append(value)
+        if not helper and key in _PATH_KEYS:
+            paths.append(value)
+    if helper and not work.spent:
+        # A path in a helper's task is something it is told. Its own calls are judged.
+        paths = [value for key, value in _fields(params, work, nested=False) if key in _PATH_KEYS]
+    texts = [(text, isinstance(text, str)) for text in dict.fromkeys(_texts_in(commands, work))]
+    path_texts = _texts_in(paths, work)
+    if work.spent:
+        # These scalar values were already reached. Keep them for the cheap
+        # named-command reading; nothing more in their structures is visited.
+        texts = list(dict.fromkeys([*texts, *((s, True) for s in commands if isinstance(s, str))]))
+    return _Arguments(texts, path_texts)
+
+
+def _texts_in(values: list[object], work: _Work) -> list[str | tuple[str, ...]]:
+    """Every selected string, bounded by the same work as the reading that follows."""
     found: list[str | tuple[str, ...]] = []
-    pending = [*values]
+    pending: deque[Iterator[object]] = deque([iter(values)])
     seen: set[int] = set()
-    for value in pending:
-        if isinstance(value, str):
-            found.append(value)
-        elif id(value) in seen:
-            continue
-        elif isinstance(value, Mapping):
-            pending += value.values()
-        elif isinstance(value, (list, tuple)):
-            if any(isinstance(item, str) for item in value):
-                words = (item for item in value if isinstance(item, (str, int, float)))
-                found.append(tuple(w if isinstance(w, str) else str(w) for w in words))
-            pending += (item for item in value if not isinstance(item, str))
-        seen.add(id(value))
+    while pending and not work.spent:
+        for value in pending.popleft():
+            if not work.spend_words(1):
+                return found
+            if isinstance(value, str):
+                found.append(value)
+            elif id(value) in seen:
+                continue
+            elif isinstance(value, Mapping):
+                pending.append(iter(value.values()))
+            elif isinstance(value, (list, tuple)):
+                words: list[str] = []
+                children: list[object] = []
+                has_text = False
+                for item in value:
+                    if not work.spend_words(1):
+                        return found
+                    if isinstance(item, str):
+                        has_text = True
+                        words.append(item)
+                    else:
+                        children.append(item)
+                        if isinstance(item, (int, float)):
+                            words.append(str(item))
+                if has_text:
+                    found.append(tuple(words))
+                pending.append(iter(children))
+            seen.add(id(value))
     return found

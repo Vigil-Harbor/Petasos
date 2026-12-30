@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import pytest
 
-from petasos.guard.guardrail import _command_texts, recognize
+from petasos.guard import bounds
+from petasos.guard.bounds import _TOO_LONG, _WORD_BUDGET
+from petasos.guard.guardrail import recognize
 from petasos.hermes.guardrail import hermes_surface
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from petasos.guard.surface import GuardrailHit
@@ -108,5 +112,68 @@ def test_a_command_under_many_names_of_commands_is_read_once(tmp_path: Path) -> 
     deep: object = "ls"
     for _ in range(300):
         deep = {"command": deep}
-    assert _command_texts({"command": deep}) == [("ls", True)]
     assert _hit(tmp_path, "terminal", {"command": deep}) is None
+
+
+@pytest.mark.parametrize("key", ["metadata", "command", "path"])
+def test_a_large_structure_is_not_allowed_unread(tmp_path: Path, key: str) -> None:
+    class Counted(list[object]):
+        visited = 0
+
+        def __iter__(self) -> Iterator[object]:
+            for item in super().__iter__():
+                self.visited += 1
+                yield item
+
+    values = Counted([None] * (_WORD_BUDGET * 2))
+    hit = _hit(tmp_path, "write_file" if key == "path" else "terminal", {key: values})
+    assert hit is not None and hit.kind == "unread" and hit.target == _TOO_LONG
+    assert values.visited <= _WORD_BUDGET
+
+
+def test_a_deep_structure_is_not_allowed_unread(tmp_path: Path) -> None:
+    value: object = {"command": "git status"}
+    for _ in range(_WORD_BUDGET * 2):
+        value = {"metadata": value}
+    hit = _hit(tmp_path, "terminal", {"metadata": value})
+    assert hit is not None and hit.kind == "unread" and hit.target == _TOO_LONG
+
+
+def test_structural_traversal_checks_the_reading_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+    monkeypatch.setattr(bounds, "_MOST_SECONDS", 5.0)
+
+    class Delayed(list[object]):
+        visited = 0
+
+        def __iter__(self) -> Iterator[object]:
+            nonlocal now
+            for item in super().__iter__():
+                self.visited += 1
+                if self.visited == 10:
+                    now = bounds._MOST_SECONDS + 1
+                yield item
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    values = Delayed([None] * 1000)
+    hit = _hit(tmp_path, "terminal", {"metadata": values})
+    assert hit is not None and hit.kind == "unread" and hit.target == _TOO_LONG
+    assert values.visited < len(values)
+
+
+def test_structure_and_command_reading_share_the_budget(tmp_path: Path) -> None:
+    params: dict[str, object] = {
+        "metadata": [None] * (_WORD_BUDGET - 100),
+        "command": "hermes plugins list; " * 100,
+    }
+    hit = _hit(tmp_path, "terminal", params)
+    assert hit is not None and hit.kind == "unread" and hit.target == _TOO_LONG
+
+
+@pytest.mark.parametrize("command", ["git status", _CHANGE])
+def test_an_ordinary_nested_call_keeps_the_flat_answer(tmp_path: Path, command: str) -> None:
+    assert _hit(tmp_path, "terminal", {"payload": {"command": {"text": command}}}) == _hit(
+        tmp_path, "terminal", {"command": command}
+    )
