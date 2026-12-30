@@ -13,7 +13,6 @@ import csv
 import hashlib
 import importlib.metadata
 import io
-import json
 import shutil
 import subprocess
 import tempfile
@@ -23,7 +22,6 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 import petasos
-from petasos.hermes.environment import file_url_path
 from petasos.hermes.file_write import atomic_write
 from petasos.hermes.target import profile_home
 
@@ -56,40 +54,45 @@ def place_wheel(directory: Path) -> tuple[Path | None, str]:
     is created when a wheel is written. An existing file with the same bytes is
     left in place.
     """
-    source = _existing_wheel()
-    if source is not None:
-        return _copy(source, directory), ""
-    root = _source_root()
-    if root is not None:
-        built, problem = _build(root)
-        if built is not None:
-            try:
-                return _copy(built, directory), ""
-            finally:
-                shutil.rmtree(built.parent, ignore_errors=True)
+    data, problem = _wheel_bytes()
+    if data is None:
         return None, problem
-    with tempfile.TemporaryDirectory(prefix="petasos-wheel-") as staging:
-        packed = Path(staging) / wheel_filename()
-        if _pack_installed(packed):
-            return _copy(packed, directory), ""
-    return None, (
-        "This command could not find a wheel of this Petasos to give to Hermes. "
-        "Install Petasos from a checkout, then run it again."
-    )
-
-
-def _copy(source: Path, directory: Path) -> Path:
-    data = source.read_bytes()
     target = directory / hashlib.sha256(data).hexdigest()[:16] / wheel_filename()
     if target.is_file():
         try:
             if target.read_bytes() == data:
-                return target
+                return target, ""
         except OSError:
             pass
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(target, data)
-    return target
+    return target, ""
+
+
+def _wheel_bytes() -> tuple[bytes | None, str]:
+    """A wheel of the running code: built from its checkout, or packed from its files.
+
+    The wheel file it was installed from is not used. Another build can be in
+    its place by now, and the plugin files come from the running code.
+    """
+    root = _source_root()
+    if root is not None:
+        built, problem = _build(root)
+        if built is None:
+            return None, problem
+        try:
+            return built.read_bytes(), ""
+        finally:
+            shutil.rmtree(built.parent, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="petasos-wheel-") as staging:
+        packed = Path(staging) / wheel_filename()
+        if _pack_installed(packed):
+            return packed.read_bytes(), ""
+    return None, (
+        "This command could not make a wheel of this Petasos to give to Hermes, because "
+        "some of its installed files are missing. Install Petasos again, then repeat this "
+        "command."
+    )
 
 
 def wheel_source(project: Path) -> Path | None:
@@ -124,29 +127,6 @@ def prune_wheels(current: Path, *, directories: Iterable[Path], keep: Iterable[P
                 old.unlink()
                 if old.parent != directory and not any(old.parent.iterdir()):
                     old.parent.rmdir()
-
-
-def _existing_wheel() -> Path | None:
-    """The wheel file the running code was installed from, when it is still there."""
-    if _source_root() is not None:
-        return None
-    try:
-        raw = importlib.metadata.distribution("petasos").read_text("direct_url.json")
-    except (importlib.metadata.PackageNotFoundError, OSError, UnicodeError):
-        return None
-    if not raw:
-        return None
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    url = payload.get("url") if isinstance(payload, dict) else None
-    if not isinstance(url, str):
-        return None
-    path = file_url_path(url)
-    if path is not None and path.is_file() and path.suffix == ".whl":
-        return path
-    return None
 
 
 def _source_root() -> Path | None:
@@ -198,7 +178,7 @@ def _build(root: Path) -> tuple[Path | None, str]:
 
 
 def _pack_installed(target: Path) -> bool:
-    """Zip the installed files when no checkout and no original wheel remain."""
+    """Zip the installed files. False when one of them is gone."""
     try:
         dist = importlib.metadata.distribution("petasos")
     except (importlib.metadata.PackageNotFoundError, OSError, UnicodeError):
@@ -217,6 +197,8 @@ def _pack_installed(target: Path) -> bool:
             or ".." in path.parts
             or "\\" in name
             or "\x00" in name
+            # What this Python made of the files, which another one cannot use.
+            or "__pycache__" in path.parts
         ):
             continue
         if ".dist-info/" in name and path.name in {
@@ -230,7 +212,7 @@ def _pack_installed(target: Path) -> bool:
             continue
         source = Path(str(dist.locate_file(entry)))
         if not source.is_file():
-            continue
+            return False
         data = source.read_bytes()
         digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
         payload.append((name, data))

@@ -22,6 +22,9 @@ _STRIP_PREFIX = "petasos.syntactic."
 _PREFIX = "[BLOCKED by Petasos]"
 
 _MAX_MESSAGE_LEN = 200
+# Why a call that sends was refused. The end of the record's reason, and Activity reads it.
+KEY_IN_CALL = "what looks like a key, token or password is in the call"
+KEYS_NOT_CHECKED = "the check for keys in the call did not complete"
 
 # See docs/architecture/rationale.md, "Model-facing result notices".
 ContentBlockPath = Literal[

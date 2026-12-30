@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from petasos.config.schema import ReconfigureResult
     from petasos.config.secrets import Secrets
+    from petasos.enforce.stops import KeptStops
     from petasos.enforce.types import Clock, HostInfo
     from petasos.guard.guardrail import CheckFailures
     from petasos.model import Scanner
@@ -79,7 +80,9 @@ class Engine:
         return "degraded"
 
 
-def link_helper(engine: Engine, child: str, parent: str | None) -> None:
+def link_helper(
+    engine: Engine, child: str, parent: str | None, stops: KeptStops | None = None
+) -> None:
     """Link ``child`` to ``parent``, or end its link when there is no parent."""
     if engine.lineage is None:
         return
@@ -89,7 +92,14 @@ def link_helper(engine: Engine, child: str, parent: str | None) -> None:
         return
     # In this order, a parent stopped at the same moment is seen by one of the two.
     engine.lineage.register(child, parent)
-    engine.tracker.helper_started(child, parent)
+    with engine.tracker._lock:
+        # The conversation a kept stop names. The host may know the parent by one of its
+        # sessions, and a stop of that name would be a second one that no lift reaches.
+        kept = stops.find(parent) if stops is not None else None
+        # Restore an evicted parent until the child has inherited its stop.
+        if kept is not None:
+            engine.tracker.stop(kept)
+        engine.tracker.helper_started(child, kept or parent)
 
 
 def _audit(logger: logging.Logger) -> Callable[..., None]:
@@ -162,6 +172,7 @@ def build_engine(
     secret_invalid: bool,
     origin: Mapping[str, str] | None = None,
     check_failures: CheckFailures | None = None,
+    on_stop: Callable[[str], None] | None = None,
 ) -> Engine:
     """Compose scanners and construct the pipeline, guard, and stores.
 
@@ -190,13 +201,16 @@ def build_engine(
             secrets=secrets,
             is_pinned=registry_live.is_pinned,
             on_terminate=registry_live.let_go,
+            on_stop=on_stop,
             helpers_of=registry_live.descendants,
             monotonic=clock.monotonic,
         )
         logger.info("Petasos sub-agent lineage active")
     else:
         lineage = None
-        tracker = FrequencyTracker(config, secrets=secrets, monotonic=clock.monotonic)
+        tracker = FrequencyTracker(
+            config, secrets=secrets, on_stop=on_stop, monotonic=clock.monotonic
+        )
         logger.info("Petasos sub-agent lineage inactive (sub-agent hooks unavailable)")
     pipeline = Pipeline(
         chosen,

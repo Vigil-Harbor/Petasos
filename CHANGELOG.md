@@ -4,15 +4,32 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- `hermes petasos stops` lists the conversations Petasos stopped, and `hermes petasos stops lift <id>` lets one go on from a risk score of zero. Activity records who lifted it. The command refuses when Hermes runs it for an agent.
+- Doctor reports a list of stopped conversations that is damaged or cannot be read or written, and `doctor --verbose` says how many are stopped. When only writing fails, it says new stops cannot be saved and saved stops cannot be lifted.
+
+### Changed
+
+- A development install stops at a profile, or a `profiles` folder, that is a link to another Hermes home. It changes nothing and says where the link leads.
+- A stopped conversation stays stopped after Hermes restarts. Before, a restart let it go on with a clean score. Risk scores are still lost at a restart. Helpers and copies inherit a saved stop even after the in-memory limit is reached; a copy made after a lift can go on.
+
+### Fixed
+
+- Changing the stop file's lock or temporary file needs the same approval as changing its stops. Writers through a file link share the target's lock, and doctor checks that lock.
+- Two `petasos hermes install`, `refresh` or `scanner` commands for one Hermes no longer run at the same time. The second one says to wait and gives the command to run then.
+- `scanner add` and `refresh` try again by themselves when Hermes changes its own settings during the rebuild.
+- A development install never gives Hermes a wheel from a different build than the one that is running.
+- Activity counts a refused call once when it also aimed at a file of Petasos or Hermes.
+- Activity says when the agent tried to send a file of Petasos or Hermes to another machine, and gives the real reason a call was refused.
+- The guard recognises Petasos's and Hermes's own commands when options or `--` stand between their words.
+- A linked Hermes plugins folder no longer makes the bare name `plugins`
+  ask in another project folder.
+
 ### Security
 
 - The guard reads commands and paths inside nested tool arguments within the
   same work and time limits as command recognition; unread structures ask.
-
-### Fixed
-
-- A linked Hermes plugins folder no longer makes the bare name `plugins`
-  ask in another project folder.
 
 ## [0.6.0] - 2026-12-29
 

@@ -18,7 +18,7 @@ import pytest
 from petasos.hermes.invocation import RELEASED_COMMAND
 from tests.hermes_host.client import fresh_home
 from tests.hermes_host.marks import requires_hermes_sandbox
-from tests.hermes_host.test_environment import _enforcing, _hermes, _run
+from tests.hermes_host.test_environment import _enforcing, _hermes, _run, _serve
 from tests.hermes_host.test_released_install import (
     _ROOT,
     _assert_protected,
@@ -28,6 +28,7 @@ from tests.hermes_host.test_released_install import (
 from tests.hermes_host.test_released_install import release as release
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 pytestmark = requires_hermes_sandbox
@@ -42,6 +43,15 @@ version = "1.0.0"
 requires-python = ">=3.11"
 dependencies = ["petasos>=0.5.0", "pyyaml==6.0.3"]
 """
+# The 0.5.0 wheel as PyPI serves it. The guide's range reaches every later
+# release, so the old home is made from an index that has only this one, as
+# PyPI did when a person followed the 0.5.0 guide.
+_OLD_WHEEL = (
+    "https://files.pythonhosted.org/packages/02/0f/"
+    "37a328fc634dc6645a6159e7ab3fae84b2a2b9dd3ef52392fbbb2c6eb574/"
+    "petasos-0.5.0-py3-none-any.whl"
+    "#sha256=4e13d399f1e0502afa3e9ee9bc48fac6b2ef84e4520919d66fcc1471714d2e6f"
+)
 _OLD_SETTINGS = """\
 petasos:
   enabled: true
@@ -55,7 +65,28 @@ petasos:
 
 
 @pytest.fixture
-def old_home(petasos_wheel: Path, request: pytest.FixtureRequest) -> Path:
+def then(petasos_wheel: Path, request: pytest.FixtureRequest) -> Iterator[dict[str, str]]:
+    """What makes an install choose as it did while 0.5.0 was the newest release."""
+    root = petasos_wheel / "tmp" / f"then-{request.node.name}"
+    shutil.rmtree(root, ignore_errors=True)
+    page = root / "simple" / "petasos"
+    page.mkdir(parents=True)
+    (page / "index.html").write_text(
+        f'<!DOCTYPE html><html><body><a href="{_OLD_WHEEL}">petasos-0.5.0-py3-none-any.whl</a>'
+        "</body></html>\n",
+        encoding="utf-8",
+    )
+    index, server = _serve(root)
+    try:
+        # An extra index wins for the names it serves. PyPI has the rest.
+        yield {"UV_EXTRA_INDEX_URL": index}
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+@pytest.fixture
+def old_home(petasos_wheel: Path, then: dict[str, str], request: pytest.FixtureRequest) -> Path:
     """A home where Petasos 0.5.0 is turned on and checks tool calls."""
     home = fresh_home(petasos_wheel, request.node.name)
     plugin = home / "plugins" / "petasos"
@@ -68,7 +99,7 @@ def old_home(petasos_wheel: Path, request: pytest.FixtureRequest) -> Path:
         (plugin / name).write_bytes(shown.stdout)
     (plugin / "pyproject.toml").write_text(_OLD_PROJECT, encoding="utf-8")
     (home / "config.yaml").write_text(_OLD_SETTINGS, encoding="utf-8")
-    enabled = _hermes(petasos_wheel, home, ["plugins", "enable", "petasos"])
+    enabled = _hermes(petasos_wheel, home, ["plugins", "enable", "petasos"], extra_env=then)
     assert enabled.returncode == 0, _said(enabled)
     # With fail_mode closed and no models, 0.5.0 refuses the harmless call as well.
     state = _enforcing(petasos_wheel, home)
@@ -154,7 +185,7 @@ def test_an_old_plugin_given_the_new_package_says_so_and_names_the_fix(
 
 
 def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
-    petasos_wheel: Path, release: _Release, old_home: Path
+    petasos_wheel: Path, release: _Release, old_home: Path, then: dict[str, str]
 ) -> None:
     """Every profile runs one environment, so upgrading one stops the old entry in the rest."""
     release.commit("release")
@@ -163,7 +194,9 @@ def test_a_second_old_profile_is_named_until_it_is_upgraded_too(
     assert created.returncode == 0, _said(created)
     shutil.copytree(old_home / "plugins" / "petasos", work / "plugins" / "petasos")
     (work / "config.yaml").write_text(_OLD_SETTINGS, encoding="utf-8")
-    turned = _hermes(petasos_wheel, old_home, ["-p", "work", "plugins", "enable", "petasos"])
+    turned = _hermes(
+        petasos_wheel, old_home, ["-p", "work", "plugins", "enable", "petasos"], extra_env=then
+    )
     assert turned.returncode == 0, _said(turned)
     assert _enforcing(petasos_wheel, work)["version"] == "0.5.0"
 

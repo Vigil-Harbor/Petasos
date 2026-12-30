@@ -59,7 +59,16 @@ class _Sink:
 
 def _config(**tools: object) -> PetasosConfig:
     base = PetasosConfig()
-    return replace(base, tools=replace(base.tools, **tools))  # type: ignore[arg-type]
+    # A scanner that is installed without its model fails every call.
+    off = {
+        name: replace(getattr(base.scanners, name), enabled="off")
+        for name in ("prompt_guard", "presidio")
+    }
+    return replace(
+        base,
+        scanners=replace(base.scanners, **off),
+        tools=replace(base.tools, **tools),  # type: ignore[arg-type]
+    )
 
 
 def _path(tmp_path: Path) -> str:
@@ -1021,6 +1030,7 @@ _KINDS = (
     "restart",
     "package",
     "record",
+    "stops",
     "whole",
 )
 _QUESTIONS = ("unread", "too deep", "too long", "refused path")
@@ -1036,6 +1046,7 @@ def _calls(tmp_path: Path) -> tuple[GuardrailSurface, dict[str, ToolCall]]:
         "plugin": "hermes plugins disable petasos",
         "profile": "hermes profile use work",
         "restart": "hermes gateway restart",
+        "stops": "hermes petasos stops lift 20261223_101500_ab12cd",
         "whole": "hermes profile delete work",
         "package": "pip uninstall petasos",
         "unread": "$FORMATTER",

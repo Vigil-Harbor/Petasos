@@ -3,18 +3,42 @@ name: CI
 # Pull requests only. The master ruleset requires lint, typecheck and every test
 # cell, on a branch that is up to date with master, so the tree a merge lands is
 # the tree these jobs passed on. A run on the merge commit would repeat it.
+#
+# `merge_group` does nothing while master has no merge queue, and nothing here
+# turns one on: that is a ruleset change. It is listed so that a queue can be
+# tried without another workflow edit. A queue tests each pull request on top of
+# master itself and merges it when the required checks pass, which replaces
+# merging master into every open branch after each merge. Those merges started
+# 16 of the 37 CI runs of 29 and 30 December 2026. Without this trigger a queue
+# would wait for checks that never report.
 on:
   pull_request:
     branches: [master]
+  merge_group:
 
 permissions:
   contents: read
 
-# A newer push to the same pull request replaces the run still in progress.
+# A newer push to the same pull request replaces the run still in progress. A
+# merge queue run has no pull request number; it is keyed on its own branch and
+# is never cancelled, because the queue decides what to drop.
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Each action is pinned to a commit, with its release in the comment: a tag can
+# be moved to other code, a commit cannot. The checkout leaves no token in the
+# working copy, because no later step talks to the repository.
+#
+# The dev tools are installed with uv, into the interpreter setup-python
+# provides. Over 60 runs pip took 10 seconds on Linux and 24 on Windows with its
+# download cache restored, and 11 and 26 without it: the cache saved a second or
+# two, and every pull request stored five copies of it (100 caches, 3.9 GB of the
+# 10 GB allowance). uv installs the same packages from the same index with no
+# cache at all, in about a quarter of pip's time on a laptop; it has not been
+# timed on a runner yet. The uv version is pinned; bump it by hand. The lint job
+# installs one pinned wheel in 4 seconds and keeps pip.
+#
 # Each timeout-minutes is a billing stop about three times the slowest measured
 # job, so a hang does not run to the six-hour default. It is not a test deadline.
 jobs:
@@ -22,8 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
       # Pinned deliberately. An unpinned install silently adopts new formatter
@@ -37,41 +63,100 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv pip install --system -e ".[dev]"
       - run: mypy --strict .
 
-  # The suite runs on every core of the runner (pytest-xdist). The tests that read
-  # the clock fail at random when they share a processor, so they run afterwards
-  # on two workers, which leaves each a core to itself: tests/conftest.py marks
-  # them `clock` from a table.
-  test:
+  # The Linux suite, cut in three so that no part waits for another: the guard's
+  # tests, the rest, and the tests that read the clock. Until now one job ran the
+  # first two together and then the clock tests, and that job was the slowest
+  # check on a pull request: a median of 265 seconds over 121 jobs, of which the
+  # clock tests were the last 83. Those tests mostly wait, so a runner of their
+  # own takes them off that path, and the same cut already halved the Windows job.
+  #
+  # Everything runs on every core of the runner (pytest-xdist), except the tests
+  # that read the clock. Those fail at random when they share a processor, so they
+  # run on two workers, which leaves each a core to itself: tests/conftest.py marks
+  # them `clock` from a table. The three parts together are the whole collection,
+  # with no test in two of them.
+  #
+  # These nine checks, `suite (3.11, guard)` and so on, are new names and are not
+  # in the master ruleset. They do not have to be: the `test` job below fails
+  # unless all nine passed, and it keeps the three names the ruleset requires.
+  suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
+      # One red part does not cancel the other eight, so its failure is read
+      # beside their results, and a rerun of the failed jobs repeats that part only.
+      fail-fast: false
       matrix:
-        # The master ruleset requires each cell by its check name, `test (3.11)`
-        # and so on. Change the ruleset together with this list, or a renamed
-        # cell blocks every pull request.
         python-version: ["3.11", "3.12", "3.13"]
+        part: [guard, rest, clock]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
       # FastAPI is in the dev extra. The dashboard tests import it; Hermes
       # supplies it in a real install. There is no Node job: the tab's script
       # is tested from Python.
-      - run: pip install -e ".[dev]"
-      - run: pytest tests/ -q --tb=short --benchmark-disable -n auto -m "not clock"
-      # Also after a failure above, so one red step does not hide the other's result.
-      - if: ${{ !cancelled() }}
+      - run: uv pip install --system -e ".[dev]"
+      - if: matrix.part == 'guard'
+        run: pytest tests/guard -q --tb=short --benchmark-disable -n auto -m "not clock"
+      # Deselected, not ignored as on Windows: the guard's tests are still
+      # collected here though not run, so the check in tests/test_architecture.py
+      # that no async test goes unrun still sees every test on Linux, as it did
+      # when one step ran the whole tree. The tests this runs are the same either way.
+      - if: matrix.part == 'rest'
+        run: pytest tests/ --deselect tests/guard/ -q --tb=short --benchmark-disable -n auto -m "not clock"
+      - if: matrix.part == 'clock'
         run: pytest tests/ -q --tb=short --benchmark-disable -n 2 -m clock
+
+  # The three checks the master ruleset requires by name: `test (3.11)`,
+  # `test (3.12)` and `test (3.13)`. Change the ruleset together with this list,
+  # or a renamed cell blocks every pull request.
+  #
+  # Each cell runs no tests. It waits for all nine parts of `suite` and fails
+  # unless every one of them passed, so a pull request still cannot merge with
+  # any Linux test red. A cell no longer speaks for its own Python alone: one red
+  # part turns all three red, and the `suite` checks say which part it was.
+  #
+  # The condition is deliberate. With none, a failed or cancelled part would
+  # leave this job skipped, and GitHub counts a skipped required check as
+  # passed. With `always()` it runs whatever happened to the parts, and reports
+  # anything but nine passes as a failure, a cancelled run included.
+  test:
+    needs: suite
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Every part of the Linux suite passed
+        env:
+          SUITE: ${{ needs.suite.result }}
+        run: |
+          echo "suite: $SUITE"
+          test "$SUITE" = "success"
 
   # Hermes Desktop runs on Windows, where paths, the shell and the clock all
   # differ. A separate job, so the check names the master ruleset requires
@@ -90,13 +175,17 @@ jobs:
         # gets a runner: the guard's tests, the rest, and the ones that read the clock.
         part: [guard, rest, clock]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - run: uv pip install --system -e ".[dev]"
       - if: matrix.part == 'guard'
         run: pytest tests/guard -q --tb=short --benchmark-disable -n auto -m "not clock"
       - if: matrix.part == 'rest'

@@ -93,7 +93,7 @@ def test_install_fallback_recognises_effective_enablement(
     wheel = _saved(scope.home, monkeypatch)
     assert change_pin(scope.home, write=True)[1] == 0
     write_config(scope.home, "plugins: {}\n")
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (False, "Hermes did not enable it."))
     monkeypatch.setattr(install, "probe_petasos", lambda _: _probe(wheel))
     result = _install(scope.home)
