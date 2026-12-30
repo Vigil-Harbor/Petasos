@@ -235,8 +235,8 @@ def test_a_conversation_the_host_does_not_name_is_not_kept(tmp_path: Path) -> No
 def test_the_stop_holds_while_the_checks_are_still_starting(tmp_path: Path) -> None:
     path = tmp_path / "stops.jsonl"
     add_stop(str(path), "talk", 1.0)
-    gate = InitGate()
-    config = resolve({"role": "general", "overrides": {"startup": {"wait_seconds": 0.05}}}).config
+    gate = InitGate.held(skip_wait=True)
+    config = resolve({"role": "general", "overrides": {"fail_mode": "open"}}).config
     enforcer = Enforcer(
         lambda: SettingsSnapshot(armed=True, config=config, secrets=Secrets(), token=1),
         host=HostInfo(),
@@ -247,7 +247,9 @@ def test_the_stop_holds_while_the_checks_are_still_starting(tmp_path: Path) -> N
     enforcer.start()
     try:
         assert isinstance(_decide(enforcer, "talk"), Block)
+        assert enforcer.status().state == "starting"
         assert isinstance(_decide(enforcer, "other"), Allow)
+        assert enforcer.status().state == "starting"
     finally:
         gate.release()
         enforcer.close()
