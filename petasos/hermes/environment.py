@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -146,6 +147,12 @@ def probe_petasos(python: Path) -> Probe:
     return Probe(ok=False, error=error if isinstance(error, str) and error else "import failed")
 
 
+# Hermes 1.x turns on four plugins of its own, one by one, in a new home's first
+# minute or so. Each can overtake one proposal, and so can a new memory provider.
+_PROPOSALS = 5
+_PROPOSAL_WAIT_SECONDS = 2.0
+
+
 def republish(*, repair: bool = False) -> tuple[bool, str]:
     """Ask Hermes to rebuild the environment for the plugins it already runs.
 
@@ -174,7 +181,8 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
     merged = callable(enabled_set) and callable(disabled_set)
     if not callable(admit) or not callable(version_of) or not (raw or merged):
         return False, "This Hermes has no way to rebuild the environment a new process runs."
-    try:
+
+    def propose() -> None:
         if repair:
             # ``repair=True`` together with a plugin selection is refused: repair
             # restores the recorded graph and cannot change the selection.
@@ -199,6 +207,22 @@ def republish(*, repair: bool = False) -> tuple[bool, str]:
                 expected_config=expected_config,
                 action="Rebuild the environment",
             )
+
+    try:
+        for tried in range(1, _PROPOSALS + 1):
+            try:
+                propose()
+                break
+            except Exception as exc:
+                # Hermes published nothing and asks the caller to read again.
+                if type(exc).__name__ not in {"SelectionRaced", "SelectionChanged"}:
+                    raise
+                if tried == _PROPOSALS:
+                    return False, (
+                        f"Hermes refused the rebuild {tried} times, because something in its own "
+                        "setup changed while Petasos was rebuilding. Wait a minute and try again."
+                    )
+                time.sleep(_PROPOSAL_WAIT_SECONDS)
     except SystemExit as exc:
         return False, f"Hermes stopped while rebuilding the environment (exit {exc.code})."
     except Exception as exc:

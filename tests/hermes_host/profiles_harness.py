@@ -35,8 +35,20 @@ def main() -> None:
         home = root if name == "default" else root / "profiles" / name
         watched[name] = all(
             recognize("write_file", {"path": str(home / tail)}, protected=paths) is not None
-            for tail in ("config.yaml", ".env", "petasos-enforcement.jsonl")
+            for tail in (
+                "config.yaml",
+                ".env",
+                "petasos-enforcement.jsonl",
+                "petasos-stops.jsonl",
+                "petasos-stops.jsonl.lock",
+                "petasos-stops.jsonl.tmp",
+            )
         )
+    stops = [
+        recognize("write_file", {"path": str(home / tail)}, protected=paths)
+        for home in (root, *(root / "profiles" / name for name in names if name != "default"))
+        for tail in ("petasos-stops.jsonl", "petasos-stops.jsonl.lock", "petasos-stops.jsonl.tmp")
+    ]
     first_write = recognize(
         "write_file", {"path": str(root / "profiles" / "empty" / "config.yaml")}, protected=paths
     )
@@ -51,6 +63,7 @@ def main() -> None:
             "hermes": names,
             "petasos": [p["name"] for p in list_hermes_profiles(root=root)],
             "watched": watched,
+            "stops_watched": all(hit is not None and hit.kind == "stops" for hit in stops),
             "first_write": first_write is not None,
             "own_home_free": all(own_home),
             "paths": sorted(paths),
