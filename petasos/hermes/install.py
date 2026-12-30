@@ -498,14 +498,12 @@ def _effective_selection(home: Path) -> tuple[object, str | None]:
         return None, "The machine-level plugin selection could not be read."
 
 
-def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResult:
-    """Rebuild from the installed plugin files without turning the plugin on."""
-    from petasos.hermes.host import load_module
-
+def _refreshable(home: Path) -> tuple[Path | None, InstallResult | None]:
+    """The wheel the plugin directory declares, or why there is nothing to refresh."""
     target = plugin_dir(home)
     wheel = wheel_source(target / "pyproject.toml")
     if not target.is_dir() or wheel is None:
-        return InstallResult(
+        return None, InstallResult(
             "Nothing was changed. Refresh is for a development plugin directory that "
             "declares a local Petasos wheel. "
             f"Put it in place with {command('hermes install', home=home)}.\n",
@@ -513,18 +511,28 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
         )
     document, problem = _effective_selection(home)
     if problem is not None:
-        return InstallResult(f"Nothing was changed. {problem}\n", 2)
+        return None, InstallResult(f"Nothing was changed. {problem}\n", 2)
     on, off = plugin_lists(document)
     if PLUGIN_ID not in on or PLUGIN_ID in off:
-        return InstallResult(
+        return None, InstallResult(
             "Nothing was changed. Petasos is not turned on in this profile.\n"
             f"Next: {enable_advice(home, document)}\n",
             2,
         )
     if not wheel.is_file():
-        return InstallResult(
+        return None, InstallResult(
             f"Nothing was changed. The plugin's declared wheel is missing: {wheel}.\n", 2
         )
+    return wheel, None
+
+
+def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResult:
+    """Rebuild from the installed plugin files without turning the plugin on."""
+    from petasos.hermes.host import load_module
+
+    wheel, refusal = _refreshable(home)
+    if wheel is None or refusal is not None:
+        return refusal or InstallResult("Nothing was changed.\n", 2)
     with use_home(home):
         if load_module("hermes_cli.plugins_cmd") is None:
             runtime = runtime_python(home)
@@ -536,6 +544,11 @@ def refresh_plugin(home: Path, *, home_reason: str, color: bool) -> InstallResul
             )
         try:
             with change_lock(home):
+                # Another change may have finished since the look above. What the
+                # directory declares now is what gets built, and nothing older.
+                wheel, refusal = _refreshable(home)
+                if wheel is None or refusal is not None:
+                    return refusal or InstallResult("Nothing was changed.\n", 2)
                 ok, lines = _refresh_build(home, wheel)
         except ChangeBlocked as exc:
             again = command("hermes refresh", registered=True, home=home, always_named=True)

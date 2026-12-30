@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
 from petasos.cli import main
-from petasos.hermes import host, install
+from petasos.hermes import dependencies, host, install
 from petasos.hermes.commands import install_registered_cli, run_registered
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.wheel import wheel_filename, wheel_source
@@ -18,6 +19,7 @@ from tests.hermes.conftest import enabled_config, healthy_home
 from tests.hermes.test_install import _install, _probe
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -158,6 +160,39 @@ def test_refresh_verifies_before_pruning(
         # Only a build known to differ is reported as the earlier one.
         assert ("earlier build" in result.text) == (outcome != "unknown")
         assert _snapshot(tmp_path) == before
+
+
+def test_refresh_builds_what_another_change_declared_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change that finishes just before this one's turn has the last word."""
+    wheel = _saved(tmp_path, monkeypatch)
+    project = tmp_path / "plugins" / "petasos" / "pyproject.toml"
+    old = wheel.parent.parent / "old" / wheel.name
+    project.write_text(install.render_project(f"wheels/old/{wheel.name}"))
+    running = [old]
+    monkeypatch.setattr(install, "probe_petasos", lambda python: _probe(running[0]))
+    calls: list[bool] = []
+
+    def rebuild(*, repair: bool = False) -> tuple[bool, str]:
+        calls.append(repair)
+        running[0] = wheel_source(project) or old
+        return True, "Hermes admission result"
+
+    monkeypatch.setattr(install, "republish", rebuild)
+    turn = dependencies.change_lock
+
+    @contextmanager
+    def after_the_other(home: Path) -> Iterator[None]:
+        project.write_text(install.render_project(f"wheels/new/{wheel.name}"))
+        with turn(home):
+            yield
+
+    monkeypatch.setattr(install, "change_lock", after_the_other)
+    result = _run(tmp_path)
+    assert result.exit_code == 0
+    assert calls == [False]
+    assert wheel.exists() and running[0] == wheel
 
 
 @pytest.mark.parametrize("repair_needed", [False, True])
