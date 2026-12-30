@@ -40,8 +40,11 @@ def test_a_folder_reached_in_an_earlier_call_counts(installed: Sandbox) -> None:
     assert set(turns["chat_next_turn"]["keys"]) == {"agent:main:petasos-folder-test"}
     assert (Path(home) / "plugins" / "petasos").is_dir()
 
+
+def test_the_folder_harness_uses_recorded_tools(installed: Sandbox) -> None:
     recorded = json.loads(_TOOLS.read_text(encoding="utf-8"))
     version = ".".join(map(str, _sandbox_version() or ()))
     if version not in recorded:
         pytest.skip(f"the tools of Hermes {version} are not recorded")
+    report = call(installed, {}, harness=_HARNESS, timeout=180)
     assert set(report["tools"]) <= set(recorded[version])
