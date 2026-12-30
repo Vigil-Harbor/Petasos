@@ -137,17 +137,13 @@ jobs:
   # any Linux test red. A cell no longer speaks for its own Python alone: one red
   # part turns all three red, and the `suite` checks say which part it was.
   #
-  # The condition is deliberate. With none, a failed part would leave this job
-  # skipped, and GitHub counts a skipped required check as passed. With
-  # `!cancelled()` it runs after a failure and reports it. When the whole run is
-  # cancelled it is skipped, and GitHub documents that this condition is read
-  # before the matrix is applied: the skipped check should then be a single one
-  # named `test`, with no `test (3.11)` reported, which leaves the pull request
-  # blocked. That last step has not been watched happen. Cancel one run by hand to
-  # confirm it; if a skipped `test (3.11)` does appear, use `always()` here.
+  # The condition is deliberate. With none, a failed or cancelled part would
+  # leave this job skipped, and GitHub counts a skipped required check as
+  # passed. With `always()` it runs whatever happened to the parts, and reports
+  # anything but nine passes as a failure, a cancelled run included.
   test:
     needs: suite
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
