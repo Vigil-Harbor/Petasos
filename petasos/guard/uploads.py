@@ -368,6 +368,7 @@ class _Reader:
         self.items: dict[str, int] = {}
         self.sender = ""
         self.searching = False
+        self.substituted = False
         self.onward: list[list[_Part]] = []
         self.batch = False
         self.socket = False
@@ -429,7 +430,14 @@ class _Reader:
         for name, value in assigned:
             self._assign(name, value, loose)
         if argv:
-            flow = flow.joined(self._command(argv, words[len(words) - len(argv) :], fed, loose))
+            # The reader lifts an unquoted substitution out of its word, so the word
+            # left behind no longer says what the program will be handed.
+            outer, self.substituted = self.substituted, bool(part.inner)
+            try:
+                said = words[len(words) - len(argv) :]
+                flow = flow.joined(self._command(argv, said, fed, loose))
+            finally:
+                self.substituted = outer
         elif not part.body:
             flow = _Flow(_most(fed.content, loose.content), loose.named)
         if part.words == ["exec"]:
@@ -540,6 +548,9 @@ class _Reader:
                     selection = _Search("find", unsure=True)
         elif search_program == "fd":
             selection = _fd_selection(search_words, _FD_VALUES, _FD_SHORT_VALUES)
+        if selection is not None and self.substituted:
+            # A predicate the shell writes at run time is not one this reader can test.
+            selection = _Search(search_program, unsure=True)
         for index in terms:
             for piece in _pieces(argv[index]):
                 text = _expand_vars(piece, self.env)

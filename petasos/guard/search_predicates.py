@@ -31,9 +31,12 @@ class _Predicate:
         if not work.spend_path((len(self.pattern) + 1) * (len(text) + 1)):
             raise _Spent
         pattern = self.pattern
-        if not all(" " <= char <= "~" for char in pattern + text) or re.search(
-            r"\$\{?[A-Za-z_]", pattern
-        ):
+        if not all(" " <= char <= "~" for char in pattern + text):
+            return None
+        # The shell may still rewrite the word before the tool reads it: a variable,
+        # a command substitution, a quoted string that starts with a dollar sign. Only a
+        # dollar sign that ends the pattern is certainly the pattern's own.
+        if "`" in pattern or "$" in pattern[:-1]:
             return None
         if self.insensitive:
             pattern, text = pattern.casefold(), text.casefold()
