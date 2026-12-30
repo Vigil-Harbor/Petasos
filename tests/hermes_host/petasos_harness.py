@@ -166,7 +166,7 @@ def install_home(request: dict[str, Any]) -> dict[str, Any]:
     dest = _plugin_dir()
     if dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(worktree / "hermes-plugin" / "petasos", dest)
+    shutil.copytree(worktree / "hermes-plugin" / request.get("plugin", "petasos"), dest)
     _write_enabled()
     placed = ensure_wheel(request)
     return {
@@ -183,10 +183,12 @@ def install(request: dict[str, Any]) -> dict[str, Any]:
     return install_home(request)
 
 
-def validate(_request: dict[str, Any]) -> dict[str, Any]:
+def validate(request: dict[str, Any]) -> dict[str, Any]:
     """Run ``hermes plugins validate``'s checker on the installed directory."""
     checker = _import("hermes_cli.plugin_validate")
-    report = checker.validate_plugin_dir(_plugin_dir())
+    # Only Hermes 1.1 and later take this switch.
+    options = {"require_sdk": True} if request.get("require_sdk") else {}
+    report = checker.validate_plugin_dir(_plugin_dir(), **options)
     return {"ok": report.ok, "code": report.exit_code, "report": report.to_dict()}
 
 

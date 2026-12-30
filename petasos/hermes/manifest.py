@@ -20,6 +20,7 @@ from petasos.scanners.credentials import HF_TOKEN_ENV, HF_TOKEN_HELP
 
 DESCRIPTION = "Content security for Hermes agent tool calls and tool results."
 MIN_HERMES = ">=0.23.1"
+SDK_MIN_HERMES = ">=1.1.0"
 
 _PLUGIN_DIR = Path(__file__).resolve().parents[2] / "hermes-plugin" / "petasos"
 MANIFEST_PATH = _PLUGIN_DIR / "plugin.yaml"
@@ -38,6 +39,16 @@ def entry_source() -> Path | None:
     installed wheel carries a copy.
     """
     return next((path for path in (ENTRY_PATH, _PACKAGED_ENTRY) if path.is_file()), None)
+
+
+def uses_sdk(plugin_dir: Path) -> bool:
+    """Whether the installed entry declares the public Hermes SDK plugin."""
+    try:
+        return "from hermes_sdk import " in (plugin_dir / "__init__.py").read_text(
+            encoding="utf-8"
+        )
+    except (OSError, UnicodeError):
+        return False
 
 
 def release_version() -> str:
@@ -66,16 +77,16 @@ def _choices(names: tuple[str, ...]) -> list[str]:
     return [f"      - {name}" for name in names]
 
 
-def render_manifest() -> str:
+def render_manifest(*, sdk: bool = False) -> str:
     """The ``plugin.yaml`` text ``register`` and the schema agree on."""
     lines = [
         f"name: {PLUGIN_ID}",
         f"version: {_quote(release_version())}",
         f"description: {_quote(DESCRIPTION)}",
-        f"requires_hermes: {_quote(MIN_HERMES)}",
+        f"requires_hermes: {_quote(SDK_MIN_HERMES if sdk else MIN_HERMES)}",
         "provides_hooks:",
     ]
-    lines.extend(f"  - {hook}" for hook in HOOKS)
+    lines.extend(f"  - {hook}" for hook in (sorted(HOOKS) if sdk else HOOKS))
     lines.extend(
         [
             "config_schema:",

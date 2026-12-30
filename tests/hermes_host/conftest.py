@@ -143,12 +143,20 @@ def petasos_wheel(hermes_sandbox: Path) -> Path:
 
 @pytest.fixture
 def installed(petasos_wheel: Path, request: pytest.FixtureRequest) -> Sandbox:
-    """A fresh home with the Petasos plugin directory enabled and the wheel in place."""
+    """A fresh home with a Petasos plugin directory enabled and the wheel in place.
+
+    ``PETASOS_HERMES_PLUGIN=petasos-sdk`` runs a test against the directory for
+    Hermes's plugin SDK instead.
+    """
     home = fresh_home(petasos_wheel, request.node.name)
     box = Sandbox(petasos_wheel, home)
     result = call(
         box,
-        {"action": "install_home", "worktree": str(_ROOT)},
+        {
+            "action": "install_home",
+            "worktree": str(_ROOT),
+            "plugin": os.environ.get("PETASOS_HERMES_PLUGIN", "petasos"),
+        },
         harness=PETASOS_HARNESS,
         timeout=180,
     )

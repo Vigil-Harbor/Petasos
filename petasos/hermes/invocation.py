@@ -153,13 +153,16 @@ def command(
     return f"petasos {with_home}"
 
 
-def released_command(home: Path | None = None, *, replace: bool = False) -> str:
+def released_command(home: Path | None = None, *, replace: bool = False, sdk: bool = False) -> str:
     """The README's install command, scoped to the home being discussed.
 
     Hermes refuses to install over an existing plugin directory unless told to
     ``replace`` it.
     """
-    line = f"{RELEASED_COMMAND} --force" if replace else RELEASED_COMMAND
+    source = RELEASED_SPEC + "-sdk" if sdk else RELEASED_SPEC
+    line = f"hermes plugins install {source} --enable --yes-deps"
+    if replace:
+        line += " --force"
     return line if home is None else in_home(home, line)
 
 

@@ -17,7 +17,7 @@ from petasos.hermes.doctor_support import (
     version_ok,
 )
 from petasos.hermes.invocation import command
-from petasos.hermes.manifest import MIN_HERMES, render_manifest
+from petasos.hermes.manifest import MIN_HERMES, render_manifest, uses_sdk
 from petasos.hermes.settings import PLUGIN_ID
 
 if TYPE_CHECKING:
@@ -261,7 +261,7 @@ def manifest_check(plugin_dir: Path, home: Path) -> Check:
             meaning=str(exc),
             next_step=install_command(home, registered_available=False),
         )
-    if text == render_manifest():
+    if text == render_manifest(sdk=uses_sdk(plugin_dir)):
         return Check(
             id="plugin_manifest",
             status="ok",

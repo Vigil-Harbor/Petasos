@@ -10,7 +10,7 @@ import importlib
 import logging
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from petasos.enforce.types import ApprovalGrant, CommandJudge
 
@@ -351,6 +351,70 @@ def approval_policy_command(command: str) -> bool:
         )
     except Exception:
         return False
+
+
+def plugin_loaded(plugin_id: str) -> bool:
+    """Whether another plugin runs in the active home, as ``ctx.has_plugin`` says it.
+
+    An SDK plugin has no public way to ask, so this reads Hermes's own table.
+    """
+    manager = cast("Any", load_module("hermes_cli.plugins")).get_plugin_manager()
+    return any(
+        loaded.enabled and plugin_id in (key, loaded.manifest.name)
+        for key, loaded in list(manager._plugins.items())
+    )
+
+
+def sdk_question_hidden_by() -> str:
+    """Whose question can precede this SDK plugin's question in Hermes's delivery order.
+
+    Legacy hooks run before SDK decisions, even when they loaded after Petasos.
+    SDK edits and observations cannot ask. The SDK exposes no public ordering probe,
+    so a table we cannot read means the question may be hidden.
+    """
+    from petasos.enforce.decisions import A_SHELL_HOOK, ANOTHER_PLUGIN
+
+    try:
+        manager = cast("Any", load_module("hermes_cli.plugins")).get_plugin_manager()
+        delivery = load_module("hermes_cli.plugin_sdk.delivery")
+        typed = getattr(delivery, "SdkCallback", None)
+        if not isinstance(typed, type):
+            return ANOTHER_PLUGIN
+        found = manager._hooks.get("pre_tool_call")
+        owners = manager._hook_owners
+        if type(found) is not list or not isinstance(owners, dict):
+            return ANOTHER_PLUGIN
+        callbacks = tuple(found)
+        native = [callback for callback in callbacks if not isinstance(callback, typed)]
+        decisions = [
+            callback
+            for callback in callbacks
+            if isinstance(callback, typed)
+            and getattr(getattr(callback, "hook", None), "phase", None) == "decide"
+        ]
+        if not any(
+            owners.get(("pre_tool_call", id(callback))) == "petasos" for callback in decisions
+        ):
+            return ANOTHER_PLUGIN
+        ordered = native + decisions
+        if len(found) != len(callbacks) or any(
+            a is not b for a, b in zip(found, callbacks, strict=True)
+        ):
+            return ANOTHER_PLUGIN
+        first = ordered[0]
+        owner = owners.get(("pre_tool_call", id(first)))
+        if owner == "petasos" and isinstance(first, typed):
+            return ""
+        if isinstance(owner, str) and owner:
+            return f"the plugin '{owner}'"
+        module = getattr(first, "__module__", "")
+        return (
+            A_SHELL_HOOK
+            if isinstance(module, str) and module.startswith("agent.shell_hooks.")
+            else ANOTHER_PLUGIN
+        )
+    except Exception:
+        return ANOTHER_PLUGIN
 
 
 def resolve_tool_call(tool: object, args: object) -> tuple[object, object]:

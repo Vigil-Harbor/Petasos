@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from petasos.hermes.invocation import command, in_home, released_command
 from petasos.hermes.invocation import quote_path as quote_path
+from petasos.hermes.manifest import uses_sdk
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,13 +47,14 @@ def install_command(home: Path, *, registered_available: bool = True, force: boo
     has a profile whose plugin a checkout wrote. ``force`` replaces a directory
     that belongs to another plugin.
     """
-    if not _from_checkout(home):
+    sdk = uses_sdk(home / "plugins" / "petasos")
+    if sdk or not _from_checkout(home):
         replace = (home / "plugins" / "petasos").exists()
         # The new plugin directory comes without the scanners a person added.
         again = [
             command(f"scanner add {name}", registered=True, home=home) for name in _added(home)
         ]
-        return "; ".join([released_command(home, replace=replace), *again])
+        return "; ".join([released_command(home, replace=replace, sdk=sdk), *again])
     line = command("hermes install", home=home, registered_available=registered_available)
     return f"{line} --force" if force else line
 

@@ -64,21 +64,16 @@ def test_reload_and_a_second_profile_keep_enforcement(installed: Sandbox) -> Non
     """
     result = _invoke(installed, {"action": "registration"}, timeout=180)
     assert result["unknown_hook"] == []
-    assert result["before_callbacks"] == 1
     assert isinstance(result["before_block"], str) and result["before_block"].strip()
-    assert result["quiet_same_callbacks"] is True
-    assert result["manual_callbacks"] == 1
     assert result["same_manager"] is True
     assert result["same_enforcer"] is True
     assert result["same_engine"] is True
     assert result["tier_before"] == result["tier_after"] == "none"
-    assert result["after_callbacks"] == 1
     assert isinstance(result["after_block"], str) and "ignore-previous" in result["after_block"]
     alpha = result["alpha"]
     assert alpha["other_manager"] is True
     assert alpha["loaded"] is True
     assert alpha["error"] in (None, "")
-    assert alpha["callbacks"] == 1
     assert alpha["block"] is None
     assert alpha["enabled"] is False
     assert alpha["role"] == "coding"

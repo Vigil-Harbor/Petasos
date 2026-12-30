@@ -27,6 +27,7 @@ Regenerate references with `python -m scripts.generate_reference`. The test suit
 | `petasos/guard/`, `enforce/` | Guard evaluation and host-neutral enforcement lifecycle and decisions. |
 | `petasos/hermes/`, `cli.py` | Host adapter, settings writer seam, install, doctor, commands and dashboard API. |
 | `hermes-plugin/petasos/` | Directory plugin, manifest and installed dashboard assets. |
+| `hermes-plugin/petasos-sdk/` | The same plugin through Hermes 1.1's plugin SDK, for the catalog. Only `__init__.py` is written by hand; `python -m scripts.write_sdk_plugin` copies the rest. |
 | `hermes-plugin/dashboard-src/` | Dashboard source, built by `scripts/build_dashboard.py`. |
 | `scripts/generate_reference.py`, `docs/reference/` | Generated settings, layer, scanner and command reference. |
 | `tests/hermes_host/` | Opt-in real-Hermes harness in isolated temporary homes. |

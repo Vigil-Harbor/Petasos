@@ -18,7 +18,7 @@ import pytest
 
 import petasos
 from tests.hermes_host.client import fresh_home, sandbox_env
-from tests.hermes_host.marks import requires_hermes_sandbox
+from tests.hermes_host.marks import requires_hermes_at_least, requires_hermes_sandbox
 
 pytestmark = requires_hermes_sandbox
 
@@ -541,8 +541,12 @@ def test_scanner_add_and_remove_change_the_next_process(
         server.wait(timeout=10)
 
 
+@pytest.mark.parametrize(
+    "plugin",
+    ["petasos", pytest.param("petasos-sdk", marks=requires_hermes_at_least((1, 1, 0)))],
+)
 def test_released_install_uses_a_private_index(
-    petasos_wheel: Path, request: pytest.FixtureRequest
+    petasos_wheel: Path, request: pytest.FixtureRequest, plugin: str
 ) -> None:
     """Hermes's own installer puts the indexed wheel into the committed environment."""
     home = fresh_home(petasos_wheel, request.node.name)
@@ -579,7 +583,7 @@ def test_released_install_uses_a_private_index(
             [
                 "plugins",
                 "install",
-                f"file://{repo}#hermes-plugin/petasos",
+                f"file://{repo}#hermes-plugin/{plugin}",
                 "--enable",
                 "--yes-deps",
             ],

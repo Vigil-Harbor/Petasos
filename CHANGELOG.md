@@ -4,6 +4,15 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- A plugin directory for Hermes 1.1's plugin SDK, `hermes-plugin/petasos-sdk`. It passes `hermes plugins validate --require-sdk`.
+
+### Fixed
+
+- Doctor recognises the SDK plugin's manifest and keeps the SDK directory in its repair command.
+- The SDK plugin refuses a protected change when another plugin's question would hide Petasos's own, including legacy plugins that load later.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command

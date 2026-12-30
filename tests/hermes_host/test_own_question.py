@@ -6,6 +6,7 @@ that could be another plugin's, Petasos refuses the change instead of asking.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from tests.hermes_host.client import Sandbox, call
@@ -40,6 +41,19 @@ def test_beside_a_plugin_that_loads_after(installed: Sandbox) -> None:
     print(seen)
     assert seen["loaded"] == ["petasos", "z-asks"]
     steps = seen["steps"]
+    if os.environ.get("PETASOS_HERMES_PLUGIN") == "petasos-sdk":
+        # Hermes delivers every legacy question before an SDK decision, regardless of name.
+        for name, step in steps.items():
+            if name in {"only_the_other_asks", "both_ask_about_a_risky_call"}:
+                assert step["ran"], (name, step)
+                continue
+            assert step["asked"] == [], (name, step)
+            assert not step["ran"], (name, step)
+            assert "The plugin 'z-asks' checks calls before Petasos" in step["result"], (
+                name,
+                step,
+            )
+        return
     for name in ("change_and_the_other_asks", "change_for_the_session", "another_kind"):
         (asked,) = steps[name]["asked"]
         assert asked.startswith("Petasos asks"), (name, steps[name])

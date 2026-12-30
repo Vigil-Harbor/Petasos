@@ -119,11 +119,10 @@ def _home_key(ctx: object) -> str:
     """The home this context's manager was built for.
 
     Hermes stores that path on the manager and does not share a manager
-    across homes. A context with no manager — a unit-test double — uses one
-    shared key.
+    across homes. ``SdkHost`` has no manager and holds the path itself. A
+    context with neither, a unit-test double, uses one shared key.
     """
-    manager = getattr(ctx, "_manager", None)
-    home = getattr(manager, "home_path", None)
+    home = getattr(getattr(ctx, "_manager", ctx), "home_path", None)
     if home is None:
         return ""
     try:
@@ -462,6 +461,10 @@ def question_hidden_by() -> str:
     """
     key = str(resolve_hermes_config_path().path.parent.resolve())
     reg = _registrations.get(key)
+    probe = None if reg is None else getattr(reg.context, "question_hidden_by", None)
+    if callable(probe):
+        answer = probe()
+        return answer if isinstance(answer, str) else ANOTHER_PLUGIN
     found = None if reg is None else _hook_list(reg.context, "pre_tool_call")
     if type(found) is not list or not (checks := list(found)):
         return ANOTHER_PLUGIN
@@ -689,6 +692,7 @@ def register(ctx: PluginContext) -> None:
             created = True
         try:
             reg.context = ctx
+            reg.source.use(ctx)
             if not _already_bound(ctx):
                 reg.attach(ctx)
                 attached = True
