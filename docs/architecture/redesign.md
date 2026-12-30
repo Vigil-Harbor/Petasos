@@ -1457,6 +1457,25 @@ the last saved entry leaves an empty mapping, because the writer cannot
 delete the key. An empty mapping adds no entries to those beneath it, so a
 mapping setting saved as `{}` reads as not set: its origin and change markers
 come from the layer beneath. An empty list still replaces the list beneath it.
+
+One mapping setting is different. `frequency.weights` may be absent, and then
+the built-in weights apply; saved as `{}` it means no rule adds to the risk
+score. Removing its last saved entry therefore has to drop the key, which only
+replacing the section that holds it can do: the `frequency` section is cleared
+with a list and written again without `weights`, its other saved settings
+included. An interruption between those two writes can lose that section's
+saved settings. A `{}` that was saved on purpose stays.
+
+Just before each clear, the mapping or section about to be replaced is read
+again. If it no longer holds what the request first read, nothing more is
+written and the answer is HTTP 409 `settings_conflict`, which also says when an
+earlier mapping of the same save was already replaced. Hermes's writer takes its
+own lock for each write, not for the pair, so any writer, `petasos config set`
+included, can still change that mapping between this last read and the end of
+the clear and rewrite; such a change is lost. When a write fails, the previous
+entries are written back, unless a read shows nothing was changed, in which
+case the first failure is the answer.
+
 The settings are then read back: if a removed entry is still stored, the
 answer is HTTP 409 `not_removed`.
 
