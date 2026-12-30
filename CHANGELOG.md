@@ -4,6 +4,24 @@ All notable changes to Petasos are documented here. Format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+
+- Dashboard: Overview shows what happened in the last 24 hours above the job and
+  strictness.
+- Dashboard: the tab no longer says every action is recorded while protection is
+  paused.
+- Dashboard: a settings change is described in plain words, with its new value.
+- Dashboard: Overview and Activity count blocked events the same way.
+- Dashboard: every list can be found by its label, by a screen reader or a click.
+- Dashboard: Try it compares trial and live results side by side, and says when
+  the trial settings pause protection.
+- Dashboard: undoing a discard restores exactly what was typed.
+- Dashboard: Activity opens its filters for a link that sets one, and keeps a
+  filter with no matches.
+- Settings: a saved entry of a mapping setting, such as a rule with a different
+  severity, can be removed or renamed. Entries that come from the job are marked
+  and can be set back to the job's value.
+
 ## [0.6.0] - 2026-12-29
 
 Petasos is now a plugin that Hermes installs and configures. One command

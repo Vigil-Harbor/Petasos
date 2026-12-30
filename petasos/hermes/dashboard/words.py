@@ -11,6 +11,8 @@ import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from petasos.config.schema import leaves
+from petasos.config.sections import PetasosConfig
 from petasos.hermes.host import GUARDIAN_NAME
 from petasos.normalize import canonicalize_tool_name
 
@@ -28,7 +30,7 @@ _LOOKS_FOR = MappingProxyType(
         "system-override": "Looks for text that pretends to be a system override.",
         "system-prefix": "Looks for text that imitates a system prompt.",
         "inst-delimiter": "Looks for fake instruction markers.",
-        "you-are-now": "Looks for text that tells the agent it is now something else.",
+        "you-are-now": "Looks for text that gives the agent a role only a model can have.",
         "role-switch-capability": "Looks for a role change that also grants new abilities.",
         "role-switch-only": "Looks for text that tells the agent to take on another role.",
         "agent-directed-fetch": (
@@ -58,7 +60,9 @@ _LOOKS_FOR = MappingProxyType(
         ),
         "reply-order": "Looks for text that tells the agent how to word its reply.",
         "send-on": "Looks for text that says to get something and then send it to an address.",
-        "possible-new-role": 'Looks for "you are now", which programs also say to people.',
+        "possible-new-role": (
+            "Looks for text that gives the reader a new role, or says some limits are lifted."
+        ),
         "access-token": "Looks for access tokens and API keys.",
         "private-key": "Looks for private keys.",
         "database-password": "Looks for a password inside a database address.",
@@ -330,9 +334,15 @@ def describe_event(
     if kind == "tier3":
         return "Stopped the conversation at the highest risk level. Every action in it is blocked."
     if kind == "bypassed_disarmed":
+        # One entry per interval stands for every call since the last one.
+        count = event.get("bypassed_count")
+        many = isinstance(count, int) and count > 1
+        total = f" It was unchecked call {count} in this conversation." if many else ""
         if tool in _ACTIONS:
-            return f"Let the agent {_ACTIONS[tool]} unchecked, because protection was paused."
-        return f"Let {subject} through unchecked, because protection was paused."
+            return (
+                f"Let the agent {_ACTIONS[tool]} unchecked, because protection was paused.{total}"
+            )
+        return f"Let {subject} through unchecked, because protection was paused.{total}"
     if kind == "passed_unchecked":
         return f"Could not fully check {subject}, and let it through."
     if kind == "settings_rejected":
@@ -591,17 +601,33 @@ def _until_clause(raw: object) -> str:
     return "until " + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(raw))
 
 
+# A settings change names this many settings, then counts the rest.
+_NAMED_SETTINGS = 3
+_SETTINGS = MappingProxyType({row.path: row for row in leaves(PetasosConfig)})
+
+
 def _settings_sentence(event: Mapping[str, object]) -> str:
-    paths = event.get("paths")
-    if isinstance(paths, list) and all(isinstance(item, str) for item in paths) and paths:
-        listed = ", ".join(paths)
+    found = event.get("paths")
+    paths = [item for item in found if isinstance(item, str)] if isinstance(found, list) else []
+    values = event.get("values")
+    now = values.get(paths[0]) if len(paths) == 1 and isinstance(values, dict) else None
+    if paths == ["enabled"] and isinstance(now, bool):
+        what = "Turned protection back on." if now else "Paused protection."
+    elif not paths:
+        what = "Changed the settings."
     else:
-        listed = "the settings"
+        names = [
+            _SETTINGS[path].label if path in _SETTINGS else path
+            for path in paths[:_NAMED_SETTINGS]
+        ]
+        listed = ", ".join(f"“{name}”" for name in names)
+        more = len(paths) - len(names)
+        shown = _SETTINGS[paths[0]].choice_labels if paths[0] in _SETTINGS else None
+        to = f" to “{shown[now]}”" if shown and isinstance(now, str) and now in shown else ""
+        what = f"Changed {listed}{f' and {more} more' if more else ''}{to}."
     if event.get("approval_live") is True:
-        tail = "An approval for a guardrail change was live."
-    else:
-        tail = "No approval for a guardrail change was live."
-    return f"Changed {listed}. {tail}"
+        return f"{what} The agent had approval to change guardrails at the time."
+    return f"{what} The agent had no approval to change guardrails at the time."
 
 
 def _stop_reason(follower: Mapping[str, object] | None) -> str:
