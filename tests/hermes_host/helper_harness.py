@@ -11,6 +11,7 @@ import contextlib
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -37,8 +38,9 @@ def _running_helper() -> Any:
 
 
 class _Run:
-    def __init__(self, stop: str, rotate: bool) -> None:
+    def __init__(self, stop: str, rotate: bool, link_seconds: float) -> None:
         self.stops = stop
+        self.link_seconds = link_seconds
         self.rotate = rotate
         self.parent: Any = None
         self.note = hermes_home() / "note.txt"
@@ -103,6 +105,8 @@ class _Run:
         if agent == "nested" and not results:
             if self.stops:
                 self.stop()
+            if self.link_seconds:
+                time.sleep(self.link_seconds + 1)
             return read
         if agent in {"helper", "nested"}:
             self.reads[agent] = str(results[-1])
@@ -157,7 +161,8 @@ def _server(run: Any) -> ThreadingHTTPServer:
 
 def helpers(request: dict[str, Any]) -> dict[str, Any]:
     """Start the three agents; stop the one asked for while the others are running."""
-    run = _Run(str(request.get("stop") or ""), bool(request.get("rotate")))
+    link_seconds = float(request.get("link_seconds") or 0)
+    run = _Run(str(request.get("stop") or ""), bool(request.get("rotate")), link_seconds)
     server = _server(run)
     base = f"http://127.0.0.1:{server.server_port}/v1"
     _merge_config(
@@ -172,7 +177,8 @@ def helpers(request: dict[str, Any]) -> dict[str, Any]:
             "compression": {"in_place": not run.rotate},
         }
     )
-    _reset({})
+    link = {"edge_ttl_seconds": link_seconds}
+    _reset({"tools": {"lineage": link}} if link_seconds else {})
     ctx = _context()
     kept = ("task_id", "session_id", "tool_name")
 
