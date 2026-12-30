@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import types
 from typing import TYPE_CHECKING
 
@@ -16,8 +17,9 @@ from petasos.hermes import wheel as wheel_module
 from petasos.hermes.dashboard import manifest as tab_manifest
 from petasos.hermes.dashboard.manifest import render_dashboard_manifest
 from petasos.hermes.environment import Probe, Runtime
+from petasos.hermes.home import hermes_root
 from petasos.hermes.install import dashboard_texts, render_project
-from petasos.hermes.invocation import RELEASED_COMMAND
+from petasos.hermes.invocation import RELEASED_COMMAND, command, quote_path
 from petasos.hermes.manifest import ENTRY_PATH, render_manifest, render_plugin_project
 from petasos.hermes.wheel import shared_wheels, wheel_source
 
@@ -39,7 +41,7 @@ def _wheel_already_built(
     """Give install a wheel file to place, so no test here needs the uv build tool."""
     source = tmp_path_factory.mktemp("built") / wheel_module.wheel_filename()
     source.write_bytes(b"stand-in wheel")
-    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel_module, "_wheel_bytes", lambda: (source.read_bytes(), ""))
 
 
 def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
@@ -221,7 +223,7 @@ def test_refresh_keeps_old_wheels_until_admission_succeeds(
     """Admission sees both immutable builds; cleanup follows only success."""
     source = tmp_path / "build.whl"
     source.write_bytes(b"old")
-    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel_module, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
     home = tmp_path / "home"
     _install(home)
@@ -265,7 +267,7 @@ def test_profiles_of_one_hermes_name_the_same_wheel(
     """One environment serves them all, so a new build moves every profile that runs one."""
     source = tmp_path / "build.whl"
     source.write_bytes(b"old")
-    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel_module, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
     home = tmp_path / "home"
     coder, published = home / "profiles" / "coder", home / "profiles" / "published"
@@ -299,10 +301,112 @@ def test_profiles_of_one_hermes_name_the_same_wheel(
     assert released.read_text() == render_plugin_project()
 
 
+@pytest.mark.parametrize("linked", ["one profile", "every profile"])
+def test_a_link_to_another_home_stops_the_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
+) -> None:
+    """Petasos says what it saw and leaves the link to the person."""
+    monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
+    home, other, third = tmp_path / "home", tmp_path / "other", tmp_path / "third"
+    dev = other / "profiles" / "dev"
+    if linked == "one profile":
+        _install(dev)
+        link, there = home / "profiles" / "dev", dev
+    else:
+        # The other home has a link of its own. Naming it as one of this home would be wrong.
+        _install(third / "profiles" / "dev")
+        dev.parent.mkdir(parents=True)
+        _link(dev, third / "profiles" / "dev")
+        link, there = home / "profiles", other
+    link.parent.mkdir(parents=True)
+    _link(link, dev if linked == "one profile" else dev.parent)
+    before = _contents(tmp_path)
+
+    refused = _install(home)
+    assert refused.exit_code == 2 and refused.text.startswith("Nothing was written.")
+    assert refused.text.count("a link to") == 1
+    assert f"  {link}, a link to {link.resolve()}\n" in refused.text
+    assert command("hermes install", home=there, always_named=True) in refused.text
+    assert "remove" not in refused.text.lower()
+    assert _contents(tmp_path) == before and not (home / "plugins").exists()
+
+
+def test_no_build_is_removed_that_another_profile_can_need(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, other = tmp_path / "home", tmp_path / "other"
+    builds = [shared_wheels(home) / name / wheel_module.wheel_filename() for name in "abc"]
+    for build in builds:
+        build.parent.mkdir(parents=True)
+        build.touch()
+    current, named, old = builds
+    # Not a plugin folder Petasos wrote, and it still names a build.
+    project = home / "profiles" / "work" / "plugins" / "petasos" / "pyproject.toml"
+    project.parent.mkdir(parents=True)
+    project.write_text(install.render_project(str(named)), encoding="utf-8")
+    (other / "dev").mkdir(parents=True)
+    link = home / "profiles" / "dev"
+    _link(link, other / "dev")
+    install._prune(home, current)
+    assert all(build.exists() for build in builds)
+
+    os.rmdir(link) if sys.platform == "win32" else link.unlink()
+    install._prune(home, current)
+    assert [build.exists() for build in builds] == [True, True, False]
+
+
+def test_two_installs_do_not_change_one_hermes_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The profiles share the wheels, so one install could remove what the other names."""
+    monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
+    # A plain command reaches this home now, and maybe not when the first one is done.
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    home = hermes_root()
+    coder = home / "profiles" / "coder"
+    seen: list[install.InstallResult] = []
+    placed = wheel_module.place_wheel
+
+    def place(directory: Path) -> tuple[Path | None, str]:
+        monkeypatch.setattr(install, "place_wheel", placed)
+        seen.append(_install(coder))
+        seen.append(_install(home))
+        seen.append(_install(home, released=True))
+        seen.append(install.refresh_plugin(home, home_reason="test", color=False))
+        return placed(directory)
+
+    _install(home)
+    chosen = {"plugins": {"enabled": ["petasos"]}}
+    monkeypatch.setattr(install, "_effective_selection", lambda _home: (chosen, None))
+    monkeypatch.setattr("petasos.hermes.host.load_module", lambda _name: object())
+    monkeypatch.setattr(install, "place_wheel", place)
+    monkeypatch.setattr(install, "republish", lambda **_: (True, "Rebuilt."))
+    monkeypatch.setattr(install, "run_released_install", lambda **_: pytest.fail("installed"))
+    _install(home)
+    for second, target in zip(seen, (coder, home, home, home), strict=True):
+        assert second.exit_code == 2 and "can take several minutes" in second.text
+        assert f"--home {quote_path(target)}" in second.text.splitlines()[-1]
+    assert not coder.exists()
+
+
+def _contents(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def _link(link: Path, folder: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        # A junction needs no privilege, which a symlink does here.
+        _winapi.CreateJunction(str(folder), str(link))
+    else:
+        link.symlink_to(folder, target_is_directory=True)
+
+
 def test_unchanged_build_does_not_rebuild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "build.whl"
     source.write_bytes(b"same")
-    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel_module, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
     _install(tmp_path / "home")
     monkeypatch.setattr(
@@ -325,7 +429,7 @@ def test_a_broken_import_tries_pending_sources_before_repair(
     """An unchanged file may still be pending after a failed admission."""
     source = tmp_path / "build.whl"
     source.write_bytes(b"pending")
-    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel_module, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (False, "admission failed"))
     home = tmp_path / "home"
     _install(home)
@@ -352,14 +456,14 @@ def test_a_broken_import_tries_pending_sources_before_repair(
     assert calls == ([False] if normal_fixes_import else [False, True])
 
 
-def _install(home: Path) -> install.InstallResult:
+def _install(home: Path, *, released: bool = False) -> install.InstallResult:
     return install.install_plugin(
         home,
         home_reason="test",
         dry_run=False,
         force=False,
-        released=False,
-        run=False,
+        released=released,
+        run=released,
         color=False,
     )
 
@@ -378,7 +482,7 @@ def test_reinstall_keeps_added_scanners_and_removal_still_works(
 
     source = tmp_path / "build.whl"
     source.write_bytes(b"same")
-    monkeypatch.setattr(wheel_module, "_existing_wheel", lambda: source)
+    monkeypatch.setattr(wheel_module, "_wheel_bytes", lambda: (source.read_bytes(), ""))
     monkeypatch.setattr("petasos.hermes.scanners_cmd.republish", lambda: (True, "Rebuilt."))
     from petasos.scanners.prepare import PrepareResult
 

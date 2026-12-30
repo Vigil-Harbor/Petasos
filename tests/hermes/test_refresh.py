@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import os
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
 from petasos.cli import main
-from petasos.hermes import host, install
+from petasos.hermes import dependencies, host, install
 from petasos.hermes.commands import install_registered_cli, run_registered
 from petasos.hermes.environment import Probe, Runtime
 from petasos.hermes.wheel import wheel_filename, wheel_source
@@ -18,6 +19,7 @@ from tests.hermes.conftest import enabled_config, healthy_home
 from tests.hermes.test_install import _install, _probe
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -49,7 +51,11 @@ def _saved(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _snapshot(home: Path) -> dict[Path, bytes]:
-    return {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
+    return {
+        path: path.read_bytes()
+        for path in home.rglob("*")
+        if path.is_file() and path.suffix != ".lock"
+    }
 
 
 def _run(home: Path) -> install.InstallResult:
@@ -156,6 +162,39 @@ def test_refresh_verifies_before_pruning(
         assert _snapshot(tmp_path) == before
 
 
+def test_refresh_builds_what_another_change_declared_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change that finishes just before this one's turn has the last word."""
+    wheel = _saved(tmp_path, monkeypatch)
+    project = tmp_path / "plugins" / "petasos" / "pyproject.toml"
+    old = wheel.parent.parent / "old" / wheel.name
+    project.write_text(install.render_project(f"wheels/old/{wheel.name}"))
+    running = [old]
+    monkeypatch.setattr(install, "probe_petasos", lambda python: _probe(running[0]))
+    calls: list[bool] = []
+
+    def rebuild(*, repair: bool = False) -> tuple[bool, str]:
+        calls.append(repair)
+        running[0] = wheel_source(project) or old
+        return True, "Hermes admission result"
+
+    monkeypatch.setattr(install, "republish", rebuild)
+    turn = dependencies.change_lock
+
+    @contextmanager
+    def after_the_other(home: Path) -> Iterator[None]:
+        project.write_text(install.render_project(f"wheels/new/{wheel.name}"))
+        with turn(home):
+            yield
+
+    monkeypatch.setattr(install, "change_lock", after_the_other)
+    result = _run(tmp_path)
+    assert result.exit_code == 0
+    assert calls == [False]
+    assert wheel.exists() and running[0] == wheel
+
+
 @pytest.mark.parametrize("repair_needed", [False, True])
 def test_refresh_uses_the_shared_import_repair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repair_needed: bool
@@ -197,7 +236,7 @@ def test_install_reports_the_profile_state_and_whether_hermes_was_asked(
     wheel = _saved(home, monkeypatch)
     old = wheel.parent.parent / "old" / wheel.name
     monkeypatch.setattr(install, "probe_petasos", lambda python: _probe(old))
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     before = (home / "config.yaml").read_bytes()
     if not on:
         before = b"plugins: {}\n"
@@ -241,7 +280,7 @@ def test_install_without_hermes_stops_offering_refresh_once_the_build_runs(
 ) -> None:
     home = tmp_path / "home"
     wheel = _saved(home, monkeypatch)
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     original = host.load_module
     monkeypatch.setattr(
         host,
@@ -264,7 +303,7 @@ def test_a_plugin_install_just_turned_on_is_not_rebuilt_again(
 ) -> None:
     home = tmp_path / "home"
     wheel = _saved(home, monkeypatch)
-    monkeypatch.setattr("petasos.hermes.wheel._existing_wheel", lambda: wheel)
+    monkeypatch.setattr("petasos.hermes.wheel._wheel_bytes", lambda: (wheel.read_bytes(), ""))
     monkeypatch.setattr(install, "enable_plugin", lambda: (True, "Hermes turned the plugin on."))
     monkeypatch.setattr(install, "probe_petasos", lambda python: _probe(wheel))
 

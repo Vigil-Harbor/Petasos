@@ -156,6 +156,7 @@ class ToolCallGuard:
         self._guardrail_surface = guardrail_surface
         self._check_failures = check_failures if check_failures is not None else CheckFailures()
         self._selfmod_owned_cache: frozenset[str] = frozenset()
+        self._selfmod_stops_cache: frozenset[str] = frozenset()
         self._selfmod_empty_warned = False
         self._cap_threshold_warned = False
 
@@ -202,6 +203,7 @@ class ToolCallGuard:
     def forget_protected_paths(self) -> None:
         """Drop the cached owned-path set so the next check reads it again."""
         self._selfmod_owned_cache = frozenset()
+        self._selfmod_stops_cache = frozenset()
 
     _surface = _surface
 

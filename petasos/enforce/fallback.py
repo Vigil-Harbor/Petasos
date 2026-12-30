@@ -250,6 +250,7 @@ def tier3_unavailable_block(
     *,
     logger: logging.Logger,
     emit: _Emit,
+    ways_on: str = "",
 ) -> Block:
     """Block every tool when a failed evaluation finds a terminated session."""
     logger.critical(
@@ -266,4 +267,4 @@ def tier3_unavailable_block(
         ),
         tool_name,
     )
-    return Block(message)
+    return Block(message + ways_on)

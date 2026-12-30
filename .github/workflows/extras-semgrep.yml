@@ -29,11 +29,19 @@ on:
   schedule:
     - cron: "53 5 * * 1" # Mondays 05:53 UTC, off-peak, off-minute, distinct from the other extras lanes
   workflow_dispatch:
+# The token can only read the repository. That was already so through the
+# repository's default; it is written here so a change to that default cannot
+# widen it.
+permissions:
+  contents: read
 # A newer push to the same pull request replaces the run still in progress.
 # Scheduled and manual runs have no pull request number and are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+# Each action is pinned to a commit, with its release in the comment: a tag can
+# be moved to other code, a commit cannot. The checkout leaves no token in the
+# working copy, because no later step talks to the repository.
 jobs:
   scanner-tests:
     runs-on: ${{ matrix.os }}
@@ -50,14 +58,16 @@ jobs:
           - {os: windows-2025, arch: x64}
           - {os: macos-15, arch: arm64}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[semgrep,dev]"
       - run: python scripts/semgrep_ci_install.py ${{ matrix.arch }}
       - run: pytest tests/scanners/semgrep/ tests/pipeline/test_semgrep.py -v --tb=short --junitxml=semgrep-tests.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: semgrep-tests-${{ matrix.os }}-${{ matrix.python-version }}
@@ -69,7 +79,7 @@ jobs:
       - name: Measure native component latency gates
         if: github.event_name == 'workflow_dispatch' && matrix.python-version == '3.14'
         run: python scripts/semgrep_benchmark.py --runs 100 --output semgrep-component.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && github.event_name == 'workflow_dispatch' && matrix.python-version == '3.14'
         with:
           name: semgrep-component-${{ matrix.os }}

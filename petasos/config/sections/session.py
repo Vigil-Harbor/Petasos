@@ -101,8 +101,9 @@ class EscalationConfig:
         label="Stop the conversation at",
         help=(
             "At this risk score the conversation is stopped: every tool call in it, and in its"
-            " helper agents, is blocked until Hermes restarts. Start a new conversation to carry"
-            " on. It cannot be set below 30, so a hijacked conversation can always be stopped."
+            " helper agents, is blocked, also after Hermes restarts. Start a new conversation to"
+            " carry on, or lift the stop with the stops lift command. It cannot be set below 30,"
+            " so a hijacked conversation can always be stopped."
         ),
     )
 
@@ -315,8 +316,9 @@ class SessionsConfig:
         audience="expert",
         label="Stopped conversations remembered",
         help=(
-            "How many stopped conversations are remembered, so one cannot restart with a clean "
-            "score."
+            "How many stopped conversations are remembered, also after a restart, so one cannot "
+            "go on with a clean score. Where stops are kept in a file, one that nobody lifted "
+            "is never forgotten, also above this number."
         ),
     )
     max_stopped_helpers: int = setting(
